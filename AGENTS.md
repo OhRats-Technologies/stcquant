@@ -34,13 +34,14 @@ This file is the authoritative operational memory for AI agents and engineers wo
 
 ---
 
-## 3. Formal Verification Protocol (50 Lean 4 Theorems, Zero `sorry`s)
+## 3. Formal Verification Protocol (61 Lean 4 Theorems, Zero `sorry`s)
 
 Four Lean 4 modules exported from `OPQ.lean`:
 * `OPQ/AsymmetricVoronoiKV.lean` (14 theorems)
 * `OPQ/AsymmetricDistortionBounds.lean` (15 theorems)
 * `OPQ/DecoupledInvariantBounds.lean` (12 theorems)
 * `OPQ/PlatonicLimits.lean` (9 theorems)
+* `OPQ/UnifiedQuantTheory.lean` (11 theorems)
 
 **Verification command (must pass before any Lean or paper commit):**
 ```bash
