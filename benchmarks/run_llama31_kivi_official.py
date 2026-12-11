@@ -85,7 +85,33 @@ class OfficialKiviLayer(DynamicLayer):
 class OfficialKiviCache(DynamicCache):
     def __init__(self, num_layers: int, group_size: int = 32, residual_len: int = 128):
         super().__init__()
+        self.group_size = group_size
+        self.residual_len = residual_len
         self.layers = [OfficialKiviLayer(group_size, residual_len) for _ in range(num_layers)]
+
+    def snapshot_cpu(self):
+        snap = []
+        for lyr in self.layers:
+            snap.append((
+                lyr.q_k.cpu().clone() if lyr.q_k is not None else None,
+                lyr.q_v.cpu().clone() if lyr.q_v is not None else None,
+                lyr.res_k.cpu().clone() if lyr.res_k is not None else None,
+                lyr.res_v.cpu().clone() if lyr.res_v is not None else None,
+            ))
+        return snap
+
+    @classmethod
+    def from_cpu_snapshot(cls, snap, device, group_size: int = 32, residual_len: int = 128):
+        c = cls(len(snap), group_size=group_size, residual_len=residual_len)
+        for lyr, (qk, qv, rk, rv) in zip(c.layers, snap):
+            lyr.is_initialized = True
+            lyr.keys = None
+            lyr.values = None
+            lyr.q_k = qk.to(device).clone() if qk is not None else None
+            lyr.q_v = qv.to(device).clone() if qv is not None else None
+            lyr.res_k = rk.to(device).clone() if rk is not None else None
+            lyr.res_v = rv.to(device).clone() if rv is not None else None
+        return c
 
 
 @torch.no_grad()
@@ -141,6 +167,7 @@ def main():
 
     bq.QuantizedDynamicCache = cache_factory
     try:
+        gsm_out = bl.eval_gsm8k(model, tok, nl, hd, device, [("kivi_2b", 3.219)], n_problems=100)
         lb_out = bl.eval_longbench_e(model, tok, nl, hd, device, [("kivi_2b", 3.219)], per_bucket=8)
     finally:
         bq.QuantizedDynamicCache = orig_cache_cls
@@ -149,6 +176,7 @@ def main():
         "model": bl.MODEL_ID,
         "config": {"bits": 2, "group_size": 32, "residual_length": 128, "packed_bpe_at_8k": 3.219},
         "wikitext_8k": wt_res,
+        "gsm8k_100": gsm_out["kivi_2b"],
         "longbench_e": lb_out["kivi_2b"],
         "wall_min": round((time.time() - t0) / 60.0, 2),
     }

@@ -103,26 +103,81 @@ def main():
     gsm_res = {"correct": correct, "total": 100, "accuracy": round(correct / 100.0, 4)}
     print(f"  [GSM8K 100] Qwen3-4B KIVI-2b(g=32,R=128) | Acc={correct}%", flush=True)
 
-    # 3. Clean RULER 32K (exact same harness as bench_qwen3_followup.py via cache hook!)
-    orig_cache_cls = bq.QuantizedDynamicCache
+    # 3. Clean RULER 32K (exact same suites/prompt/scoring as bench_qwen3_followup.run_clean_ruler_32k)
+    import gc
+    seeds = (101, 202)
+    suites = [bq.build_dense_ruler_suite(tok, 32768, s) for s in seeds]
+    for s in suites:
+        for q in s["queries"]:
+            q["suffix"] = q["suffix"].replace("<think></think>", "")
 
-    def cache_factory(quantizer, num_layers):
-        if quantizer.method == "kivi_2b":
-            return OfficialKiviCache(num_layers, group_size=32, residual_len=128)
-        return orig_cache_cls(quantizer, num_layers)
+    eos_ids = {tok.eos_token_id}
+    if isinstance(model.generation_config.eos_token_id, list):
+        eos_ids.update(model.generation_config.eos_token_id)
+    elif model.generation_config.eos_token_id is not None:
+        eos_ids.add(model.generation_config.eos_token_id)
 
-    bq.QuantizedDynamicCache = cache_factory
-    try:
-        ruler_out = bf.eval_clean_ruler_32k(model, tok, nl, hd, device, [("kivi_2b", 3.219)])
-    finally:
-        bq.QuantizedDynamicCache = orig_cache_cls
+    task_scores = {"MK-NIAH": [], "VT-5hop": [], "FWE-Top3": []}
+    details = []
+    tr0 = time.time()
+    for s_idx, suite in enumerate(suites):
+        prefix_cache = OfficialKiviCache(nl, group_size=32, residual_len=128)
+        pref_tensor = torch.tensor([suite["prefix_ids"]], dtype=torch.long, device=device)
+        pref_len = pref_tensor.shape[1]
+        for st in range(0, pref_len, 2048):
+            en = min(st + 2048, pref_len)
+            _ = model(input_ids=pref_tensor[:, st:en], past_key_values=prefix_cache, use_cache=True)
+
+        cpu_snap = prefix_cache.snapshot_cpu()
+        del prefix_cache
+        torch.cuda.empty_cache()
+
+        for q in suite["queries"]:
+            q_cache = OfficialKiviCache.from_cpu_snapshot(cpu_snap, device, group_size=32, residual_len=128)
+            suf_ids = tok.encode(q["suffix"], add_special_tokens=False)
+            suf_tensor = torch.tensor([suf_ids], dtype=torch.long, device=device)
+            out = model(input_ids=suf_tensor, past_key_values=q_cache, use_cache=True)
+            next_tok = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            gen_tokens = [int(next_tok.item())]
+            for _ in range(1024 - 1):
+                if gen_tokens[-1] in eos_ids:
+                    break
+                out = model(input_ids=next_tok, past_key_values=q_cache, use_cache=True)
+                next_tok = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+                gen_tokens.append(int(next_tok.item()))
+
+            ans = tok.decode(gen_tokens, skip_special_tokens=True)
+            sc = bq.score_ruler_task(q["task"], ans, q["targets"])
+            task_scores[q["task"]].append(sc)
+            details.append({"seed": seeds[s_idx], "task": q["task"], "score": sc, "out_tok": len(gen_tokens), "pred": ans[:260]})
+            del q_cache, out
+            torch.cuda.empty_cache()
+
+        del cpu_snap
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    mean_tasks = {k: round(sum(v) / len(v), 4) for k, v in task_scores.items()}
+    overall = round(sum(mean_tasks.values()) / len(mean_tasks), 4)
+    ruler_res = {
+        "packed_bpe": 3.219,
+        "overall": overall,
+        "tasks": mean_tasks,
+        "wall_s": round(time.time() - tr0, 1),
+        "details": details,
+    }
+    print(
+        f"  [RULER 32K Clean] Qwen3-4B KIVI-2b(g=32,R=128) | Overall={overall*100:5.1f}% | "
+        f"MK={mean_tasks['MK-NIAH']*100:.0f}% VT={mean_tasks['VT-5hop']*100:.0f}% FWE={mean_tasks['FWE-Top3']*100:.0f}% | {ruler_res['wall_s']}s",
+        flush=True,
+    )
 
     payload = {
         "model": bq.MODEL_ID,
         "config": {"bits": 2, "group_size": 32, "residual_length": 128, "packed_bpe_at_8k": 3.219},
         "wikitext_8k": wt_res,
         "gsm8k_100": gsm_res,
-        "ruler_32k_clean": ruler_out["kivi_2b"],
+        "ruler_32k_clean": ruler_res,
         "wall_min": round((time.time() - t0) / 60.0, 2),
     }
     OUT_PATH.write_text(json.dumps(payload, indent=2))
