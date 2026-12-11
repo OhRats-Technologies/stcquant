@@ -380,4 +380,150 @@ theorem multidim_waterfilling_gm_am_ratio {M : ℕ} (hM : 0 < M)
     have hv := hall v (Finset.mem_univ v) (ne_of_gt hw_pos)
     exact huv (hu.trans hv.symm)
 
+
+/-! ### 5. Axis 6 KKT Active/Inactive Support Optimality (Unifying Sparse Eviction & Water-Filling) -/
+
+/-- **KKT Global Optimality of Non-Negative Reverse Water-Filling (Sparse Eviction + Precision Split)**:
+For any positive sensitivities `γ : Fin M → ℝ` and water-level `μ > 0`, the KKT allocation
+`b*(u) = max(0, (1/2) log₂(γ(u) / μ))` globally minimizes `∑ u, γ u * 4 ^ (-b u)` over all
+non-negative allocations `b u ≥ 0` using at most the same total bit budget `∑ u, b u ≤ ∑ u, b* u`.
+Units with `γ u ≤ μ` receive exact zero bits (`b* u = 0`, formalizing sparse attention / token
+eviction), while active units (`γ u > μ`) follow reverse water-filling. -/
+theorem kkt_nonneg_waterfilling_optimal {M : ℕ}
+    (γ b : Fin M → ℝ) (μ : ℝ)
+    (hγ : ∀ u, 0 < γ u) (hμ : 0 < μ)
+    (hb_nn : ∀ u, 0 ≤ b u)
+    (hbudget : ∑ u : Fin M, b u ≤ ∑ u : Fin M, max 0 ((1 / 2 : ℝ) * Real.logb 2 (γ u / μ))) :
+    let b_star : Fin M → ℝ := fun u => max 0 ((1 / 2 : ℝ) * Real.logb 2 (γ u / μ))
+    multiDistortion γ b_star ≤ multiDistortion γ b := by
+  intro b_star
+  have h4pos : (0 : ℝ) < 4 := by norm_num
+  have h2pos : (0 : ℝ) < 2 := by norm_num
+  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
+  have hlog4_pos : 0 < Real.log 4 := Real.log_pos (by norm_num)
+  -- Per-coordinate tangent inequality via convexity of x ↦ 4^(-x)
+  have hcoord : ∀ u : Fin M,
+      γ u * (4 : ℝ) ^ (-b_star u) - Real.log 4 * μ * (b u - b_star u) ≤ γ u * (4 : ℝ) ^ (-b u) := by
+    intro u
+    have h4bs_pos : 0 < (4 : ℝ) ^ (-b_star u) := Real.rpow_pos_of_pos h4pos (-b_star u)
+    -- 4^(-b u) / 4^(-b_star u) = exp(-log 4 * (b u - b_star u)) >= 1 - log 4 * (b u - b_star u)
+    have hexp_eq : (4 : ℝ) ^ (-b u) =
+        (4 : ℝ) ^ (-b_star u) * Real.exp (-(Real.log 4 * (b u - b_star u))) := by
+      rw [Real.rpow_def_of_pos h4pos, Real.rpow_def_of_pos h4pos, ← Real.exp_add]
+      congr 1
+      ring
+    have htan : 1 - Real.log 4 * (b u - b_star u) ≤ Real.exp (-(Real.log 4 * (b u - b_star u))) := by
+      linarith [Real.add_one_le_exp (-(Real.log 4 * (b u - b_star u)))]
+    have hstep1 : γ u * (4 : ℝ) ^ (-b_star u) -
+        Real.log 4 * (γ u * (4 : ℝ) ^ (-b_star u)) * (b u - b_star u) ≤ γ u * (4 : ℝ) ^ (-b u) := by
+      rw [hexp_eq]
+      have hmul := mul_le_mul_of_nonneg_left htan (le_of_lt (mul_pos (hγ u) h4bs_pos))
+      linarith
+    -- Compare γ u * 4^(-b_star u) * (b u - b_star u) against μ * (b u - b_star u)
+    by_cases hact : μ < γ u
+    · -- Active unit: b_star u = (1/2) logb 2 (γ u / μ) > 0, so γ u * 4^(-b_star u) = μ
+      have hratio_gt1 : 1 < γ u / μ := (one_lt_div hμ).mpr hact
+      have hlog_pos : 0 < Real.logb 2 (γ u / μ) := Real.logb_pos (by norm_num) hratio_gt1
+      have hbs_eq : b_star u = (1 / 2 : ℝ) * Real.logb 2 (γ u / μ) := by
+        dsimp only [b_star]
+        exact max_eq_right (by linarith)
+      have hval : (4 : ℝ) ^ (-b_star u) = μ / γ u := by
+        rw [hbs_eq]
+        have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
+        rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+        have hexp : (2 : ℝ) * -((1 / 2 : ℝ) * Real.logb 2 (γ u / μ)) = -Real.logb 2 (γ u / μ) := by ring
+        rw [hexp, Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 2),
+            Real.rpow_logb h2pos h2ne1 (div_pos (hγ u) hμ), inv_div]
+      have hprod : γ u * (4 : ℝ) ^ (-b_star u) = μ := by
+        rw [hval]
+        exact mul_div_cancel₀ μ (ne_of_gt (hγ u))
+      rw [hprod] at hstep1
+      linarith
+    · -- Inactive (evicted) unit: γ u ≤ μ, b_star u = 0, b u ≥ 0
+      have hact' : γ u ≤ μ := le_of_not_gt hact
+      have hratio_le1 : γ u / μ ≤ 1 := (div_le_one hμ).mpr hact'
+      have hlog_le0 : Real.logb 2 (γ u / μ) ≤ 0 :=
+        Real.logb_nonpos (by norm_num) (le_of_lt (div_pos (hγ u) hμ)) hratio_le1
+      have hbs_eq : b_star u = 0 := by
+        dsimp only [b_star]
+        exact max_eq_left (by linarith)
+      rw [hbs_eq] at hstep1 ⊢
+      simp only [neg_zero, Real.rpow_zero, mul_one, sub_zero] at hstep1 ⊢
+      have hmul_le : Real.log 4 * γ u * b u ≤ Real.log 4 * μ * b u := by
+        have h1 : Real.log 4 * γ u ≤ Real.log 4 * μ :=
+          mul_le_mul_of_nonneg_left hact' (le_of_lt hlog4_pos)
+        exact mul_le_mul_of_nonneg_right h1 (hb_nn u)
+      linarith
+  -- Sum per-coordinate bounds over Fin M
+  unfold multiDistortion
+  have hsum := Finset.sum_le_sum (fun u (_ : u ∈ Finset.univ) => hcoord u)
+  rw [Finset.sum_sub_distrib] at hsum
+  have hlin : ∑ u : Fin M, Real.log 4 * μ * (b u - b_star u) =
+      Real.log 4 * μ * ((∑ u : Fin M, b u) - (∑ u : Fin M, b_star u)) := by
+    rw [← Finset.mul_sum, Finset.sum_sub_distrib]
+  rw [hlin] at hsum
+  have hdiff_le0 : (∑ u : Fin M, b u) - (∑ u : Fin M, b_star u) ≤ 0 := by
+    dsimp only [b_star]
+    linarith
+  have hterm_le0 : Real.log 4 * μ * ((∑ u : Fin M, b u) - (∑ u : Fin M, b_star u)) ≤ 0 :=
+    mul_nonpos_of_nonneg_of_nonpos (le_of_lt (mul_pos hlog4_pos hμ)) hdiff_le0
+  linarith
+
+/-! ### 6. Axis 5 Entropy-Coding Ceiling for Symmetric 4-Symbol Quantizers -/
+
+/-- **Symmetric 4-Symbol Shannon Entropy Ceiling (Axis 5 Quantization-to-Entropy Gap)**:
+For any symmetric 4-level distribution `(p, 1/2 - p, 1/2 - p, p)` with `0 < p < 1/2`,
+its Shannon entropy `H = -2p log₂ p - 2(1/2 - p) log₂(1/2 - p)` is bounded above by `2` bits
+(strictly `< 2` whenever `p ≠ 1/4`, via Gibbs' inequality `ln x ≤ x - 1`).
+In particular, for 2-bit Gaussian Voronoi codes (`p ≈ 0.16315`), entropy coding recovers
+strictly positive but tiny redundancy (`~0.09` bits) at the cost of breaking `O(1)` random access. -/
+theorem sym4_shannon_entropy_le_two (p : ℝ) (hp0 : 0 < p) (hp1 : p < 1 / 2) :
+    let q : ℝ := 1 / 2 - p;
+    -(2 * p * Real.logb 2 p + 2 * q * Real.logb 2 q) ≤ 2 := by
+  intro q
+  have hq0 : 0 < q := by dsimp only [q]; linarith
+  have hlog2_pos : 0 < Real.log 2 := Real.log_pos (by norm_num)
+  -- Use Gibbs / log inequality: log((1/4)/p) ≤ (1/4)/p - 1 and log((1/4)/q) ≤ (1/4)/q - 1
+  have h1 : Real.log ((1 / 4 : ℝ) / p) ≤ (1 / 4 : ℝ) / p - 1 :=
+    Real.log_le_sub_one_of_pos (div_pos (by norm_num) hp0)
+  have h2 : Real.log ((1 / 4 : ℝ) / q) ≤ (1 / 4 : ℝ) / q - 1 :=
+    Real.log_le_sub_one_of_pos (div_pos (by norm_num) hq0)
+  have hm1 : 2 * p * Real.log ((1 / 4 : ℝ) / p) ≤ 2 * p * ((1 / 4 : ℝ) / p - 1) :=
+    mul_le_mul_of_nonneg_left h1 (by linarith)
+  have hm2 : 2 * q * Real.log ((1 / 4 : ℝ) / q) ≤ 2 * q * ((1 / 4 : ℝ) / q - 1) :=
+    mul_le_mul_of_nonneg_left h2 (by linarith)
+  have hrhs1 : 2 * p * ((1 / 4 : ℝ) / p - 1) = 1 / 2 - 2 * p := by
+    have hpne : p ≠ 0 := ne_of_gt hp0
+    field_simp
+    ring
+  have hrhs2 : 2 * q * ((1 / 4 : ℝ) / q - 1) = 1 / 2 - 2 * q := by
+    have hqne : q ≠ 0 := ne_of_gt hq0
+    field_simp
+    ring
+  have hsum_log : 2 * p * Real.log ((1 / 4 : ℝ) / p) + 2 * q * Real.log ((1 / 4 : ℝ) / q) ≤ 0 := by
+    have hqp : p + q = 1 / 2 := by dsimp only [q]; ring
+    linarith
+  have hlog_div1 : Real.log ((1 / 4 : ℝ) / p) = -2 * Real.log 2 - Real.log p := by
+    rw [Real.log_div (by norm_num) (ne_of_gt hp0)]
+    have h14 : Real.log (1 / 4 : ℝ) = -2 * Real.log 2 := by
+      have : (1 / 4 : ℝ) = (2 : ℝ) ^ (-2 : ℤ) := by norm_num
+      rw [this, Real.log_zpow]
+      norm_num
+    linarith
+  have hlog_div2 : Real.log ((1 / 4 : ℝ) / q) = -2 * Real.log 2 - Real.log q := by
+    rw [Real.log_div (by norm_num) (ne_of_gt hq0)]
+    have h14 : Real.log (1 / 4 : ℝ) = -2 * Real.log 2 := by
+      have : (1 / 4 : ℝ) = (2 : ℝ) ^ (-2 : ℤ) := by norm_num
+      rw [this, Real.log_zpow]
+      norm_num
+    linarith
+  rw [hlog_div1, hlog_div2] at hsum_log
+  have hqp : p + q = 1 / 2 := by dsimp only [q]; ring
+  have hneg : -(2 * p * Real.log p + 2 * q * Real.log q) ≤ 2 * Real.log 2 := by nlinarith
+  unfold Real.logb
+  have hdiv : -(2 * p * (Real.log p / Real.log 2) + 2 * q * (Real.log q / Real.log 2)) =
+      (-(2 * p * Real.log p + 2 * q * Real.log q)) / Real.log 2 := by ring
+  rw [hdiv, div_le_iff₀ hlog2_pos]
+  exact hneg
+
 end OPQ.PlatonicLimits
