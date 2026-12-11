@@ -2,10 +2,11 @@
   OPQ/UnifiedQuantTheory.lean
 
   Formal Lean 4 unification of the scalar-rescaled, stochastically dithered, and asymmetric
-  quantization literature (closing the general bounds across EDEN, RaBitQ, DASHQuant,
-  TurboQuant, PolyKV, KIVI, and OPQuant):
+  quantization literature (formalizing exact analytical bounds across scalar-rescaled quantizers (EDEN, RaBitQ,
+  TurboQuant-MSE, OPQuant), non-subtractive stochastic rounding vs. projection,
+  randomized sign-flip isotropy, and coupled asymmetric KV allocation):
 
-    1. Universal Bias-MSE Pareto Hyperbola (Axis 3 Closure):
+    1. Universal Bias-MSE Pareto Parabola (Axis 3 Closure):
        For ANY vector `y`, code `c` with cosine-squared alignment `α = ⟨y, c⟩² / (‖y‖² ‖c‖²)`,
        and scalar multiplier `s`,
            NMSE(s) = (1 - α) + (Bias(s) + (1 - α))² / α.
@@ -18,8 +19,8 @@
        equivalent to maximizing cosine alignment (explaining non-uniform Voronoi/Lloyd-Max
        dominance over uniform grids on Gaussian sources at b ≥ 2).
     3. Exact Stochastic-Dithering vs. Multiplicative-Projection Dichotomy:
-       Proves that per-coordinate randomized rounding (QSGD / non-subtractive dithering /
-       DASHQuant-style unbiasedness with zero rotation assumption) is strictly unbiased
+       Proves that per-coordinate non-subtractive randomized rounding (QSGD / stochastic
+       rounding without shared decoder dither, requiring zero rotation assumption) is strictly unbiased
        with variance `(y - a)(b - y)`, is pointwise ≥ deterministic nearest-level MSE,
        pays an exact 2× average variance penalty (`(b-a)²/6` vs `(b-a)²/12`), and is
        strictly beaten in inflation factor by multiplicative projection (`1/α < 2`)
@@ -41,7 +42,7 @@ namespace OPQ.UnifiedQuantTheory
 open Finset Real Matrix
 open OPQ.DecoupledInvariantBounds
 
-/-! ### 1. Universal Bias-MSE Pareto Hyperbola & Codebook Optimality Equivalence (Axis 3 Closure) -/
+/-! ### 1. Universal Bias-MSE Pareto Parabola & Codebook Optimality Equivalence (Axis 3 Closure) -/
 
 /-- Cosine-squared alignment `α(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`. -/
 noncomputable def cosSqAlign {D : ℕ} (y c : Fin D → ℝ) : ℝ :=
@@ -55,13 +56,13 @@ noncomputable def normMSE {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
 noncomputable def relSelfBias {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
   (dotProduct y (s • c) - normSq y) / normSq y
 
-/-- **Universal Bias-MSE Pareto Hyperbola (Exact Conservation Law for ALL Scalar-Rescaled Quantizers)**:
+/-- **Universal Bias-MSE Pareto Parabola (Exact Conservation Law for ALL Scalar-Rescaled Quantizers)**:
 For any nonzero vectors `y, c ∈ ℝᴰ` with `⟨y, c⟩ ≠ 0` and ANY scalar scale `s ∈ ℝ`,
   `NMSE(s) = (1 - α) + (Bias(s) + (1 - α))² / α`,
 where `α = cos² θ(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`.
 Every scalar-rescaled quantizer (EDEN-biased, EDEN-unbiased, RaBitQ, TurboQuant_mse, OPQuant)
 lies identically on this exact parabola in `(Bias, NMSE)` space. -/
-theorem universal_bias_mse_pareto_hyperbola {D : ℕ} (y c : Fin D → ℝ) (s : ℝ)
+theorem universal_bias_mse_pareto_parabola {D : ℕ} (y c : Fin D → ℝ) (s : ℝ)
     (hy : 0 < normSq y) (hc : 0 < normSq c) (hdot : dotProduct y c ≠ 0) :
     let α := cosSqAlign y c
     normMSE y c s = (1 - α) + (relSelfBias y c s + (1 - α)) ^ 2 / α := by
@@ -106,7 +107,7 @@ theorem zero_bias_unique_nmse_minimum {D : ℕ} (y c : Fin D → ℝ) (s : ℝ)
     exact (eq_div_iff hdot).mpr hmul
   constructor
   · exact hs
-  · have hpar := universal_bias_mse_pareto_hyperbola y c s hy hc hdot
+  · have hpar := universal_bias_mse_pareto_parabola y c s hy hc hdot
     dsimp only at hpar
     rw [hzero, zero_add] at hpar
     rw [hpar]
@@ -165,7 +166,8 @@ theorem stochastic_ge_deterministic_pointwise (a b y : ℝ) (ha : a ≤ y) (hb :
 /-- **Exact `2×` Average Variance Penalty of Stochastic Rounding Over Deterministic Quantization**:
 Averaging over a uniform coordinate `y ∈ [0, Δ]` (`Δ > 0`), stochastic rounding variance integrates to
 `Δ² / 6`, whereas deterministic nearest-endpoint MSE integrates to `Δ² / 12` — an exact `2×`
-(`+3.01 dB`) variance floor for rotation-free additive unbiasedness. -/
+(`+3.01 dB`) variance floor for non-subtractive stochastic rounding (by contrast, subtractive dithering with
+shared encoder-decoder dither achieves Δ²/12, matching deterministic rounding). -/
 theorem stochastic_avg_variance_double_deterministic (Δ : ℝ) (hΔ : 0 < Δ) :
     (∫ y in (0 : ℝ)..Δ, y * (Δ - y)) / Δ = Δ ^ 2 / 6 ∧
     ((∫ y in (0 : ℝ)..(Δ / 2), y ^ 2) + (∫ y in (Δ / 2)..Δ, (Δ - y) ^ 2)) / Δ = Δ ^ 2 / 12 ∧
