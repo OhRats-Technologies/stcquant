@@ -1,0 +1,398 @@
+{
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "num_layers": 36,
+  "kv_heads": 8,
+  "head_dim": 128,
+  "wikitext_ppl_kl": {
+    "bf16": {
+      "packed_bpe": 16.0,
+      "ppl": 10.3989,
+      "ppl_delta": 0.0,
+      "mean_kl": 0.0,
+      "top1_agree": 1.0,
+      "wall_s": 3.3
+    },
+    "opquant": {
+      "packed_bpe": 3.313,
+      "ppl": 10.5594,
+      "ppl_delta": 0.1605,
+      "mean_kl": 0.070066,
+      "top1_agree": 0.88416,
+      "wall_s": 4.0
+    },
+    "opquant_rev": {
+      "packed_bpe": 3.313,
+      "ppl": 58.9299,
+      "ppl_delta": 48.531,
+      "mean_kl": 2.057781,
+      "top1_agree": 0.4386,
+      "wall_s": 3.9
+    },
+    "uniform_fwht_q3": {
+      "packed_bpe": 3.5,
+      "ppl": 13.5309,
+      "ppl_delta": 3.132,
+      "mean_kl": 0.332468,
+      "top1_agree": 0.77905,
+      "wall_s": 3.8
+    },
+    "turboquant_prod_3.5": {
+      "packed_bpe": 3.5,
+      "ppl": 3734.6341,
+      "ppl_delta": 3724.2352,
+      "mean_kl": 6.294752,
+      "top1_agree": 0.0791,
+      "wall_s": 4.2
+    },
+    "turboquant_prod_3.0": {
+      "packed_bpe": 3.0,
+      "ppl": 6223.0822,
+      "ppl_delta": 6212.6833,
+      "mean_kl": 6.792544,
+      "top1_agree": 0.05835,
+      "wall_s": 4.0
+    },
+    "turboquant_prod_2.5": {
+      "packed_bpe": 2.5,
+      "ppl": 5567.55,
+      "ppl_delta": 5557.1511,
+      "mean_kl": 6.682429,
+      "top1_agree": 0.07617,
+      "wall_s": 4.0
+    },
+    "kivi_2b": {
+      "packed_bpe": 2.5,
+      "ppl": 12.2979,
+      "ppl_delta": 1.899,
+      "mean_kl": 0.236579,
+      "top1_agree": 0.79626,
+      "wall_s": 3.8
+    },
+    "polykv_k8v3": {
+      "packed_bpe": 5.5,
+      "ppl": 10.432,
+      "ppl_delta": 0.0331,
+      "mean_kl": 0.011288,
+      "top1_agree": 0.95288,
+      "wall_s": 3.9
+    }
+  },
+  "gsm8k": {
+    "bf16": {
+      "packed_bpe": 16.0,
+      "correct": 93,
+      "total": 100,
+      "accuracy": 0.93,
+      "avg_out_tokens": 277.7,
+      "wall_s": 82.4,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "18",
+          "ok": true
+        },
+        {
+          "gold": "3",
+          "pred": "3",
+          "ok": true
+        },
+        {
+          "gold": "70000",
+          "pred": "70000",
+          "ok": true
+        },
+        {
+          "gold": "540",
+          "pred": "540",
+          "ok": true
+        },
+        {
+          "gold": "20",
+          "pred": "20",
+          "ok": true
+        }
+      ]
+    },
+    "opquant": {
+      "packed_bpe": 3.313,
+      "correct": 82,
+      "total": 100,
+      "accuracy": 0.82,
+      "avg_out_tokens": 317.4,
+      "wall_s": 113.4,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "18",
+          "ok": true
+        },
+        {
+          "gold": "3",
+          "pred": "3",
+          "ok": true
+        },
+        {
+          "gold": "70000",
+          "pred": "50000",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "540",
+          "ok": true
+        },
+        {
+          "gold": "20",
+          "pred": "20",
+          "ok": true
+        }
+      ]
+    },
+    "opquant_rev": {
+      "packed_bpe": 3.313,
+      "correct": 2,
+      "total": 100,
+      "accuracy": 0.02,
+      "avg_out_tokens": 501.9,
+      "wall_s": 113.8,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "13",
+          "ok": false
+        },
+        {
+          "gold": "3",
+          "pred": "1",
+          "ok": false
+        },
+        {
+          "gold": "70000",
+          "pred": "50000",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "180",
+          "ok": false
+        },
+        {
+          "gold": "20",
+          "pred": "",
+          "ok": false
+        }
+      ]
+    },
+    "uniform_fwht_q3": {
+      "packed_bpe": 3.5,
+      "correct": 58,
+      "total": 100,
+      "accuracy": 0.58,
+      "avg_out_tokens": 371.4,
+      "wall_s": 107.8,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "13",
+          "ok": false
+        },
+        {
+          "gold": "3",
+          "pred": "3",
+          "ok": true
+        },
+        {
+          "gold": "70000",
+          "pred": "5",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "540",
+          "ok": true
+        },
+        {
+          "gold": "20",
+          "pred": "140",
+          "ok": false
+        }
+      ]
+    },
+    "turboquant_prod_3.5": {
+      "packed_bpe": 3.5,
+      "correct": 0,
+      "total": 100,
+      "accuracy": 0.0,
+      "avg_out_tokens": 512.0,
+      "wall_s": 145.1,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "ok": false
+        },
+        {
+          "gold": "3",
+          "pred": null,
+          "ok": false
+        },
+        {
+          "gold": "70000",
+          "pred": null,
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "1",
+          "ok": false
+        },
+        {
+          "gold": "20",
+          "pred": "5",
+          "ok": false
+        }
+      ]
+    },
+    "turboquant_prod_3.0": {
+      "packed_bpe": 3.0,
+      "correct": 0,
+      "total": 100,
+      "accuracy": 0.0,
+      "avg_out_tokens": 512.0,
+      "wall_s": 123.5,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "",
+          "ok": false
+        },
+        {
+          "gold": "3",
+          "pred": null,
+          "ok": false
+        },
+        {
+          "gold": "70000",
+          "pred": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333",
+          "ok": false
+        },
+        {
+          "gold": "20",
+          "pred": "1",
+          "ok": false
+        }
+      ]
+    },
+    "turboquant_prod_2.5": {
+      "packed_bpe": 2.5,
+      "correct": 0,
+      "total": 100,
+      "accuracy": 0.0,
+      "avg_out_tokens": 512.0,
+      "wall_s": 145.0,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "13",
+          "ok": false
+        },
+        {
+          "gold": "3",
+          "pred": "11111111111111111111111111111111111111111111111111111111111111111111",
+          "ok": false
+        },
+        {
+          "gold": "70000",
+          "pred": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "3",
+          "ok": false
+        },
+        {
+          "gold": "20",
+          "pred": "3",
+          "ok": false
+        }
+      ]
+    },
+    "kivi_2b": {
+      "packed_bpe": 2.5,
+      "correct": 78,
+      "total": 100,
+      "accuracy": 0.78,
+      "avg_out_tokens": 327.0,
+      "wall_s": 85.6,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "18",
+          "ok": true
+        },
+        {
+          "gold": "3",
+          "pred": "3",
+          "ok": true
+        },
+        {
+          "gold": "70000",
+          "pred": "70000",
+          "ok": true
+        },
+        {
+          "gold": "540",
+          "pred": "180",
+          "ok": false
+        },
+        {
+          "gold": "20",
+          "pred": "60",
+          "ok": false
+        }
+      ]
+    },
+    "polykv_k8v3": {
+      "packed_bpe": 5.5,
+      "correct": 89,
+      "total": 100,
+      "accuracy": 0.89,
+      "avg_out_tokens": 283.4,
+      "wall_s": 105.7,
+      "sample_preds": [
+        {
+          "gold": "18",
+          "pred": "18",
+          "ok": true
+        },
+        {
+          "gold": "3",
+          "pred": "3",
+          "ok": true
+        },
+        {
+          "gold": "70000",
+          "pred": "8000",
+          "ok": false
+        },
+        {
+          "gold": "540",
+          "pred": "540",
+          "ok": true
+        },
+        {
+          "gold": "20",
+          "pred": "20",
+          "ok": true
+        }
+      ]
+    }
+  }
+}
