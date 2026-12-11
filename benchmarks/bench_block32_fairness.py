@@ -39,6 +39,13 @@ import bench_qwen3_competition as bq
 class Block32FairnessQuantizer(bq.KVQuantizer):
     def __init__(self, method: str, head_dim: int, num_layers: int, device: torch.device, seed: int = 2026):
         super().__init__(method, head_dim, num_layers, device, seed=seed)
+        self.lloyd_centroids = self.centroids
+        self.tq_Q = []
+        for l in range(num_layers):
+            gen = torch.Generator(device="cpu").manual_seed(seed + l * 1009)
+            G = torch.randn((head_dim, head_dim), generator=gen, dtype=torch.float32)
+            Q, _ = torch.linalg.qr(G)
+            self.tq_Q.append(Q.to(device))
 
     def _lloyd_blk32(self, y: torch.Tensor, bits: int) -> torch.Tensor:
         orig_shape = y.shape
