@@ -1,0 +1,63 @@
+{
+  "model": "Qwen4-35B-A3B (Strata 0.1.74.2 + OPQuant)",
+  "max_context": 1048576,
+  "prefix_tokens": 955175,
+  "max_new": 2048,
+  "results": [
+    {
+      "task": "MK-NIAH",
+      "score": 1.0,
+      "n_out_tokens": 220,
+      "targets": [
+        "7384920",
+        "5192837",
+        "9041625",
+        "2847193"
+      ],
+      "pred": "Here are the four magic numbers from the SPECIAL RECORD entries:\n\n| Key | Magic Number |\n|---|---|\n| K-ALPHA-91 | 7384920 |\n| K-BETA-44 | 5192837 |\n| K-GAMMA-77 | 9041625 |\n| K-DELTA-23 | 2847193 |\n\nFor reference, the records containing them appear at these positions in the archive:\n- **K-ALPHA-91** \u2014 between records #2546 and #2548\n- **K-BETA-44** \u2014 between records #8916 and #8918\n- **K-GAMMA-77** \u2014 between records #16560 and #16562\n- **K-DELTA-23** \u2014 between records #22930 and #22932",
+      "meta": {
+        "wall_s": 802.17,
+        "pf_ms": 800627.7,
+        "dec_ms": 1500.5,
+        "n_gen": 220
+      }
+    },
+    {
+      "task": "VT-5hop",
+      "score": 1.0,
+      "n_out_tokens": 385,
+      "targets": [
+        "X0",
+        "X1",
+        "X2",
+        "X3",
+        "X4",
+        "X5"
+      ],
+      "pred": "## Tracing the Assignment Chain\n\nScanning the archive for `ASSIGNMENT LOG` entries, there are six of them, forming a simple copy chain:\n\n| Record # | Entry | Result |\n|---|---|---|\n| #3821 | `VAR X0 = 64918` | **X0 = 64918** (literal value introduced here) |\n| #7516 | `VAR X1 = X0` | X1 = X0 = **64918** |\n| #11210 | `VAR X2 = X1` | X2 = X1 = X0 = **64918** |\n| #14905 | `VAR X3 = X2` | X3 = X2 = X0 = **64918** |\n| #18599 | `VAR X4 = X3` | X4 = X3 = X0 = **64918** |\n| #22294 | `VAR X5 = X4` | X5 = X4 = X0 = **64918** |\n\n## Answer\n\n**All six variables hold the value 64918:**\n\n- **X0** \u2014 directly assigned the literal 64918\n- **X1** \u2014 copied from X0\n- **X2** \u2014 copied from X1\n- **X3** \u2014 copied from X2\n- **X4** \u2014 copied from X3\n- **X5** \u2014 copied from X4\n\nSince the chain is a pure propagation with no arithmetic operations or reassignments, every variable in the range X0\u2013X5 evaluates to **64918**.",
+      "meta": {
+        "wall_s": 4.43,
+        "pf_ms": 192.6,
+        "dec_ms": 4199.3,
+        "n_gen": 385
+      }
+    },
+    {
+      "task": "FWE-Top3",
+      "score": 1.0,
+      "n_out_tokens": 173,
+      "targets": [
+        "zephyrine",
+        "quasaric",
+        "velveteen"
+      ],
+      "pred": "**Counting the CODED WORD ENTRY lines (40 total):**\n\n| Word | Count |\n|---|---|\n| zephyrine | 9 |\n| quasaric | 7 |\n| velveteen | 7 |\n| cistern | 3 |\n| granite | 3 |\n| mariner | 3 |\n| thicket | 3 |\n| spindle | 3 |\n| boulder | 3 |\n| cobble | 3 |\n| lantern | 3 |\n\n**The 3 most frequent coded words are:**\n\n1. **zephyrine** \u2014 9 occurrences\n2. **quasaric** \u2014 7 occurrences\n3. **velveteen** \u2014 7 occurrences (tied with quasaric)",
+      "meta": {
+        "wall_s": 2.07,
+        "pf_ms": 144.5,
+        "dec_ms": 1885.2,
+        "n_gen": 173
+      }
+    }
+  ]
+}

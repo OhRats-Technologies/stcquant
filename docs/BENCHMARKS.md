@@ -1,6 +1,6 @@
 # OPQuant Benchmark Records (RTX 3090 24 GB)
 
-Generated: 2026-12-11 10:25:38 
+Generated: 2026-12-11 10:39:51 
 
 ## 1. Qwen4-35B-A3B (MoE Sparse QSA, 100% VRAM Resident on RTX 3090)
 
@@ -22,6 +22,8 @@ Generated: 2026-12-11 10:25:38
 | 128K (121K tok) | `opquant` | 100.0% | 100.0% | 100.0% | 82.9s |
 | 512K (487K tok) | `q4_0` | 100.0% | 100.0% | 100.0% | 356.2s |
 | 512K (487K tok) | `opquant` | 100.0% | 100.0% | 100.0% | 364.2s |
+| 1M (955,175 tok) | `q4_0` | OOM | OOM | OOM | OOM |
+| 1M (955,175 tok) | `opquant` | 100.0% | 100.0% | 100.0% | 800.6s |
 
 ## 2. Dense GQA Head-to-Head vs. Competition (`Qwen/Qwen3-4B-Instruct-2507` on `NVIDIA GeForce RTX 3090`)
 
