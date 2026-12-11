@@ -1,81 +1,41 @@
-# OPQuant Research Plan (Reviewer-Proof Roadmap)
+# OPQuant Research Plan & Execution Status
 
 **Working Paper Title (Double-Blind Safe):**
-*Asymmetric Voronoi KV Quantization: Formally Verified Hardware-Exact Compression for Million-Token Inference*
-*(Public / camera-ready system branding: OPQuant - OhRats Pack Quantization)*
+*Decoupled Asymmetric Voronoi Quantization: Formally Verified Hardware-Exact Compression for Million-Token Inference*
+*(Camera-ready system name: OPQuant - OhRats Pack Quantization)*
 
-**Target Venues:** MLSys / NeurIPS (Systems or Main Track) / ICLR.
-
----
-
-## 1. Core Positioning Against 2025-2026 Prior Art
-
-Reviewers will immediately ask: *"How is this different from TurboQuant (ICLR 2026), KIVI (ICML 2024), KVQuant (NeurIPS 2024), AsymKV (COLING 2025), and PolyKV (2026)?"*
-
-We pre-empt this directly by NOT claiming to have invented asymmetric K > V precision or Hadamard + Lloyd-Max quantization in isolation. Instead, we claim four concrete, verifiable contributions:
-
-1. **Machine-Checked Formal Theory (Lean 4, zero `sorry`s):**
-   - Exact extreme-value Key bit-width lower bound ($\sqrt{2 \ln N}$ softmax logit noise amplification) vs. $N$-independent convex Value contraction.
-   - Exact closed-form optimal asymmetric bit allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma(N)$), proving strict dominance over symmetric quantization (including equal-budget TurboQuant) by the exact factor $2\sqrt{\gamma}/(\gamma + 1) < 1$ for all $\gamma > 1$.
-   - Exact Pythagorean centroid-perturbation certificate proving that snapping continuous 2-bit Gaussian Lloyd-Max centroids to exact `int8` integer ratios `{-10, -3, +3, +10} * d` adds `< 1.2e-7` squared error (`< 0.00011%` of 2-bit Gaussian MSE).
-   - Direct Key inner-product distortion dominance over `(b - 1)`-bit MSE + 1-bit QJL splits (`TurboQuant_prod`) whenever $b_K \ge b_{\text{TQ}}$.
-
-2. **Hardware-Exact Integer-Ratio Codebook (`{-10, -3, +3, +10} * d`):**
-   - Eliminates floating-point centroid lookup tables (LUTs) used in TurboQuant / KVQuant / PolyKV.
-   - Executes directly on `int8` Tensor Cores (`mma16816`) and `dp4a` with one FP16 head-RMS scale per 256 elements (`68 B/head`, `2.125` actual bits/elem).
-   - Eliminates the second-stage QJL inner-product pass and performs inverse `FWHT-256` once per attention output vector rather than per cached token.
-
-3. **Zero-Eviction 1M-Token Consumer-GPU Proof:**
-   - `3.31` actual packed KV bits/elem (`4.50` K + `2.125` V, all scales included) plus per-row Q8 sparse-indexer compression (`132 B/block`, `-0.93 GiB` at 1M).
-   - Fits `Qwen4-35B-A3B` + `1,048,576`-token context + all `10,240` experts + MTP 100% inside a single 24 GB RTX 3090 with zero token eviction.
-
-4. **General Tensor / Weight Packing Extension (Ablation Track):**
-   - Evaluates the standalone `FWHT-256 + {-10, -3, +3, +10}` primitive on dense embeddings (ANN search, directly comparable to TurboQuant's GloVe/OpenAI embedding benchmark) and Hessian-aware (LDLQ/GPTQ) MoE expert weight compression.
+**Target Venues:** MLSys / NeurIPS / ICLR.
 
 ---
 
-## 2. Pre-Empting the 7 Standard Reviewer Objections
+## 1. Completed Milestones (Verified & Pushed to `main`)
 
-| Reviewer Objection | Required Evidence to Pre-Empt It |
-| :--- | :--- |
-| **"Only tested on one exotic MoE model (Qwen4-35B-A3B) in a custom engine."** | Evaluate on at least **2 standard dense GQA open models** (`Qwen3-4B-Instruct-2507`, `Llama-3.1-8B-Instruct` or `Qwen3-8B`) in standard PyTorch/HuggingFace in addition to `Qwen4-35B-A3B` in Strata. |
-| **"No apples-to-apples comparison at matched total bit budget."** | Compare strictly at matched actual packed bits/elem (including all scales, zero-points, and residual buffers): `OPQuant (3.31 bpe)` vs. `TurboQuant_prod (3.5 bpe, 2.5 bpe)`, `TurboQuant_mse (3.0 bpe, 3.5 bpe)`, `KIVI (K2V2 + residual, ~2.6-3.0 bpe)`, `KVQuant-style (3.0 bpe)`, `PolyKV (K8V3, 5.5 bpe)`, and `Uniform FWHT Q3 (3.0 bpe)`. |
-| **"What if you reverse the asymmetry (K2 / V4)?"** | Include the **asymmetry direction ablation**: `K4/V2-Voronoi` vs. `K2-Voronoi/V4` vs. `K3/V3` vs. `K4/V4` at 64K, 128K, and 512K. Proves empirically that the gain comes from putting bits on Keys, not just averaging 3 bits. |
-| **"2-bit Values hurt reasoning/math even if NIAH passes."** | Run **GSM8K** (specifically targeting the published vLLM TurboQuant 3-bit drop on Qwen3-4B: `0.900 -> 0.720`), **AA-LCR v1.1** (100K multi-document reasoning), **LongBench**, and **RULER** (`MK-NIAH`, `VT-5hop`, `FWE`, `QA`) with generous `max_new >= 2048` so formatting never truncates. |
-| **"Your 1M result only works because Qwen4 has sparse QSA attention."** | Separate the **dense KV cache** results (`Qwen3-4B` / `Llama-3.1-8B` full dense attention without QSA indexer) from the **sparse-indexer Q8** result (`Qwen4-35B-A3B`), showing both standalone KV gains and orthogonal stacking with sparse routing. |
-| **"Are your CUDA kernels actually faster than FP16 LUT dequant and QJL?"** | Run isolated **CUDA kernel microbenchmarks** on RTX 3090 (`sm_86`): measure decode attention latency (ms) and effective HBM bandwidth (GB/s) of `OPQuant` (`{-10,-3,+3,+10}` Tensor Core / register unpack) vs. `FP16`, `q4_0`, `TurboQuant_mse` (FP32 LUT), and `TurboQuant_prod` (MSE + QJL 2-pass) across `N = 8K..1M`. |
-| **"Does the Lean 4 formalization hide `sorry`s or unrealistic axioms?"** | Publish a 1-command reproducibility check (`lake build OPQ` + `#print axioms` script verifying only `[propext, Classical.choice, Quot.sound]` across all 22 theorems) and explicitly map each theorem to its empirical figure/table in the paper. |
+* [x] **43 Machine-Checked Lean 4 Theorems (zero `sorry`s, standard axioms only):**
+  * `OPQ/AsymmetricVoronoiKV.lean` (14): softmax bounds, Key bit-width lower bound, $N$-independent Value contraction, FWHT invariance/pullback, branchless Voronoi optimality, Q8 indexer ranking, 1M byte certificate (`4.73 GiB`).
+  * `OPQ/AsymmetricDistortionBounds.lean` (15): optimal ridge $b_K^* - b_V^* = \frac{1}{2}\log_2\gamma$, off-ridge penalty $(4^{-\eta}+4^\eta)/2$, strict smaller-budget dominance (`PolyKV`), Hadamard $1/\sqrt{D}$ outlier contraction (`KIVI`), softmax shift-invariance, Pythagorean `<0.00011%` centroid gap, two-constant direct-Key vs. QJL dominance.
+  * `OPQ/DecoupledInvariantBounds.lean` (5): zero-bit scale-projection family $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$, geometric-mean identity $s_{\text{mse}} s_{\text{ip}} = s_{\text{norm}}^2$, and concrete `2.7x-5.0x` $D_{\text{prod}}$ dominance over QJL-based `TurboQuant_prod`.
+  * `OPQ/PlatonicLimits.lean` (9): unitary incoherence saturation (`0.00 dB`), integer rounding bound ($\le 5/4$), Panter-Dite space-filling/shaping factorization, Gibbs 4-symbol entropy ceiling, $M$-dim water-filling `GM/AM` gain, and full KKT non-negative eviction + split optimality.
+* [x] **`Qwen4-35B-A3B` 1M-Token Consumer-GPU Serving (RTX 3090, 24 GB):** 64K/640K/1M NIAH + `$549` math + conv recall, AA-LCR v1.1 parity, and `100.0%` RULER at `128K`, `512K`, and **`1M` (`955,175`-token prefix, 100% VRAM + MTP)**.
+* [x] **`Qwen3-4B-Instruct-2507` Dense GQA Suite:** 21-point `(bK, bV)` WikiText-103 scaling-law fit ($\gamma = 35.39$, $b_K^* - b_V^* = 2.57$ bits), GSM8K (100 Qs), Clean RULER 32K (all 10 methods), RTX 3090 GPU quantization microbenchmark, and Section 4.3 oracle outlier-channel-split `TurboQuant` fairness check.
+* [x] **`Meta-Llama-3.1-8B-Instruct` Dense GQA Suite:** WikiText-103 + GSM8K across 10 methods (`OPQuant` `86%` GSM8K matching `BF16` `85%`, `OPQuant-K6/V4` beating `PolyKV` with `2.14x` lower KL).
+* [x] **`OpenAI3-1536` DBpedia (100K train / 1K query):** Exact TurboQuant Section 4.1 reproduction + zero-bit decoupled $s_{\text{ip}}$ validation (`2.49x-4.76x` lower $D_{\text{prod}}$ vs `TurboQuant_prod`, `2.94x-7.18x` faster GPU quantization).
+* [x] **Paper Draft & Automated Vector Figures (`paper/main.pdf`, 11 pages):** 5 reproducible PDF/PNG figures, compact headline tables, explicit Operational Design Guidelines box, Appendix A (43-theorem inventory), Appendix B (full grids), and Appendix C (6-axis Platonic limits).
 
 ---
 
-## 3. Experimental Matrix & Execution Phases
+## 2. Active & Queued Experiments (Single RTX 3090 `fernix`)
 
-### Phase 1: Immediate Verification on `fernix` (Days 1-2)
-1. **Finish RULER 128K + 512K (`max_new=2048`) on `Qwen4-35B-A3B`** (`q4_0` vs. `OPQuant`), plus RULER 1M (`OPQuant` 100% VRAM).
-2. **Run Synthetic Distortion Verification (`benchmarks/bench_competition.py --mode synthetic`):**
-   - Verify empirically across 10,000 random and heavy-tailed vectors:
-     - 2-bit `{-10,-3,+3,+10}` vs. continuous Gaussian Lloyd-Max (`TurboQuant_mse`) vs. naive `q2_0` amax.
-     - Inner-product distortion of `OPQuant K4` vs. `TurboQuant_prod (3.5b, 2.5b)` vs. `KIVI`.
-     - End-to-end synthetic softmax attention error scaling from $N = 10^3$ to $N = 10^6$ (comparing `K4/V2`, `K2/V4`, `K3/V3`, `TurboQuant 3.5b`, `TurboQuant 2.5b`).
-3. **Run Dense GQA Model Benchmarks on `Qwen3-4B-Instruct-2507` (`benchmarks/bench_competition.py`):**
-   - WikiText-2 / long-context perplexity + token-level KL divergence (`4K`, `16K`, `32K`).
-   - GSM8K (200-problem subset or full 1,319 test set): `BF16` vs. `OPQuant (K4/V2)` vs. `TurboQuant_prod (3.5b / 3.0b)` vs. `KIVI (2b)` vs. `Uniform Q3` vs. reversed `K2/V4`.
-   - RULER (`MK-NIAH`, `VT`, `FWE`) at `32K` and `64K` on dense GQA attention.
+* [ ] **Active (`PID 1729348`):** `Meta-Llama-3.1-8B-Instruct` Official **LongBench-E** (6 methods x 13 tasks, 312 stratified examples). `bf16` (`51.54`), `opquant` (`50.44`), `opquant_k5v3` (`49.46`) completed; `turboquant_outlier_3.5`, `turboquant_outlier_2.5`, `kivi_2b` finishing.
+* [ ] **Queued Track A (`benchmarks/bench_axis3_kv_scale.py`):** Test Axis 3 zero-bit decoupled scales ($s_{\text{mse}}$, $s_{\text{norm}}$, $s_{\text{ip}}$) directly on live `Qwen3-4B` and `Llama-3.1-8B` KV Keys at $b_K \in \{2, 3, 4\}$ (WikiText-103 8K PPL/KL + GSM8K).
+* [ ] **Queued Track B (`benchmarks/bench_axis5_6_heterogeneity.py`):**
+  1. **Axis 5 empirical entropy $H(p)$:** Measure actual symbol frequencies and Shannon entropy of `V2-Voronoi` codes across real `Qwen3-4B` and `Llama-3.1-8B` KV streams (verifying the `~1.91`-bit theoretical ceiling).
+  2. **Axis 6 per-layer $\gamma_\ell$ spectrum:** Measure per-layer KL sensitivity across all 36 layers of `Qwen3-4B`, compute empirical $\mathrm{GM}(\gamma_\ell)/\mathrm{AM}(\gamma_\ell)$, and benchmark a two-tier Axis 6 split (top-6 layers at `K5/V3`, 30 layers at `K4/V2`, avg `3.45` bpe) vs. uniform `K4/V2` (`3.31` bpe).
+  3. **Context-length scaling law $\gamma(N)$:** Fit $\gamma(N)$ across $N \in \{1\text{K}, 4\text{K}, 8\text{K}, 16\text{K}\}$ on both `Qwen3-4B` and `Llama-3.1-8B` to test whether $b_K^*(N) - b_V^*(N)$ grows with $\ln N$ as predicted by `key_bitwidth_lower_bound`.
 
-### Phase 2: Cross-Model Generalization & Vector Search (Days 3-5)
-4. **Second Dense Model Family (`Llama-3.1-8B-Instruct` or `Mistral-7B`):**
-   - Replicate LongBench + RULER (32K / 64K / 128K) + GSM8K head-to-head against `TurboQuant` (`3.5b`, `2.5b`), `KIVI`, and `KVQuant`.
-5. **ANN Vector Search Benchmark (Optional General-Primitive Section):**
-   - Compare 2-bit `OPQuant` (`FWHT + {-10,-3,+3,+10}`) vs. 2-bit `TurboQuant_mse` vs. Binary Quantization on Recall@10 over 100K normalized embeddings, showing matched recall with exact `int8` dot-product hardware throughput.
+---
 
-### Phase 3: Systems & Kernel Microbenchmarks (Days 6-7)
-6. **Isolated Attention Kernel Benchmark (RTX 3090 `sm_86`):**
-   - Measure prefill and decode latency/bandwidth vs. context length (`8K` to `1M`) for `FP16`, `INT8`, `q4_0`, `OPQuant`, `TurboQuant-LUT`, and `TurboQuant-QJL`.
-7. **Full AA-LCR v1.1 Evaluation (30 document bundles, 100 questions) with Thinking Enabled vs. Disabled:**
-   - Measure `q4_0` vs. `OPQuant` parity using the official AA-LCR v1.1 equality judge prompt.
+## 3. Next-Phase Multi-Hardware & Extended Tracks
 
-### Phase 4: Paper Writing & Artifact Freeze (Days 8-10)
-8. **LaTeX Paper Draft (`paper/`):**
-   - Clear theorem-to-experiment traceability table.
-   - Honest failure-mode analysis (including peripheral metadata noise under `V2-Voronoi` and where `K4/V3` is preferable when MTP is off).
-   - Double-blind anonymized artifact package + camera-ready `OhRats-Technologies/opq` release.
+* [ ] **Cross-Architecture GPU Benchmarking:** Benchmark `OPQuant` kernels vs. FP32-LUT and QJL across Ada (`sm_89`), Hopper (`sm_90`, FP8 Tensor Cores + 3.35 TB/s HBM), Blackwell (`sm_100`/`sm_120`, native `NVFP4`/`MXFP4`), and AMD CDNA/RDNA (wave64 DPP butterflies + `int8` MFMA).
+* [ ] **Paper Polish & Camera-Ready Freeze:** Integrate completed `LongBench-E` Table 1 row, Axis 3 KV-Key results, and Axis 5/6 + $\gamma(N)$ scaling data into `paper/main.tex` and Figure 5; eliminate remaining `\hbox` warnings; package double-blind reproducibility artifact.
+* [ ] **Optional Separate Note (Outside Core LLM KV Paper):** IBM Quantum Heron QPU shot-complexity comparison of depth-1 $H^{\otimes 8}$ SWAP/Hadamard inner-product estimation vs. classical $b$-bit `OPQuant` $s_{\text{ip}}$.

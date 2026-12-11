@@ -119,3 +119,45 @@ Fitting all `11` grid points ($b_K \ge 3, b_V \ge 2$) on 8,192-token WikiText-10
 | `grid_k8_v2` | 8 | 2 | 5.125 | 10.4749 | 0.04390 | 90.99% |
 | `grid_k8_v3` | 8 | 3 | 5.625 | 10.4200 | 0.00982 | 95.56% |
 | `grid_k8_v4` | 8 | 4 | 6.125 | 10.4066 | 0.00381 | 97.50% |
+
+---
+
+## 5. Zero-Bit Unbiased Inner Products & Speed (`OpenAI3-1536` DBpedia, 100K Train / 1K Query)
+
+| Bit-Width | `TQ_prod` (QJL) $D_{\text{prod}}$ / R@1 | `OPQuant` $s_{\text{ip}}$ (0 QJL bits) $D_{\text{prod}}$ / R@1 | High-IP Bias (`>0.15`) | $D_{\text{prod}}$ Reduction |
+| :---: | :---: | :---: | :---: | :---: |
+| `1b` | `9.77e-04` / `0.695` | **`3.92e-04` / `0.754`** | `-3.33e-03` | **`2.50x`** |
+| `2b` | `3.64e-04` / `0.776` | **`9.18e-05` / `0.878`** | `+1.78e-04` | **`3.96x`** |
+| `3b` | `1.19e-04` / `0.863` | **`2.68e-05` / `0.937`** | `-5.17e-04` | **`4.43x`** |
+| `4b` | `3.50e-05` / `0.917` | **`7.36e-06` / `0.971`** | `-1.75e-04` | **`4.76x`** |
+
+GPU quantization time (100K x 1536-dim vectors, RTX 3090): `OPQuant K4` `15.9 ms`, `OPQuant V2-Voronoi` `16.1 ms` vs. `TurboQuant_mse 2b` `47.4 ms` (`2.94x` slower), `TurboQuant_prod 4b` `95.4 ms` (`5.99x` slower), `TurboQuant_mse 4b` `114.5 ms` (`7.18x` slower).
+
+---
+
+## 6. Fairness Check: Section 4.3 Outlier-Channel-Split `TurboQuant` (`Qwen3-4B-Instruct-2507`)
+
+| Method | Packed bpe | WikiText PPL | Mean KL vs BF16 | GSM8K (100) | Clean RULER 32K Mean |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`opquant` (`K4 q4_0 / V2-Voro`, zero tracking)** | **3.313** | **10.5594** | **0.07007** | **82.0%** | **100.0%** |
+| `turboquant_outlier_3.5` | 3.625 | 10.9398 | 0.11047 | 75.0% | 91.7% |
+| `turboquant_outlier32_3.25` | 3.375 | 11.9852 | 0.21275 | 68.0% | 65.3% |
+| `turboquant_outlier_2.5` | 2.625 | 67.0980 | 2.16726 | 11.0% | - |
+| `turboquant_outlier32_2.25` | 2.375 | 132.4135 | 2.92572 | 3.0% | - |
+
+---
+
+## 7. Second Dense Model Family: `Meta-Llama-3.1-8B-Instruct` (RTX 3090)
+
+| Method | Packed bpe | WikiText PPL | Mean KL vs BF16 | Top-1 Agree | GSM8K (100) | LongBench-E AVG |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `bf16` | 16.000 | 7.6683 | 0.00000 | 100.00% | 85.0% | 51.54 |
+| `opquant` | 3.313 | 8.0158 | 0.04688 | 90.58% | 86.0% | 50.44 |
+| `opquant_k5v3` | 4.125 | 7.7843 | 0.01311 | 94.82% | 82.0% | 49.46 |
+| `opquant_k6v4` | 5.125 | 7.6769 | 0.00389 | 96.95% | 86.0% | - |
+| `turboquant_outlier_3.5` | 3.625 | 7.8539 | 0.02234 | 92.98% | 82.0% | - |
+| `turboquant_outlier_2.5` | 2.625 | 8.7976 | 0.12134 | 85.00% | 80.0% | - |
+| `turboquant_mse_3.5` | 3.625 | 7.9254 | 0.03299 | 91.99% | 77.0% | - |
+| `kivi_2b` | 2.500 | 11.3437 | 0.37413 | 74.18% | 75.0% | - |
+| `polykv_k8v3` | 5.500 | 7.7414 | 0.00831 | 95.83% | 86.0% | - |
+| `opquant_rev` | 3.313 | 11.4881 | 0.37499 | 74.52% | 58.0% | - |

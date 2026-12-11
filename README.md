@@ -1,27 +1,45 @@
 # OPQuant (`opq`) - OhRats Pack Quantization
 
-Formally verified asymmetric KV-cache and tensor pack quantization (`FWHT-256` + `K4` exact `q4_0` + `V2-Voronoi` integer-ratio `{-10, -3, +3, +10} * d` + per-row `Q8` sparse indexer).
+Formally verified, hardware-exact asymmetric KV-cache and vector quantization built on a **6-Axis Rate-Distortion-Complexity (R-D-C) Decomposition**, backed by **43 machine-checked Lean 4 theorems (zero `sorry`s)** and fused Ampere (`sm_86`) CUDA kernels.
 
-## Overview
+## Core Mechanisms (3 Decoupled Active Axes + 3 Quantified Platonic Axes)
 
-OPQuant exploits the structural asymmetry between Keys and Values in long-context attention:
+1. **Axis 1 - Transform Incoherence (`FWHT-256`):** Register-level orthonormal butterfly transform ($O(d \log d)$, zero stored matrices) saturating the unitary incoherence lower bound $\max_{i,j}|H_{ij}| = 1/\sqrt{D}$ (`0.00 dB` gap), shrinking outlier spikes by `16x` at $D=256$.
+2. **Axis 2 - Reverse Water-Filling Rate Allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma(N)$):**
+   * **Default 1M operating point (`3.313` actual packed bpe):** `K4` block-32 `q4_0` (`144 B/head`, `4.500` bpe) + `V2-Voronoi` exact `int8_t` integer-ratio centroids `{-10, -3, +3, +10} * d` (`d = 0.15104176 * RMS`, `< 0.00011%` squared-centroid gap vs. continuous 2-bit Gaussian Lloyd-Max, `68 B/head`, `2.125` bpe) running directly on `mma16816` INT8 Tensor Cores with zero floating-point LUTs.
+   * **Upper Pareto ridge points:** `OPQuant-K5/V3` (`4.125` bpe) and `OPQuant-K6/V4` (`5.125` bpe, beating `PolyKV K8/V3` at `5.500` bpe in less memory).
+3. **Axis 3 - Gain-Shape Invariant Projection ($s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$):** On any fixed quantized code vector $c$, switching the single per-vector scale slot interpolates at zero extra bits between global MSE optimality ($\lambda = 0$), exact norm preservation ($\lambda = 1/2$), and zero-bit unbiased inner-product estimation ($\lambda = 1$, eliminating 1-bit QJL completely and cutting $D_{\text{prod}}$ by `2.49x` to `4.76x` over `TurboQuant_prod`).
+4. **Axes 4, 5, 6 - Platonic Ceilings & Sparse Routing:** Exact Panter-Dite space-filling/shaping gap certificates (`OPQ/PlatonicLimits.lean`), Gibbs 4-symbol entropy ceiling, and KKT non-negative water-filling $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u / \mu))$ unifying sparse eviction ($b_u^* = 0$, implemented via per-row `Q8` sparse-indexer compression at `132 B/block`, `-0.93 GiB` at 1M tokens) with heterogeneous layer/head rate allocation.
 
-1. **Orthonormal `FWHT-256` rotation:** Spreads outlier energy across 256 coordinates while preserving inner products and head RMS exactly.
-2. **Keys (`q4_0`, 144 B/head):** Kept at 4-bit block-32 precision to survive $\sqrt{2 \ln N}$ softmax extreme-value noise up to 1M tokens.
-3. **Values (`V2-Voronoi`, 68 B/head):** Compressed to 2-bit RMS-scaled Gaussian Lloyd-Max Voronoi centroids using exact `int8_t` integer ratios `{-10, -3, +3, +10} * d` (`d = 0.15104176 * rms`, `< 0.00011%` squared-centroid gap vs. continuous Lloyd-Max) that execute directly on INT8 Tensor Cores without floating-point lookup tables.
-4. **Sparse Indexer (`Q8`, 132 B/block):** Per-row INT8 compression of 128-dim pooled indexer keys (`-0.93 GiB` at 1M tokens).
+## Headline Verified Results (Single RTX 3090, 24 GB)
 
-At `1,048,576` tokens on `Qwen4-35B-A3B` (RTX 3090, 24 GB VRAM), OPQuant achieves `3.31` actual packed KV bits/element (`4.73 GiB` total QSA state vs. `7.14 GiB` in `q4_0`), enabling 100% VRAM-resident 1M-token serving with all `10,240` experts and MTP active.
+* **Million-Token Consumer-GPU Serving (`Qwen4-35B-A3B`, 100% VRAM + 10,240 experts + MTP):** `4.73 GiB` total 1M-token attention state (vs. `7.14 GiB` OOM in `q4_0`), `215 MiB` free VRAM, `3/3` NIAH + `$549` buried math + `5/5` conversation recall at `1,040,000` tokens, and **`100.0%` RULER** (`MK-NIAH`, `VT-5hop`, `FWE-Top3`) at `128K`, `512K`, and **`1M` (`955,175`-token prefix)**.
+* **Dense GQA Pareto Dominance (`Qwen3-4B-Instruct-2507`):** Empirical 21-point scaling fit recovers $\gamma = 35.39$ ($b_K^* - b_V^* = 2.57$ bits). At `3.313` bpe, `OPQuant` beats oracle outlier-channel-split `TurboQuant` (`3.625` bpe) on WikiText KL (`0.070` vs. `0.110`), GSM8K (`82.0%` vs. `75.0%`), and Clean RULER 32K (`100.0%` vs. `91.7%`).
+* **Second Dense Model (`Meta-Llama-3.1-8B-Instruct`):** `OPQuant` (`3.313` bpe) hits `86.0%` GSM8K (matching `BF16` `85.0%` and `PolyKV` `86.0%`, beating outlier-split `TurboQuant 3.5b` `82.0%` and `KIVI` `75.0%`) and `50.44` LongBench-E AVG (vs. `51.54` `BF16`).
+* **Zero-Bit Unbiased Inner Products (`OpenAI3-1536` DBpedia, 100K train / 1K query):** `OPQuant` $s_{\text{ip}}$ cuts $D_{\text{prod}}$ by `2.49x` to `4.76x` vs. QJL-based `TurboQuant_prod` across $b = 1..4$ (`+10.2%` Recall@1 at 2 bits) while quantizing `2.94x` to `7.18x` faster on GPU.
 
 ## Repository Layout
 
-* `OPQ/AsymmetricVoronoiKV.lean` - 13 Lean 4 theorems (softmax bounds, Key bit-width lower bound, $N$-independent Value convexity contraction, FWHT invariance, Voronoi optimality, Q8 indexer ranking, 1M byte certificate).
-* `OPQ/AsymmetricDistortionBounds.lean` - 9 Lean 4 theorems (optimal asymmetric bit allocation beating symmetric quantization by $2\sqrt{\gamma}/(\gamma+1)$, Pythagorean centroid-perturbation certificate for `{-10, -3, +3, +10} * d`, FWHT inner-product distortion, and direct `K4` vs. QJL-split dominance).
+* `OPQ/` - 43 Lean 4 theorems (zero `sorry`s, standard axioms only):
+  * `OPQ/AsymmetricVoronoiKV.lean` (14 theorems)
+  * `OPQ/AsymmetricDistortionBounds.lean` (15 theorems)
+  * `OPQ/DecoupledInvariantBounds.lean` (5 theorems)
+  * `OPQ/PlatonicLimits.lean` (9 theorems)
+* `paper/` - Compiled LaTeX paper (`main.pdf`, `main.tex`, `references.bib`, 5 reproducible vector figures in `paper/figures/` generated by `paper/scripts/generate_figures.py`).
 * `patches/` - Strata `0.1.74.2` CUDA/C++ diff (`strata_opquant.diff`) and `idx_q8.hpp`.
-* `benchmarks/` - Evaluation scripts and RTX 3090 JSON results (64K, 640K, 1M NIAH/Math/Conv, AA-LCR v1.1, and RULER 128K).
+* `benchmarks/` - Reproducible Python harnesses and RTX 3090 JSON results (`benchmarks/results/`).
+* `docs/` - `BENCHMARKS.md`, `RESEARCH_PLAN.md`, and `EXPERIMENT_LOG.md`.
+* `AGENTS.md` - Operational memory, toolchain paths, and reproducibility playbook.
 
-## Verify Lean 4 Proofs
+## Quick Verification Commands
 
 ```bash
+# 1. Verify all 43 Lean 4 theorems
 lake build OPQ
+
+# 2. Regenerate all 5 vector figures from benchmarks/results/*.json
+/usr/bin/python3 paper/scripts/generate_figures.py
+
+# 3. Compile paper PDF
+cd paper && latexmk -pdf -interaction=nonstopmode main.tex
 ```
