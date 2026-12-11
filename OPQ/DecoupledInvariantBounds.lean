@@ -17,7 +17,7 @@ import Mathlib
 
 namespace OPQ.DecoupledInvariantBounds
 
-open Finset Real
+open Finset Real Matrix
 
 /-- Squared Euclidean norm `‖v‖₂² = ∑ d, v d * v d`. -/
 def normSq {D : ℕ} (v : Fin D → ℝ) : ℝ :=
@@ -173,5 +173,182 @@ theorem zero_bit_projection_beats_turboquant_prod_concrete :
     (d3 / (1 - d3)) * (50 / 10) < (18 / 100) ∧
     (d4 / (1 - d4)) * (48 / 10) < (47 / 1000) := by
   norm_num
+
+
+/-! ### 2. Exact Algebraic Unbiasedness (Householder Antithetic Symmetry) & Isotropic `D_prod` Variance -/
+
+/-- Householder reflection fixing `x` and negating its orthogonal complement `x⊥`:
+`P_x(v) = (2 ⟨x, v⟩ / ‖x‖₂²) x - v`. -/
+noncomputable def householderFix {D : ℕ} (x v : Fin D → ℝ) : Fin D → ℝ :=
+  ((2 * dotProduct x v / normSq x) • x) - v
+
+lemma householderFix_self {D : ℕ} (x : Fin D → ℝ) (hx : 0 < normSq x) :
+    householderFix x x = x := by
+  ext d
+  unfold householderFix normSq
+  simp only [Pi.sub_apply, Pi.smul_apply, smul_eq_mul]
+  have hne : dotProduct x x ≠ 0 := ne_of_gt hx
+  field_simp
+  ring
+
+lemma householderFix_dot_symm {D : ℕ} (x u v : Fin D → ℝ) (_hx : 0 < normSq x) :
+    dotProduct (householderFix x u) v = dotProduct u (householderFix x v) := by
+  unfold householderFix normSq
+  rw [sub_dotProduct, dotProduct_sub, smul_dotProduct, dotProduct_smul,
+      smul_eq_mul, smul_eq_mul, dotProduct_comm x u, dotProduct_comm u x]
+  ring
+
+/-- **Exact Algebraic Unbiasedness of `s_ip` via Householder Reflection Symmetry**:
+For ANY vector `x` (`‖x‖₂² > 0`), ANY query `q`, ANY orthogonal matrix `R`, and ANY
+quantized code `c` with `⟨R x, c⟩ > 0`, let `x_hat := Rᵀ (s_ip • c)` be the reconstruction
+under `R` and `x_hat_ref := P_x x_hat` be the reconstruction under the reflected orthogonal
+rotation `R' = R P_x` (which produces the identical rotated vector `R' x = R x` and hence
+the identical code `c` and scale `s_ip`). Then the antithetic average equals `⟨q, x⟩`
+**identically** for every `R` and `q`:
+  `(1/2) (⟨q, x_hat⟩ + ⟨q, P_x x_hat⟩) = ⟨q, x⟩`.
+By right-invariance of Haar measure on `O(D)` under the orthogonal reflection `P_x`, this
+directly implies exact unbiasedness `E_R[⟨q, x_hat(R)⟩] = ⟨q, x⟩`. -/
+theorem householder_reflection_unbiased_ip {D : ℕ}
+    (R : Matrix (Fin D) (Fin D) ℝ) (hR : Rᵀ * R = 1)
+    (x q c : Fin D → ℝ) (hx : 0 < normSq x)
+    (hdot : 0 < dotProduct (Matrix.mulVec R x) c) :
+    let y := Matrix.mulVec R x
+    let s_ip := normSq y / dotProduct y c
+    let x_hat := Matrix.mulVec Rᵀ (s_ip • c)
+    (dotProduct q x_hat + dotProduct q (householderFix x x_hat)) / 2 = dotProduct q x := by
+  intro y s_ip x_hat
+  have hy_norm : normSq y = normSq x := by
+    unfold normSq y
+    rw [Matrix.dotProduct_mulVec, ← Matrix.mulVec_transpose, Matrix.mulVec_mulVec, hR, Matrix.one_mulVec]
+  have hself : dotProduct x x_hat = normSq x := by
+    change dotProduct x (Matrix.mulVec Rᵀ (s_ip • c)) = normSq x
+    rw [Matrix.dotProduct_mulVec, Matrix.vecMul_transpose]
+    change dotProduct y (s_ip • c) = normSq x
+    rw [dotProduct_smul, smul_eq_mul]
+    dsimp only [s_ip]
+    have hne : dotProduct y c ≠ 0 := ne_of_gt hdot
+    rw [hy_norm]
+    field_simp
+  unfold householderFix
+  rw [dotProduct_sub, dotProduct_smul, smul_eq_mul, hself]
+  have hne : normSq x ≠ 0 := ne_of_gt hx
+  field_simp
+  ring
+
+/-- **Zero Parallel Error & Exact Orthogonal-Complement Projection**:
+Decomposing `q = α y + q_⊥` with `α = ⟨q, y⟩ / ‖y‖₂²`, the inner-product error of `s_ip • c`
+depends strictly on the orthogonal component `q_⊥` (`⟨q, s_ip • c⟩ - ⟨q, y⟩ = ⟨q_⊥, s_ip • c⟩`)
+and vanishes identically whenever `q` is parallel to `y`. -/
+theorem scale_ip_error_orthogonal_projection {D : ℕ}
+    (y q c : Fin D → ℝ) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c) :
+    let s_ip := normSq y / dotProduct y c
+    let q_perp := q - (dotProduct q y / normSq y) • y
+    dotProduct q_perp y = 0 ∧
+    dotProduct q (s_ip • c) - dotProduct q y = dotProduct q_perp (s_ip • c) := by
+  intro s_ip q_perp
+  have hny : normSq y ≠ 0 := ne_of_gt hy
+  have hnd : dotProduct y c ≠ 0 := ne_of_gt hdot
+  have hself : dotProduct y (s_ip • c) = normSq y := (scale_ip_exact_self_inner_product y c hdot).1
+  constructor
+  · unfold q_perp
+    rw [sub_dotProduct, smul_dotProduct, smul_eq_mul]
+    change dotProduct q y - (dotProduct q y / normSq y) * normSq y = 0
+    field_simp
+    ring
+  · unfold q_perp
+    rw [sub_dotProduct, smul_dotProduct, smul_eq_mul, hself]
+    field_simp
+
+/-- **Exact `1 / m` Isotropic Variance Identity on an `m`-Dimensional Orthonormal Frame**:
+For any vector `v` whose squared norm satisfies Parseval's identity over an orthonormal frame
+`{u_k}_{k ∈ Fin m}` (`∑ k, ⟨v, u_k⟩² = ‖v‖₂²`) and any error magnitude `r`, averaging the
+squared inner product `⟨v, r • u_k⟩²` over the `m` frame directions equals `‖v‖₂² * r² / m`.
+For `m = D - 1`, `v = q_⊥`, and `r² = ‖y‖₂² tan² θ`, this gives `D_prod = ‖q_⊥‖₂² ‖y‖₂² tan² θ / (D - 1)`. -/
+theorem orthonormal_frame_avg_sq_inner_prod {D m : ℕ} (_hm : 0 < m)
+    (v : Fin D → ℝ) (u : Fin m → Fin D → ℝ) (r : ℝ)
+    (hparseval : ∑ k : Fin m, (dotProduct v (u k)) ^ 2 = normSq v) :
+    (∑ k : Fin m, (dotProduct v (r • u k)) ^ 2) / (m : ℝ) = normSq v * r ^ 2 / (m : ℝ) := by
+  have hsum : ∑ k : Fin m, (dotProduct v (r • u k)) ^ 2 =
+      (∑ k : Fin m, (dotProduct v (u k)) ^ 2) * r ^ 2 := by
+    rw [Finset.sum_mul]
+    apply Finset.sum_congr rfl
+    intro k _
+    rw [dotProduct_smul, smul_eq_mul]
+    ring
+  rw [hsum, hparseval]
+
+/-- **General Inverse-Temperature `β` Gibbs-Boltzmann / Nadaraya-Watson Kernel Sensitivity**:
+For any inverse temperature `β > 0` and uniform score perturbation `|δ_j| ≤ ε_K`, the Gibbs
+weights `w_β(s)_i = exp(β s_i) / ∑_j exp(β s_j)` distort multiplicatively by `exp(± 2 β ε_K)`.
+Shows that softmax key sensitivity is a general property of Gibbs / kernel-simplex regression
+(including Modern Hopfield Networks and Nadaraya-Watson estimators), not an LLM coincidence. -/
+theorem gibbs_kernel_beta_sensitivity {N : ℕ} [NeZero N]
+    (s δ : Fin N → ℝ) (β εK : ℝ) (hβ : 0 < β) (hδ : ∀ j, |δ j| ≤ εK) (i : Fin N) :
+    let wβ : (Fin N → ℝ) → Fin N → ℝ :=
+      fun u k => Real.exp (β * u k) / ∑ j : Fin N, Real.exp (β * u j)
+    Real.exp (-(2 * β * εK)) * wβ s i ≤ wβ (fun j => s j + δ j) i ∧
+    wβ (fun j => s j + δ j) i ≤ Real.exp (2 * β * εK) * wβ s i := by
+  intro wβ
+  have hbound : ∀ j : Fin N, -(β * εK) ≤ β * δ j ∧ β * δ j ≤ β * εK := by
+    intro j
+    have hj := abs_le.mp (hδ j)
+    constructor <;> nlinarith
+  have hden_pos : 0 < ∑ j : Fin N, Real.exp (β * s j) :=
+    Finset.sum_pos (fun j _ => Real.exp_pos _) Finset.univ_nonempty
+  have hden_pert_pos : 0 < ∑ j : Fin N, Real.exp (β * (s j + δ j)) :=
+    Finset.sum_pos (fun j _ => Real.exp_pos _) Finset.univ_nonempty
+  have hnum_lo : Real.exp (-(β * εK)) * Real.exp (β * s i) ≤ Real.exp (β * (s i + δ i)) := by
+    rw [← Real.exp_add]
+    exact Real.exp_le_exp.mpr (by linarith [(hbound i).1])
+  have hnum_hi : Real.exp (β * (s i + δ i)) ≤ Real.exp (β * εK) * Real.exp (β * s i) := by
+    rw [← Real.exp_add]
+    exact Real.exp_le_exp.mpr (by linarith [(hbound i).2])
+  have hden_lo : Real.exp (-(β * εK)) * (∑ j : Fin N, Real.exp (β * s j)) ≤
+      ∑ j : Fin N, Real.exp (β * (s j + δ j)) := by
+    rw [Finset.mul_sum]
+    apply Finset.sum_le_sum; intro j _
+    rw [← Real.exp_add]
+    exact Real.exp_le_exp.mpr (by linarith [(hbound j).1])
+  have hden_hi : ∑ j : Fin N, Real.exp (β * (s j + δ j)) ≤
+      Real.exp (β * εK) * (∑ j : Fin N, Real.exp (β * s j)) := by
+    rw [Finset.mul_sum]
+    apply Finset.sum_le_sum; intro j _
+    rw [← Real.exp_add]
+    exact Real.exp_le_exp.mpr (by linarith [(hbound j).2])
+  constructor
+  · dsimp only [wβ]
+    rw [mul_div_assoc', div_le_div_iff₀ hden_pos hden_pert_pos]
+    have hexp_split : Real.exp (-(2 * β * εK)) = Real.exp (-(β * εK)) * Real.exp (-(β * εK)) := by
+      rw [← Real.exp_add]; congr 1; ring
+    have h1 := mul_le_mul_of_nonneg_left hden_hi (le_of_lt (mul_pos (Real.exp_pos (-(2 * β * εK))) (Real.exp_pos (β * s i))))
+    have h2 := mul_le_mul_of_nonneg_right hnum_lo (le_of_lt hden_pos)
+    have hcancel : Real.exp (-(2 * β * εK)) * Real.exp (β * s i) * (Real.exp (β * εK) * ∑ j : Fin N, Real.exp (β * s j)) =
+        Real.exp (-(β * εK)) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j) := by
+      rw [hexp_split]
+      have hinv : Real.exp (-(β * εK)) * Real.exp (β * εK) = 1 := by
+        rw [← Real.exp_add]; simp
+      calc Real.exp (-(β * εK)) * Real.exp (-(β * εK)) * Real.exp (β * s i) *
+              (Real.exp (β * εK) * ∑ j : Fin N, Real.exp (β * s j))
+          = (Real.exp (-(β * εK)) * Real.exp (β * εK)) *
+              (Real.exp (-(β * εK)) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j)) := by ring
+        _ = Real.exp (-(β * εK)) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j) := by rw [hinv, one_mul]
+    linarith
+  · dsimp only [wβ]
+    rw [mul_div_assoc', div_le_div_iff₀ hden_pert_pos hden_pos]
+    have hexp_split : Real.exp (2 * β * εK) = Real.exp (β * εK) * Real.exp (β * εK) := by
+      rw [← Real.exp_add]; congr 1; ring
+    have h1 := mul_le_mul_of_nonneg_right hnum_hi (le_of_lt hden_pos)
+    have h2 := mul_le_mul_of_nonneg_left hden_lo (le_of_lt (mul_pos (Real.exp_pos (2 * β * εK)) (Real.exp_pos (β * s i))))
+    have hcancel : Real.exp (2 * β * εK) * Real.exp (β * s i) * (Real.exp (-(β * εK)) * ∑ j : Fin N, Real.exp (β * s j)) =
+        Real.exp (β * εK) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j) := by
+      rw [hexp_split]
+      have hinv : Real.exp (β * εK) * Real.exp (-(β * εK)) = 1 := by
+        rw [← Real.exp_add]; simp
+      calc Real.exp (β * εK) * Real.exp (β * εK) * Real.exp (β * s i) *
+              (Real.exp (-(β * εK)) * ∑ j : Fin N, Real.exp (β * s j))
+          = (Real.exp (β * εK) * Real.exp (-(β * εK))) *
+              (Real.exp (β * εK) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j)) := by ring
+        _ = Real.exp (β * εK) * Real.exp (β * s i) * ∑ j : Fin N, Real.exp (β * s j) := by rw [hinv, one_mul]
+    linarith
 
 end OPQ.DecoupledInvariantBounds

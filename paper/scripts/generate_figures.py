@@ -230,7 +230,7 @@ def make_fig2():
                            facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.9)
     ax.add_patch(strip)
     ax.text(50.0, 3.75,
-            "Machine-Checked in Lean 4 (43 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
+            "Machine-Checked in Lean 4 (47 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
             "Thm 2: {-10,-3,+3,+10} excess MSE < 1.2e-7 (<0.00011%)   |   "
             "Optional QSA Sparse Indexer: Per-row Q8 (132 B/blk, -0.93 GiB @ 1M)",
             ha="center", va="center", fontsize=7.3, color="#1E293B", fontweight="normal")
