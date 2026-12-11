@@ -270,5 +270,219 @@
       "avg_out_tokens": 284.2,
       "wall_s": 110.2
     }
+  },
+  "ruler_32k_clean": {
+    "bf16": {
+      "packed_bpe": 16.0,
+      "MK-NIAH": 1.0,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 1.0,
+      "wall_s": 127.3
+    },
+    "opquant": {
+      "packed_bpe": 3.313,
+      "MK-NIAH": 1.0,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 1.0,
+      "wall_s": 151.6
+    },
+    "opquant_k4lm_v2": {
+      "packed_bpe": 3.125,
+      "MK-NIAH": 0.875,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 0.9583,
+      "wall_s": 164.4
+    },
+    "opquant_k5v3": {
+      "packed_bpe": 4.125,
+      "MK-NIAH": 1.0,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 1.0,
+      "wall_s": 152.3
+    },
+    "turboquant_mse_3.5": {
+      "packed_bpe": 3.625,
+      "MK-NIAH": 0.5,
+      "VT-5hop": 0.6667,
+      "FWE-Top3": 0.8333,
+      "mean": 0.6667,
+      "wall_s": 205.7
+    },
+    "turboquant_mse_3.0": {
+      "packed_bpe": 3.125,
+      "MK-NIAH": 0.0,
+      "VT-5hop": 0.0,
+      "FWE-Top3": 0.0,
+      "mean": 0.0,
+      "wall_s": 276.6
+    },
+    "uniform_fwht_q3": {
+      "packed_bpe": 3.5,
+      "MK-NIAH": 0.75,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 0.0,
+      "mean": 0.5833,
+      "wall_s": 198.5
+    },
+    "kivi_2b": {
+      "packed_bpe": 2.5,
+      "MK-NIAH": 0.875,
+      "VT-5hop": 0.75,
+      "FWE-Top3": 0.8333,
+      "mean": 0.8194,
+      "wall_s": 136.1,
+      "details": [
+        {
+          "seed": 101,
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "out_tok": 113,
+          "pred": "Based on the provided archive, here are the magic numbers for the specified keys:\n\n*   **K-ALPHA-91:** 4267438\n*   **K-BETA-44:** 7017563\n*   **K-GAMMA-77:** 8837286\n*   **K-DELTA-23:** 1814047\n\nThese values are directly listed in the \"SPECIAL RECORD\" section "
+        },
+        {
+          "seed": 101,
+          "task": "VT-5hop",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "We are asked to trace all variable assignments from the provided archive and specifically identify **every variable (X0 through X5)** that holds the value **96962**.\n\nLet\u2019s go step by step through the **ASSIGNMENT LOG** entries and the **variable assignments**"
+        },
+        {
+          "seed": 101,
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "To determine the **three most frequently occurring coded words** from the provided archive, we first identify all the lines that contain a **CODED WORD ENTRY** or **CODED WORD ENTRY** line.\n\nThese lines are explicitly labeled as such and contain a word (e.g., "
+        },
+        {
+          "seed": 202,
+          "task": "MK-NIAH",
+          "score": 0.75,
+          "out_tok": 264,
+          "pred": "Based on the provided archive records, the magic numbers for the specified keys are:\n\n*   For key **K-ALPHA-91**: The magic number is **7468283**.\n*   For key **K-BETA-44**: The magic number is **8867467**.\n*   For key **K-GAMMA-77**: The magic number is **432"
+        },
+        {
+          "seed": 202,
+          "task": "VT-5hop",
+          "score": 0.5,
+          "out_tok": 174,
+          "pred": "Based on the provided text, the variable `X0` holds the value `35686` as per the assignment log entry:\n\n> ASSIGNMENT LOG: VAR X0 = 35686.\n\nHowever, there is **no** assignment of the variable `X0` to the value `35686` in the provided text. The only assignment i"
+        },
+        {
+          "seed": 202,
+          "task": "FWE-Top3",
+          "score": 0.6666666666666666,
+          "out_tok": 1024,
+          "pred": "To determine the 3 most frequently occurring coded words from the provided records, we need to extract and count the occurrences of each \"CODED WORD ENTRY\" or \"CODED WORD ENTRY\" line in the archive.\n\n### Step 1: Identify all CODED WORD ENTRY lines\nWe go throug"
+        }
+      ]
+    },
+    "polykv_k8v3": {
+      "packed_bpe": 5.5,
+      "MK-NIAH": 1.0,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 1.0,
+      "wall_s": 158.9,
+      "details": [
+        {
+          "seed": 101,
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "out_tok": 95,
+          "pred": "Based on the provided archive, the exact magic numbers for the specified keys are:\n\n*   **K-ALPHA-91:** 4267438\n*   **K-BETA-44:** 7017563\n*   **K-GAMMA-77:** 8837286\n*   **K-DELTA-23:** 1814047"
+        },
+        {
+          "seed": 101,
+          "task": "VT-5hop",
+          "score": 1.0,
+          "out_tok": 604,
+          "pred": "We are given a long archive of records, and we are asked to **trace all variable assignments** from the **ASSIGNMENT LOG** entries and **list every variable name (X0 through X5) that holds the value 96962**.\n\n---\n\n### Step 1: Identify the ASSIGNMENT LOG entrie"
+        },
+        {
+          "seed": 101,
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "To determine the **3 most frequently occurring coded words** from the \"CODED WORD ENTRY\" lines in the archive, we will:\n\n1. Extract all the lines that contain a \"CODED WORD ENTRY\".\n2. Count the frequency of each word.\n3. Rank them by frequency and list the top"
+        },
+        {
+          "seed": 202,
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "out_tok": 96,
+          "pred": "Based on the provided archive, here are the exact magic numbers for the specified keys:\n\n*   **K-ALPHA-91:** 7468283\n*   **K-BETA-44:** 8867467\n*   **K-GAMMA-77:** 7869231\n*   **K-DELTA-23:** 4323355"
+        },
+        {
+          "seed": 202,
+          "task": "VT-5hop",
+          "score": 1.0,
+          "out_tok": 627,
+          "pred": "We are given a long archive of records, and we are asked to:\n\n> **Trace all variable assignments and list EVERY variable name (X0 through X5) that holds the value 35686.**\n\n---\n\n### Step 1: Identify the relevant ASSIGNMENT LOG entries\n\nWe are told to trace **v"
+        },
+        {
+          "seed": 202,
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "To determine the **3 most frequently occurring coded words** from the provided archive, we need to:\n\n1. Extract all the lines that contain a **\"CODED WORD ENTRY\"**.\n2. Count the frequency of each coded word.\n3. Rank them by frequency and list the top 3.\n\n---\n\n"
+        }
+      ]
+    },
+    "opquant_k6v4": {
+      "packed_bpe": 5.125,
+      "MK-NIAH": 1.0,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 1.0,
+      "wall_s": 154.3,
+      "details": [
+        {
+          "seed": 101,
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "out_tok": 96,
+          "pred": "Based on the provided archive, here are the exact magic numbers for the specified keys:\n\n*   **K-ALPHA-91:** 4267438\n*   **K-BETA-44:** 7017563\n*   **K-GAMMA-77:** 8837286\n*   **K-DELTA-23:** 1814047"
+        },
+        {
+          "seed": 101,
+          "task": "VT-5hop",
+          "score": 1.0,
+          "out_tok": 570,
+          "pred": "We are asked to **trace all variable assignments** from the `ASSIGNMENT LOG` entries and **list every variable name (X0 through X5)** that holds the value **96962**.\n\n---\n\n### Step 1: Identify all ASSIGNMENT LOG entries\n\nFrom the provided archive, the relevant"
+        },
+        {
+          "seed": 101,
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "To determine the 3 most frequently occurring coded words from the provided archive, we need to:\n\n1. Identify all the lines that contain a \"CODED WORD ENTRY\" instruction.\n2. Extract the word listed after \"CODED WORD ENTRY:\".\n3. Count the frequency of each word."
+        },
+        {
+          "seed": 202,
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "out_tok": 95,
+          "pred": "Based on the provided archive, the exact magic numbers for the specified keys are:\n\n*   **K-ALPHA-91:** 7468283\n*   **K-BETA-44:** 8867467\n*   **K-GAMMA-77:** 7869231\n*   **K-DELTA-23:** 4323355"
+        },
+        {
+          "seed": 202,
+          "task": "VT-5hop",
+          "score": 1.0,
+          "out_tok": 394,
+          "pred": "We are asked to **trace all variable assignments** from the `ASSIGNMENT LOG` entries and **list every variable name (X0 through X5) that holds the value 35686**.\n\n---\n\n### Step 1: Identify all ASSIGNMENT LOG entries\n\nFrom the archive, the relevant `ASSIGNMENT "
+        },
+        {
+          "seed": 202,
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "out_tok": 1024,
+          "pred": "To determine the **3 most frequently occurring coded words** from the provided archive, we need to:\n\n1. Extract all the lines that contain a `CODED WORD ENTRY:`.\n2. Count the frequency of each word.\n3. Rank them by frequency and list the top 3.\n\n---\n\n### Step "
+        }
+      ]
+    }
   }
 }

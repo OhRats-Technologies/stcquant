@@ -229,10 +229,21 @@ class QuantizedDynamicLayer(DynamicLayer):
         kq, vq = self.quantizer.quantize_chunk(key_states, value_states, self.layer_idx)
         return super().update(kq, vq, *args, **kwargs)
 
+    def get_seq_length(self) -> int:
+        if self.quantizer.method == "kivi_2b":
+            if not self.is_initialized:
+                return 0
+            q_len = self.kivi_quant_k.shape[-2] if self.kivi_quant_k is not None else 0
+            r_len = self.kivi_res_k.shape[-2] if self.kivi_res_k is not None else 0
+            return q_len + r_len
+        return super().get_seq_length()
+
     def _update_kivi(self, key_states: torch.Tensor, value_states: torch.Tensor):
         g = 64
         if not self.is_initialized:
             self.lazy_initialization(key_states, value_states)
+            self.keys = None
+            self.values = None
             self.kivi_res_k = key_states
             self.kivi_res_v = value_states
         else:
@@ -254,16 +265,16 @@ class QuantizedDynamicLayer(DynamicLayer):
             self.kivi_res_k = self.kivi_res_k[:, :, n_full:, :]
             self.kivi_res_v = self.kivi_res_v[:, :, n_full:, :]
 
+        # Do NOT store duplicate self.keys/self.values alongside kivi_quant_k/v (halves VRAM!)
         if self.kivi_quant_k is None:
-            self.keys = self.kivi_res_k
-            self.values = self.kivi_res_v
+            return self.kivi_res_k, self.kivi_res_v
         elif self.kivi_res_k.shape[-2] == 0:
-            self.keys = self.kivi_quant_k
-            self.values = self.kivi_quant_v
+            return self.kivi_quant_k, self.kivi_quant_v
         else:
-            self.keys = torch.cat([self.kivi_quant_k, self.kivi_res_k], dim=-2)
-            self.values = torch.cat([self.kivi_quant_v, self.kivi_res_v], dim=-2)
-        return self.keys, self.values
+            return (
+                torch.cat([self.kivi_quant_k, self.kivi_res_k], dim=-2),
+                torch.cat([self.kivi_quant_v, self.kivi_res_v], dim=-2),
+            )
 
 
 class QuantizedDynamicCache(DynamicCache):
@@ -281,8 +292,8 @@ class QuantizedDynamicCache(DynamicCache):
                 snap.append({
                     "init": True,
                     "device": src.device,
-                    "keys": src.keys.detach().cpu(),
-                    "values": src.values.detach().cpu(),
+                    "keys": src.keys.detach().cpu() if src.keys is not None else None,
+                    "values": src.values.detach().cpu() if src.values is not None else None,
                     "kivi_res_k": src.kivi_res_k.detach().cpu() if src.kivi_res_k is not None else None,
                     "kivi_res_v": src.kivi_res_v.detach().cpu() if src.kivi_res_v is not None else None,
                     "kivi_quant_k": src.kivi_quant_k.detach().cpu() if src.kivi_quant_k is not None else None,
@@ -298,8 +309,8 @@ class QuantizedDynamicCache(DynamicCache):
                 dev = item["device"]
                 dst.is_initialized = True
                 dst.device = dev
-                dst.keys = item["keys"].to(dev)
-                dst.values = item["values"].to(dev)
+                dst.keys = item["keys"].to(dev) if item["keys"] is not None else None
+                dst.values = item["values"].to(dev) if item["values"] is not None else None
                 if item["kivi_res_k"] is not None:
                     dst.kivi_res_k = item["kivi_res_k"].to(dev)
                     dst.kivi_res_v = item["kivi_res_v"].to(dev)

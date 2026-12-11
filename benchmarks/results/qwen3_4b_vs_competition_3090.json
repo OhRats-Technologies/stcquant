@@ -394,5 +394,11 @@
         }
       ]
     }
+  },
+  "gpu_microbench": {
+    "opquant_v2_voronoi_ms": 0.126,
+    "opquant_k4_q4_0_ms": 0.092,
+    "turboquant_mse_3b_ms": 0.37,
+    "turboquant_prod_3b_ms": 0.298
   }
 }
