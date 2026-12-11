@@ -144,13 +144,16 @@ def make_fig1():
             label="1M-Token Indexer (1.25 -> 0.32 GiB, 3.88x)")
 
     ax2.axhline(24.0, color="#C0392B", ls="--", lw=1.8, zorder=6)
-    ax2.text(2.38, 24.45, "RTX 3090 24 GiB limit", color="#C0392B", fontsize=8.0, fontweight="bold", ha="right")
+    ax2.text(0.50, 24.0, "RTX 3090 24 GiB limit", color="#C0392B", fontsize=7.6, fontweight="bold",
+             ha="center", va="center", zorder=7,
+             bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="#FCA5A5", lw=0.7))
 
     totals = [b + k + i for b, k, i in zip(base_vram, kv_vram, idx_vram)]
     statuses = ["30.9 GiB\n(OOM)", "26.2 GiB\n(OOM)", "23.8 GiB (Fits)\n215 MiB free"]
     colors_st = ["#B91C1C", "#B91C1C", "#065F46"]
-    for xi, tot, st, col in zip(x, totals, statuses, colors_st):
-        ax2.text(xi, tot + 0.55, st, ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=col)
+    y_offsets = [0.55, 0.55, 0.95]
+    for xi, tot, st, col, yo in zip(x, totals, statuses, colors_st, y_offsets):
+        ax2.text(xi, tot + yo, st, ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=col)
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(labels, fontsize=8.0)
@@ -600,12 +603,12 @@ def make_fig6():
         "K3/V2": (-34, 8),
     }
     ann_dom = {
-        "PolyKV K8/V3": (-58, -12),
+        "PolyKV K8/V3": (-18, -14),
         "TQ-Outl 3.5b": (-58, 7),
         "Unif q3_0 blk32": (-64, -12),
         "Sym K3/V3": (-50, -10),
-        "Rev K2/V4": (-48, 6),
-        "TQ-Outl 2.5b": (-60, 5),
+        "Rev K2/V4": (7, -3),
+        "TQ-Outl 2.5b": (-56, 7),
     }
     for lbl, xi, yi in pareto:
         if lbl in ann_wall:
@@ -655,23 +658,20 @@ def make_fig6():
 
     ax2.axhline(1.0, color="#334155", ls="--", lw=0.9, zorder=1)
     ax2.set_yscale("log")
-    ax2.set_ylim(0.88, 45.0)
+    ax2.set_ylim(0.88, 56.0)
 
     for bars, col in [(b_g, C_OPQ_DARK), (b_f, "#92400E"), (b_s, "#991B1B")]:
         for bar in bars:
             h = bar.get_height()
             lbl = f"{h:.1f}x" if h >= 2.0 else f"{h:.2f}x"
-            ax2.text(bar.get_x() + bar.get_width() / 2.0, h * 1.07, lbl,
-                     ha="center", va="bottom", fontsize=6.1, fontweight="bold", color=col, rotation=90)
+            ax2.text(bar.get_x() + bar.get_width() / 2.0, h * 1.08, lbl,
+                     ha="center", va="bottom", fontsize=6.3, fontweight="bold", color=col, rotation=90)
 
     ax2.set_xticks(xb)
     ax2.set_xticklabels([m[0] for m in model_order], fontsize=7.6)
     ax2.set_ylabel("Worst-Case KL Regret vs. Oracle (B6/B8, log)")
     ax2.set_title(r"(b) Preregistered 6-Model $\hat{\gamma}_{42}$ Regret (PASS_ADAPTIVE)")
-    ax2.legend(loc="upper right", fontsize=6.6, frameon=True, framealpha=0.93)
-    ax2.text(0.02, 0.96, "*Strictly blind 4-model subtotal: 7/8 hit-or-tie, 1.031x mean / 1.158x max (SHA 6882fc9)",
-             transform=ax2.transAxes, va="top", ha="left", fontsize=6.3, color="#334155",
-             bbox=dict(boxstyle="round,pad=0.25", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7))
+    ax2.legend(loc="upper right", fontsize=6.9, frameon=True, framealpha=0.95)
 
     fig.tight_layout(w_pad=1.8)
     save_fig(fig, "fig6_pareto_walls")
