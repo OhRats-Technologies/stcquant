@@ -301,4 +301,171 @@ theorem direct_key_beats_qjl_split (C bK bTQ : ℝ) (hC : 0 < C) (hle : bTQ ≤ 
     nlinarith
   linarith
 
+
+/-! ### 4. Off-Ridge Penalty (Closing PolyKV & K2/V4), Hadamard Spreading (KIVI), Softmax Invariance, and Two-Constant QJL Dominance -/
+
+/-- **Exact Off-Ridge Distortion Penalty**:
+Deviating by `η` from the optimal split `(bK*, bV*)` multiplies coupled distortion by the
+exact symmetric factor `(4^(-η) + 4^η) / 2`, which is strictly `> 1` for every `η ≠ 0`.
+Covers symmetric `TurboQuant`, over-skewed `PolyKV` (`K8/V3`), and reversed `K2/V4`. -/
+theorem off_ridge_distortion_penalty (γ B η : ℝ) (hγ : 0 < γ) :
+    let δ := (1 / 4 : ℝ) * Real.logb 2 γ
+    let bK_star := B / 2 + δ
+    let bV_star := B / 2 - δ
+    coupledDistortion γ (bK_star + η) (bV_star - η) =
+      (((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2) * coupledDistortion γ bK_star bV_star ∧
+    (η ≠ 0 → 1 < ((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2) := by
+  intro δ bK_star bV_star
+  have h4pos : (0 : ℝ) < 4 := by norm_num
+  have h2pos : (0 : ℝ) < 2 := by norm_num
+  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
+  have hopt := (asymmetric_split_attains_minimum γ B hγ).2
+  have h4δ : (4 : ℝ) ^ δ = Real.sqrt γ := by
+    have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
+    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+    have hmul : (2 : ℝ) * δ = (1 / 2 : ℝ) * Real.logb 2 γ := by dsimp only [δ]; ring
+    rw [hmul, mul_comm, Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2),
+        Real.rpow_logb h2pos h2ne1 hγ, Real.sqrt_eq_rpow]
+  have hsqrt_pos : 0 < Real.sqrt γ := Real.sqrt_pos.mpr hγ
+  have hK_opt : (4 : ℝ) ^ (-bK_star) = (4 : ℝ) ^ (-(B / 2)) / Real.sqrt γ := by
+    have heq : -bK_star = -(B / 2) + (-δ) := by dsimp only [bK_star]; ring
+    rw [heq, Real.rpow_add h4pos, Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4) δ, h4δ, ← div_eq_mul_inv]
+  have hV_opt : (4 : ℝ) ^ (-bV_star) = (4 : ℝ) ^ (-(B / 2)) * Real.sqrt γ := by
+    have heq : -bV_star = -(B / 2) + δ := by dsimp only [bV_star]; ring
+    rw [heq, Real.rpow_add h4pos, h4δ]
+  constructor
+  · unfold coupledDistortion
+    have hK_shift : (4 : ℝ) ^ (-(bK_star + η)) = (4 : ℝ) ^ (-bK_star) * (4 : ℝ) ^ (-η) := by
+      have heq : -(bK_star + η) = -bK_star + -η := by ring
+      rw [heq, Real.rpow_add h4pos]
+    have hV_shift : (4 : ℝ) ^ (-(bV_star - η)) = (4 : ℝ) ^ (-bV_star) * (4 : ℝ) ^ η := by
+      have heq : -(bV_star - η) = -bV_star + η := by ring
+      rw [heq, Real.rpow_add h4pos]
+    rw [hK_shift, hV_shift, hK_opt, hV_opt]
+    have hsqγ : Real.sqrt γ ^ 2 = γ := Real.sq_sqrt (le_of_lt hγ)
+    field_simp
+    rw [hsqγ]
+    ring
+  · intro hη
+    have hp : 0 < (4 : ℝ) ^ η := Real.rpow_pos_of_pos h4pos η
+    have hne1 : (4 : ℝ) ^ η ≠ 1 := by
+      rcases lt_or_gt_of_ne hη with hlt | hgt
+      · have h1 : (4 : ℝ) ^ η < (4 : ℝ) ^ (0 : ℝ) :=
+          Real.rpow_lt_rpow_of_exponent_lt (by norm_num : (1 : ℝ) < 4) hlt
+        rw [Real.rpow_zero] at h1
+        exact ne_of_lt h1
+      · have h1 : (4 : ℝ) ^ (0 : ℝ) < (4 : ℝ) ^ η :=
+          Real.rpow_lt_rpow_of_exponent_lt (by norm_num : (1 : ℝ) < 4) hgt
+        rw [Real.rpow_zero] at h1
+        exact ne_of_gt h1
+    have hinv : (4 : ℝ) ^ (-η) = ((4 : ℝ) ^ η)⁻¹ := Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4) η
+    rw [hinv]
+    have hsq : 0 < ((4 : ℝ) ^ η - 1) ^ 2 := sq_pos_of_ne_zero (sub_ne_zero.mpr hne1)
+    have hmul : 2 * (4 : ℝ) ^ η < 1 + (4 : ℝ) ^ η * (4 : ℝ) ^ η := by nlinarith
+    have hdiv : 2 < ((4 : ℝ) ^ η)⁻¹ + (4 : ℝ) ^ η := by
+      have h1 : (2 * (4 : ℝ) ^ η) / (4 : ℝ) ^ η < (1 + (4 : ℝ) ^ η * (4 : ℝ) ^ η) / (4 : ℝ) ^ η :=
+        div_lt_div_of_pos_right hmul hp
+      have hne0 : (4 : ℝ) ^ η ≠ 0 := ne_of_gt hp
+      field_simp at h1 ⊢
+      linarith
+    linarith
+
+/-- **Strict Budget Dominance of On-Ridge Allocations**:
+An on-ridge allocation at strictly smaller total budget `B_opt < B_off` still achieves strictly
+lower distortion than an off-ridge allocation at `B_off` whenever the budget savings
+`B_off - B_opt` is less than `log₂((4^(-η) + 4^η) / 2)`. Explains why `OPQuant-K6/V4` (5.125 bpe)
+strictly beats `PolyKV` `K8/V3` (5.50 bpe). -/
+theorem on_ridge_strict_budget_dominance (γ B_opt B_off η : ℝ) (hγ : 0 < γ)
+    (hgap : B_off - B_opt < Real.logb 2 (((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2)) :
+    let δ := (1 / 4 : ℝ) * Real.logb 2 γ
+    coupledDistortion γ (B_opt / 2 + δ) (B_opt / 2 - δ) <
+      coupledDistortion γ (B_off / 2 + δ + η) (B_off / 2 - δ - η) := by
+  intro δ
+  have h4pos : (0 : ℝ) < 4 := by norm_num
+  have h2pos : (0 : ℝ) < 2 := by norm_num
+  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
+  have hpen_pos : 0 < ((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2 := by
+    have h1 := Real.rpow_pos_of_pos h4pos (-η)
+    have h2 := Real.rpow_pos_of_pos h4pos η
+    linarith
+  have hopt_opt := (asymmetric_split_attains_minimum γ B_opt hγ).2
+  have hopt_off := (asymmetric_split_attains_minimum γ B_off hγ).2
+  have hpen := (off_ridge_distortion_penalty γ B_off η hγ).1
+  rw [hpen, hopt_opt, hopt_off]
+  have hpow_lt : (2 : ℝ) ^ (B_off - B_opt) < ((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2 := by
+    have h1 := Real.rpow_lt_rpow_of_exponent_lt (by norm_num : (1 : ℝ) < 2) hgap
+    rwa [Real.rpow_logb h2pos h2ne1 hpen_pos] at h1
+  have h4_diff : (4 : ℝ) ^ (-(B_opt / 2)) = (2 : ℝ) ^ (B_off - B_opt) * (4 : ℝ) ^ (-(B_off / 2)) := by
+    have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
+    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2),
+        ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2), ← Real.rpow_add h2pos]
+    congr 1
+    ring
+  have hpos_tail : 0 < 2 * Real.sqrt γ * (4 : ℝ) ^ (-(B_off / 2)) := by
+    have := Real.sqrt_pos.mpr hγ
+    have := Real.rpow_pos_of_pos h4pos (-(B_off / 2))
+    positivity
+  rw [h4_diff]
+  nlinarith
+
+/-- **Hadamard Outlier-Spreading Contraction (Formal Separation From Unrotated KIVI)**:
+For any normalized Hadamard matrix `H` with `|H i j| ≤ 1 / √D`, every rotated coordinate
+satisfies `|(H *ᵥ x) i| ≤ (1 / √D) * ∑ j, |x j|`. In particular, a single outlier spike
+`x = M * e_{j₀}` shrinks by the exact factor `1 / √D` (e.g. `16x` for `D = 256`). -/
+theorem hadamard_outlier_spreading {D : ℕ}
+    (H : Matrix (Fin D) (Fin D) ℝ) (x : Fin D → ℝ) (_hD : 0 < (D : ℝ))
+    (hH_bound : ∀ i j : Fin D, |H i j| ≤ 1 / Real.sqrt (D : ℝ)) :
+    ∀ i : Fin D, |(H *ᵥ x) i| ≤ (1 / Real.sqrt (D : ℝ)) * ∑ j : Fin D, |x j| := by
+  intro i
+  change |∑ j : Fin D, H i j * x j| ≤ (1 / Real.sqrt (D : ℝ)) * ∑ j : Fin D, |x j|
+  calc |∑ j : Fin D, H i j * x j|
+      ≤ ∑ j : Fin D, |H i j * x j| := Finset.abs_sum_le_sum_abs _ _
+    _ = ∑ j : Fin D, |H i j| * |x j| := by
+        apply Finset.sum_congr rfl; intro j _; exact abs_mul _ _
+    _ ≤ ∑ j : Fin D, (1 / Real.sqrt (D : ℝ)) * |x j| := by
+        apply Finset.sum_le_sum; intro j _
+        exact mul_le_mul_of_nonneg_right (hH_bound i j) (abs_nonneg _)
+    _ = (1 / Real.sqrt (D : ℝ)) * ∑ j : Fin D, |x j| := by
+        rw [← Finset.mul_sum]
+
+/-- **Softmax Exact Shift-Invariance**:
+Adding any constant shift `c` to all logits leaves softmax attention weights identically unchanged. -/
+theorem softmax_shift_invariance {N : ℕ} [NeZero N] (s : Fin N → ℝ) (c : ℝ) (i : Fin N) :
+    softmaxW (fun j => s j + c) i = softmaxW s i := by
+  unfold softmaxW
+  have hexp_c : 0 < Real.exp c := Real.exp_pos c
+  have hnum : Real.exp (s i + c) = Real.exp (s i) * Real.exp c := Real.exp_add (s i) c
+  have hden : ∑ j : Fin N, Real.exp (s j + c) = (∑ j : Fin N, Real.exp (s j)) * Real.exp c := by
+    rw [Finset.sum_mul]
+    apply Finset.sum_congr rfl; intro j _; exact Real.exp_add (s j) c
+  rw [hnum, hden]
+  exact mul_div_mul_right _ _ (ne_of_gt hexp_c)
+
+/-- **Positive-Scale Ranking Preservation**:
+Any uniform positive shrinkage `α > 0` (such as unbiased-vs-MSE multiplicative bias `α = 1 - D_mse`)
+preserves exact strict ordering and argmax across all logits. -/
+theorem positive_scale_preserves_order {N : ℕ} (s : Fin N → ℝ) (α : ℝ) (hα : 0 < α) (i j : Fin N) :
+    α * s i < α * s j ↔ s i < s j :=
+  mul_lt_mul_iff_right₀ hα
+
+/-- **Two-Constant Direct Key vs. QJL-Split Dominance**:
+Generalizes `direct_key_beats_qjl_split` to distinct quantizer prefactors `C_K, C_TQ > 0`
+(e.g., uniform block-32 `q4_0` Keys vs. Lloyd-Max + QJL Keys). -/
+theorem direct_key_beats_qjl_split_general (C_K C_TQ bK bTQ : ℝ)
+    (_hCK : 0 < C_K) (hCTQ : 0 < C_TQ)
+    (hratio : C_K / C_TQ < (Real.pi / 2) * (4 : ℝ) ^ (bK - bTQ + 1)) :
+    C_K * (4 : ℝ) ^ (-bK) < (Real.pi / 2) * C_TQ * (4 : ℝ) ^ (-(bTQ - 1)) := by
+  have h4pos : (0 : ℝ) < 4 := by norm_num
+  have h4bK : 0 < (4 : ℝ) ^ (-bK) := Real.rpow_pos_of_pos h4pos (-bK)
+  have hmul : C_K < C_TQ * ((Real.pi / 2) * (4 : ℝ) ^ (bK - bTQ + 1)) := by
+    rwa [div_lt_iff₀ hCTQ, mul_comm] at hratio
+  have hstep := mul_lt_mul_of_pos_right hmul h4bK
+  have hexp : (4 : ℝ) ^ (bK - bTQ + 1) * (4 : ℝ) ^ (-bK) = (4 : ℝ) ^ (-(bTQ - 1)) := by
+    rw [← Real.rpow_add h4pos]
+    congr 1; ring
+  calc C_K * (4 : ℝ) ^ (-bK)
+      < C_TQ * ((Real.pi / 2) * (4 : ℝ) ^ (bK - bTQ + 1)) * (4 : ℝ) ^ (-bK) := hstep
+    _ = (Real.pi / 2) * C_TQ * ((4 : ℝ) ^ (bK - bTQ + 1) * (4 : ℝ) ^ (-bK)) := by ring
+    _ = (Real.pi / 2) * C_TQ * (4 : ℝ) ^ (-(bTQ - 1)) := by rw [hexp]
+
 end OPQ.AsymmetricDistortionBounds

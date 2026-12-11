@@ -230,7 +230,7 @@ def make_fig2():
                            facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.9)
     ax.add_patch(strip)
     ax.text(50.0, 3.75,
-            "Machine-Checked in Lean 4 (23 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
+            "Machine-Checked in Lean 4 (34 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
             "Thm 2: {-10,-3,+3,+10} excess MSE < 1.2e-7 (<0.00011%)   |   "
             "Optional QSA Sparse Indexer: Per-row Q8 (132 B/blk, -0.93 GiB @ 1M)",
             ha="center", va="center", fontsize=7.3, color="#1E293B", fontweight="normal")
@@ -243,39 +243,45 @@ def make_fig2():
 # ==============================================================================
 def make_fig3():
     d = load_json("openai3_1536_sec41_3090.json")
+    dec = load_json("decoupled_invariants_validation.json")
     r = d["results"]
+    dr = dec.get("openai3_1536_100k", {})
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 3.7), gridspec_kw={"width_ratios": [1.1, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 3.75), gridspec_kw={"width_ratios": [1.14, 1.0]})
 
-    # Panel A: MSE vs Bit-width with theoretical bounds (matching TurboQuant Fig 3b)
+    # Panel A: Inner-Product Distortion D_prod vs Bit-width (matching TurboQuant Fig 3a!)
     bs = np.array([1, 2, 3, 4], dtype=float)
-    tq_mse = [r[f"turboquant_mse_{int(b)}b"]["mse_l2sq"] for b in bs]
-    b_cont = np.linspace(1.0, 4.6, 100)
-    lb = 4.0 ** (-b_cont)
-    ub = (math.sqrt(3.0) * math.pi / 2.0) * (4.0 ** (-b_cont))
+    D_emb = 1536.0
+    tq_mse_ip = [r[f"turboquant_mse_{int(b)}b"]["ip_mse_dprod"] for b in bs]
+    tq_prod_ip = [r[f"turboquant_prod_{int(b)}b"]["ip_mse_dprod"] for b in bs]
+    opq_ip = [dr[f"opq_{int(b)}b_s_ip"]["ip_mse_dprod"] for b in bs]
 
-    ax1.plot(b_cont, ub, "--", color="#B91C1C", lw=1.3, label=r"Upper bound: $\frac{\sqrt{3}\pi}{2} 4^{-b}$")
-    ax1.plot(b_cont, lb, "--", color=C_POLY, lw=1.3, label=r"Shannon LB: $4^{-b}$")
-    ax1.plot(bs, tq_mse, "-o", color=C_TQ, lw=2.0, ms=6.5, label="TurboQuant-MSE (FP32 LUT)")
+    b_cont = np.linspace(1.0, 4.2, 100)
+    lb_ip = (1.0 / D_emb) * (4.0 ** (-b_cont))
+    ub_ip = (math.sqrt(3.0) * (math.pi ** 2) / D_emb) * (4.0 ** (-b_cont))
 
-    # Overlay OPQuant V2-Voronoi and K4
-    ax1.scatter([2.125], [r["opquant_v2_voronoi"]["mse_l2sq"]], marker="*", s=165, color=C_OPQ,
-                edgecolors=C_OPQ_DARK, lw=0.8, zorder=6, label="OPQuant V2-Voronoi (int8 {-10,-3,+3,+10})")
-    ax1.scatter([4.500], [r["opquant_k4_q4_0"]["mse_l2sq"]], marker="D", s=65, color=C_OPQ_DARK,
-                zorder=6, label="OPQuant K4 (q4_0, blk-32)")
+    ax1.plot(b_cont, ub_ip, "--", color="#B91C1C", lw=1.2, alpha=0.85, label=r"TQ$_{\mathrm{prod}}$ UB: $\frac{\sqrt{3}\pi^2}{d}4^{-b}$")
+    ax1.plot(b_cont, lb_ip, "--", color=C_POLY, lw=1.2, alpha=0.85, label=r"Shannon LB: $\frac{1}{d}4^{-b}$")
+    ax1.plot(bs, tq_prod_ip, "-s", color=C_TQ, lw=1.8, ms=6.0, label=r"TurboQuant$_{\mathrm{prod}}$ (QJL, 2-pass)")
+    ax1.plot(bs, tq_mse_ip, ":^", color="#E66101", lw=1.5, ms=5.8, label=r"TurboQuant$_{\mathrm{mse}}$ (biased)")
+    ax1.plot(bs, opq_ip, "-o", color=C_OPQ, lw=2.3, ms=7.2, zorder=6, label=r"OPQuant $s_{\mathrm{ip}}$ (0-bit unbiased, FWHT)")
 
-    ax1.annotate("0.1167 vs 0.1173\n(matches 2b Lloyd-Max,\nzero FP32 LUTs)",
-                 xy=(2.125, r["opquant_v2_voronoi"]["mse_l2sq"]), xytext=(2.45, 0.22),
-                 fontsize=7.4, color=C_OPQ_DARK, fontweight="bold",
+    ax1.annotate("3.96x lower $D_{\mathrm{prod}}$\nthan TQ$_{\mathrm{prod}}$ (2b)\n+10.2% R@1, 0 QJL bits",
+                 xy=(2.0, opq_ip[1]), xytext=(1.08, 1.35e-5),
+                 fontsize=7.3, color=C_OPQ_DARK, fontweight="bold",
+                 arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=1.0, connectionstyle="arc3,rad=-0.15"))
+    ax1.annotate("4.76x lower (4b)\nR@1=0.971",
+                 xy=(4.0, opq_ip[3]), xytext=(2.85, 2.5e-6),
+                 fontsize=7.2, color=C_OPQ_DARK, fontweight="bold",
                  arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=0.9))
 
     ax1.set_yscale("log")
-    ax1.set_xlim(0.85, 4.75)
-    ax1.set_ylim(0.0015, 1.0)
-    ax1.set_xlabel("Bit-Width (bits / coordinate)")
-    ax1.set_ylabel(r"Reconstruction MSE $\mathbb{E}[\|x - \hat{x}\|_2^2]$ (log)")
-    ax1.set_title("(a) OpenAI3-1536 DBpedia MSE vs. Bounds (100K vecs)")
-    ax1.legend(loc="lower left", frameon=True, framealpha=0.92, edgecolor="#dddddd", fontsize=7.2)
+    ax1.set_xlim(0.85, 4.25)
+    ax1.set_ylim(1.2e-6, 4.5e-3)
+    ax1.set_xlabel("Bit-Width $b$ (bits / coordinate)")
+    ax1.set_ylabel(r"Inner-Product Distortion $D_{\mathrm{prod}}$ (log)")
+    ax1.set_title("(a) OpenAI3-1536 Unbiased IP Distortion (100K vecs)")
+    ax1.legend(loc="upper right", frameon=True, framealpha=0.92, edgecolor="#dddddd", fontsize=6.9)
 
     # Panel B: Quantization Throughput (ms for 100K x 1536-dim vectors on RTX 3090)
     names = [
