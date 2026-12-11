@@ -73,7 +73,13 @@ def build_randomized_ruler(tok, target_tokens: int, seed: int, _depth: int = 0):
         "Archive record #{i}: Municipal ledger entry L-{a} reconciled batch {b} with audit code {c} and zero pending discrepancies.",
         "Archive record #{i}: Transit corridor T-{a} dispatched freight consist {b} past milepost {c} on nominal schedule.",
     ]
-    n_lines = max(100, int(target_tokens / 27))
+    # Calibrate exact tokens/line on 120 sample lines so prefix lands cleanly at ~960K tokens (no overshoot!)
+    sample_lines = [
+        filler_tpl[i % 3].format(i=10000 + i, a=512, b=5120, c=512)
+        for i in range(120)
+    ]
+    tpl_est = len(tok.encode("\n".join(sample_lines), add_special_tokens=False)) / 120.0
+    n_lines = max(100, int((target_tokens - 1500) / tpl_est))
     lines = [
         filler_tpl[i % 3].format(i=i, a=rng.randint(100, 999), b=rng.randint(1000, 9999), c=rng.randint(100, 999))
         for i in range(n_lines)
@@ -175,7 +181,7 @@ def main():
             print(f"[SKIP] Seed {seed} already completed.", flush=True)
             continue
 
-        suite = build_randomized_ruler(tok, 1000000, seed=seed)
+        suite = build_randomized_ruler(tok, 965000, seed=seed)
         print(f"\n>>> [Seed {seed}] Built 1M RULER prefix: {suite['prefix_tokens']:,} tokens", flush=True)
         srv = bar.StrataServer(bar.AKVQ_BIN, 1048576, f"akvq1m_s{seed}")
         seed_res = {"seed": seed, "prefix_tokens": suite["prefix_tokens"], "tasks": []}
