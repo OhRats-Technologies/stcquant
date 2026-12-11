@@ -68,6 +68,7 @@ def make_fig1():
     q3_main = load_json("qwen3_4b_vs_competition_3090.json")
     q3_foll = load_json("qwen3_4b_followup_pareto_3090.json")
     q3_outl = load_json("qwen3_4b_outlier_turboquant_3090.json")
+    q3_kivi = load_json("qwen3_4b_kivi_official_3090.json")
 
     wt = {}
     wt.update(q3_main.get("wikitext_ppl_kl", {}))
@@ -92,7 +93,9 @@ def make_fig1():
     ax1.plot([wt[k]["packed_bpe"] for k in tq_m_keys], [wt[k]["mean_kl"] for k in tq_m_keys],
              ":^", color="#E66101", lw=1.4, ms=5.6, alpha=0.85, zorder=3, label="TurboQuant-MSE (uniform split)")
 
-    ax1.scatter([wt["kivi_2b"]["packed_bpe"]], [wt["kivi_2b"]["mean_kl"]], marker="D", s=58, color=C_KIVI, zorder=5, label="KIVI 2-bit (g=64, R<=64)*")
+    kivi_bpe = q3_kivi["config"]["packed_bpe_at_8k"]
+    kivi_kl = q3_kivi["wikitext_8k"]["mean_kl"]
+    ax1.scatter([kivi_bpe], [kivi_kl], marker="D", s=58, color=C_KIVI, zorder=5, label="KIVI 2-bit (g=32, R=128)")
     ax1.scatter([wt["uniform_fwht_q3"]["packed_bpe"]], [wt["uniform_fwht_q3"]["mean_kl"]], marker="P", s=68, color=C_UNIF, zorder=5, label="Uniform FWHT q3_0 (K3/V3)")
     ax1.scatter([wt["polykv_k8v3"]["packed_bpe"]], [wt["polykv_k8v3"]["mean_kl"]], marker="*", s=125, color=C_POLY, zorder=5, label="PolyKV (K8/V3)")
     ax1.scatter([wt["opquant_rev"]["packed_bpe"]], [wt["opquant_rev"]["mean_kl"]], marker="X", s=68, color=C_REV, zorder=4, label="Reversed ablation (K2-Voro/V4)")
@@ -235,15 +238,12 @@ def make_fig3():
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 3.75), gridspec_kw={"width_ratios": [1.16, 1.0]})
 
-    bh = dec.get("block_haar_fwht_100k", {})
     bs = np.array([1, 2, 3, 4], dtype=float)
     D_emb = 1536.0
     tq_mse_ip = [r[f"turboquant_mse_{int(b)}b"]["ip_mse_dprod"] for b in bs]
     tq_prod_ip = [r[f"turboquant_prod_{int(b)}b"]["ip_mse_dprod"] for b in bs]
     rbq_alg1_ip = [dr[f"rabitq_alg1_exact_{int(b)}b_haar"]["ip_mse_dprod"] for b in bs]
     opq_haar_ip = [dr[f"opq_{int(b)}b_haar_s_ip"]["ip_mse_dprod"] for b in bs]
-    bh32_bs = np.array([2, 3, 4], dtype=float)
-    bh32_ip = [bh[f"block_haar_fwht_B32_{int(b)}b"]["ip_mse_dprod"] for b in bh32_bs]
 
     b_cont = np.linspace(1.0, 4.2, 100)
     lb_ip = (1.0 / D_emb) * (4.0 ** (-b_cont))
@@ -255,9 +255,8 @@ def make_fig3():
     ax1.plot(bs, tq_mse_ip, ":^", color="#E66101", lw=1.3, ms=5.2, alpha=0.8, label=r"TurboQuant$_{\mathrm{mse}}$ (Haar, biased)")
     ax1.plot(bs, rbq_alg1_ip, "--D", color=C_KIVI, lw=1.6, ms=5.4, zorder=5, label="Extended RaBitQ Alg.1 (Haar, exact opt)")
     ax1.plot(bs, opq_haar_ip, "-o", color=C_OPQ, lw=2.0, ms=6.2, zorder=6, label=r"OPQuant $s_{\mathrm{ip}}$ (Haar, exact unbiased)")
-    ax1.plot(bh32_bs, bh32_ip, "-*", color=C_OPQ_DARK, lw=1.8, ms=7.8, zorder=7, label=r"Block-Haar-FWHT $B{=}32$ (48x less mat)")
 
-    ax1.annotate("4.25x vs TQ_prod (2b)\nExact unbiased (Haar & B=32)",
+    ax1.annotate("4.25x vs TQ_prod (2b)\nExact unbiased (Haar)",
                  xy=(2.0, opq_haar_ip[1]), xytext=(1.02, 1.35e-5),
                  fontsize=6.9, color=C_OPQ_DARK, fontweight="bold",
                  arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=0.9, connectionstyle="arc3,rad=-0.15"))
@@ -416,7 +415,10 @@ def make_fig5():
     q3_main = load_json("qwen3_4b_vs_competition_3090.json")
     q3_foll = load_json("qwen3_4b_followup_pareto_3090.json")
     q3_outl = load_json("qwen3_4b_outlier_turboquant_3090.json")
+    q3_kivi = load_json("qwen3_4b_kivi_official_3090.json")
     l31 = load_json("llama31_8b_competition_longbench_3090.json")
+    l31_kivi = load_json("llama31_8b_kivi_official_3090.json")
+    r1m_ms = load_json("qwen4_35b_ruler_1m_multiseed_opquant_3090.json")
 
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(11.0, 3.65), gridspec_kw={"width_ratios": [1.12, 1.08, 0.92]})
 
@@ -427,8 +429,8 @@ def make_fig5():
         ("OPQ-K5V3\n(4.13b)", 89.0, 100.0),
         ("TQ-Outl\n(3.63b)", q3_outl["gsm8k"]["turboquant_outlier_3.5"]["accuracy"] * 100,
                              q3_outl["ruler_32k_clean"]["turboquant_outlier_3.5"]["mean"] * 100),
-        ("KIVI-2b*\n(g64)", q3_main["gsm8k"]["kivi_2b"]["accuracy"] * 100,
-                             q3_foll["ruler_32k_clean"]["kivi_2b"]["mean"] * 100),
+        ("KIVI-2b\n(3.22b)", q3_kivi["gsm8k_100"]["accuracy"] * 100,
+                             q3_kivi["ruler_32k_clean"]["overall"] * 100),
         ("Unif-Q3\n(3.50b)", q3_main["gsm8k"]["uniform_fwht_q3"]["accuracy"] * 100,
                              q3_foll["ruler_32k_clean"]["uniform_fwht_q3"]["mean"] * 100),
         ("Rev K2/V4\n(3.31b)", q3_main["gsm8k"]["opquant_rev"]["accuracy"] * 100, 0.0),
@@ -452,15 +454,18 @@ def make_fig5():
     ax1.legend(loc="upper right", fontsize=6.8, frameon=True, framealpha=0.92)
 
     # --- Panel B: Llama-3.1-8B-Instruct (GSM8K + LongBench-E for all completed methods) ---
-    gsm_l = l31.get("gsm8k", {})
-    lb_l = l31.get("longbench_e", {})
+    gsm_l = dict(l31.get("gsm8k", {}))
+    lb_l = dict(l31.get("longbench_e", {}))
+    if l31_kivi and "longbench_e" in l31_kivi and "gsm8k_100" in l31_kivi:
+        gsm_l["kivi_official"] = l31_kivi["gsm8k_100"]
+        lb_l["kivi_official"] = l31_kivi["longbench_e"]
     lb_order = [
         ("BF16\n(16b)", "bf16"),
         ("OPQuant\n(3.31b)", "opquant"),
         ("OPQ-K5V3\n(4.13b)", "opquant_k5v3"),
         ("TQ-Outl\n(3.63b)", "turboquant_outlier_3.5"),
         ("TQ-Outl\n(2.63b)", "turboquant_outlier_2.5"),
-        ("KIVI-2b*\n(g64)", "kivi_2b"),
+        ("KIVI-2b\n(3.22b)", "kivi_official"),
     ]
     lb_present = [(lbl, k) for lbl, k in lb_order if k in lb_l]
     if len(lb_present) >= 4:
@@ -486,27 +491,36 @@ def make_fig5():
         ax2.set_title("(b) Llama-3.1-8B (GSM8K)")
     ax2.set_ylim(0, 114)
 
-    # --- Panel C: Qwen4-35B-A3B RULER Scaling (128K -> 512K -> 1M, 3 tasks/ctx) ---
-    ctxs = ["128K\n(121K tok)", "512K\n(487K tok)", "1M\n(955K tok)"]
+    # --- Panel C: Qwen4-35B-A3B RULER Scaling (128K -> 512K -> 1M) ---
+    has_ms = bool(r1m_ms and "summary" in r1m_ms and r1m_ms["summary"].get("total_queries", 0) >= 15)
+    r1m_val = r1m_ms["summary"]["mean_fractional_score"] * 100.0 if has_ms else 100.0
+    ctxs = ["128K\n(121K tok)", "512K\n(487K tok)", "1M\n(955K, n=15)" if has_ms else "1M\n(955K tok)"]
     xc = np.arange(len(ctxs))
     q4_scores = [100.0, 100.0, 0.0]
-    opq_scores = [100.0, 100.0, 100.0]
+    opq_scores = [100.0, 100.0, r1m_val]
     wc = 0.34
     bc1 = ax3.bar(xc - wc/2, q4_scores, wc, color="#94A3B8", edgecolor="#475569", lw=0.7, label="q4_0 (4.50b)")
     bc2 = ax3.bar(xc + wc/2, opq_scores, wc, color=C_OPQ, edgecolor=C_OPQ_DARK, lw=0.7, label="OPQuant (3.31b + Q8)")
+    if has_ms:
+        lo, hi = r1m_ms["summary"]["wilson_95ci_exact_pass"]
+        exact_r = r1m_ms["summary"]["exact_pass_rate"] * 100.0
+        ax3.errorbar([xc[2] + wc/2], [r1m_val], yerr=[[max(0.0, r1m_val - lo * 100.0)], [max(0.0, hi * 100.0 - r1m_val)]],
+                     fmt="none", ecolor="#0F172A", elinewidth=1.2, capsize=3.5, zorder=6)
     for i, bar in enumerate(bc1):
         h = bar.get_height()
         if i < 2:
             ax3.text(bar.get_x() + bar.get_width()/2, h + 1.8, "100%", ha="center", va="bottom", fontsize=7.4)
         else:
             ax3.text(bar.get_x() + bar.get_width()/2, 6.0, "OOM", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color="#B91C1C")
-    for bar in bc2:
-        ax3.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1.8, "100%", ha="center", va="bottom", fontsize=7.4, fontweight="bold", color=C_OPQ_DARK)
+    for i, bar in enumerate(bc2):
+        h = bar.get_height()
+        lbl = f"{h:.1f}%" if (i == 2 and has_ms and h < 99.95) else "100%"
+        ax3.text(bar.get_x() + bar.get_width()/2, h + 1.8, lbl, ha="center", va="bottom", fontsize=7.4, fontweight="bold", color=C_OPQ_DARK)
 
     ax3.set_xticks(xc)
     ax3.set_xticklabels(ctxs, fontsize=7.5)
     ax3.set_ylim(0, 118)
-    ax3.set_title("(c) Qwen4-35B-A3B RULER (3 tasks)")
+    ax3.set_title("(c) Qwen4-35B-A3B RULER (1M n=15)" if has_ms else "(c) Qwen4-35B-A3B RULER (3 tasks)")
     ax3.legend(loc="lower left", fontsize=6.8, frameon=True, framealpha=0.92)
 
     fig.tight_layout(w_pad=1.6)
@@ -516,28 +530,27 @@ def make_fig5():
 
 
 # ==============================================================================
-# FIGURE 6: Preliminary Pareto Walls (Red Frontier vs. Gray Dominated Interior)
+# FIGURE 6: 2-Panel Empirical Pareto Front & 6-Model Preregistered Gamma Regret
 # ==============================================================================
 def make_fig6():
     q3_main = load_json("qwen3_4b_vs_competition_3090.json")
     q3_foll = load_json("qwen3_4b_followup_pareto_3090.json")
     q3_outl = load_json("qwen3_4b_outlier_turboquant_3090.json")
-    q3_b32  = load_json("qwen3_4b_block32_fairness_3090.json")
-    oai     = load_json("openai3_1536_sec41_3090.json")
+    q3_kivi = load_json("qwen3_4b_kivi_official_3090.json")
+    g_ver   = load_json("gamma_verified_test_results_3090.json")
 
     wt = {}
     wt.update(q3_main.get("wikitext_ppl_kl", {}))
     wt.update(q3_foll.get("wikitext_scaling_grid", {}))
     wt.update(q3_outl.get("wikitext_ppl_kl", {}))
-    b32_wt = q3_b32.get("wikitext_8k", {})
 
     C_WALL = "#D62728"   # Red Pareto frontier
     C_DOM  = "#A0A4AB"   # Gray dominated interior
     C_DOM_EDGE = "#6B7280"
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(11.4, 3.7), gridspec_kw={"width_ratios": [1.18, 0.92, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.85), gridspec_kw={"width_ratios": [1.06, 1.14]})
 
-    # --- Panel (a): KV Compression-Fidelity Pareto Wall (Qwen3-4B, 8K WikiText-103) ---
+    # --- Panel (a): Qwen3-4B Empirical Pareto Front of Tested Configurations ---
     add_list = [
         ("K8/V4", wt["grid_k8_v4"]["packed_bpe"], wt["grid_k8_v4"]["mean_kl"]),
         ("OPQ K6/V4", wt["opquant_k6v4"]["packed_bpe"], wt["opquant_k6v4"]["mean_kl"]),
@@ -549,6 +562,7 @@ def make_fig6():
         ("TQ-Outl 3.5b", wt["turboquant_outlier_3.5"]["packed_bpe"], wt["turboquant_outlier_3.5"]["mean_kl"]),
         ("TQ-Outl 3.25b", wt["turboquant_outlier32_3.25"]["packed_bpe"], wt["turboquant_outlier32_3.25"]["mean_kl"]),
         ("TQ-Outl 2.5b", wt["turboquant_outlier_2.5"]["packed_bpe"], wt["turboquant_outlier_2.5"]["mean_kl"]),
+        ("KIVI-2b (g32,R128)", q3_kivi["config"]["packed_bpe_at_8k"], q3_kivi["wikitext_8k"]["mean_kl"]),
         ("Unif q3_0 blk32", wt["uniform_fwht_q3"]["packed_bpe"], wt["uniform_fwht_q3"]["mean_kl"]),
         ("Sym K3/V3", wt["grid_k3_v3"]["packed_bpe"], wt["grid_k3_v3"]["mean_kl"]),
         ("K4/V3", wt["grid_k4_v3"]["packed_bpe"], wt["grid_k4_v3"]["mean_kl"]),
@@ -559,9 +573,6 @@ def make_fig6():
         ("K3/V4", wt["grid_k3_v4"]["packed_bpe"], wt["grid_k3_v4"]["mean_kl"]),
         ("Rev K2/V4", wt["opquant_rev"]["packed_bpe"], wt["opquant_rev"]["mean_kl"]),
     ]
-    if "tq_mse_3.5_blk32" in b32_wt:
-        add_list.append(("TQ-3.5 blk32", b32_wt["tq_mse_3.5_blk32"]["packed_bpe"], b32_wt["tq_mse_3.5_blk32"]["mean_kl"]))
-        add_list.append(("TQ-3.0 blk32", b32_wt["tq_mse_3.0_blk32"]["packed_bpe"], b32_wt["tq_mse_3.0_blk32"]["mean_kl"]))
 
     pts_xy = [(lbl, 16.0 / bpe, -math.log10(max(kl, 1e-6))) for lbl, bpe, kl in add_list]
     pareto, dominated = [], []
@@ -570,116 +581,99 @@ def make_fig6():
         (dominated if is_dom else pareto).append((lbl, xi, yi))
     pareto.sort(key=lambda t: t[1])
 
-    ax1.scatter([p[1] for p in dominated], [p[2] for p in dominated], s=56, color=C_DOM,
-                edgecolors=C_DOM_EDGE, lw=0.7, alpha=0.88, zorder=3, label="Dominated baselines / off-ridge")
-    ax1.plot([p[1] for p in pareto], [p[2] for p in pareto], "-o", color=C_WALL, lw=2.3, ms=8.0,
-             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="Non-dominated Pareto wall")
+    ax1.scatter([p[1] for p in dominated], [p[2] for p in dominated], s=54, color=C_DOM,
+                edgecolors=C_DOM_EDGE, lw=0.7, alpha=0.88, zorder=3, label="Dominated tested configs")
+    ax1.plot([p[1] for p in pareto], [p[2] for p in pareto], "-o", color=C_WALL, lw=2.2, ms=7.8,
+             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="Empirical Pareto front")
+
+    # Highlight official KIVI-2b (g=32, R=128) cleanly
+    kivi_pt = [p for p in pts_xy if p[0].startswith("KIVI-2b")][0]
+    ax1.scatter([kivi_pt[1]], [kivi_pt[2]], marker="D", s=62, color=C_KIVI, edgecolors="#581C43", lw=0.8, zorder=6,
+                label="Official KIVI-2b (g=32, R=128)")
 
     ann_wall = {
         "K8/V4": (7, -2),
         "OPQ K6/V4": (7, 4),
         "OPQ K5/V3": (7, 5),
         "OPQ K4(q4_0)/V2": (6, 8),
-        "OPQ K4(LM)/V2": (7, -2),
+        "OPQ K4(LM)/V2": (7, -3),
         "K3/V2": (-34, 8),
     }
     ann_dom = {
         "PolyKV K8/V3": (-58, -12),
         "TQ-Outl 3.5b": (-58, 7),
-        "TQ-3.5 blk32": (-62, -11),
-        "Sym K3/V3": (-52, -10),
-        "Rev K2/V4": (-50, 6),
-        "TQ-Outl 2.5b": (-62, 5),
+        "Unif q3_0 blk32": (-64, -12),
+        "Sym K3/V3": (-50, -10),
+        "Rev K2/V4": (-48, 6),
+        "TQ-Outl 2.5b": (-60, 5),
     }
     for lbl, xi, yi in pareto:
         if lbl in ann_wall:
             dx, dy = ann_wall[lbl]
             ax1.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
-                         fontsize=6.8, fontweight="bold", color="#991B1B")
+                         fontsize=6.9, fontweight="bold", color="#991B1B")
     for lbl, xi, yi in dominated:
         if lbl in ann_dom:
             dx, dy = ann_dom[lbl]
             ax1.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
-                         fontsize=6.4, color="#4B5563")
+                         fontsize=6.5, color="#4B5563")
+    ax1.annotate("KIVI-2b\n(KL=0.128)", (kivi_pt[1], kivi_pt[2]), xytext=(-56, -24), textcoords="offset points",
+                 fontsize=6.7, fontweight="bold", color="#7C2D5B",
+                 arrowprops=dict(arrowstyle="->", color="#7C2D5B", lw=0.8))
 
     ax1.set_xlim(2.35, 6.55)
     ax1.set_ylim(-0.55, 2.75)
     ax1.set_xlabel(r"KV Compression Ratio ($16 / \mathrm{bpe}$, higher is better)")
     ax1.set_ylabel(r"Fidelity $-\log_{10}(\mathrm{KL})$ (higher is better)")
-    ax1.set_title("(a) KV Rate-Fidelity Pareto Wall (Qwen3-4B)")
+    ax1.set_title("(a) Qwen3-4B Empirical Pareto Front (8K WikiText)")
     ax1.legend(loc="lower left", fontsize=6.8, frameon=True, framealpha=0.92)
 
-    # --- Panel (b): 24 GB Single-GPU Context-Retrieval Pareto Wall (Qwen4-35B-A3B) ---
-    cap_wall = [("q4_0 (4.50b)", 640.0, 100.0), ("OPQuant (3.31b+Q8)", 1048.6, 100.0)]
-    cap_dom  = [("INT8 (~8.25b)", 256.0, 100.0), ("q3_0 (3.75b)", 640.0, 0.0), ("q2_0 (2.75b)", 1048.6, 0.0)]
-
-    ax2.scatter([p[1] for p in cap_dom], [p[2] for p in cap_dom], s=66, color=C_DOM,
-                edgecolors=C_DOM_EDGE, lw=0.8, zorder=3, label="Dominated / collapsed")
-    ax2.plot([p[1] for p in cap_wall], [p[2] for p in cap_wall], "-o", color=C_WALL, lw=2.3, ms=8.5,
-             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="24 GB VRAM Pareto wall")
-    ax2.fill_between([0, 1048.6], [0, 0], [100, 100], color="#FEE2E2", alpha=0.18, zorder=1)
-
-    ax2.annotate("OPQuant 1M\n(100%, 215 MiB free)", (1048.6, 100.0), xytext=(-92, -26),
-                 textcoords="offset points", fontsize=7.0, fontweight="bold", color="#991B1B")
-    ax2.annotate("q4_0 cap\n(OOM >655K)", (640.0, 100.0), xytext=(-36, -26),
-                 textcoords="offset points", fontsize=6.8, fontweight="bold", color="#991B1B")
-    ax2.annotate("INT8 cap", (256.0, 100.0), xytext=(-14, -20), textcoords="offset points", fontsize=6.8, color="#4B5563")
-    ax2.annotate("q3_0 (0%)", (640.0, 0.0), xytext=(-22, 8), textcoords="offset points", fontsize=6.8, color="#4B5563")
-    ax2.annotate("q2_0 (0%)", (1048.6, 0.0), xytext=(-44, 8), textcoords="offset points", fontsize=6.8, color="#4B5563")
-
-    ax2.set_xlim(120, 1140)
-    ax2.set_ylim(-12, 116)
-    ax2.set_xlabel("In-VRAM Context Capacity (K tokens, RTX 3090)")
-    ax2.set_ylabel("Retrieval Accuracy (NIAH / RULER %)")
-    ax2.set_title("(b) 24 GB Serving Pareto Wall (35B-A3B)")
-    ax2.legend(loc="center left", fontsize=6.8, frameon=True, framealpha=0.92)
-
-    # --- Panel (c): GPU Vector-Quantization Throughput-Accuracy Pareto Wall (OpenAI3-1536) ---
-    r = oai["results"]
-    vq_pts = [
-        ("OPQ K4 q4_0", 0.1 / r["opquant_k4_q4_0"]["quant_time_s"], -math.log10(r["opquant_k4_q4_0"]["ip_mse_dprod"])),
-        ("OPQ V2-Voro", 0.1 / r["opquant_v2_voronoi"]["quant_time_s"], -math.log10(r["opquant_v2_voronoi"]["ip_mse_dprod"])),
-        ("TQ-MSE 4b", 0.1 / r["turboquant_mse_4b"]["quant_time_s"], -math.log10(r["turboquant_mse_4b"]["ip_mse_dprod"])),
-        ("TQ-MSE 3b", 0.1 / r["turboquant_mse_3b"]["quant_time_s"], -math.log10(r["turboquant_mse_3b"]["ip_mse_dprod"])),
-        ("TQ-MSE 2b", 0.1 / r["turboquant_mse_2b"]["quant_time_s"], -math.log10(r["turboquant_mse_2b"]["ip_mse_dprod"])),
-        ("TQ-prod 4b", 0.1 / r["turboquant_prod_4b"]["quant_time_s"], -math.log10(r["turboquant_prod_4b"]["ip_mse_dprod"])),
-        ("TQ-prod 3b", 0.1 / r["turboquant_prod_3b"]["quant_time_s"], -math.log10(r["turboquant_prod_3b"]["ip_mse_dprod"])),
-        ("TQ-prod 2b", 0.1 / r["turboquant_prod_2b"]["quant_time_s"], -math.log10(r["turboquant_prod_2b"]["ip_mse_dprod"])),
+    # --- Panel (b): 6-Model Preregistered Zero-Shot Gamma Regret (Max Regret Across B6 & B8) ---
+    model_order = [
+        ("Qwen2.5-3B*", "Qwen2.5-3B"),
+        ("Qwen3-4B", "Qwen3-4B-Instruct"),
+        ("SmolLM2*", "SmolLM2-1.7B-Instruct"),
+        ("Llama-3.1-8B", "Llama-3.1-8B-Instruct"),
+        ("Phi-3.5*", "Phi-3.5-mini-instruct"),
+        ("Mistral-7B*", "Mistral-7B-Instruct-v0.3"),
     ]
-    vq_wall, vq_dom = [], []
-    for i, (lbl, xi, yi) in enumerate(vq_pts):
-        is_dom = any((xj >= xi and yj >= yi and (xj > xi or yj > yi)) for j, (_, xj, yj) in enumerate(vq_pts) if j != i)
-        (vq_dom if is_dom else vq_wall).append((lbl, xi, yi))
-    vq_wall.sort(key=lambda t: t[1])
+    r_g42, r_fix, r_sym = [], [], []
+    for _, mk in model_order:
+        v = g_ver["models"][mk]["verification"]
+        r_g42.append(max(v["B6"]["regret_gamma42"], v["B8"]["regret_gamma42"]))
+        r_fix.append(max(v["B6"]["regret_null2_fix2b"], v["B8"]["regret_null2_fix2b"]))
+        r_sym.append(max(v["B6"]["regret_null1_sym"], v["B8"]["regret_null1_sym"]))
 
-    ax3.scatter([p[1] for p in vq_dom], [p[2] for p in vq_dom], s=60, color=C_DOM,
-                edgecolors=C_DOM_EDGE, lw=0.7, alpha=0.88, zorder=3, label="Dominated (TurboQuant)")
-    ax3.plot([p[1] for p in vq_wall], [p[2] for p in vq_wall], "-o", color=C_WALL, lw=2.3, ms=8.0,
-             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="Non-dominated Pareto wall")
+    xb = np.arange(len(model_order))
+    wb = 0.26
+    b_g = ax2.bar(xb - wb, r_g42, wb, color=C_OPQ, edgecolor=C_OPQ_DARK, lw=0.7,
+                  label=r"Zero-shot $\hat{\gamma}_{42}$ (mean 1.02x, max 1.16x)")
+    b_f = ax2.bar(xb,      r_fix, wb, color=C_UNIF, edgecolor="#92400E", lw=0.7,
+                  label="Fixed 2-bit gap (mean 1.10x, max 1.96x)")
+    b_s = ax2.bar(xb + wb, r_sym, wb, color=C_WALL, edgecolor="#7F1D1D", lw=0.7, alpha=0.88,
+                  label="Symmetric split (mean 3.68x, max 24.5x)")
 
-    vq_ann = {
-        "OPQ K4 q4_0": (-68, 7), "OPQ V2-Voro": (-68, -14), "TQ-MSE 4b": (7, 5),
-        "TQ-prod 4b": (7, -3), "TQ-MSE 2b": (7, -3), "TQ-prod 2b": (7, -3),
-    }
-    for lbl, xi, yi in vq_wall:
-        if lbl in vq_ann:
-            dx, dy = vq_ann[lbl]
-            ax3.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
-                         fontsize=6.9, fontweight="bold", color="#991B1B")
-    for lbl, xi, yi in vq_dom:
-        if lbl in vq_ann:
-            dx, dy = vq_ann[lbl]
-            ax3.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
-                         fontsize=6.6, color="#4B5563")
+    ax2.axhline(1.0, color="#334155", ls="--", lw=0.9, zorder=1)
+    ax2.set_yscale("log")
+    ax2.set_ylim(0.88, 45.0)
 
-    ax3.set_xlim(0.3, 6.95)
-    ax3.set_ylim(3.25, 5.45)
-    ax3.set_xlabel("RTX 3090 Encoding Throughput (M vecs/s)")
-    ax3.set_ylabel(r"IP Accuracy $-\log_{10}(D_{\mathrm{prod}})$")
-    ax3.set_title("(c) GPU VQ Pareto Wall (OpenAI3-1536)")
-    ax3.legend(loc="lower right", fontsize=6.8, frameon=True, framealpha=0.92)
+    for bars, col in [(b_g, C_OPQ_DARK), (b_f, "#92400E"), (b_s, "#991B1B")]:
+        for bar in bars:
+            h = bar.get_height()
+            lbl = f"{h:.1f}x" if h >= 2.0 else f"{h:.2f}x"
+            ax2.text(bar.get_x() + bar.get_width() / 2.0, h * 1.07, lbl,
+                     ha="center", va="bottom", fontsize=6.1, fontweight="bold", color=col, rotation=90)
 
-    fig.tight_layout(w_pad=1.5)
+    ax2.set_xticks(xb)
+    ax2.set_xticklabels([m[0] for m in model_order], fontsize=7.6)
+    ax2.set_ylabel("Worst-Case KL Regret vs. Oracle (B6/B8, log)")
+    ax2.set_title(r"(b) Preregistered 6-Model $\hat{\gamma}_{42}$ Regret (PASS_ADAPTIVE)")
+    ax2.legend(loc="upper right", fontsize=6.6, frameon=True, framealpha=0.93)
+    ax2.text(0.02, 0.96, "*Strictly blind 4-model subtotal: 7/8 hit-or-tie, 1.031x mean / 1.158x max (SHA 6882fc9)",
+             transform=ax2.transAxes, va="top", ha="left", fontsize=6.3, color="#334155",
+             bbox=dict(boxstyle="round,pad=0.25", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7))
+
+    fig.tight_layout(w_pad=1.8)
     save_fig(fig, "fig6_pareto_walls")
 
 def main():
