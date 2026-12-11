@@ -92,7 +92,7 @@ def make_fig1():
     ax1.plot([wt[k]["packed_bpe"] for k in tq_m_keys], [wt[k]["mean_kl"] for k in tq_m_keys],
              ":^", color="#E66101", lw=1.4, ms=5.6, alpha=0.85, zorder=3, label="TurboQuant-MSE (uniform split)")
 
-    ax1.scatter([wt["kivi_2b"]["packed_bpe"]], [wt["kivi_2b"]["mean_kl"]], marker="D", s=58, color=C_KIVI, zorder=5, label="KIVI 2-bit (+64-tok BF16 res.)")
+    ax1.scatter([wt["kivi_2b"]["packed_bpe"]], [wt["kivi_2b"]["mean_kl"]], marker="D", s=58, color=C_KIVI, zorder=5, label="KIVI 2-bit (g=64, R<=64)*")
     ax1.scatter([wt["uniform_fwht_q3"]["packed_bpe"]], [wt["uniform_fwht_q3"]["mean_kl"]], marker="P", s=68, color=C_UNIF, zorder=5, label="Uniform FWHT q3_0 (K3/V3)")
     ax1.scatter([wt["polykv_k8v3"]["packed_bpe"]], [wt["polykv_k8v3"]["mean_kl"]], marker="*", s=125, color=C_POLY, zorder=5, label="PolyKV (K8/V3)")
     ax1.scatter([wt["opquant_rev"]["packed_bpe"]], [wt["opquant_rev"]["mean_kl"]], marker="X", s=68, color=C_REV, zorder=4, label="Reversed ablation (K2-Voro/V4)")
@@ -427,7 +427,7 @@ def make_fig5():
         ("OPQ-K5V3\n(4.13b)", 89.0, 100.0),
         ("TQ-Outl\n(3.63b)", q3_outl["gsm8k"]["turboquant_outlier_3.5"]["accuracy"] * 100,
                              q3_outl["ruler_32k_clean"]["turboquant_outlier_3.5"]["mean"] * 100),
-        ("KIVI-2b\n(2.50b)", q3_main["gsm8k"]["kivi_2b"]["accuracy"] * 100,
+        ("KIVI-2b*\n(g64)", q3_main["gsm8k"]["kivi_2b"]["accuracy"] * 100,
                              q3_foll["ruler_32k_clean"]["kivi_2b"]["mean"] * 100),
         ("Unif-Q3\n(3.50b)", q3_main["gsm8k"]["uniform_fwht_q3"]["accuracy"] * 100,
                              q3_foll["ruler_32k_clean"]["uniform_fwht_q3"]["mean"] * 100),
@@ -460,7 +460,7 @@ def make_fig5():
         ("OPQ-K5V3\n(4.13b)", "opquant_k5v3"),
         ("TQ-Outl\n(3.63b)", "turboquant_outlier_3.5"),
         ("TQ-Outl\n(2.63b)", "turboquant_outlier_2.5"),
-        ("KIVI-2b\n(2.50b)", "kivi_2b"),
+        ("KIVI-2b*\n(g64)", "kivi_2b"),
     ]
     lb_present = [(lbl, k) for lbl, k in lb_order if k in lb_l]
     if len(lb_present) >= 4:
@@ -478,7 +478,7 @@ def make_fig5():
         ax2.legend(loc="upper right", fontsize=6.8, frameon=True, framealpha=0.92)
         ax2.set_title("(b) Llama-3.1-8B (GSM8K & LongBench-E)")
     else:
-        methods_b = [("BF16\n(16b)", "bf16"), ("OPQuant\n(3.31b)", "opquant"), ("TQ-Outl\n(3.63b)", "turboquant_outlier_3.5"), ("KIVI-2b\n(2.50b)", "kivi_2b")]
+        methods_b = [("BF16\n(16b)", "bf16"), ("OPQuant\n(3.31b)", "opquant"), ("TQ-Outl\n(3.63b)", "turboquant_outlier_3.5"), ("KIVI-2b*\n(g64)", "kivi_2b")]
         xb = np.arange(len(methods_b))
         bb = ax2.bar(xb, [gsm_l[k]["accuracy"] * 100 for _, k in methods_b], 0.52, color=[C_BF16, C_OPQ, C_TQ, C_KIVI])
         ax2.set_xticks(xb)

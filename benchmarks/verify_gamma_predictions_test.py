@@ -6,11 +6,10 @@ STAGE 2 (HELD-OUT TEST VERIFICATION): Evaluates Stage-1 Preregistered Prediction
 - Evaluates ALL splits on DISJOINT WikiText-103 `test` split (4,096 tokens = 16 x 256-token chunks).
 - Computes 16-chunk paired bootstrap 95% CIs (seed=2026, 10,000 resamples) to distinguish
   statistically significant wins from ties.
-- Computes:
-    1. Top-1 exact hit rate & within-95%-CI-tie hit rate vs. preregistered pass/fail rule
-    2. Comparison vs. Null 1 (symmetric) and Null 2 (fixed 2-bit gap)
-    3. Quantitative Spearman rho and median relative error on predicted vs. measured KL ratios
-    4. Cross-model matched block-32 check: K4(q4_0)/V2 (3.313 bpe) vs K3(blk32-LM)/V3(blk32-LM) (3.500 bpe).
+- Evaluates the preregistered 3-outcome verdict strictly on the SOLE primary predictor (`gamma_42`),
+  reporting exact hits AND 95%-CI tie hits for `gamma_42`, Null 1 (symmetric), and Null 2 (fixed 2-bit gap),
+  within-cell Spearman rho (averaged across the 12 cells, never pooled raw KLs), and non-anchor
+  KL ratio error vs. a fixed `gamma = 16` (constant 2-bit gap) surrogate.
 """
 
 import gc
@@ -37,8 +36,8 @@ sys.path.insert(0, str(OPQ_DIR / "benchmarks"))
 import bench_qwen3_competition as bq
 from bench_predictive_gamma_law import GeneralSplitQuantizer
 
-B6_SPECS = [("K2/V4", "split_k2_v4"), ("K3/V3", "split_k3_v3"), ("K4/V2", "split_k4_v2")]
-B8_SPECS = [("K3/V5", "split_k3_v5"), ("K4/V4", "split_k4_v4"), ("K5/V3", "split_k5_v3"), ("K6/V2", "split_k6_v2")]
+B6_SPECS = [("K2/V4", "split_k2_v4", 2, 4), ("K3/V3", "split_k3_v3", 3, 3), ("K4/V2", "split_k4_v2", 4, 2)]
+B8_SPECS = [("K3/V5", "split_k3_v5", 3, 5), ("K4/V4", "split_k4_v4", 4, 4), ("K5/V3", "split_k5_v3", 5, 3), ("K6/V2", "split_k6_v2", 6, 2)]
 EXTRA_SPECS = [("K4(q4_0)/V2", "k4q40_v2"), ("K3(blk32)/V3(blk32)", "sym_k3blk32_v3blk32")]
 
 
@@ -53,7 +52,6 @@ def spearman_rho(x, y):
 
 @torch.no_grad()
 def eval_test_chunked(model, input_ids, spec, hd, nl, device, ref_lp=None, chunk=256):
-    """Evaluates 4,096 tokens in 16 x 256-token chunks and returns per-chunk KL vector (len 16)."""
     seq_len = input_ids.shape[1] - 1
     q = GeneralSplitQuantizer(spec, hd, device)
     c = bq.QuantizedDynamicCache(q, nl)
@@ -105,7 +103,8 @@ def main():
     test_text = "\n\n".join(r["text"] for r in test_rows if r["text"].strip())
 
     results = {}
-    all_pred_ratios_42, all_pred_ratios_emp, all_meas_ratios = [], [], []
+    cell_rhos_42, cell_rhos_emp, cell_rhos_fix16 = [], [], []
+    non_anchor_rel_err_42, non_anchor_rel_err_emp, non_anchor_rel_err_fix16 = [], [], []
 
     for short_name, pinfo in pred_data["models"].items():
         repo_id = pinfo["repo_id"]
@@ -122,7 +121,8 @@ def main():
 
         splits_out = {"bf16": {"ppl": round(bf16_ppl, 4), "mean_kl": 0.0, "top1_agree": 1.0}}
         chunk_kls = {}
-        for label, sp in B6_SPECS + B8_SPECS + EXTRA_SPECS:
+        for item in [(l, s) for l, s, _, _ in B6_SPECS + B8_SPECS] + EXTRA_SPECS:
+            label, sp = item
             ppl, mkl, top1, ck, _ = eval_test_chunked(model, test_ids, sp, hd, nl, device, ref_lp=test_ref)
             splits_out[label] = {
                 "ppl": round(ppl, 4),
@@ -137,19 +137,18 @@ def main():
         gc.collect()
         torch.cuda.empty_cache()
 
-        # Analyze B=6 and B=8 with 16-chunk paired bootstrap CIs
+        gamma_42 = float(pinfo["estimates"]["gamma_42"])
         ver = {}
         for bname, specs, sym_lbl, fix_lbl, pkey42, pkey43, pkey_emp, rkey42, rkey_emp in [
             ("B6", B6_SPECS, "K3/V3", "K4/V2", "B6_gamma42", "B6_gamma43", "B6_emp_slope", "predicted_ratios_B6_42", "predicted_ratios_B6_emp"),
             ("B8", B8_SPECS, "K4/V4", "K5/V3", "B8_gamma42", "B8_gamma43", "B8_emp_slope", "predicted_ratios_B8_42", "predicted_ratios_B8_emp"),
         ]:
-            labels = [lbl for lbl, _ in specs]
+            labels = [lbl for lbl, _, _, _ in specs]
             emp_best = min(labels, key=lambda l: splits_out[l]["mean_kl"])
             pred42 = pinfo["preregistered_predictions"][pkey42]
             pred43 = pinfo["preregistered_predictions"][pkey43]
             pred_emp = pinfo["preregistered_predictions"][pkey_emp]
 
-            # Paired CI of each split vs empirical best (a split is a statistical tie if 95% CI includes 0)
             ties = [emp_best]
             ci_vs_best = {}
             for lbl in labels:
@@ -161,15 +160,34 @@ def main():
                     if lo <= 0.0 <= hi:
                         ties.append(lbl)
 
-            # Quantitative KL ratio accuracy relative to pred42
-            meas_base = splits_out[pred42]["mean_kl"]
-            meas_ratios = {lbl: round(splits_out[lbl]["mean_kl"] / max(meas_base, 1e-12), 4) for lbl in labels}
-            pred_ratios_42 = pinfo["preregistered_predictions"][rkey42]
-            pred_ratios_emp = pinfo["preregistered_predictions"][rkey_emp]
+            # Within-cell ratios relative to EACH CELL'S EMPIRICAL BEST (excluding the trivial 1.0 anchor)
+            meas_best_kl = splits_out[emp_best]["mean_kl"]
+            meas_vs_best = {lbl: splits_out[lbl]["mean_kl"] / max(meas_best_kl, 1e-12) for lbl in labels}
+
+            pr42_raw = pinfo["preregistered_predictions"][rkey42]
+            premp_raw = pinfo["preregistered_predictions"][rkey_emp]
+            # Re-normalize predicted ratios to emp_best for exact apple-to-apple comparison against fixed gamma=16
+            pr42_vs_best = {lbl: pr42_raw[lbl] / max(pr42_raw[emp_best], 1e-12) for lbl in labels}
+            premp_vs_best = {lbl: premp_raw[lbl] / max(premp_raw[emp_best], 1e-12) for lbl in labels}
+            fix16_raw = {lbl: 16.0 * (4.0 ** (-bk)) + (4.0 ** (-bv)) for lbl, _, bk, bv in specs}
+            fix16_vs_best = {lbl: fix16_raw[lbl] / max(fix16_raw[emp_best], 1e-12) for lbl in labels}
+
+            # Within-cell Spearman rho (never pooled across budgets/models!)
+            rho_42 = spearman_rho([pr42_raw[l] for l in labels], [splits_out[l]["mean_kl"] for l in labels])
+            rho_emp = spearman_rho([premp_raw[l] for l in labels], [splits_out[l]["mean_kl"] for l in labels])
+            rho_fix16 = spearman_rho([fix16_raw[l] for l in labels], [splits_out[l]["mean_kl"] for l in labels])
+            cell_rhos_42.append(rho_42)
+            cell_rhos_emp.append(rho_emp)
+            cell_rhos_fix16.append(rho_fix16)
+
+            # Non-anchor relative errors (excluding emp_best where both = 1.0 identically)
             for lbl in labels:
-                all_pred_ratios_42.append(pred_ratios_42[lbl])
-                all_pred_ratios_emp.append(pred_ratios_emp[lbl])
-                all_meas_ratios.append(meas_ratios[lbl])
+                if lbl == emp_best:
+                    continue
+                mval = meas_vs_best[lbl]
+                non_anchor_rel_err_42.append(abs(pr42_vs_best[lbl] - mval) / max(mval, 1e-9))
+                non_anchor_rel_err_emp.append(abs(premp_vs_best[lbl] - mval) / max(mval, 1e-9))
+                non_anchor_rel_err_fix16.append(abs(fix16_vs_best[lbl] - mval) / max(mval, 1e-9))
 
             ver[bname] = {
                 "emp_best": emp_best,
@@ -178,25 +196,32 @@ def main():
                 "pred_gamma42": pred42,
                 "hit_exact_42": pred42 == emp_best,
                 "hit_or_tie_42": pred42 in ties,
-                "regret_gamma42": round(splits_out[pred42]["mean_kl"] / max(splits_out[emp_best]["mean_kl"], 1e-12), 4),
-                "pred_gamma43": pred43,
-                "hit_or_tie_43": pred43 in ties,
-                "regret_gamma43": round(splits_out[pred43]["mean_kl"] / max(splits_out[emp_best]["mean_kl"], 1e-12), 4),
-                "pred_emp_slope": pred_emp,
-                "hit_or_tie_emp": pred_emp in ties,
-                "regret_emp_slope": round(splits_out[pred_emp]["mean_kl"] / max(splits_out[emp_best]["mean_kl"], 1e-12), 4),
-                "regret_null1_sym": round(splits_out[sym_lbl]["mean_kl"] / max(splits_out[emp_best]["mean_kl"], 1e-12), 4),
-                "regret_null2_fix2b": round(splits_out[fix_lbl]["mean_kl"] / max(splits_out[emp_best]["mean_kl"], 1e-12), 4),
-                "meas_ratios_vs_pred42": meas_ratios,
+                "regret_gamma42": round(splits_out[pred42]["mean_kl"] / max(meas_best_kl, 1e-12), 4),
+                "null1_sym_exact": sym_lbl == emp_best,
+                "null1_sym_hit_or_tie": sym_lbl in ties,
+                "regret_null1_sym": round(splits_out[sym_lbl]["mean_kl"] / max(meas_best_kl, 1e-12), 4),
+                "null2_fix2b_exact": fix_lbl == emp_best,
+                "null2_fix2b_hit_or_tie": fix_lbl in ties,
+                "regret_null2_fix2b": round(splits_out[fix_lbl]["mean_kl"] / max(meas_best_kl, 1e-12), 4),
+                "secondary_pred_gamma43": pred43,
+                "secondary_hit_or_tie_43": pred43 in ties,
+                "secondary_regret_gamma43": round(splits_out[pred43]["mean_kl"] / max(meas_best_kl, 1e-12), 4),
+                "secondary_pred_emp_slope": pred_emp,
+                "secondary_hit_or_tie_emp": pred_emp in ties,
+                "secondary_regret_emp_slope": round(splits_out[pred_emp]["mean_kl"] / max(meas_best_kl, 1e-12), 4),
+                "within_cell_rho_42": round(rho_42, 4),
+                "within_cell_rho_fix16": round(rho_fix16, 4),
+                "meas_ratios_vs_emp_best": {l: round(v, 4) for l, v in meas_vs_best.items()},
+                "pred42_ratios_vs_emp_best": {l: round(v, 4) for l, v in pr42_vs_best.items()},
+                "fix16_ratios_vs_emp_best": {l: round(v, 4) for l, v in fix16_vs_best.items()},
             }
             print(
                 f"  [VER {short_name} {bname}] pred42={pred42} emp={emp_best} ties={ties} | "
-                f"regret: pred42={ver[bname]['regret_gamma42']:.3f}x, pred_emp={ver[bname]['regret_emp_slope']:.3f}x, "
-                f"sym={ver[bname]['regret_null1_sym']:.2f}x, fix2b={ver[bname]['regret_null2_fix2b']:.3f}x",
+                f"regret: pred42={ver[bname]['regret_gamma42']:.3f}x, sym={ver[bname]['regret_null1_sym']:.2f}x, "
+                f"fix2b={ver[bname]['regret_null2_fix2b']:.3f}x | rho42={rho_42:.2f}",
                 flush=True,
             )
 
-        # Matched block-32 comparison (3.313 vs 3.500 bpe)
         md_b32, lo_b32, hi_b32 = paired_ci_diff(chunk_kls["K4(q4_0)/V2"], chunk_kls["K3(blk32)/V3(blk32)"])
         ver["block32_check"] = {
             "k4q40_v2_kl": splits_out["K4(q4_0)/V2"]["mean_kl"],
@@ -206,37 +231,78 @@ def main():
         }
         results[short_name] = {"splits_test_4k": splits_out, "verification": ver}
 
-    # Global summary across all 6 models x 2 budgets = 12 checks
     checks = [results[m]["verification"][b] for m in results for b in ("B6", "B8")]
-    rel_err_42 = np.abs(np.array(all_pred_ratios_42) - np.array(all_meas_ratios)) / np.maximum(np.array(all_meas_ratios), 1e-9)
-    rel_err_emp = np.abs(np.array(all_pred_ratios_emp) - np.array(all_meas_ratios)) / np.maximum(np.array(all_meas_ratios), 1e-9)
+    g42_exact = sum(int(c["hit_exact_42"]) for c in checks)
+    g42_tie = sum(int(c["hit_or_tie_42"]) for c in checks)
+    sym_exact = sum(int(c["null1_sym_exact"]) for c in checks)
+    sym_tie = sum(int(c["null1_sym_hit_or_tie"]) for c in checks)
+    fix_exact = sum(int(c["null2_fix2b_exact"]) for c in checks)
+    fix_tie = sum(int(c["null2_fix2b_hit_or_tie"]) for c in checks)
+
+    mean_reg_42 = float(np.mean([c["regret_gamma42"] for c in checks]))
+    max_reg_42 = float(np.max([c["regret_gamma42"] for c in checks]))
+    mean_reg_sym = float(np.mean([c["regret_null1_sym"] for c in checks]))
+    max_reg_sym = float(np.max([c["regret_null1_sym"] for c in checks]))
+    mean_reg_fix = float(np.mean([c["regret_null2_fix2b"] for c in checks]))
+    max_reg_fix = float(np.max([c["regret_null2_fix2b"] for c in checks]))
+
+    med_err_42 = float(np.median(non_anchor_rel_err_42))
+    med_err_emp = float(np.median(non_anchor_rel_err_emp))
+    med_err_fix16 = float(np.median(non_anchor_rel_err_fix16))
+
+    cond_a = (g42_tie >= 10) and (g42_exact >= 8)
+    cond_b = (mean_reg_42 < mean_reg_sym) and (max_reg_42 < max_reg_sym)
+    worse_than_fix = mean_reg_42 > mean_reg_fix + 1e-6
+    beats_fix = (mean_reg_42 < mean_reg_fix - 1e-6) or (max_reg_42 < max_reg_fix - 1e-6) or (med_err_42 < med_err_fix16 - 1e-4)
+
+    if (not cond_a) or (not cond_b) or worse_than_fix:
+        verdict = "FALSIFIED"
+    elif beats_fix:
+        verdict = "PASS_ADAPTIVE"
+    else:
+        verdict = "INCONCLUSIVE_VS_FIXED_GAP"
 
     summary = {
         "preregistered_commit_sha": git_sha,
         "verified_at_utc": datetime.utcnow().isoformat() + "Z",
+        "preregistered_verdict": verdict,
         "n_models": len(results),
         "n_checks": len(checks),
-        "gamma42_exact_hits": sum(int(c["hit_exact_42"]) for c in checks),
-        "gamma42_hit_or_tie": sum(int(c["hit_or_tie_42"]) for c in checks),
-        "gamma43_hit_or_tie": sum(int(c["hit_or_tie_43"]) for c in checks),
-        "emp_slope_hit_or_tie": sum(int(c["hit_or_tie_emp"]) for c in checks),
-        "mean_regret_gamma42": round(float(np.mean([c["regret_gamma42"] for c in checks])), 4),
-        "max_regret_gamma42": round(float(np.max([c["regret_gamma42"] for c in checks])), 4),
-        "mean_regret_emp_slope": round(float(np.mean([c["regret_emp_slope"] for c in checks])), 4),
-        "max_regret_emp_slope": round(float(np.max([c["regret_emp_slope"] for c in checks])), 4),
-        "mean_regret_null1_sym": round(float(np.mean([c["regret_null1_sym"] for c in checks])), 4),
-        "max_regret_null1_sym": round(float(np.max([c["regret_null1_sym"] for c in checks])), 4),
-        "mean_regret_null2_fix2b": round(float(np.mean([c["regret_null2_fix2b"] for c in checks])), 4),
-        "max_regret_null2_fix2b": round(float(np.max([c["regret_null2_fix2b"] for c in checks])), 4),
-        "spearman_rho_ratios_42": round(spearman_rho(all_pred_ratios_42, all_meas_ratios), 4),
-        "median_rel_err_ratios_42": round(float(np.median(rel_err_42)), 4),
-        "spearman_rho_ratios_emp": round(spearman_rho(all_pred_ratios_emp, all_meas_ratios), 4),
-        "median_rel_err_ratios_emp": round(float(np.median(rel_err_emp)), 4),
+        "primary_gamma42": {
+            "exact_hits": g42_exact,
+            "hit_or_tie_95ci": g42_tie,
+            "mean_regret": round(mean_reg_42, 4),
+            "max_regret": round(max_reg_42, 4),
+            "mean_within_cell_spearman_rho": round(float(np.mean(cell_rhos_42)), 4),
+            "median_non_anchor_ratio_rel_err": round(med_err_42, 4),
+        },
+        "null1_symmetric": {
+            "exact_hits": sym_exact,
+            "hit_or_tie_95ci": sym_tie,
+            "mean_regret": round(mean_reg_sym, 4),
+            "max_regret": round(max_reg_sym, 4),
+        },
+        "null2_fixed_2bit_gap": {
+            "exact_hits": fix_exact,
+            "hit_or_tie_95ci": fix_tie,
+            "mean_regret": round(mean_reg_fix, 4),
+            "max_regret": round(max_reg_fix, 4),
+            "mean_within_cell_spearman_rho_gamma16": round(float(np.mean(cell_rhos_fix16)), 4),
+            "median_non_anchor_ratio_rel_err_gamma16": round(med_err_fix16, 4),
+        },
+        "secondary_diagnostics": {
+            "gamma43_hit_or_tie": sum(int(c["secondary_hit_or_tie_43"]) for c in checks),
+            "gamma43_mean_regret": round(float(np.mean([c["secondary_regret_gamma43"] for c in checks])), 4),
+            "emp_slope_hit_or_tie": sum(int(c["secondary_hit_or_tie_emp"]) for c in checks),
+            "emp_slope_mean_regret": round(float(np.mean([c["secondary_regret_emp_slope"] for c in checks])), 4),
+            "emp_slope_mean_within_cell_rho": round(float(np.mean(cell_rhos_emp)), 4),
+            "emp_slope_median_non_anchor_ratio_rel_err": round(med_err_emp, 4),
+        },
         "wall_min": round((time.time() - t0) / 60.0, 2),
     }
 
     OUT_PATH.write_text(json.dumps({"summary": summary, "models": results}, indent=2))
-    print(f"\n=== STAGE 2 COMPLETE ===\n{json.dumps(summary, indent=2)}", flush=True)
+    print(f"\n=== STAGE 2 COMPLETE: VERDICT = {verdict} ===\n{json.dumps(summary, indent=2)}", flush=True)
 
 
 if __name__ == "__main__":

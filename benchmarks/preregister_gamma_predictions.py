@@ -125,10 +125,15 @@ def main():
             "null_2_fixed_2bit_gap": {"B6": "K4/V2", "B8": "K5/V3"},
         },
         "pass_fail_criteria": {
-            "criterion_1_split_selection": "Predicted split (gamma_42) is best or statistically tied with best (95% 16-chunk paired bootstrap CI crosses 0) on >= 10/12 model-budget checks (>= 5/6 models per budget).",
-            "criterion_2_beat_symmetric": "Predicted splits achieve strictly lower mean and worst-case regret than Null 1 (symmetric) on both B=6 and B=8.",
-            "criterion_3_non_triviality_vs_fixed_gap": "Report explicitly whether models show heterogeneous optimal gaps (where gamma_42 diverges from Null 2 fixed 2-bit gap) AND whether quantitative off-ridge KL ratio predictions beat fixed-gap/symmetric rankings with Spearman rho >= 0.85 across all 42 (model x split) pairs.",
-            "criterion_4_slope_audit": "Directly report empirical decay exponents (beta_K, beta_V) vs theoretical 2.0 (4^-b) to identify where small-noise 4^-b holds vs breaks down.",
+            "sole_primary_predictor": "gamma_42 (2-probe 4^-b law from K4 & V2). gamma_43 and emp_slope are strictly secondary diagnostics and do NOT count toward primary pass/fail.",
+            "three_outcome_verdict_rule": {
+                "PASS_ADAPTIVE": "Primary predictor gamma_42 achieves (a) >= 10/12 hit-or-tie AND >= 8/12 strict Top-1 exact hits, (b) strictly lower mean & max regret than Null 1 (symmetric), AND (c) strictly lower mean or max regret than Null 2 (fixed 2-bit gap) OR strictly lower median relative error on within-cell non-anchor KL ratios than a fixed gamma=16 (2-bit gap) surrogate.",
+                "INCONCLUSIVE_VS_FIXED_GAP": "Primary predictor gamma_42 meets (a) and (b) (beating symmetric) but ties Null 2 (fixed 2-bit gap) on both split regret and within-cell ratio error because tested models fall in a homogeneous ~2-bit-gap regime.",
+                "FALSIFIED": "Primary predictor gamma_42 fails (a) (< 10/12 hit-or-tie or < 8/12 exact hits), OR fails (b) (loses to symmetric), OR has strictly worse mean regret than Null 2 (fixed 2-bit gap)."
+            },
+            "within_cell_ratio_metric": "Compute Spearman rho WITHIN each of the 12 (model, budget) cells and average (never pooled raw KLs across budgets/models), and compute median relative error on the 30 non-anchor within-cell KL ratios (KL_split / KL_cell_best, excluding the trivial 1.0 anchor per cell), comparing gamma_42 directly against a fixed gamma=16 surrogate.",
+            "tie_transparency": "Report BOTH strict Top-1 exact hits AND 95%-CI tie-inclusive hits for gamma_42, Null 1 (symmetric), and Null 2 (fixed 2-bit gap) side by side.",
+            "slope_audit": "Report empirical decay exponents (beta_K, beta_V) vs theoretical 2.0 (4^-b) across all 6 models."
         },
     }
 
