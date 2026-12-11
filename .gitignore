@@ -4,3 +4,10 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out

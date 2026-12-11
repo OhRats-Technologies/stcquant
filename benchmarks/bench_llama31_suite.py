@@ -287,7 +287,7 @@ def load_longbench_e_stratified(per_bucket: int = 8):
     data = {}
     with zipfile.ZipFile(LONGBENCH_ZIP) as zf:
         for ds in DATASET2PROMPT.keys():
-            rows = [json.loads(line) for line in zf.read(f"data/{ds}_e.jsonl").decode("utf-8").splitlines() if line.strip()]
+            rows = [json.loads(line) for line in zf.read(f"data/{ds}_e.jsonl").decode("utf-8").split("\n") if line.strip()]
             b0 = [r for r in rows if r["length"] < 4000][:per_bucket]
             b1 = [r for r in rows if 4000 <= r["length"] < 8000][:per_bucket]
             b2 = [r for r in rows if r["length"] >= 8000][:per_bucket]
