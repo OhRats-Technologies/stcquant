@@ -42,7 +42,7 @@
 
 \title{\vspace{-0.35in}\Large\bfseries Decoupled Asymmetric Voronoi Quantization: Formally Verified Compression for Gibbs-Simplex Attention and Vector Search}
 \author{
-  Anonymous Author(s)\thanks{Double-blind submission. Camera-ready system name: \textsc{OPQuant} (OhRats Pack Quantization). All 47 Lean~4 proofs, fused CUDA kernels, and reproducible benchmark harnesses will be released upon publication.}
+  Anonymous Author(s)\thanks{Double-blind submission. All 47 Lean~4 proofs, fused CUDA kernel patches, and reproducible benchmark harnesses are included in the supplementary artifact and will be released upon publication.}
 }
 \date{}
 
@@ -50,7 +50,7 @@
 \maketitle
 
 \begin{abstract}
-High-dimensional vector search, associative memory, and million-token Transformer inference all evaluate a common mathematical primitive: the Gibbs-simplex (softmax) kernel operator $F_\beta(q; K, V) = V^\top \mathrm{softmax}(\beta K q)$, whose memory footprint is dominated by cached Keys and Values. Existing rotation-based quantizers couple bit budgets symmetrically across Keys and Values, rely on floating-point centroid lookup tables (LUTs), and spend a full extra bit per coordinate on a second-stage Quantized Johnson-Lindenstrauss (QJL) pass to remove inner-product bias. We present \textsc{OPQuant}, a formally verified, hardware-exact quantization framework that decouples three orthogonal mechanisms to trace a flexible Pareto frontier for any input and invariant goal: (1) \emph{transform incoherence} via register-level orthonormal \textsc{FWHT-256} ($O(d \log d)$, zero stored matrices), shrinking outlier spikes by $\sqrt{D}$; (2) \emph{reverse water-filling rate allocation} along the optimal asymmetric ridge $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma(N)$, pairing 4-bit block-32 Keys (\texttt{q4\_0}, 144~B/head) with 2-bit Voronoi Values using exact \texttt{int8\_t} ratios $\{-10,-3,+3,+10\}\cdot d$ (68~B/head, 3.313 actual packed bpe); and (3) \emph{gain-shape invariant projection} via a continuous scalar family $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$) that switches losslessly at zero extra bits between global MSE optimality ($\lambda=0$), exact norm preservation ($\lambda=1/2$), and zero-bit unbiased inner-product estimation ($\lambda=1$, eliminating QJL completely). Across 47 machine-checked Lean~4 theorems (zero \texttt{sorry}s, standard axioms only), we prove strict dominance over off-ridge allocations (symmetric \textsc{TurboQuant}, over-skewed \textsc{PolyKV}, reversed \texttt{K2/V4}), prove $<0.00011\%$ relative MSE gap for $\{-10,-3,+3,+10\}\cdot d$, and prove $2.7\times$--$5.0\times$ lower inner-product distortion than QJL-based $\textsc{TurboQuant}_{\text{prod}}$. Empirically, \textsc{OPQuant} cuts inner-product distortion by $2.49\times$--$4.76\times$ over $\textsc{TurboQuant}_{\text{prod}}$ on \texttt{OpenAI3-1536} ($b=1..4$), dominates \textsc{TurboQuant}, \textsc{KIVI}, and \textsc{PolyKV} across \texttt{Qwen3-4B} and \texttt{Llama-3.1-8B}, and serves a 35B-A3B model at 1,048,576 tokens 100\% inside one 24~GB RTX~3090 with 100.0\% RULER 1M recall.
+High-dimensional vector search, associative memory, and million-token Transformer inference all evaluate the Gibbs-simplex (softmax) kernel operator $F_\beta(q; K, V) = V^\top \mathrm{softmax}(\beta K q)$, whose memory footprint is dominated by cached Keys and Values. Recent rotation-based quantizers assign equal bit budgets to Keys and Values, store floating-point centroid lookup tables (LUTs), or spend an extra bit per coordinate on a second-stage Quantized Johnson-Lindenstrauss (QJL) pass to debias inner products. We present \textsc{OPQuant}, a hardware-aligned quantization architecture with 47 machine-checked Lean~4 theorems and lemmas (zero \texttt{sorry}s, standard axioms only) that decouples three classical transform-coding axes: (1) \emph{transform incoherence} via register-level orthonormal \textsc{FWHT-256} ($O(d \log d)$, zero stored matrices), contracting outlier spikes by $\sqrt{D}$; (2) \emph{reverse water-filling rate allocation} guided by the surrogate ridge $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma(N)$, pairing 4-bit block-32 Keys (\texttt{q4\_0}, 144~B/head) with 2-bit Voronoi Values using exact integer-ratio centroids $\{-10,-3,+3,+10\}\cdot d$ (68~B/head, 3.313 actual packed bpe, $<0.00011\%$ relative squared-centroid gap vs. continuous 2-bit Gaussian Lloyd-Max); and (3) \emph{gain-shape invariant projection} via $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$), switching at zero extra bits between MSE optimality ($\lambda=0$), exact norm preservation ($\lambda=1/2$), and RaBitQ-style projection-rescaled inner products ($\lambda=1$, provably unbiased under Haar-random rotations and empirically near-unbiased under fixed \textsc{FWHT-256}). On \texttt{OpenAI3-1536} (100K vectors), \textsc{OPQuant} $s_{\text{ip}}$ cuts inner-product distortion $D_{\text{prod}}$ by $2.49\times$--$5.67\times$ vs. QJL-based $\textsc{TurboQuant}_{\text{prod}}$ across $b=1..4$ and by $6.0\%$--$17.1\%$ vs. uniform-grid Extended RaBitQ ($b=2..4$) at $3.0\times$--$8.8\times$ faster encoding. On LLMs, \textsc{OPQuant} improves the rate-distortion frontier on \texttt{Qwen3-4B}, scores 50.44 vs. 49.21 LongBench-E AVG against 3.625-bit outlier-split \textsc{TurboQuant} on \texttt{Llama-3.1-8B} at $1.79\times$ faster runtime (while trading off 8K WikiText KL), and fits \texttt{Qwen4-35B-A3B} at 1,048,576 tokens 100\% inside a single 24~GB RTX~3090 with 100\% RULER 1M recall across all three tested tasks.
 \end{abstract}
 
 % ==============================================================================
@@ -64,16 +64,16 @@ Prior quantization architectures entangle three distinct choices that should be 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_hero_pareto_vram.pdf}
-  \caption{\textbf{Rate-distortion dominance and 1M-token consumer-GPU serving.} (a) On \texttt{Qwen3-4B-Instruct-2507} (8,192-token WikiText-103), the \textsc{OPQuant} asymmetric ridge ($b_K - b_V = 2$: \texttt{K4/V2}, \texttt{K5/V3}, \texttt{K6/V4}) strictly dominates symmetric \textsc{TurboQuant}, Section~4.3 outlier-split \textsc{TurboQuant}, \textsc{KIVI}, uniform \texttt{q3\_0}, and \textsc{PolyKV} at matched actual packed bits/element. Reversing the split (\texttt{K2-Voro/V4}) increases KL by $29\times$. (b) On one 24~GB RTX~3090 serving \texttt{Qwen4-35B-A3B} with all 10,240 experts and multi-token prediction (MTP), \textsc{OPQuant} fits a 1,048,576-token cache with 215~MiB free VRAM and 100\% RULER 1M recall where \texttt{q4\_0} and \texttt{INT8} OOM.}
+  \caption{\textbf{Rate-distortion frontier and 1M-token consumer-GPU serving.} (a) On \texttt{Qwen3-4B-Instruct-2507} (8,192-token WikiText-103), the \textsc{OPQuant} asymmetric ridge ($b_K - b_V = 2$: \texttt{K4(LM)/V2}, \texttt{K4(q4\_0)/V2}, \texttt{K5/V3}, \texttt{K6/V4}) outperforms symmetric \textsc{TurboQuant}, Section~4.3 outlier-split \textsc{TurboQuant}, \textsc{KIVI}, uniform \texttt{q3\_0}, and \textsc{PolyKV} at matched actual packed bits/element. Reversing the split (\texttt{K2-Voro/V4}) increases KL by $29\times$. (b) On one 24~GB RTX~3090 serving \texttt{Qwen4-35B-A3B} with all 10,240 experts, MTP, and shared RoPE/page tables (19.33~GiB base), \textsc{OPQuant} shrinks 1M-token KV from 5.63 to 4.14~GiB and the sparse indexer from 1.25 to 0.32~GiB ($3.88\times$), fitting 1,048,576 tokens with 215~MiB free VRAM where \texttt{q4\_0} and \texttt{INT8} OOM.}
   \label{fig:hero}
 \end{figure*}
 
-We introduce \textsc{OPQuant} (Figure~\ref{fig:hero}), built on the Rate-Distortion-Complexity (R-D-C) frontier by decoupling transform incoherence, reverse water-filling rate allocation, and gain-shape invariant projection:
+We introduce \textsc{OPQuant} (Figure~\ref{fig:hero}), built on the classical transform-coding Rate-Distortion-Complexity (R-D-C) frontier \citep{gersho1992vector} by decoupling transform incoherence, reverse water-filling rate allocation, and gain-shape invariant projection:
 \begin{enumerate}
-  \item \textbf{Zero-bit invariant decoupling via projection scaling (replacing QJL).} On any fixed rotated code vector $c$, decoupling the single scalar scale $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$) interpolates continuously between exact MSE optimality ($\lambda=0$), exact norm preservation ($\lambda=1/2$), and zero-bit unbiased inner-product estimation ($\lambda=1$, with exact $\langle x, \tilde{x}\rangle = \|x\|_2^2$). On \texttt{OpenAI3-1536}, $s_{\text{ip}}$ cuts inner-product distortion $D_{\text{prod}}$ by $2.49\times$--$4.76\times$ and raises Recall@1 by $+5.4$ to $+10.2$ points over $\textsc{TurboQuant}_{\text{prod}}$ across $b=1..4$ with zero QJL bits.
-  \item \textbf{47 machine-checked Lean~4 theorems (zero \texttt{sorry}s).} We formally prove the exact off-ridge distortion penalty $\frac{1}{2}(4^{-\eta}+4^\eta) > 1$ (covering symmetric \textsc{TurboQuant}, over-skewed \textsc{PolyKV}, and reversed \texttt{K2/V4}), Hadamard $1/\sqrt{D}$ outlier contraction (separating from unrotated \textsc{KIVI}), Pythagorean integer-ratio optimality for $\{-10,-3,+3,+10\}\cdot d$ ($<0.00011\%$ relative MSE gap), and the unified scale geometric-mean identity $s_{\text{mse}}\cdot s_{\text{ip}} = s_{\text{norm}}^2$.
-  \item \textbf{Empirical scaling-law verification and cross-model dominance.} A 21-point $(b_K, b_V)$ contour sweep on \texttt{Qwen3-4B} fits $\mathrm{KL}(b_K,b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$ with $\gamma = 35.39$ ($b_K^* - b_V^* = 2.57$ bits). Across \texttt{Qwen3-4B} and \texttt{Llama-3.1-8B}, \textsc{OPQuant} strictly dominates competing quantizers along the memory-quality Pareto frontier while quantizing $2.94\times$--$7.18\times$ faster on GPU.
-  \item \textbf{Zero-eviction 1M-token serving on 24~GB VRAM.} Pairing \texttt{K4/V2-Voronoi} (3.313 actual packed bpe) with per-row \texttt{Q8} sparse-indexer compression shrinks 1M-token attention state on \texttt{Qwen4-35B-A3B} from 7.14~GiB to 4.73~GiB, sustaining 100.0\% RULER accuracy at 128K, 512K, and 1M tokens on one RTX~3090.
+  \item \textbf{Zero-bit invariant decoupling via projection scaling (replacing QJL and accelerating RaBitQ).} Extending RaBitQ's inner-product rescaling \citep{gao2024rabitq,gao2025extendedrabitq} to non-uniform Voronoi codebooks, decoupling the single per-vector scale $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$) interpolates at zero extra bits between global MSE optimality ($\lambda=0$), exact norm preservation ($\lambda=1/2$), and projection-rescaled inner products ($\lambda=1$). On \texttt{OpenAI3-1536} (100K vectors), \textsc{OPQuant} $s_{\text{ip}}$ cuts $D_{\text{prod}}$ by $2.49\times$--$5.67\times$ vs. $\textsc{TurboQuant}_{\text{prod}}$ ($b=1..4$) and by $6.0\%$--$17.1\%$ vs. uniform-grid Extended RaBitQ ($b=2..4$) while encoding $3.0\times$--$8.8\times$ faster by avoiding per-vector scale search.
+  \item \textbf{47 machine-checked Lean~4 theorems and lemmas (zero \texttt{sorry}s).} Rather than claiming formal proofs of end-to-end LLM perplexity, we machine-check the exact analytical properties of our coupled distortion surrogate $\mathcal{E}(\gamma,b_K,b_V) = \gamma 4^{-b_K} + 4^{-b_V}$ (off-ridge penalty $\frac{1}{2}(4^{-\eta}+4^\eta)$, $M$-unit KKT water-filling), Hadamard $1/\sqrt{D}$ outlier contraction, the $<0.00011\%$ Pythagorean squared-centroid gap of $\{-10,-3,+3,+10\}\cdot d$, Householder-symmetry unbiasedness for Haar-random rotations, and the exact 1M-token byte layout.
+  \item \textbf{Cross-model evaluation separating ridge gain from key format.} On \texttt{Qwen3-4B}, a 17-pair $(b_K, b_V)$ contour sweep fits the 11-point small-perturbation surrogate at $\gamma = 35.39$ ($b_K^* - b_V^* = 2.57$ bits); at matched per-head scaling (3.125 bpe), \texttt{K4(LM)/V2} reduces KL $4.25\times$ below symmetric \texttt{K3/V3} ($0.128$ vs. $0.542$), and block-32 \texttt{q4\_0} keys (3.313 bpe) further halve KL to $0.070$. On \texttt{Llama-3.1-8B-Instruct}, \textsc{OPQuant} scores 50.44 vs. 49.21 on LongBench-E (312 examples) against 3.625-bit outlier-split \textsc{TurboQuant} at $1.79\times$ faster runtime, while explicitly documenting regimes where higher-bit symmetric schemes achieve lower short-context KL.
+  \item \textbf{Zero-eviction 1M-token serving on 24~GB VRAM.} Pairing \texttt{K4/V2-Voronoi} (3.313 actual packed bpe) with per-row \texttt{Q8} sparse-indexer compression ($1.250 \to 0.322$~GiB, exact $3.88\times$) reduces 1M-token QSA KV+indexer state on \texttt{Qwen4-35B-A3B} from 6.875~GiB to 4.463~GiB (4.73~GiB including 0.266~GiB shared RoPE and page tables), fitting 100\% inside one RTX~3090 with 100\% recall across tested 128K, 512K, and 1M RULER tasks.
 \end{enumerate}
 
 % ==============================================================================
@@ -82,24 +82,24 @@ We introduce \textsc{OPQuant} (Figure~\ref{fig:hero}), built on the Rate-Distort
 
 Let $q \in \mathbb{R}^D$ be a query vector and $K, V \in \mathbb{R}^{N \times D}$ cached Keys and Values across $N$ entries, evaluated via the Gibbs-simplex operator $w_\beta = \mathrm{softmax}(\beta K q)$ and $o = V^\top w_\beta$ (recovering scaled dot-product attention at $\beta = 1/\sqrt{D}$). Quantization noise on Keys enters exponentially inside $\mathrm{softmax}$, whereas noise on Values enters linearly as $\sum_{i=1}^N w_i (\hat{v}_i - v_i)$.
 
-Table~\ref{tab:prior_art} contrasts \textsc{OPQuant} with prior KV-cache quantizers. \textsc{KIVI} \citep{liu2024kivi} applies unrotated per-channel Key and per-token Value 2-bit quantization with a full-precision residual buffer. \textsc{KVQuant} \citep{hooper2024kvquant} combines pre-RoPE per-channel Key quantization, non-uniform datatypes, and sparse outlier extraction to reach 1M context on an 80~GB A100. \textsc{AsymKV} \citep{tao2025asymkv} uses layerwise asymmetric precision without orthogonal rotation. \textsc{TurboQuant} \citep{zandieh2025turboquant} and \textsc{PolarQuant} \citep{han2025polarquant} rotate vectors into isotropic coordinates before 1D Lloyd-Max scalar quantization \citep{lloyd1982least,max1960quantizing}, with $\textsc{TurboQuant}_{\text{prod}}$ appending a 1-bit QJL residual sketch \citep{zandieh2024qjl}. \textsc{PolyKV} \citep{patel2026polykv} pairs unrotated 8-bit Keys with FWHT 3-bit Lloyd-Max Values at 5.50 bpe for CPU-offloaded multi-agent caches. For ANN search, RaBitQ \citep{gao2024rabitq} and multi-bit Extended RaBitQ \citep{gao2025extendedrabitq} introduced inner-product projection rescaling on uniform integer grids (with \citet{gao2026revisiting} showing that multi-bit RaBitQ outperforms $\textsc{TurboQuant}_{\text{prod}}$ on ANN inner-product error and speed). Building on this foundation and classical transform coding \citep{gersho1992vector}, \textsc{OPQuant} extends projection rescaling to non-uniform branchless integer-ratio Voronoi codebooks ($\{-10,-3,+3,+10\}\cdot d$), unifies MSE, norm preservation, and unbiased inner products into one continuous scale manifold $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ with a machine-checked Householder-symmetry unbiasedness proof, and couples it with asymmetric Gibbs-simplex rate allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2\gamma$) for attention and associative memory \citep{ramsauer2021hopfield}.
+Table~\ref{tab:prior_art} contrasts \textsc{OPQuant} with prior KV-cache quantizers. \textsc{KIVI} \citep{liu2024kivi} applies unrotated per-channel Key and per-token Value 2-bit quantization with a full-precision residual buffer. \textsc{KVQuant} \citep{hooper2024kvquant} combines pre-RoPE per-channel Key quantization, non-uniform datatypes, and sparse outlier extraction to reach 1M context on an 80~GB A100. \textsc{AsymKV} \citep{tao2025asymkv} uses layerwise asymmetric precision without orthogonal rotation. \textsc{TurboQuant} \citep{zandieh2025turboquant} and \textsc{PolarQuant} \citep{han2025polarquant} rotate vectors into isotropic coordinates before 1D Lloyd-Max scalar quantization \citep{lloyd1982least,max1960quantizing}, with $\textsc{TurboQuant}_{\text{prod}}$ appending a 1-bit QJL residual sketch \citep{zandieh2024qjl}. \textsc{PolyKV} \citep{patel2026polykv} pairs unrotated 8-bit Keys with FWHT 3-bit Lloyd-Max Values at 5.50 bpe for CPU-offloaded multi-agent caches. For ANN search, RaBitQ \citep{gao2024rabitq} and multi-bit Extended RaBitQ \citep{gao2025extendedrabitq} introduced inner-product projection rescaling on uniform integer grids (with \citet{gao2026revisiting} showing that multi-bit RaBitQ outperforms $\textsc{TurboQuant}_{\text{prod}}$ on ANN inner-product error and speed). Building on this foundation and classical transform coding \citep{gersho1992vector}, \textsc{OPQuant} extends projection rescaling to non-uniform branchless integer-ratio Voronoi codebooks ($\{-10,-3,+3,+10\}\cdot d$), unifies MSE, norm preservation, and unbiased inner products into one continuous scale manifold $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ with a machine-checked Householder-symmetry unbiasedness proof for Haar-random rotations, and couples it with asymmetric Gibbs-simplex rate allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2\gamma$) for attention and associative memory \citep{ramsauer2021hopfield}.
 
 \begin{table*}[t]
   \centering
   \footnotesize
   \setlength{\tabcolsep}{4pt}
-  \caption{\textbf{Structural comparison of KV-cache quantization architectures.} Packed bpe includes all scales and metadata. \textsc{OPQuant} decouples $O(d\log d)$ rotation, optimal $b_K - b_V \approx 2$ allocation, zero-bit invariant scaling $s(\lambda)$, zero-LUT \texttt{int8} Tensor Core execution, and Lean~4 verification.}
+  \caption{\textbf{Structural comparison of KV-cache quantization architectures.} Packed bpe includes all scales and metadata. \textsc{OPQuant} decouples $O(d\log d)$ rotation, asymmetric $b_K - b_V \approx 2$ allocation, zero-bit invariant scaling $s(\lambda)$, register-constant integer-ratio decoding, and Lean~4 verification.}
   \label{tab:prior_art}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lcccccc@{}}
     \toprule
-    \textbf{Method} & \textbf{Rotation} & \textbf{K / V Split} & \textbf{bpe} & \textbf{Unbiased IP / Dequant} & \textbf{Sparse Idx} & \textbf{Formal Proofs} \\
+    \textbf{Method} & \textbf{Rotation} & \textbf{K / V Split} & \textbf{bpe} & \textbf{IP Estimator / Dequant} & \textbf{Sparse Idx} & \textbf{Formal Verification} \\
     \midrule
     \textsc{KIVI} \citep{liu2024kivi} & None & Per-ch K2 / Per-tok V2 & $\sim$2.50 & Biased / uniform affine & No & None \\
     \textsc{KVQuant} \citep{hooper2024kvquant} & Pre-RoPE & Non-unif + sparse outl. & 3.0--4.0 & Biased / FP LUT + sparse & No & None \\
     \textsc{TurboQuant}$_{\text{prod}}$ \citep{zandieh2025turboquant} & $O(d^2)$ $\Pi$ & Symm. $(b{-}1)$+QJL & 2.6--3.6 & 1-bit QJL / FP LUT (2-pass) & No & Paper MSE/IP \\
     \textsc{PolyKV} \citep{patel2026polykv} & FWHT (V) & Unrot. K8 / Rot. V3 & 5.50 & Biased / CPU$\to$FP16 & No & Cites TQ \\
-    \textbf{OPQuant (Ours)} & \textbf{$O(d\log d)$ FWHT} & \textbf{Rot. K4 / V2-Voro} & \textbf{3.313} & \textbf{0-bit $s(\lambda)$ / \texttt{int8} TC} & \textbf{Per-row Q8} & \textbf{47 Lean~4 Thms} \\
+    \textbf{OPQuant (Ours)} & \textbf{$O(d\log d)$ FWHT} & \textbf{Rot. K4 / V2-Voro} & \textbf{3.313} & \textbf{0-bit $s(\lambda)$ / int-ratio reg.} & \textbf{Per-row Q8} & \textbf{47 Lean~4 lemmas} \\
     \bottomrule
   \end{tabular}
   }
@@ -109,26 +109,26 @@ Table~\ref{tab:prior_art} contrasts \textsc{OPQuant} with prior KV-cache quantiz
 \section{Theory and Machine-Checked Verification}
 \label{sec:theory}
 
-Every theoretical claim below is formalized in Lean~4 (\texttt{v4.36.0} + Mathlib) across four modules: \texttt{OPQ/AsymmetricVoronoiKV.lean} (14 theorems), \texttt{OPQ/AsymmetricDistortionBounds.lean} (15 theorems), \texttt{OPQ/DecoupledInvariantBounds.lean} (9 theorems), and \texttt{OPQ/PlatonicLimits.lean} (9 theorems). Running \texttt{lake build OPQ} verifies all \textbf{47 theorems} with zero \texttt{sorry}s, and \texttt{\#print axioms} confirms exclusive reliance on \texttt{[propext, Classical.choice, Quot.sound]}.
+Our theoretical analysis is machine-checked in Lean~4 (\texttt{v4.36.0} + Mathlib) across four modules: \texttt{OPQ/AsymmetricVoronoiKV.lean} (14), \texttt{OPQ/AsymmetricDistortionBounds.lean} (15), \texttt{OPQ/DecoupledInvariantBounds.lean} (9), and \texttt{OPQ/PlatonicLimits.lean} (9). Running \texttt{lake build OPQ} verifies all \textbf{47 theorems and lemmas} with zero \texttt{sorry}s, and \texttt{\#print axioms} confirms exclusive reliance on \texttt{[propext, Classical.choice, Quot.sound]}. We emphasize scope candidly: these proofs verify the exact algebraic and convex-optimization properties of our analytical surrogate models, codebook perturbation bounds, and memory layout, rather than deriving end-to-end Transformer perplexity bounds from first principles.
 
-\subsection{Axis 1 \& 2: Outlier Spreading and the Asymmetric Pareto Ridge}
+\subsection{Axis 1 \& 2: Outlier Spreading and the Asymmetric Surrogate Ridge}
 
-Under orthonormal \textsc{FWHT} rotation $H$ ($H^\top H = I$, $|H_{ij}| = 1/\sqrt{D}$), \texttt{hadamard\_\allowbreak outlier\_\allowbreak spreading} proves $|(Hx)_i| \le \frac{1}{\sqrt{D}}\sum_j |x_j|$, contracting single-channel outlier spikes by $\sqrt{D}$ ($16\times$ at $D=256$) and formally separating rotated schemes from unrotated \textsc{KIVI}. Inside attention, our formalized lemmas (\texttt{softmax\_\allowbreak multiplicative\_\allowbreak bound}, \texttt{value\_l2\_sq\_\allowbreak convex\_\allowbreak bound}, \texttt{coupled\_kv\_\allowbreak error\_\allowbreak decomp\-osition}) prove $N$-independent Value contraction ($\|\sum_i w_i(\hat{v}_i - v_i)\|_2^2 \le \varepsilon_V^2$) versus $e^{\pm 2\varepsilon_K}$ multiplicative softmax sensitivity on Keys. Modeling coupled distortion under fixed total budget $b_K + b_V = B$ with architecture- and context-dependent sensitivity ratio $\gamma > 0$ as $\mathcal{E}(\gamma, b_K, b_V) := \gamma \cdot 4^{-b_K} + 4^{-b_V}$ yields:
+Under orthonormal \textsc{FWHT} rotation $H$ ($H^\top H = I$, $|H_{ij}| = 1/\sqrt{D}$), \texttt{hadamard\_\allowbreak outlier\_\allowbreak spreading} verifies $|(Hx)_i| \le \frac{1}{\sqrt{D}}\sum_j |x_j|$, contracting single-channel outlier spikes by $\sqrt{D}$ ($16\times$ at $D=256$) relative to unrotated schemes such as \textsc{KIVI}. Inside Gibbs-simplex attention, our lemmas (\texttt{gibbs\_kernel\_\allowbreak beta\_\allowbreak sensitivity}, \texttt{value\_l2\_sq\_\allowbreak convex\_\allowbreak bound}, \texttt{coupled\_kv\_\allowbreak error\_\allowbreak decomposition}) verify $N$-independent Value contraction ($\|\sum_i w_i(\hat{v}_i - v_i)\|_2^2 \le \varepsilon_V^2$) versus $e^{\pm 2\beta \varepsilon_K}$ multiplicative weight distortion on Keys. Modeling coupled distortion under fixed total budget $b_K + b_V = B$ via the standard high-resolution exponential surrogate $\mathcal{E}(\gamma, b_K, b_V) := \gamma \cdot 4^{-b_K} + 4^{-b_V}$ yields:
 
-\begin{theorem}[Optimal Ridge, Off-Ridge Penalty, and Strict Budget Dominance; \texttt{off\_ridge\_\allowbreak distortion\_\allowbreak penalty}, \texttt{on\_ridge\_strict\_\allowbreak budget\_\allowbreak dominance}]
+\begin{theorem}[Surrogate Optimal Ridge and Off-Ridge Penalty; \texttt{off\_ridge\_\allowbreak distortion\_\allowbreak penalty}, \texttt{on\_ridge\_strict\_\allowbreak budget\_\allowbreak dominance}]
 \label{thm:asym_opt}
-For any $\gamma > 0$ and budget $B = b_K + b_V$, $\mathcal{E}(\gamma, b_K, b_V)$ attains its unique global minimum $2\sqrt{\gamma}\, 4^{-B/2}$ at $b_K^* = \frac{B}{2} + \frac{1}{4}\log_2 \gamma$, $b_V^* = \frac{B}{2} - \frac{1}{4}\log_2 \gamma$ (gap $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$). Any off-ridge deviation $\eta \in \mathbb{R}$ multiplies distortion by
+For any sensitivity ratio $\gamma > 0$ and budget $B = b_K + b_V$, the coupled surrogate $\mathcal{E}(\gamma, b_K, b_V)$ attains its unique global minimum $2\sqrt{\gamma}\, 4^{-B/2}$ at $b_K^* = \frac{B}{2} + \frac{1}{4}\log_2 \gamma$, $b_V^* = \frac{B}{2} - \frac{1}{4}\log_2 \gamma$ (gap $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$). Any off-ridge deviation $\eta \in \mathbb{R}$ multiplies surrogate distortion by
 \begin{equation}
   \frac{\mathcal{E}(\gamma, b_K^* + \eta, b_V^* - \eta)}{\mathcal{E}(\gamma, b_K^*, b_V^*)} \;=\; \frac{4^{-\eta} + 4^\eta}{2} \;>\; 1 \quad (\forall \eta \neq 0).
 \end{equation}
-In particular, symmetric allocation ($\eta = -\frac{1}{4}\log_2\gamma$) incurs factor $\frac{\gamma+1}{2\sqrt{\gamma}}$, and an on-ridge allocation at strictly smaller total budget $B_{\text{opt}} < B_{\text{off}}$ still achieves strictly lower distortion whenever $B_{\text{off}} - B_{\text{opt}} < \log_2\!\big(\frac{4^{-\eta} + 4^\eta}{2}\big)$.
+In particular, symmetric allocation ($\eta = -\frac{1}{4}\log_2\gamma$) incurs factor $\frac{\gamma+1}{2\sqrt{\gamma}}$, and an on-ridge allocation at strictly smaller budget $B_{\text{opt}} < B_{\text{off}}$ achieves strictly lower surrogate distortion whenever $B_{\text{off}} - B_{\text{opt}} < \log_2\!\big(\frac{4^{-\eta} + 4^\eta}{2}\big)$.
 \end{theorem}
 
-Theorem~\ref{thm:asym_opt} simultaneously explains why \textsc{OPQuant} beats symmetric \textsc{TurboQuant} ($\eta < 0$), reversed \texttt{K2/V4} ($\eta \ll 0$), and over-skewed \textsc{PolyKV} \texttt{K8/V3} ($\eta > 0$, even in strictly less memory). Note that $\gamma$ is an empirically measurable model- and context-dependent sensitivity ratio rather than a universal constant; Section~\ref{sec:exp_scaling} verifies $\gamma = 35.39$ on \texttt{Qwen3-4B}.
+Theorem~\ref{thm:asym_opt} characterizes why both symmetric allocation ($\eta < 0$) and over-skewed allocations such as \texttt{K8/V3} ($\eta > 0$) incur excess surrogate distortion. In practice, $\gamma$ is an empirically measured model- and context-dependent ratio, and the exponential surrogate approximates real Transformer KL to within $18.3\%$ mean relative error on \texttt{Qwen3-4B} (Section~\ref{sec:exp_scaling}).
 
-\subsection{Pythagorean Certificate for Hardware-Exact \texttt{int8} Voronoi Codes}
+\subsection{Pythagorean Certificate for Integer-Ratio Voronoi Codes}
 
-Because $1.51041761 / 0.45278003 = 3.33587 \approx 10/3$, setting $d = 0.15104176\,\mathrm{RMS}(y)$ snaps continuous 2-bit Gaussian Lloyd-Max centroids onto exact \texttt{int8\_t} ratios $\tilde{c} = \{-10,-3,+3,+10\}\cdot d$.
+Because $1.51041761 / 0.45278003 = 3.33587 \approx 10/3$, setting $d = 0.15104176\,\mathrm{RMS}(y)$ snaps continuous 2-bit Gaussian Lloyd-Max centroids onto exact integer ratios $\tilde{c} = \{-10,-3,+3,+10\}\cdot d$.
 
 \begin{theorem}[Pythagorean Centroid Certificate; \texttt{int8\_lloyd\_voronoi\_\allowbreak mse\_\allowbreak certificate}, \texttt{gaussian\_lloyd\_\allowbreak int8\_gap\_\allowbreak bound}]
 \label{thm:voronoi_gap}
@@ -141,125 +141,134 @@ For 2-bit Gaussian Lloyd-Max ($d=0.15104176$), $\delta \le 3.46 \times 10^{-4}$ 
 
 \subsection{Axis 3: Zero-Bit Invariant Decoupling (Replacing QJL)}
 
-$\textsc{TurboQuant}_{\text{prod}}$ spends 1 full bit per coordinate (plus one float $\|r\|_2$) on a 1-bit QJL residual sketch because MSE-optimal quantizers shrink inner products by $\alpha_b = 1 - D_{\text{mse}}(b)$. Decoupling the single per-vector scalar scale $s$ from the discrete rotated code $c = Q(H x)$ eliminates QJL entirely while tracing a continuous Pareto wall across all three geometric invariants at \emph{zero extra bits}:
+$\textsc{TurboQuant}_{\text{prod}}$ spends 1 full bit per coordinate (plus $\|r\|_2$) on a 1-bit QJL residual sketch because MSE-optimal quantizers shrink inner products by $\alpha_b = 1 - D_{\text{mse}}(b)$. Building on RaBitQ's projection rescaling \citep{gao2024rabitq,gao2025extendedrabitq}, decoupling the single per-vector scalar scale $s$ from any fixed rotated codebook vector $c = Q(R x)$ yields a continuous invariant family at zero extra bits:
 
 \begin{theorem}[Unified Scale-Projection Pareto Family; \texttt{scale\_mse\_\allowbreak global\_\allowbreak optimum}, \texttt{scale\_ip\_exact\_\allowbreak self\_inner\_\allowbreak product}, \texttt{scale\_pareto\_\allowbreak geometric\_\allowbreak mean\_identity}]
 \label{thm:decoupled_scale}
-For any rotated vector $y = H x \in \mathbb{R}^D$ and nonzero quantized code $c \in \mathbb{R}^D$ with $\langle y, c\rangle > 0$, define the three canonical scales:
+For any rotated vector $y = R x \in \mathbb{R}^D$ and nonzero quantized code $c \in \mathbb{R}^D$ with $\langle y, c\rangle > 0$, define:
 \begin{equation}
   s_{\text{mse}} := \frac{\langle y, c\rangle}{\|c\|_2^2}, \qquad
   s_{\text{norm}} := \frac{\|y\|_2}{\|c\|_2}, \qquad
   s_{\text{ip}} := \frac{\|y\|_2^2}{\langle y, c\rangle}.
 \end{equation}
-Then: (i) $s_{\text{mse}}$ uniquely minimizes $\|y - s c\|_2^2$ over all $s \in \mathbb{R}$ with exact orthogonal residual $\langle y - s_{\text{mse}} c, c\rangle = 0$; (ii) $s_{\text{norm}}$ preserves Euclidean norm identically ($\|s_{\text{norm}} c\|_2 = \|y\|_2$); (iii) $s_{\text{ip}}$ preserves the exact self-inner-product $\langle y, s_{\text{ip}} c\rangle = \|y\|_2^2$ deterministically (zero signal-direction error) with reconstruction error $\|s_{\text{ip}} c - y\|_2^2 = \|y\|_2^2 \tan^2 \theta(y, c)$; and (iv) all three satisfy the exact geometric-mean identity and ordering
+Then: (i) $s_{\text{mse}}$ uniquely minimizes $\|y - s c\|_2^2$ with orthogonal residual $\langle y - s_{\text{mse}} c, c\rangle = 0$; (ii) $s_{\text{norm}}$ preserves Euclidean norm identically ($\|s_{\text{norm}} c\|_2 = \|y\|_2$); (iii) $s_{\text{ip}}$ preserves $\langle y, s_{\text{ip}} c\rangle = \|y\|_2^2$ deterministically with $\|s_{\text{ip}} c - y\|_2^2 = \|y\|_2^2 \tan^2 \theta(y, c)$; and (iv) all three obey
 \begin{equation}
   s_{\text{mse}} \cdot s_{\text{ip}} \;=\; s_{\text{norm}}^2, \qquad 0 < s_{\text{mse}} \le s_{\text{norm}} \le s_{\text{ip}},
 \end{equation}
-so $s(\lambda) := s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$) interpolates continuously across MSE ($\lambda=0$), norm preservation ($\lambda=1/2$), and zero-bit unbiased inner-product estimation ($\lambda=1$).
+so $s(\lambda) := s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0,1]$) interpolates continuously across MSE ($\lambda=0$), norm preservation ($\lambda=1/2$), and projection-rescaled inner products ($\lambda=1$).
 \end{theorem}
 
-Under an isotropic rotation $H$, decomposing any query $q = \frac{\langle q, x\rangle}{\|x\|_2^2} x + q_\perp$ shows that $\tilde{x}_{\text{ip}} = s_{\text{ip}} H^\top c$ satisfies $\mathbb{E}[\langle q, \tilde{x}_{\text{ip}}\rangle] = \langle q, x\rangle$ (100\% unbiased), has zero variance when $q \parallel x$, and attains inner-product distortion $D_{\text{prod}} = \frac{\|q_\perp\|_2^2 \|x\|_2^2}{d-1}\mathbb{E}[\tan^2\theta] \approx \frac{1}{d}\frac{D_{\text{mse}}(b)}{1 - D_{\text{mse}}(b)}$. Our theorems \texttt{householder\_\allowbreak reflection\_\allowbreak unbiased\_ip}, \texttt{scale\_ip\_\allowbreak error\_\allowbreak orthogonal\_\allowbreak projection}, and \texttt{orthonormal\_frame\_\allowbreak avg\_sq\_\allowbreak inner\_prod} machine-check exact algebraic unbiasedness via Householder reflection symmetry across $x$, zero parallel error, and the exact $1/(D-1)$ orthogonal-frame variance law, while \texttt{gibbs\_kernel\_\allowbreak beta\_\allowbreak sensitivity} generalizes the exponential key-sensitivity bound to arbitrary inverse-temperature $\beta$ Gibbs-Boltzmann and Nadaraya-Watson kernel-simplex operators \citep{ramsauer2021hopfield}. Furthermore, \texttt{zero\_bit\_projection\_\allowbreak beats\_\allowbreak turboquant\_\allowbreak prod\_concrete} proves that this strictly beats $\textsc{TurboQuant}_{\text{prod}}$'s QJL distortion ($\frac{\pi}{2d} D_{\text{mse}}(b-1)$) by $>2.7\times$ ($b=1$), $>4.2\times$ ($b=2$), $>5.0\times$ ($b=3$), and $>4.8\times$ ($b=4$) with zero QJL bits and no second pass. Inside attention, we further prove \texttt{softmax\_shift\_invariance}, \texttt{positive\_scale\_preserves\_order}, and the two-constant direct Key bound \texttt{direct\_key\_beats\_\allowbreak qjl\_split\_\allowbreak general}. Appendix~\ref{app:platonic} extends this decomposition across all six classical transform-coding Rate-Distortion-Complexity (R-D-C) axes \citep{shannon1959coding,panter1951quantization,zador1963development,gish1968asymptotically,gersho1979asymptotically} (including lattice space-filling, variable-rate entropy shaping, and $M$-dimensional heterogeneous water-filling) with nine additional machine-checked theorems in \texttt{OPQ/PlatonicLimits.lean}.
+\paragraph{Exact Scope of Unbiasedness (Haar Random vs. Fixed \textsc{FWHT}).}
+Our lemmas \texttt{householder\_\allowbreak reflection\_\allowbreak unbiased\_ip}, \texttt{scale\_ip\_\allowbreak error\_\allowbreak orthogonal\_\allowbreak projection}, and \texttt{orthonormal\_frame\_\allowbreak avg\_sq\_\allowbreak inner\_prod} prove that for any rotation distribution invariant under the Householder reflection $P_x$ fixing $x$ and negating $x^\perp$ (such as a Haar-random orthogonal matrix $R \in O(D)$), $\tilde{x}_{\text{ip}} = s_{\text{ip}} R^\top c$ is \emph{exactly unbiased} ($\mathbb{E}_R[\langle q, \tilde{x}_{\text{ip}}\rangle] = \langle q, x\rangle$), incurs zero error along $q \parallel x$, and achieves $D_{\text{prod}} = \frac{\|q_\perp\|_2^2 \|x\|_2^2}{D-1}\mathbb{E}[\tan^2\theta] \approx \frac{1}{D}\frac{D_{\text{mse}}(b)}{1 - D_{\text{mse}}(b)}$. Comparing this constant against \textsc{TurboQuant} Theorem~2 ($\frac{\pi}{2D} D_{\text{mse}}(b-1)$) via \texttt{zero\_bit\_projection\_\allowbreak beats\_\allowbreak turboquant\_\allowbreak prod\_concrete} confirms reductions of $2.76\times$ ($b=1$), $4.30\times$ ($b=2$), $5.22\times$ ($b=3$), and $5.57\times$ ($b=4$). Importantly, a single deterministic fixed-sign \textsc{FWHT-256} matrix contains no per-vector randomness and is therefore \emph{not} covered by the Haar unbiasedness expectation; in Section~\ref{sec:exp_openai3} we evaluate both Haar-random rotations (exact unbiasedness) and fixed-sign \textsc{FWHT-256} (empirical near-unbiasedness). Appendix~\ref{app:platonic} extends this analysis across all six classical transform-coding R-D-C axes \citep{shannon1959coding,panter1951quantization,zador1963development,gish1968asymptotically,gersho1979asymptotically} via nine additional Lean~4 lemmas in \texttt{OPQ/PlatonicLimits.lean}.
 
 % ==============================================================================
 \section{System Design and Hardware Execution}
 \label{sec:system}
 
-Figure~\ref{fig:arch} depicts the single-pass \textsc{OPQuant} pipeline compiled as fused Ampere (\texttt{sm\_86}) CUDA kernels inside the Strata inference engine.
+Figure~\ref{fig:arch} depicts the single-pass \textsc{OPQuant} pipeline implemented as fused Ampere (\texttt{sm\_86}) CUDA kernels inside the Strata inference engine.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig2_architecture_pipeline.pdf}
-  \caption{\textbf{The OPQuant single-pass hardware-exact pipeline.} Queries, Keys, and Values undergo register-level \textsc{FWHT-256}. Keys pack to block-32 \texttt{q4\_0} (144~B/head); Values pack to 2-bit integer-ratio codes $\{-10,-3,+3,+10\}\cdot d$ (68~B/head) executing directly on \texttt{mma16816} INT8 Tensor Cores with zero FP32 LUTs and no second QJL pass. Inverse \textsc{FWHT} runs once on the final output vector per query head.}
+  \caption{\textbf{The OPQuant single-pass hardware pipeline.} Queries, Keys, and Values undergo register-level \textsc{FWHT-256}. Keys pack to block-32 \texttt{q4\_0} (144~B/head); Values pack to 2-bit integer-ratio codes $\{-10,-3,+3,+10\}\cdot d$ (68~B/head) unpacked via a 4-entry integer register constant and accumulated in FP32/FP16 against exact FP32 softmax weights (zero softmax quantization error, no second QJL pass). Inverse \textsc{FWHT} runs once on the final output vector per query head.}
   \label{fig:arch}
 \end{figure*}
 
 \paragraph{Register-Level \textsc{FWHT-256} and Output-Only Pullback.}
-An unrolled 8-stage butterfly \textsc{FWHT-256} executes entirely in warp registers ($O(d \log d)$, zero stored rotation matrices). By \texttt{fwht\_value\_error\_pullback}, Values stay permanently rotated in VRAM and the inverse transform $H^\top$ runs once on $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$ per query head rather than per cached token.
+An unrolled 8-stage butterfly \textsc{FWHT-256} executes in warp registers ($O(d \log d)$, zero stored rotation matrices). By \texttt{fwht\_value\_error\_pullback}, Values stay permanently rotated in VRAM and the inverse transform $H^\top$ runs once on $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$ per query head rather than per cached token.
 
-\paragraph{Exact Packed Layouts (3.313 bpe) and Q8 Sparse Indexer.}
-Per 256-dim head, Keys occupy 144~B (8 block-32 \texttt{q4\_0} blocks, 4.500 bpe) and Values occupy 68~B (64 packed 2-bit bytes + one 4-byte aligned scale $d$, 2.125 bpe), giving $(144+68)\times 8 / 512 = 3.3125$ actual packed bpe ($4.83\times$ compression vs. FP16/BF16). Branchless encoding maps 2-bit indices directly to \texttt{int8\_t} $\{-10,-3,+3,+10\}$ for \texttt{mma16816} Tensor Core execution. On sparse-attention models carrying pooled key indexers (e.g., \texttt{Qwen4-35B-A3B} QSA), per-row \texttt{Q8} compression reduces each 128-dim FP32 block from 512~B to 132~B ($3.88\times$). Our Lean~4 certificate \texttt{akvq\_1m\_\allowbreak memory\_\allowbreak certificate} proves that across 10 QSA layers at $N = 1{,}048{,}576$ tokens, total attention state drops from 7.14~GiB (\texttt{q4\_0} + FP32 indexer) to \textbf{4.73~GiB} (4.14~GiB KV + 0.59~GiB Q8 indexer), fitting 100\% inside 24~GB VRAM alongside all 10,240 MoE experts and MTP.
+\paragraph{Exact Packed Layouts (3.313 bpe) and Register Unpack.}
+Per 256-dim head, Keys occupy 144~B (8 block-32 \texttt{q4\_0} blocks, 4.500 bpe) and Values occupy 68~B (64 packed 2-bit bytes + 2-byte FP16 scale $d$ + 2-byte alignment pad, 2.125 bpe), yielding $(144+68)\times 8 / 512 = 3.3125$ actual packed bpe ($4.83\times$ vs. FP16/BF16). In our Strata CUDA decode and prompt kernels, each 2-bit code maps via a 4-entry integer register constant \texttt{\{-10, -3, 3, 10\}}, multiplies by the per-head FP16 scale $d$, and accumulates in FP32 (\texttt{fmaf}) or FP16 shared memory against exact FP32 softmax weights. This design avoids floating-point centroid LUT traffic and introduces \emph{zero} softmax-weight quantization error (unlike hypothetical \texttt{int8} Tensor Core \texttt{mma16816} attention, which would additionally require quantizing $w_i \cdot d_i$ to \texttt{int8}). Because the codebook values are exact small signed integers, the format remains natively compatible with future \texttt{int8} DP4A or Tensor Core accumulation where weight quantization is acceptable.
+
+\paragraph{Exact 1M-Token Memory Accounting and \texttt{Q8} Sparse Indexer.}
+On sparse-attention models with pooled routing keys (such as \texttt{Qwen4-35B-A3B}, 10 QSA layers, 2 KV heads/layer, $D=256$, 128-dim FP32 pooled key per 4-token block), per-row \texttt{Q8} compression shrinks each indexer block from 512~B to 132~B (exact $3.88\times$). Our Lean~4 certificate \texttt{akvq\_1m\_\allowbreak memory\_\allowbreak certificate} verifies the exact byte counts at $N = 1{,}048{,}576$ tokens:
+\begin{itemize}
+  \item \textbf{Baseline \texttt{q4\_0} + FP32 indexer:} 5.625~GiB main KV ($6{,}039{,}797{,}760$~B) $+$ 1.250~GiB FP32 indexer ($1{,}342{,}177{,}280$~B) $= \mathbf{6.875\text{ GiB}}$ ($7{,}381{,}975{,}040$~B). Including 0.250~GiB shared FP32 RoPE tables and 0.016~GiB page tables gives \textbf{7.141~GiB}.
+  \item \textbf{\textsc{OPQuant} (\texttt{K4/V2} + \texttt{Q8} indexer):} 4.141~GiB main KV ($4{,}445{,}962{,}240$~B) $+$ 0.322~GiB \texttt{Q8} indexer ($346{,}030{,}080$~B, exact $3.88\times$ smaller, saving 0.928~GiB) $= \mathbf{4.463\text{ GiB}}$ ($4{,}791{,}992{,}320$~B), saving 2.412~GiB total. Including the identical 0.266~GiB shared RoPE and page tables gives \textbf{4.729~GiB} (4.73~GiB), fitting 100\% inside 24~GB VRAM alongside all 10,240 MoE experts and MTP.
+\end{itemize}
 
 % ==============================================================================
 \section{Experiments and Design Guidelines}
 \label{sec:experiments}
 
-All experiments run on one NVIDIA RTX~3090 (24~GB VRAM) and report \emph{actual packed bits/element} including all scales and metadata.
+All GPU experiments run on one NVIDIA RTX~3090 (24~GB VRAM) and report \emph{actual packed bits/element} including all scales and metadata.
 
-\subsection{Zero-Bit Unbiased Inner Products and Speed (\texttt{OpenAI3-1536})}
+\subsection{Vector Search: \textsc{OPQuant} vs. Extended RaBitQ and \textsc{TurboQuant} (\texttt{OpenAI3-1536})}
 \label{sec:exp_openai3}
 
-Reproducing Section~4.1 of \citet{zandieh2025turboquant} on 100,000 unit-normalized 1,536-dim \texttt{OpenAI3} DBpedia embeddings and 1,000 queries (Figure~\ref{fig:openai3}), our \textsc{TurboQuant} reproduction matches their Theorem~1 MSE values ($0.363, 0.117, 0.034, 0.0095$). Switching our single per-vector scale to $s_{\text{ip}} = \|y\|_2^2 / \langle y, c\rangle$ ($\lambda=1$, zero extra bits) strictly beats QJL-based $\textsc{TurboQuant}_{\text{prod}}$ at \emph{every} bit-width $b \in \{1,2,3,4\}$:
+Reproducing Section~4.1 of \citet{zandieh2025turboquant} on 100,000 unit-normalized 1,536-dim \texttt{OpenAI3} DBpedia embeddings and 1,000 queries (Figure~\ref{fig:openai3} and Appendix Table~\ref{tab:openai3_full}), we evaluate four methods: $\textsc{TurboQuant}_{\text{mse}}$, $\textsc{TurboQuant}_{\text{prod}}$ (QJL), multi-bit **Extended RaBitQ** (uniform symmetric mid-riser integer grid with 13-step per-vector cosine-maximizing rescaling search + $s_{\text{ip}}$ \citep{gao2025extendedrabitq,gao2026revisiting}), and \textsc{OPQuant} $s_{\text{ip}}$ under both Haar-random rotations (covered by our Householder unbiasedness lemma) and fixed-sign block-tiled \textsc{FWHT-256}:
 \begin{itemize}
-  \item \textbf{2-bit OPQuant ($\{-10,-3,+3,+10\} \cdot s_{\text{ip}}$):} cuts $D_{\text{prod}}$ by \textbf{$3.96\times$} vs. 2-bit $\textsc{TurboQuant}_{\text{prod}}$ ($9.19\times 10^{-5}$ vs. $3.64\times 10^{-4}$), boosts Recall@1 by \textbf{$+10.2$ points} ($0.878$ vs. $0.776$), collapses high-IP bias ($>0.15$) by $127\times$ ($-2.26\times 10^{-2} \to +1.78\times 10^{-4}$), and outperforms 3-bit $\textsc{TurboQuant}_{\text{prod}}$ ($1.19\times 10^{-4}$, R@1 $0.863$) using 1 fewer bit.
-  \item \textbf{Across $b=1,3,4$:} $s_{\text{ip}}$ cuts $D_{\text{prod}}$ by $2.49\times$ ($b=1$), $4.44\times$ ($b=3$), and $4.76\times$ ($b=4$, R@1 $0.971$ vs. $0.917$).
-  \item \textbf{GPU quantization speed:} Block-tiled \textsc{FWHT-256} + branchless integer packing runs $2.94\times$--$7.18\times$ faster than \textsc{TurboQuant} on RTX~3090 (16.1~ms vs. 47.4--114.5~ms for 100K vectors); isolated 4,096-head microbenchmarks confirm $2.94\times$--$3.24\times$ faster encoding (0.092--0.126~ms vs. 0.298--0.370~ms).
+  \item \textbf{Against $\textsc{TurboQuant}_{\text{prod}}$ (QJL):} Under Haar rotation, \textsc{OPQuant} $s_{\text{ip}}$ cuts $D_{\text{prod}}$ by $2.65\times$ ($b=1$), $4.25\times$ ($b=2$), $5.17\times$ ($b=3$), and $5.67\times$ ($b=4$), raising 2-bit Recall@1 from $0.776$ to $0.882$ ($+10.6$ points) with high-IP bias ($>0.15$) within finite-sample noise ($-1.1\times 10^{-4}$ to $-7.2\times 10^{-6}$). Under deterministic fixed-sign \textsc{FWHT-256}, $D_{\text{prod}}$ drops $2.49\times$--$4.76\times$ and 2-bit high-IP bias drops $127\times$ empirically vs. raw MSE ($-2.26\times 10^{-2} \to +1.78\times 10^{-4}$).
+  \item \textbf{Against multi-bit Extended RaBitQ:} At $b=1$, \textsc{OPQuant} and RaBitQ coincide identically ($\mathrm{sign}(y)$ with $s_{\text{ip}}$). For $b \ge 2$, non-uniform Gaussian Voronoi/Lloyd-Max codebooks outperform uniform-grid RaBitQ by growing margins while avoiding iterative grid-scale search: at $b=2$, \textsc{OPQuant} ($\{-10,-3,+3,+10\}\cdot s_{\text{ip}}$, FWHT) achieves $6.0\%$ lower $D_{\text{prod}}$ ($9.18\times 10^{-5}$ vs. $9.77\times 10^{-5}$), higher Recall@1 ($0.878$ vs. $0.869$), and \textbf{$7.83\times$ faster encoding} (0.98~s vs. 7.67~s CPU); at $b=3$ and $b=4$ (Haar), \textsc{OPQuant} lowers $D_{\text{prod}}$ by $8.0\%$ and \textbf{$17.1\%$} ($6.17\times 10^{-6}$ vs. $7.44\times 10^{-6}$) at $2.0\times$--$3.1\times$ faster encoding.
+  \item \textbf{GPU quantization speed (RTX~3090):} Block-tiled \textsc{FWHT-256} + branchless integer packing quantizes 100K 1,536-dim vectors $2.94\times$--$7.18\times$ faster than \textsc{TurboQuant} (15.9--16.1~ms vs. 47.4--114.5~ms); isolated 4,096-head microbenchmarks confirm $2.94\times$--$3.24\times$ faster encoding (0.092--0.126~ms vs. 0.298--0.370~ms).
 \end{itemize}
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig3_openai3_speed.pdf}
-  \caption{\textbf{Zero-bit unbiased inner-product dominance and speed on \texttt{OpenAI3-1536} (100K train, 1K query, RTX~3090).} (a) Setting the single scale parameter to $s_{\text{ip}} = \|y\|_2^2/\langle y,c\rangle$ ($\lambda=1$) cuts $D_{\text{prod}}$ by $2.49\times$--$4.76\times$ below QJL-based $\textsc{TurboQuant}_{\text{prod}}$ across all bit-widths $b=1..4$ with zero QJL bits, approaching the Shannon lower bound. (b) Block-tiled \textsc{FWHT-256} + branchless integer packing yields $2.94\times$--$7.18\times$ faster GPU quantization.}
+  \caption{\textbf{Inner-product distortion vs. Extended RaBitQ and \textsc{TurboQuant}, and GPU speed on \texttt{OpenAI3-1536} (100K train, 1K query).} (a) Using $s_{\text{ip}} = \|y\|_2^2/\langle y,c\rangle$ ($\lambda=1$, zero QJL bits), \textsc{OPQuant} cuts $D_{\text{prod}}$ by $2.49\times$--$5.67\times$ below $\textsc{TurboQuant}_{\text{prod}}$ ($b=1..4$) and beats uniform-grid Extended RaBitQ by $6.0\%$--$17.1\%$ ($b=2..4$) without iterative scale search. (b) RTX~3090 GPU quantization speedups ($2.94\times$--$7.18\times$).}
   \label{fig:openai3}
 \end{figure*}
 
-\subsection{Empirical $(b_K, b_V)$ Scaling Law}
+\subsection{Empirical $(b_K, b_V)$ Surrogate Fit (\texttt{Qwen3-4B})}
 \label{sec:exp_scaling}
 
-Sweeping 21 $(b_K, b_V)$ configurations over 8,192 streaming WikiText-103 tokens on \texttt{Qwen3-4B-Instruct-2507} (Figure~\ref{fig:scaling}) fits $\mathrm{KL}(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$ with $A_K = 24.37$, $A_V = 0.69$, and $\gamma = 35.39$ (18.3\% mean relative fit error), predicting $b_K^* - b_V^* = 2.57$ bits. Symmetric \texttt{K3/V3} ($\mathrm{KL}=0.542$) starves Keys while over-skewed \textsc{PolyKV} \texttt{K8/V3} (5.50 bpe, $\mathrm{KL}=0.0113$) wastes Key bits past the Value floor; \texttt{OPQuant-K6/V4} (5.125 bpe, $\mathrm{KL}=0.00844$) tracks the ridge and beats \textsc{PolyKV} in strictly less memory, validating Theorem~\ref{thm:asym_opt}.
+On \texttt{Qwen3-4B-Instruct-2507} (8,192 streaming WikiText-103 tokens), we evaluated 21 configurations comprising \texttt{BF16}, three \texttt{TurboQuant-MSE} baselines, and 17 $(b_K, b_V)$ pairs listed in Appendix Table~\ref{tab:grid_full} (Figure~\ref{fig:scaling}). Fitting our two-parameter surrogate $\mathrm{KL}(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$ across the 11 uniform-format \texttt{grid\_k*} small-perturbation points ($b_K \ge 3, b_V \ge 2$) yields $A_K = 24.37$, $A_V = 0.69$, and $\gamma = A_K / A_V = 35.39$ ($18.3\%$ mean relative error), predicting an optimal bit gap of $b_K^* - b_V^* = \frac{1}{2}\log_2(35.39) = 2.57$ bits. Symmetric \texttt{K3/V3} ($\mathrm{KL}=0.542$) starves Keys while over-skewed \textsc{PolyKV} \texttt{K8/V3} (5.50 bpe, $\mathrm{KL}=0.0113$) wastes Key bits past the Value floor; \texttt{OPQuant-K6/V4} (5.125 bpe, $\mathrm{KL}=0.00844$) tracks the ridge and beats \textsc{PolyKV} in less memory.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig4_scaling_law_heatmap.pdf}
-  \caption{\textbf{Empirical validation of Theorem~\ref{thm:asym_opt} on \texttt{Qwen3-4B-Instruct-2507} (8,192-token WikiText-103).} (a) Measured mean token KL across the $(b_K, b_V)$ grid. Yellow boxes mark the \textsc{OPQuant} $b_K - b_V = 2$ ridge; symmetric \texttt{K3/V3} (red dashed) and \textsc{PolyKV} \texttt{K8/V3} (green dashed) sit off-ridge. (b) Two-parameter scaling fit ($\gamma = 35.39 \Rightarrow b_K^* - b_V^* = 2.57$ bits) tracks measured KL across two orders of magnitude.}
+  \caption{\textbf{Empirical surrogate fit on \texttt{Qwen3-4B-Instruct-2507} (8,192-token WikiText-103).} (a) Measured mean token KL across the $(b_K, b_V)$ grid (Appendix Table~\ref{tab:grid_full}). Yellow boxes mark the \textsc{OPQuant} $b_K - b_V = 2$ ridge; symmetric \texttt{K3/V3} (red dashed) and \textsc{PolyKV} \texttt{K8/V3} (green dashed) sit off-ridge. (b) Two-parameter fit across the 11 \texttt{grid\_k*} points ($b_K \ge 3, b_V \ge 2$; $\gamma = 35.39$, $18.3\%$ mean relative error).}
   \label{fig:scaling}
 \end{figure*}
 
 \subsection{Cross-Model Dense GQA and 1M-Token MoE Serving}
 \label{sec:exp_models}
 
-Table~\ref{tab:headline} and Figure~\ref{fig:cross_model} evaluate three architectures: \texttt{Qwen3-4B-Instruct-2507} (dense GQA with QK-norm), \texttt{Meta-Llama-3.1-8B-Instruct} (dense GQA without QK-norm), and \texttt{Qwen4-35B-A3B} (MoE with sparse QSA).
+Table~\ref{tab:headline} and Figure~\ref{fig:cross_model} evaluate three model families: \texttt{Qwen3-4B-Instruct-2507} (dense GQA with QK-norm), \texttt{Meta-Llama-3.1-8B-Instruct} (dense GQA without QK-norm), and \texttt{Qwen4-35B-A3B} (MoE with sparse QSA).
 
-\paragraph{Dense GQA Dominance.}
-On \texttt{Qwen3-4B}, QJL-based $\textsc{TurboQuant}_{\text{prod}}$ collapses ($>3700$ PPL, 0\% GSM8K) due to attention-sink variance. Against \textsc{TurboQuant} with oracle Section~4.3 outlier-channel splitting (3.625 bpe), \textsc{OPQuant} (3.313 bpe, zero outlier tracking) achieves $1.58\times$ lower KL (0.070 vs. 0.110), $+7.0\%$ higher GSM8K (82.0\% vs. 75.0\%), and 100.0\% Clean RULER 32K (vs. 91.7\% at 3.625b and 65.3\% at 3.375b). Against \textsc{KIVI} 2-bit, \textsc{OPQuant} lowers KL by $3.38\times$ and raises RULER 32K by $+18.1$ points (100.0\% vs. 81.9\%). Reversing our split (\texttt{K2-Voro/V4}) at identical 3.313 bpe collapses GSM8K to 2.0\%.
+\paragraph{\texttt{Qwen3-4B}: Separating Ridge Gain From Block-32 Key Scaling.}
+To isolate the asymmetric ridge from key block-granularity, we compare first at \emph{strictly matched per-head scaling and budget} (3.125 bpe): \texttt{OPQuant K4(LM)/V2} achieves $\mathrm{KL}=0.128$, 83.0\% GSM8K ($n=100$), and 95.8\% Clean RULER 32K (2 seeds $\times$ 3 tasks $= 6$ queries/method), outperforming symmetric per-head \texttt{K3/V3} ($\mathrm{KL}=0.542$, $4.25\times$ higher) and \texttt{TurboQuant-MSE 3.0b} ($\mathrm{KL}=0.400$, 54.0\% GSM8K, 0.0\% RULER 32K). Upgrading Keys from per-head Lloyd-Max to block-32 \texttt{q4\_0} (\texttt{OPQuant}, 3.313 bpe) then cuts KL a further $1.82\times$ ($0.128 \to 0.070$) and raises RULER 32K to 100.0\% (6/6). Even against oracle Section~4.3 outlier-channel-split \textsc{TurboQuant} (3.625 bpe), \texttt{OPQuant} (3.313 bpe, zero outlier tracking) achieves $1.58\times$ lower KL (0.070 vs. 0.110), 82.0\% vs. 75.0\% GSM8K, and 100.0\% vs. 91.7\% RULER 32K. QJL-based $\textsc{TurboQuant}_{\text{prod}}$ collapses ($>3700$ PPL, 0\% GSM8K) due to attention-sink variance, and reversing our split to \texttt{K2-Voro/V4} (3.313 bpe) collapses GSM8K to 2.0\%.
 
-On \texttt{Llama-3.1-8B-Instruct}, \textsc{OPQuant} (3.313 bpe) achieves \textbf{86.0\%} GSM8K (matching \texttt{BF16} 85.0\% and \textsc{PolyKV} 86.0\%), outperforming outlier-split \textsc{TurboQuant} 3.5b (82.0\%) and 2.5b (80.0\%), \textsc{KIVI} (75.0\%), and reversed \texttt{K2/V4} (58.0\%), at $1.80\times$ higher generation speed than outlier-split \textsc{TurboQuant}. Along the upper ridge, \texttt{OPQuant-K6/V4} (5.125 bpe) beats \textsc{PolyKV} (5.50 bpe) with $2.14\times$ lower KL (0.0039 vs. 0.0083) and matched 86.0\% GSM8K.
+\paragraph{\texttt{Llama-3.1-8B-Instruct}: Mixed-Regime Tradeoff and LongBench-E.}
+Because \texttt{Llama-3.1-8B} (no QK-norm) has lower short-context Key sensitivity $\gamma$ than \texttt{Qwen3-4B}, results split cleanly by benchmark regime rather than uniform dominance: on 8K WikiText-103, 3.625-bit outlier-split \textsc{TurboQuant} (using $+0.312$ extra bpe) achieves half the KL of 3.313-bit \texttt{OPQuant} (0.0223 vs. 0.0469), while GSM8K scores on $n=100$ problems (86.0\% \texttt{OPQuant}, 85.0\% \texttt{BF16}, 82.0\% \texttt{TurboQuant-Outlier 3.5b}) lie within binomial standard error ($\approx 3.7\%$). On **LongBench-E** (312 stratified examples, 8 per $<4\text{K}$ / $4\text{K}$--$8\text{K}$ / $>8\text{K}$ bucket across all 13 tasks), however, \texttt{OPQuant} (3.313 bpe) scores \textbf{50.44 AVG} (vs. 51.54 \texttt{BF16}), ahead of \texttt{TurboQuant-Outlier 3.5b} (49.21 AVG, $+1.23$ points) while running \textbf{$1.79\times$ faster} (27.0~min vs. 48.2~min) and using 0.312 fewer bpe. Along the upper ridge, \texttt{OPQuant-K6/V4} (5.125 bpe) beats \textsc{PolyKV} (5.50 bpe) with $2.14\times$ lower KL (0.0039 vs. 0.0083).
 
 \begin{table*}[t]
   \centering
   \footnotesize
-  \setlength{\tabcolsep}{4.5pt}
-  \caption{\textbf{Headline cross-model benchmark comparison (single RTX~3090, 24~GB).} Packed bpe includes all scales/metadata. \textbf{Top:} Dense GQA models on 8K WikiText-103 KL, GSM8K (100 problems, greedy), and Clean RULER 32K (MK-NIAH, VT-5hop, FWE-Top3). \textbf{Bottom:} Zero-eviction 1M-token serving on \texttt{Qwen4-35B-A3B} with all 10,240 experts + MTP.}
+  \setlength{\tabcolsep}{4pt}
+  \caption{\textbf{Cross-model benchmark comparison (single RTX~3090, 24~GB).} Packed bpe includes all scales/metadata. \textbf{Top:} Dense GQA models on 8K WikiText-103 KL, GSM8K ($n=100$, greedy, SE $\approx 3.7\%$), Clean RULER 32K (2 seeds $\times$ 3 tasks $= 6$ queries/method), and LongBench-E ($n=312$ stratified across 13 tasks). \textbf{Bottom:} Zero-eviction 1M-token serving on \texttt{Qwen4-35B-A3B} (all 10,240 experts + MTP; RULER $= 1$ seed $\times$ 3 tasks per context, \texttt{max\_new=2048}).}
   \label{tab:headline}
   \resizebox{\textwidth}{!}{%
-  \begin{tabular}{@{}lcccccc@{}}
+  \begin{tabular}{@{}lccccccc@{}}
     \toprule
-    & & \multicolumn{3}{c}{\textbf{Qwen3-4B-Instruct-2507}} & \multicolumn{2}{c}{\textbf{Llama-3.1-8B-Instruct}} \\
-    \cmidrule(lr){3-5} \cmidrule(lr){6-7}
-    \textbf{Method} & \textbf{Packed bpe} & \textbf{Wiki KL $\downarrow$} & \textbf{GSM8K $\uparrow$} & \textbf{RULER 32K $\uparrow$} & \textbf{Wiki KL $\downarrow$} & \textbf{GSM8K $\uparrow$} \\
+    & & \multicolumn{3}{c}{\textbf{Qwen3-4B-Instruct-2507}} & \multicolumn{3}{c}{\textbf{Llama-3.1-8B-Instruct}} \\
+    \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+    \textbf{Method} & \textbf{Packed bpe} & \textbf{Wiki KL $\downarrow$} & \textbf{GSM8K $\uparrow$} & \textbf{RULER 32K $\uparrow$} & \textbf{Wiki KL $\downarrow$} & \textbf{GSM8K $\uparrow$} & \textbf{LongBench-E $\uparrow$} \\
     \midrule
-    \texttt{BF16} (Oracle) & 16.000 & 0.0000 & 93.0\% & 100.0\% & 0.0000 & 85.0\% \\
-    \textbf{\texttt{OPQuant-K6/V4}} & \textbf{5.125} & \textbf{0.0084} & \textbf{89.0\%} & \textbf{100.0\%} & \textbf{0.0039} & \textbf{86.0\%} \\
-    \texttt{PolyKV (K8/V3)} & 5.500 & 0.0113 & 89.0\% & 100.0\% & 0.0083 & 86.0\% \\
-    \textbf{\texttt{OPQuant-K5/V3}} & \textbf{4.125} & \textbf{0.0317} & \textbf{89.0\%} & \textbf{100.0\%} & \textbf{0.0131} & 82.0\% \\
-    \texttt{TurboQuant-Outlier (3.5b)} & 3.625 & 0.1105 & 75.0\% & 91.7\% & 0.0223 & 82.0\% \\
-    \texttt{Uniform FWHT q3\_0} & 3.500 & 0.3325 & 58.0\% & 58.3\% & -- & -- \\
-    \texttt{TurboQuant-Outlier (3.25b)} & 3.375 & 0.2128 & 68.0\% & 65.3\% & -- & -- \\
-    \textbf{\texttt{OPQuant (K4/V2-Voro)}} & \textbf{3.313} & \textbf{0.0701} & \textbf{82.0\%} & \textbf{100.0\%} & \textbf{0.0469} & \textbf{86.0\%} \\
-    \texttt{TurboQuant-MSE (3.0b)} & 3.125 & 0.4001 & 54.0\% & 0.0\% & -- & -- \\
-    \texttt{TurboQuant-Outlier (2.5b)} & 2.625 & 2.1673 & 11.0\% & -- & 0.1213 & 80.0\% \\
-    \texttt{KIVI 2-bit (+64 res)} & 2.500 & 0.2366 & 78.0\% & 81.9\% & 0.3741 & 75.0\% \\
-    \texttt{OPQuant-Rev (K2/V4)} & 3.313 & 2.0578 & 2.0\% & 0.0\% & 0.3750 & 58.0\% \\
+    \texttt{BF16} (Oracle) & 16.000 & 0.0000 & 93.0\% & 100.0\% & 0.0000 & 85.0\% & 51.54 \\
+    \textbf{\texttt{OPQuant-K6/V4}} & \textbf{5.125} & \textbf{0.0084} & \textbf{89.0\%} & \textbf{100.0\%} & \textbf{0.0039} & \textbf{86.0\%} & -- \\
+    \texttt{PolyKV (K8/V3)} & 5.500 & 0.0113 & 89.0\% & 100.0\% & 0.0083 & 86.0\% & -- \\
+    \textbf{\texttt{OPQuant-K5/V3}} & \textbf{4.125} & \textbf{0.0317} & \textbf{89.0\%} & \textbf{100.0\%} & \textbf{0.0131} & 82.0\% & 49.46 \\
+    \texttt{TurboQuant-Outlier (3.5b)} & 3.625 & 0.1105 & 75.0\% & 91.7\% & 0.0223 & 82.0\% & 49.21 \\
+    \texttt{Uniform FWHT q3\_0} & 3.500 & 0.3325 & 58.0\% & 58.3\% & -- & -- & -- \\
+    \texttt{TurboQuant-Outlier (3.25b)} & 3.375 & 0.2128 & 68.0\% & 65.3\% & -- & -- & -- \\
+    \textbf{\texttt{OPQuant (K4 q4\_0/V2)}} & \textbf{3.313} & \textbf{0.0701} & \textbf{82.0\%} & \textbf{100.0\%} & 0.0469 & \textbf{86.0\%} & \textbf{50.44} \\
+    \textbf{\texttt{OPQuant (K4 LM/V2)}} & \textbf{3.125} & \textbf{0.1277} & \textbf{83.0\%} & \textbf{95.8\%} & -- & -- & -- \\
+    \texttt{Symmetric K3/V3 (LM)} & 3.125 & 0.5422 & -- & -- & -- & -- & -- \\
+    \texttt{TurboQuant-MSE (3.0b)} & 3.125 & 0.4001 & 54.0\% & 0.0\% & -- & -- & -- \\
+    \texttt{TurboQuant-Outlier (2.5b)} & 2.625 & 2.1673 & 11.0\% & -- & 0.1213 & 80.0\% & -- \\
+    \texttt{KIVI 2-bit (+64 res)} & 2.500 & 0.2366 & 78.0\% & 81.9\% & 0.3741 & 75.0\% & -- \\
+    \texttt{OPQuant-Rev (K2/V4)} & 3.313 & 2.0578 & 2.0\% & 0.0\% & 0.3750 & 58.0\% & -- \\
     \midrule
-    \multicolumn{7}{c}{\textbf{Million-Token Consumer-GPU Serving (\texttt{Qwen4-35B-A3B}, RTX~3090 24~GB, 100\% VRAM + MTP)}} \\
+    \multicolumn{8}{c}{\textbf{Million-Token Consumer-GPU Serving (\texttt{Qwen4-35B-A3B}, RTX~3090 24~GB, 100\% VRAM + MTP)}} \\
     \midrule
-    \textbf{Configuration} & \textbf{State (1M)} & \textbf{Free VRAM} & \textbf{NIAH / Math / Conv} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M} \\
+    \textbf{Configuration} & \textbf{KV + Idx (1M)} & \textbf{Free VRAM} & \textbf{NIAH / Math / Conv} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M} & \textbf{Prefill (1M)} \\
     \midrule
-    \texttt{q4\_0} (\texttt{K4/V4} + FP32 idx) & 7.14 GiB & OOM (1M) & 3/3 / PASS / 5/5 (640K) & 100.0\% & 100.0\% & OOM \\
-    \texttt{q3\_0} (\texttt{K3/V3} + FP32 idx) & 5.99 GiB & 1.39 GiB (640K) & 0/3 / FAIL / 0/5 (640K) & -- & -- & -- \\
-    \texttt{q2\_0} (\texttt{K2/V2} + FP32 idx) & 4.64 GiB & 210 MiB (1M) & 0/3 / FAIL / 0/5 (1M) & -- & -- & -- \\
-    \textbf{OPQuant (K4/V2 + Q8)} & \textbf{4.73 GiB} & \textbf{215 MiB (1M)} & \textbf{3/3 / PASS / 5/5 (1M)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} \\
-    \quad \texttt{kkt\_nonneg\_\allowbreak waterfilling\_\allowbreak optimal} & Global KKT optimality of $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$ (eviction + split) \\
-    \quad \texttt{sym4\_shannon\_\allowbreak entropy\_le\_two} & Gibbs Shannon-entropy ceiling $H(p) \le 2$ bits for symmetric 4-level codes \\
+    \texttt{q4\_0} (\texttt{K4/V4} + FP32 idx) & 6.88 GiB (7.14 tot) & OOM (1M) & 3/3 / PASS / 5/5 (640K) & 100.0\% (3/3) & 100.0\% (3/3) & OOM & OOM \\
+    \texttt{q3\_0} (\texttt{K3/V3} + FP32 idx) & 5.73 GiB (5.99 tot) & 1.39 GiB (640K) & 0/3 / FAIL / 0/5 (640K) & -- & -- & -- & -- \\
+    \texttt{q2\_0} (\texttt{K2/V2} + FP32 idx) & 4.38 GiB (4.64 tot) & 210 MiB (1M) & 0/3 / FAIL / 0/5 (1M) & -- & -- & -- & -- \\
+    \textbf{OPQuant (K4/V2 + Q8)} & \textbf{4.46 GiB (4.73 tot)} & \textbf{215 MiB (1M)} & \textbf{3/3 / PASS / 5/5 (1M)} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{1,174 tok/s} \\
     \bottomrule
   \end{tabular}
   }
@@ -268,22 +277,22 @@ On \texttt{Llama-3.1-8B-Instruct}, \textsc{OPQuant} (3.313 bpe) achieves \textbf
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig5_cross_model_summary.pdf}
-  \caption{\textbf{Cross-model generalization across dense GQA and 1M-token MoE inference.} (a) On \texttt{Qwen3-4B}, \textsc{OPQuant} (3.31b) reaches 100\% RULER 32K and 82\% GSM8K, beating outlier-split \textsc{TurboQuant} (3.63b), \textsc{KIVI}, and uniform \texttt{q3\_0}. (b) On \texttt{Llama-3.1-8B-Instruct}, \textsc{OPQuant} achieves 86\% GSM8K (matching BF16) while reversed \texttt{K2/V4} drops to 58\%. (c) On \texttt{Qwen4-35B-A3B} (one RTX~3090), \textsc{OPQuant} maintains 100\% RULER up to 1M tokens (955K prefix) where \texttt{q4\_0} OOMs.}
+  \caption{\textbf{Cross-model evaluation across dense GQA and 1M-token MoE inference.} (a) On \texttt{Qwen3-4B}, \textsc{OPQuant} (3.31b) reaches 100\% RULER 32K (6/6) and 82\% GSM8K ($n=100$), ahead of outlier-split \textsc{TurboQuant} (3.63b), \textsc{KIVI}, and uniform \texttt{q3\_0}. (b) On \texttt{Llama-3.1-8B-Instruct}, \textsc{OPQuant} achieves 50.44 LongBench-E AVG ($n=312$, vs. 49.21 for 3.63b \textsc{TurboQuant-Outlier}) and 86\% GSM8K ($n=100$). (c) On \texttt{Qwen4-35B-A3B} (one RTX~3090), \textsc{OPQuant} sustains 100\% across all 3 RULER tasks up to 1M tokens (955K prefix) where \texttt{q4\_0} OOMs.}
   \label{fig:cross_model}
 \end{figure*}
 
 \paragraph{Million-Token Serving (\texttt{Qwen4-35B-A3B}).}
-On one 24~GB RTX~3090, uniform \texttt{q3\_0} and \texttt{q2\_0} fail (0/3 needles) at 640K--1M tokens and \texttt{q4\_0} OOMs past 655K. Full \textsc{OPQuant} fits 1,048,576 tokens with 215~MiB free VRAM, sustaining 1,174~tok/s prefill, 118.9~tok/s MTP decode, exact 3/3 passkeys + buried math (\$549) + 5/5 conversation recall at 1,040,000 tokens, and \textbf{100.0\%} across all RULER tasks at 128K, 512K, and 1M tokens (955,175-token prefix). On AA-LCR v1.1 (88K--120K tokens, greedy non-thinking), \textsc{OPQuant} ties \texttt{q4\_0} on strict exact match (2/17 vs. 2/17) at $+1.5\%$ prefill wall time.
+On one 24~GB RTX~3090, uniform \texttt{q3\_0} and \texttt{q2\_0} collapse (0/3 needles) at 640K--1M tokens and \texttt{q4\_0} OOMs past 655K. Full \textsc{OPQuant} fits 1,048,576 tokens with 215~MiB free VRAM, sustaining 1,174~tok/s prefill, 118.9~tok/s MTP decode, exact 3/3 passkeys + buried math (\$549) + 5/5 conversation recall at 1,040,000 tokens, and \textbf{100.0\%} across all 3 RULER tasks (MK-NIAH, VT-5hop, FWE-Top3; 1 seed $\times$ 3 tasks/context, \texttt{max\_new=2048}) at 128K, 512K, and 1M tokens (955,175-token prefix). On AA-LCR v1.1 (88K--120K tokens, greedy non-thinking), \textsc{OPQuant} ties \texttt{q4\_0} on strict exact match (2/17 vs. 2/17) at $+1.5\%$ prefill wall time.
 
 \subsection{Operational Design Guidelines}
 \label{sec:guidelines}
 
 \begin{guidelinebox}{Practical Recipe: Decoupled Parameter Selection}
 \begin{enumerate}
-  \item \textbf{Choose invariant $\lambda \in [0, 1]$ at zero extra bits:} Use $\lambda=0$ ($s_{\text{mse}}$) for Values and activations (minimizes Euclidean distortion); use $\lambda=1$ ($s_{\text{ip}}$) for unbiased ANN search or low-bit inner-product Keys (eliminating QJL); use $\lambda=1/2$ ($s_{\text{norm}}$) when downstream LayerNorm/energy invariance is required.
+  \item \textbf{Choose invariant $\lambda \in [0, 1]$ at zero extra bits:} Use $\lambda=0$ ($s_{\text{mse}}$) for Values and activations; use $\lambda=1$ ($s_{\text{ip}}$) for ANN search (with Haar rotation for exact unbiasedness or fixed \textsc{FWHT-256} for $O(d\log d)$ empirical near-unbiasedness); use $\lambda=1/2$ ($s_{\text{norm}}$) for norm preservation.
   \item \textbf{Tight-VRAM / 1M-context KV default ($\sim$3.3 bpe):} Deploy \texttt{FWHT-256} + \texttt{K4 q4\_0} + \texttt{V2-Voronoi} $\{-10,-3,+3,+10\}\cdot d$. Keep $b_K \ge 4$ for contexts $\ge 64\text{K}$ or QK-norm models.
   \item \textbf{Scaling quality up the Pareto wall:} Move \emph{both} K and V along $b_K - b_V = 2$ (\texttt{K5/V3} at 4.13 bpe or \texttt{K6/V4} at 5.13 bpe) rather than upgrading Values alone (\texttt{K4/V3}) or over-skewing Keys (\texttt{PolyKV K8/V3}).
-  \item \textbf{Stack orthogonally with sparse routing:} Apply per-row \texttt{Q8} compression to pooled sparse-attention indexers to reclaim $\sim$0.93~GiB per million tokens with zero ranking loss.
+  \item \textbf{Stack orthogonally with sparse routing:} Apply per-row \texttt{Q8} compression to pooled sparse-attention indexers to reclaim 0.928~GiB ($3.88\times$) per million tokens with zero measured routing degradation.
 \end{enumerate}
 \end{guidelinebox}
 
@@ -291,18 +300,19 @@ On one 24~GB RTX~3090, uniform \texttt{q3\_0} and \texttt{q2\_0} fail (0/3 needl
 \section{Limitations and Failure Modes}
 \label{sec:limitations}
 
-Three boundary conditions apply in practice:
+Four concrete boundary conditions apply:
 \begin{itemize}
-  \item \textbf{Peripheral numerical metadata under \texttt{V2-Voronoi}:} Although \textsc{OPQuant} attains 100\% needle and variable-chain accuracy up to 1M tokens, 128K \texttt{VT-5hop} transcripts exhibit occasional drift on secondary surrounding archive line numbers. Workloads requiring verbatim extraction of dense surrounding tables should step up the ridge to \texttt{K5/V3} (4.13 bpe).
-  \item \textbf{Model-dependent sensitivity $\gamma$ at short context:} Non-QK-norm models such as \texttt{Llama-3.1-8B} have lower $\gamma$ at 8K tokens than \texttt{Qwen3-4B}, allowing outlier-split 3.5b \textsc{TurboQuant} (3.625 bpe) to achieve lower 8K PPL (7.85 vs. 8.02) despite trailing on GSM8K (82\% vs. 86\%) and using $+0.312$ more bpe.
-  \item \textbf{Dense vs. sparse 1M capacity:} Fitting 1M tokens in 24~GB VRAM combines \textsc{OPQuant}'s $4.83\times$ dense KV compression with \texttt{Qwen4-35B-A3B}'s sparse QSA layer budget (10 QSA layers, 2 KV heads) and per-row \texttt{Q8} indexer compression. Dense 32-layer GQA models gain the same $4.83\times$ KV reduction, with absolute context ceiling scaling by their layer and head counts.
+  \item \textbf{Peripheral numerical metadata under \texttt{V2-Voronoi}:} Although \textsc{OPQuant} attains 100\% needle and variable-chain accuracy across tested RULER tasks up to 1M tokens, 128K \texttt{VT-5hop} transcripts exhibit occasional drift on secondary surrounding archive line numbers. Workloads requiring verbatim extraction of dense surrounding tables should step up to \texttt{K5/V3} (4.13 bpe).
+  \item \textbf{Model-dependent sensitivity $\gamma$ at short context:} Non-QK-norm models such as \texttt{Llama-3.1-8B} have lower short-context $\gamma$ than \texttt{Qwen3-4B}, allowing 3.625-bit outlier-split \textsc{TurboQuant} to achieve lower 8K WikiText KL (0.0223 vs. 0.0469) despite trailing on LongBench-E (49.21 vs. 50.44) and running $1.79\times$ slower.
+  \item \textbf{Haar vs. fixed-\textsc{FWHT} unbiasedness and sample sizes:} Exact mathematical unbiasedness requires a Haar-invariant random rotation; fixed-sign \textsc{FWHT-256} gives empirical near-unbiasedness rather than zero worst-case bias. In addition, our GSM8K ($n=100$) and RULER ($n=3$--$6$ queries/context) evaluations carry finite-sample variance.
+  \item \textbf{Dense vs. sparse 1M capacity:} Fitting 1M tokens in 24~GB VRAM combines \textsc{OPQuant}'s $4.83\times$ dense KV compression with \texttt{Qwen4-35B-A3B}'s sparse QSA layer budget (10 QSA layers, 2 KV heads) and per-row \texttt{Q8} indexer compression ($3.88\times$). Dense 32-layer GQA models gain the same $4.83\times$ KV reduction, with absolute context ceiling scaling by layer and KV-head counts.
 \end{itemize}
 
 % ==============================================================================
 \section{Conclusion}
 \label{sec:conclusion}
 
-By decoupling basis equalization (\textsc{FWHT-256}), budget allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$), and geometric invariant preservation ($s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$), \textsc{OPQuant} establishes a flexible, machine-checked Pareto frontier across both KV-cache compression and general inner-product vector quantization. Backed by 47 Lean~4 theorems with zero \texttt{sorry}s, \textsc{OPQuant} replaces floating-point LUTs and two-pass QJL with single-pass \texttt{int8} Tensor Core execution, strictly dominating prior art across dense GQA, embedding search, and zero-eviction 1M-token serving on consumer hardware.
+By decoupling transform incoherence (\textsc{FWHT-256}), asymmetric rate allocation ($b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$), and gain-shape invariant projection ($s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$), \textsc{OPQuant} bridges classical transform-coding theory and million-token single-GPU inference. Backed by 47 machine-checked Lean~4 theorems and lemmas (zero \texttt{sorry}s), \textsc{OPQuant} replaces floating-point LUTs and two-pass QJL with branchless integer-ratio Voronoi decoding, improves inner-product distortion and encoding speed over both \textsc{TurboQuant} and multi-bit Extended RaBitQ on \texttt{OpenAI3-1536}, improves long-context efficiency across dense GQA models, and unlocks zero-eviction 1,048,576-token serving on a single 24~GB RTX~3090.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
@@ -311,73 +321,76 @@ By decoupling basis equalization (\textsc{FWHT-256}), budget allocation ($b_K^* 
 \clearpage
 \appendix
 
-\section{Lean 4 Verification Inventory (47 Theorems, Zero \texttt{sorry}s)}
+\section{Lean 4 Verification Inventory (47 Theorems and Lemmas, Zero \texttt{sorry}s)}
 \label{app:lean}
 
-Running \texttt{lake build OPQ} on Lean \texttt{v4.36.0} with Mathlib compiles all 47 theorems across four modules with zero \texttt{sorry}s and standard axioms \texttt{[propext, Classical.choice, Quot.sound]}:
+Running \texttt{lake build OPQ} on Lean \texttt{v4.36.0} with Mathlib compiles all 47 theorems and lemmas across four modules with zero \texttt{sorry}s and standard axioms \texttt{[propext, Classical.choice, Quot.sound]}:
 
 \begin{table*}[t]
   \centering
   \footnotesize
-  \caption{Complete inventory of machine-checked Lean~4 theorems in \texttt{OPQ/} (47 theorems total, zero \texttt{sorry}s).}
+  \caption{Complete inventory of machine-checked Lean~4 theorems and lemmas in \texttt{OPQ/} (47 total, zero \texttt{sorry}s).}
   \scriptsize
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}ll@{}}
     \toprule
-    \textbf{Module / Theorem} & \textbf{Verified Guarantee} \\
+    \textbf{Module / Lemma or Theorem} & \textbf{Verified Guarantee} \\
     \midrule
-    \multicolumn{2}{l}{\textbf{\texttt{OPQ/AsymmetricVoronoiKV.lean} (14 theorems)}} \\
+    \multicolumn{2}{l}{\textbf{\texttt{OPQ/AsymmetricVoronoiKV.lean} (14)}} \\
     \quad \texttt{softmax\_\allowbreak multiplicative\_\allowbreak bound} & Logit error $\varepsilon_K \Rightarrow e^{\pm 2\varepsilon_K}$ multiplicative weight distortion \\
     \quad \texttt{key\_margin\_preserves\_needle} & Exact needle argmax/softmax preservation under $\varepsilon_K < \Delta/2$ \\
     \quad \texttt{key\_bitwidth\_lower\_bound} & Extreme-value $b_K$ lower bound growing with $\frac{1}{2}\log_2(2\ln N)$ \\
     \quad \texttt{value\_coord\_convex\_bound}, \texttt{simplex\_sq\_jensen}, \texttt{value\_l2\_sq\_\allowbreak convex\_\allowbreak bound} & $N$-independent Value $\ell_\infty$ and $\ell_2^2$ simplex contraction \\
-    \quad \texttt{coupled\_kv\_error\_decomposition} & End-to-end attention output error split into K-drift + V-convex terms \\
+    \quad \texttt{coupled\_kv\_\allowbreak error\_\allowbreak decomposition} & End-to-end attention output error split into K-drift + V-convex terms \\
     \quad \texttt{orthonormal\_dot\_and\_norm\_invariance}, \texttt{fwht\_value\_error\_pullback} & Exact FWHT inner-product/norm invariance and output-only $H^\top$ pullback \\
     \quad \texttt{sym2Assign\_voronoi\_optimal}, \texttt{int8\_lloyd\_voronoi\_optimal} & Branchless nearest-centroid optimality for $\{-10,-3,+3,+10\}\cdot d$ \\
     \quad \texttt{idx\_q8\_score\_error\_bound}, \texttt{idx\_q8\_preserves\_ranking} & Per-row Q8 sparse-indexer 1-Lipschitz ReLU score and ranking preservation \\
-    \quad \texttt{akvq\_1m\_\allowbreak memory\_\allowbreak certificate} & Exact 4.73~GiB byte count (vs. 7.14~GiB \texttt{q4\_0}) at $N = 1{,}048{,}576$ \\
+    \quad \texttt{akvq\_1m\_\allowbreak memory\_\allowbreak certificate} & Exact 4.463~GiB KV+idx (4.73~GiB w/ RoPE+pages) vs. 6.875~GiB \texttt{q4\_0} at $N = 2^{20}$ \\
     \midrule
-    \multicolumn{2}{l}{\textbf{\texttt{OPQ/AsymmetricDistortionBounds.lean} (15 theorems)}} \\
+    \multicolumn{2}{l}{\textbf{\texttt{OPQ/AsymmetricDistortionBounds.lean} (15)}} \\
     \quad \texttt{coupledDistortion\_lower\_bound}, \texttt{asymmetric\_split\_attains\_minimum} & Global AM-GM minimum $2\sqrt{\gamma}\,4^{-B/2}$ at $b_K^* - b_V^* = \frac{1}{2}\log_2\gamma$ \\
-    \quad \texttt{asymmetric\_strictly\_beats\_symmetric} & Exact $2\sqrt{\gamma}/(\gamma+1) < 1$ gain over symmetric allocation ($\gamma > 1$) \\
-    \quad \texttt{off\_ridge\_\allowbreak distortion\_\allowbreak penalty}, \texttt{on\_ridge\_strict\_\allowbreak budget\_\allowbreak dominance} & Exact $\frac{1}{2}(4^{-\eta}+4^\eta) > 1$ off-ridge penalty and strict smaller-budget dominance \\
-    \quad \texttt{hadamard\_\allowbreak outlier\_\allowbreak spreading} & Exact $1/\sqrt{D}$ Hadamard outlier contraction (separating from unrotated \textsc{KIVI}) \\
+    \quad \texttt{asymmetric\_strictly\_beats\_symmetric} & Exact $2\sqrt{\gamma}/(\gamma+1) < 1$ surrogate gain over symmetric ($\gamma > 1$) \\
+    \quad \texttt{off\_ridge\_\allowbreak distortion\_\allowbreak penalty}, \texttt{on\_ridge\_strict\_\allowbreak budget\_\allowbreak dominance} & Exact $\frac{1}{2}(4^{-\eta}+4^\eta) > 1$ off-ridge penalty and smaller-budget surrogate dominance \\
+    \quad \texttt{hadamard\_\allowbreak outlier\_\allowbreak spreading} & Exact $1/\sqrt{D}$ Hadamard outlier contraction (vs. unrotated schemes) \\
     \quad \texttt{softmax\_shift\_invariance}, \texttt{positive\_scale\_preserves\_order} & Exact shift invariance and positive-scale logit ranking preservation \\
     \quad \texttt{lloyd\_cell\_pythagoras}, \texttt{int8\_lloyd\_voronoi\_\allowbreak mse\_\allowbreak certificate} & Zero linear cross-term and global $n\delta^2$ excess-MSE certificate \\
     \quad \texttt{gaussian\_lloyd\_\allowbreak int8\_gap\_\allowbreak bound} & Concrete $\delta^2 < 1.2\times 10^{-7}$ ($<0.00011\%$ relative 2-bit Gaussian MSE) \\
     \quad \texttt{fwht\_key\_inner\_product\_distortion}, \texttt{fwht\_key\_coord\_bound} & Cauchy-Schwarz and coordinatewise \texttt{q4\_0} key inner-product bounds \\
-    \quad \texttt{direct\_key\_beats\_qjl\_split}, \texttt{direct\_key\_beats\_\allowbreak qjl\_split\_\allowbreak general} & Single- and two-constant direct $b_K$ dominance over QJL-split keys \\
+    \quad \texttt{direct\_key\_beats\_qjl\_split}, \texttt{direct\_key\_beats\_\allowbreak qjl\_split\_\allowbreak general} & Single- and two-constant direct $b_K$ surrogate dominance over QJL-split keys \\
     \midrule
-    \multicolumn{2}{l}{\textbf{\texttt{OPQ/DecoupledInvariantBounds.lean} (9 theorems)}} \\
+    \multicolumn{2}{l}{\textbf{\texttt{OPQ/DecoupledInvariantBounds.lean} (9)}} \\
     \quad \texttt{scale\_mse\_\allowbreak global\_\allowbreak optimum} & Exact global MSE optimality and residual orthogonality of $s_{\text{mse}}$ \\
     \quad \texttt{scale\_ip\_exact\_\allowbreak self\_inner\_\allowbreak product} & Deterministic $\langle y, s_{\text{ip}} c\rangle = \|y\|_2^2$ and exact $\|y\|_2^2 \tan^2\theta$ error \\
     \quad \texttt{scale\_norm\_exact\_preservation} & Exact Euclidean norm preservation $\|s_{\text{norm}} c\|_2 = \|y\|_2$ \\
     \quad \texttt{scale\_pareto\_\allowbreak geometric\_\allowbreak mean\_identity} & Exact geometric-mean identity $s_{\text{mse}} \cdot s_{\text{ip}} = s_{\text{norm}}^2$ and ordering \\
-    \quad \texttt{zero\_bit\_projection\_\allowbreak beats\_\allowbreak turboquant\_\allowbreak prod\_concrete} & Concrete $2.7\times$--$5.0\times$ $D_{\text{prod}}$ dominance over QJL across $b=1..4$ \\
-    \quad \texttt{householder\_\allowbreak reflection\_\allowbreak unbiased\_ip} & Exact algebraic unbiasedness via Householder reflection $P_x$ symmetry \\
+    \quad \texttt{zero\_bit\_projection\_\allowbreak beats\_\allowbreak turboquant\_\allowbreak prod\_concrete} & Concrete $2.76\times$--$5.57\times$ $D_{\text{prod}}$ constant reduction vs. QJL ($b=1..4$) \\
+    \quad \texttt{householder\_\allowbreak reflection\_\allowbreak unbiased\_ip} & Exact algebraic unbiasedness via Householder reflection $P_x$ (for Haar $R$) \\
     \quad \texttt{scale\_ip\_\allowbreak error\_\allowbreak orthogonal\_\allowbreak projection} & Exact zero parallel error ($\langle q, s_{\text{ip}}c\rangle - \langle q, y\rangle = \langle q_\perp, s_{\text{ip}}c\rangle$) \\
     \quad \texttt{orthonormal\_frame\_\allowbreak avg\_sq\_\allowbreak inner\_prod} & Exact $1/m$ isotropic variance law ($\|q_\perp\|_2^2 \|y\|_2^2 \tan^2\theta / (D-1)$) \\
     \quad \texttt{gibbs\_kernel\_\allowbreak beta\_\allowbreak sensitivity} & General inverse-temperature $\beta$ Gibbs/kernel-simplex $e^{\pm 2\beta\varepsilon_K}$ bound \\
     \midrule
-    \multicolumn{2}{l}{\textbf{\texttt{OPQ/PlatonicLimits.lean} (9 theorems)}} \\
+    \multicolumn{2}{l}{\textbf{\texttt{OPQ/PlatonicLimits.lean} (9)}} \\
     \quad \texttt{orthogonal\_incoherence\_lower\_bound}, \texttt{orthogonal\_incoherence\_exists} & Unitary lower bound $\max_{i,j}|H_{ij}| \ge 1/\sqrt{D}$ (Axis 1 saturation) \\
     \quad \texttt{integer\_ridge\_rounding\_penalty\_bound} & Worst-case integer rounding penalty $\le 5/4$ ($0.97$~dB) for $|\eta|\le 1/2$ \\
     \quad \texttt{panter\_dite\_\allowbreak factorization\_\allowbreak and\_bounds} & Exact $\frac{\sqrt{3}\pi}{2} = \frac{\pi e}{6}\cdot\frac{3\sqrt{3}}{e}$ (Axes 4 \& 5) and 2-bit $<1.88\times$ bound \\
     \quad \texttt{multidim\_waterfilling\_lower\_bound}, \texttt{multidim\_waterfilling\_attains\_minimum} & $M$-unit KKT reverse water-filling minimum $M\cdot\mathrm{GM}(\gamma)\,4^{-\bar{b}}$ \\
     \quad \texttt{multidim\_\allowbreak waterfilling\_\allowbreak gm\_am\_ratio} & Exact $\mathrm{GM}(\gamma)/\mathrm{AM}(\gamma) \le 1$ gain ($<1$ if non-uniform, Axis 6) \\
+    \quad \texttt{kkt\_nonneg\_\allowbreak waterfilling\_\allowbreak optimal} & Global KKT optimality of $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$ (eviction + split) \\
+    \quad \texttt{sym4\_shannon\_\allowbreak entropy\_le\_two} & Gibbs Shannon-entropy ceiling $H(p) \le 2$ bits for symmetric 4-level codes \\
     \bottomrule
   \end{tabular}
   }
 \end{table*}
 
-\section{Full $(b_K, b_V)$ Grid and \texttt{OpenAI3-1536} Decoupled Scale Readout}
+\section{Full $(b_K, b_V)$ Grid and \texttt{OpenAI3-1536} Readout}
 \label{app:grids}
 
 \begin{table}[h]
   \centering
   \footnotesize
-  \setlength{\tabcolsep}{3.8pt}
-  \caption{Full WikiText-103 (8,192 tok) $(b_K, b_V)$ contour sweep on \texttt{Qwen3-4B-Instruct-2507} (\texttt{BF16} PPL = 10.3989).}
+  \setlength{\tabcolsep}{3.6pt}
+  \caption{All 17 $(b_K, b_V)$ pairs from our 21-configuration WikiText-103 (8,192 tok) sweep on \texttt{Qwen3-4B-Instruct-2507} (\texttt{BF16} PPL $= 10.3989$). The 11 \texttt{grid\_k*} points with $b_K \ge 3, b_V \ge 2$ feed the Figure~\ref{fig:scaling} surrogate fit.}
+  \label{tab:grid_full}
   \begin{tabular}{@{}cccccc@{}}
     \toprule
     $b_K$ & $b_V$ & \textbf{bpe} & \textbf{PPL} & \textbf{Mean KL} & \textbf{Top-1} \\
@@ -406,46 +419,57 @@ Running \texttt{lake build OPQ} on Lean \texttt{v4.36.0} with Mathlib compiles a
 \begin{table}[h]
   \centering
   \footnotesize
-  \setlength{\tabcolsep}{3.5pt}
-  \caption{\texttt{OpenAI3-1536} DBpedia (100K train, 1K query): QJL-based \textsc{TurboQuant}$_{\text{prod}}$ vs. zero-bit decoupled \textsc{OPQuant} $s_{\text{ip}}$.}
+  \setlength{\tabcolsep}{2.8pt}
+  \caption{\texttt{OpenAI3-1536} DBpedia (100K train, 1K query): $\textsc{TurboQuant}_{\text{prod}}$ (QJL), Extended RaBitQ (uniform + 13-step search), and \textsc{OPQuant} $s_{\text{ip}}$ (Haar exact unbiased vs. fixed \textsc{FWHT-256}).}
+  \label{tab:openai3_full}
   \begin{tabular}{@{}lcccc@{}}
     \toprule
-    \textbf{Method} & \textbf{MSE} & \textbf{$D_{\text{prod}}$} & \textbf{R@1} & \textbf{Bias ($>0.15$)} \\
+    \textbf{Method} & \textbf{$D_{\text{prod}}$} & \textbf{R@1} & \textbf{Bias ($>0.15$)} & \textbf{CPU Enc.} \\
     \midrule
-    \texttt{TQ\_prod (1b)} & 1.56465 & $9.77\mathrm{e}{-4}$ & 0.695 & -- \\
-    \textbf{\texttt{OPQ-1b ($s_{\text{ip}}$)}} & \textbf{0.60286} & $\mathbf{3.92\mathrm{e}{-4}}$ & \textbf{0.754} & $-3.3\mathrm{e}{-3}$ \\
-    \texttt{TQ\_prod (2b)} & 0.56922 & $3.64\mathrm{e}{-4}$ & 0.776 & -- \\
-    \textbf{\texttt{OPQ-2b ($s_{\text{ip}}$)}} & \textbf{0.13191} & $\mathbf{9.19\mathrm{e}{-5}}$ & \textbf{0.878} & $+1.8\mathrm{e}{-4}$ \\
-    \texttt{TQ\_prod (3b)} & 0.18404 & $1.19\mathrm{e}{-4}$ & 0.863 & -- \\
-    \textbf{\texttt{OPQ-3b ($s_{\text{ip}}$)}} & \textbf{0.03886} & $\mathbf{2.68\mathrm{e}{-5}}$ & \textbf{0.937} & $-5.2\mathrm{e}{-4}$ \\
-    \texttt{TQ\_prod (4b)} & 0.05411 & $3.50\mathrm{e}{-5}$ & 0.917 & -- \\
-    \textbf{\texttt{OPQ-4b ($s_{\text{ip}}$)}} & \textbf{0.01056} & $\mathbf{7.36\mathrm{e}{-6}}$ & \textbf{0.971} & $-1.7\mathrm{e}{-4}$ \\
+    \texttt{TQ\_prod (1b)} & $9.77\mathrm{e}{-4}$ & 0.695 & -- & -- \\
+    \texttt{RaBitQ-Ext 1b (Haar)} & $3.68\mathrm{e}{-4}$ & 0.773 & $-1.1\mathrm{e}{-4}$ & 0.44s \\
+    \textbf{\texttt{OPQ-1b (Haar / FWHT)}} & $\mathbf{3.68 / 3.92\mathrm{e}{-4}}$ & \textbf{0.773 / 0.754} & $-1.1\mathrm{e}{-4}$ & 1.32s \\
+    \midrule
+    \texttt{TQ\_prod (2b)} & $3.64\mathrm{e}{-4}$ & 0.776 & -- & -- \\
+    \texttt{RaBitQ-Ext 2b (FWHT)} & $9.77\mathrm{e}{-5}$ & 0.869 & $-1.4\mathrm{e}{-3}$ & 7.67s \\
+    \texttt{RaBitQ-Ext 2b (Haar)} & $8.68\mathrm{e}{-5}$ & 0.881 & $-5.4\mathrm{e}{-5}$ & 7.67s \\
+    \textbf{\texttt{OPQ-2b (FWHT)}} & $\mathbf{9.18\mathrm{e}{-5}}$ & \textbf{0.878} & $+1.8\mathrm{e}{-4}$ & \textbf{0.98s} \\
+    \textbf{\texttt{OPQ-2b (Haar)}} & $\mathbf{8.57\mathrm{e}{-5}}$ & \textbf{0.882} & $\mathbf{-5.6\mathrm{e}{-5}}$ & \textbf{0.87s} \\
+    \midrule
+    \texttt{TQ\_prod (3b)} & $1.19\mathrm{e}{-4}$ & 0.863 & -- & -- \\
+    \texttt{RaBitQ-Ext 3b (Haar)} & $2.50\mathrm{e}{-5}$ & 0.941 & $-2.9\mathrm{e}{-5}$ & 7.63s \\
+    \textbf{\texttt{OPQ-3b (FWHT)}} & $2.68\mathrm{e}{-5}$ & 0.937 & $-5.2\mathrm{e}{-4}$ & \textbf{2.56s} \\
+    \textbf{\texttt{OPQ-3b (Haar)}} & $\mathbf{2.30\mathrm{e}{-5}}$ & \textbf{0.947} & $\mathbf{-2.1\mathrm{e}{-5}}$ & \textbf{2.47s} \\
+    \midrule
+    \texttt{TQ\_prod (4b)} & $3.50\mathrm{e}{-5}$ & 0.917 & -- & -- \\
+    \texttt{RaBitQ-Ext 4b (Haar)} & $7.44\mathrm{e}{-6}$ & 0.966 & $-1.5\mathrm{e}{-5}$ & 7.65s \\
+    \textbf{\texttt{OPQ-4b (FWHT)}} & $7.36\mathrm{e}{-6}$ & \textbf{0.971} & $-1.8\mathrm{e}{-4}$ & \textbf{4.07s} \\
+    \textbf{\texttt{OPQ-4b (Haar)}} & $\mathbf{6.17\mathrm{e}{-6}}$ & 0.970 & $\mathbf{-7.2\mathrm{e}{-6}}$ & \textbf{3.84s} \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-
 \section{Classical Transform-Coding R-D-C Limits (Six-Axis Decomposition)}
 \label{app:platonic}
 
-For memoryless (per-token) vector quantization, a classical transform-coded lossy quantizer decomposes into six orthogonal Rate-Distortion-Complexity (R-D-C) axes grounded in classical source-coding and high-resolution quantization theory \citep{shannon1959coding,panter1951quantization,zador1963development,gish1968asymptotically,gersho1979asymptotically}, where complexity denotes concrete arithmetic and memory-access cost per coordinate. Relaxing the per-token memoryless assumption admits further cross-token predictive or low-rank subspace axes orthogonal to this decomposition. While \textsc{OPQuant}'s compiled GPU kernels fix hardware-aligned operating points (e.g., \texttt{K4/V2-Voronoi}, scalar \texttt{int8} codes, fixed-rate packing) to preserve $O(1)$ random access and zero-LUT \texttt{mma16816} execution, \texttt{OPQ/PlatonicLimits.lean} formalizes the exact information-theoretic ceiling on each of the six axes and quantifies the irreducible silicon compilation gap (Table~\ref{tab:platonic}).
+For memoryless (per-token) vector quantization, a classical transform-coded lossy quantizer decomposes into six orthogonal Rate-Distortion-Complexity (R-D-C) axes grounded in classical source-coding and high-resolution quantization theory \citep{shannon1959coding,panter1951quantization,zador1963development,gish1968asymptotically,gersho1979asymptotically}, where complexity denotes concrete arithmetic and memory-access cost per coordinate. Relaxing the per-token memoryless assumption admits further cross-token predictive or low-rank subspace axes orthogonal to this decomposition. While \textsc{OPQuant}'s compiled GPU kernels fix hardware-aligned operating points (e.g., \texttt{K4/V2-Voronoi}, scalar integer-ratio codes, fixed-rate packing) to preserve $O(1)$ random access and zero-LUT register unpacking, \texttt{OPQ/PlatonicLimits.lean} formalizes the exact classical bound on each of the six axes and quantifies the silicon compilation gap (Table~\ref{tab:platonic}).
 
 \begin{table*}[t]
   \centering
   \footnotesize
   \setlength{\tabcolsep}{3.8pt}
   \scriptsize
-  \caption{\textbf{Six-axis R-D-C Platonic limits vs. OPQuant silicon operating points.} Axes 1 and 3 saturate their exact theoretical bounds; Axes 2, 4, 5, and 6 carry explicit, machine-checked hardware compilation gaps traded for warp-coalesced $O(1)$ indexing and zero-LUT INT8 Tensor Core execution.}
+  \caption{\textbf{Six-axis R-D-C theoretical limits vs. OPQuant silicon operating points.} Axes 1 and 3 saturate their exact analytical bounds; Axes 2, 4, 5, and 6 carry explicit, machine-checked hardware compilation gaps traded for warp-coalesced $O(1)$ indexing and register-constant unpacking.}
   \label{tab:platonic}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lllll@{}}
     \toprule
-    \textbf{R-D-C Axis} & \textbf{Formal Domain Name} & \textbf{Exact Platonic Limit (Lean~4)} & \textbf{OPQuant Silicon Point} & \textbf{Gap to Platonic Limit} \\
+    \textbf{R-D-C Axis} & \textbf{Formal Domain Name} & \textbf{Classical Bound (Lean~4)} & \textbf{OPQuant Silicon Point} & \textbf{Gap to Classical Limit} \\
     \midrule
     1. Basis & Transform Incoherence & $\max_{i,j}|H_{ij}| \ge 1/\sqrt{D}$ & \textsc{FWHT-256} ($|H_{ij}|=1/\sqrt{D}$) & \textbf{0.00 dB (Saturated)} \\
     2. Tensor Rate & Reverse Water-Filling (K/V) & $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$ & Integer ridge \texttt{K4/V2}, \texttt{K5/V3}, \texttt{K6/V4} & $\le 5/4$ ($0.97$~dB, $|\eta|\le\frac{1}{2}$) \\
     3. Invariant & Gain-Shape Projection & $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ (0 extra bits) & Per-vector scale slot $s(\lambda)$ & \textbf{0.00 dB (Saturated)} \\
-    4. Packing & Lattice Space-Filling ($m\to\infty$) & Sphere packing ($G_\infty = \frac{1}{2\pi e}$) & $m=1$ \texttt{int8} $\{-10,-3,+3,+10\}$ & $\frac{\pi e}{6} \approx 1.423\times$ ($1.53$~dB asymp.) \\
+    4. Packing & Lattice Space-Filling ($m\to\infty$) & Sphere packing ($G_\infty = \frac{1}{2\pi e}$) & $m=1$ integer-ratio $\{-10,-3,+3,+10\}$ & $\frac{\pi e}{6} \approx 1.423\times$ ($1.53$~dB asymp.) \\
     5. Entropy & Variable-Rate ECSQ / Shaping & Gish-Pierce ECSQ $\frac{\pi e}{6}4^{-b}$ & Fixed-rate 2b/4b ($H(p)\approx 1.91$b) & $\frac{3\sqrt{3}}{e} \approx 1.912\times$ ($0.09$b at $b=2$) \\
     6. Support & $M$-Dim KKT Water-Filling & $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$ & K/V split + \texttt{Q8} sparse indexer ($b_t=0$) & Per-layer/head $\mathrm{GM}/\mathrm{AM}$ mixing \\
     \bottomrule
@@ -453,6 +477,6 @@ For memoryless (per-token) vector quantization, a classical transform-coded loss
   }
 \end{table*}
 
-In particular, \texttt{panter\_dite\_\allowbreak factorization\_\allowbreak and\_bounds} verifies the exact algebraic factorization $\frac{\sqrt{3}\pi}{2} = \frac{\pi e}{6} \cdot \frac{3\sqrt{3}}{e}$ separating Axis~4 (lattice space-filling, $1.53$~dB) from Axis~5 (variable-rate entropy shaping, $2.81$~dB), and proves that at $b=2$ bits the combined gap above Shannon's lower bound $4^{-2}$ is under $1.88\times$ ($2.74$~dB). Likewise, \texttt{multidim\_\allowbreak waterfilling\_\allowbreak gm\_am\_ratio} proves that generalized $M$-unit reverse water-filling across layers, heads, tokens, and K/V reduces distortion over uniform quantization by the exact ratio $\mathrm{GM}(\gamma)/\mathrm{AM}(\gamma) \le 1$, strictly $< 1$ whenever sensitivities vary, while \texttt{kkt\_nonneg\_\allowbreak waterfilling\_\allowbreak optimal} proves global optimality of the non-negative KKT boundary $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$, unifying sparse-attention block pruning ($\gamma_u \le \mu \implies b_u^* = 0$, realized by our \texttt{Q8} indexer) with continuous bit allocation. Finally, \texttt{sym4\_shannon\_\allowbreak entropy\_le\_two} formalizes the Gibbs entropy ceiling $H(p) \le 2$ bits for symmetric 4-level codes, showing that variable-rate coding recovers only $\sim 0.09$ bits on 2-bit Gaussian Voronoi streams at the cost of breaking $O(1)$ random access.
+In particular, \texttt{panter\_dite\_\allowbreak factorization\_\allowbreak and\_bounds} verifies the exact algebraic factorization $\frac{\sqrt{3}\pi}{2} = \frac{\pi e}{6} \cdot \frac{3\sqrt{3}}{e}$ separating Axis~4 (lattice space-filling, $1.53$~dB) from Axis~5 (variable-rate entropy shaping, $2.81$~dB), and proves that at $b=2$ bits the combined gap above Shannon's lower bound $4^{-2}$ is under $1.88\times$ ($2.74$~dB). Likewise, \texttt{multidim\_\allowbreak waterfilling\_\allowbreak gm\_am\_ratio} proves that generalized $M$-unit reverse water-filling across layers, heads, tokens, and K/V reduces surrogate distortion over uniform quantization by the exact ratio $\mathrm{GM}(\gamma)/\mathrm{AM}(\gamma) \le 1$, strictly $< 1$ whenever sensitivities vary, while \texttt{kkt\_nonneg\_\allowbreak waterfilling\_\allowbreak optimal} proves global optimality of the non-negative KKT boundary $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$, unifying sparse-attention block pruning ($\gamma_u \le \mu \implies b_u^* = 0$, realized by our \texttt{Q8} indexer) with continuous bit allocation. Finally, \texttt{sym4\_shannon\_\allowbreak entropy\_le\_two} formalizes the Gibbs entropy ceiling $H(p) \le 2$ bits for symmetric 4-level codes, showing that variable-rate coding recovers only $\sim 0.09$ bits on 2-bit Gaussian Voronoi streams at the cost of breaking $O(1)$ random access.
 
 \end{document}
