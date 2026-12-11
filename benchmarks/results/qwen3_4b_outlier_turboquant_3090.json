@@ -1,0 +1,91 @@
+{
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "note": "Exact TurboQuant Section 4.3 outlier-channel split (top-energy channels per head get higher bit-width)",
+  "wikitext_ppl_kl": {
+    "turboquant_outlier_3.5": {
+      "packed_bpe": 3.625,
+      "ppl": 10.9398,
+      "ppl_delta": 0.5409,
+      "mean_kl": 0.110474,
+      "top1_agree": 0.86792,
+      "wall_s": 4.6
+    },
+    "turboquant_outlier32_3.25": {
+      "packed_bpe": 3.375,
+      "ppl": 11.9852,
+      "ppl_delta": 1.5863,
+      "mean_kl": 0.212749,
+      "top1_agree": 0.83167,
+      "wall_s": 3.3
+    },
+    "turboquant_outlier_2.5": {
+      "packed_bpe": 2.625,
+      "ppl": 67.098,
+      "ppl_delta": 56.6992,
+      "mean_kl": 2.167265,
+      "top1_agree": 0.44922,
+      "wall_s": 3.3
+    },
+    "turboquant_outlier32_2.25": {
+      "packed_bpe": 2.375,
+      "ppl": 132.4135,
+      "ppl_delta": 122.0146,
+      "mean_kl": 2.925724,
+      "top1_agree": 0.35437,
+      "wall_s": 3.3
+    }
+  },
+  "gsm8k": {
+    "turboquant_outlier_3.5": {
+      "packed_bpe": 3.625,
+      "correct": 75,
+      "total": 100,
+      "accuracy": 0.75,
+      "avg_out_tokens": 325.2,
+      "wall_s": 211.6
+    },
+    "turboquant_outlier32_3.25": {
+      "packed_bpe": 3.375,
+      "correct": 68,
+      "total": 100,
+      "accuracy": 0.68,
+      "avg_out_tokens": 365.6,
+      "wall_s": 207.3
+    },
+    "turboquant_outlier_2.5": {
+      "packed_bpe": 2.625,
+      "correct": 11,
+      "total": 100,
+      "accuracy": 0.11,
+      "avg_out_tokens": 476.6,
+      "wall_s": 206.2
+    },
+    "turboquant_outlier32_2.25": {
+      "packed_bpe": 2.375,
+      "correct": 3,
+      "total": 100,
+      "accuracy": 0.03,
+      "avg_out_tokens": 475.4,
+      "wall_s": 206.0
+    }
+  },
+  "ruler_32k_clean": {
+    "turboquant_outlier_3.5": {
+      "packed_bpe": 3.625,
+      "MK-NIAH": 0.75,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 1.0,
+      "mean": 0.9167,
+      "wall_s": 342.8
+    },
+    "turboquant_outlier32_3.25": {
+      "packed_bpe": 3.375,
+      "MK-NIAH": 0.125,
+      "VT-5hop": 1.0,
+      "FWE-Top3": 0.8333,
+      "mean": 0.6528,
+      "wall_s": 298.6
+    }
+  }
+}
