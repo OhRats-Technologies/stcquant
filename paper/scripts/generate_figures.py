@@ -230,7 +230,7 @@ def make_fig2():
                            facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.9)
     ax.add_patch(strip)
     ax.text(50.0, 3.75,
-            "Machine-Checked in Lean 4 (34 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
+            "Machine-Checked in Lean 4 (41 Theorems, 0 sorry):   Thm 1: Optimal split bK* - bV* = 0.5 log2(gamma)   |   "
             "Thm 2: {-10,-3,+3,+10} excess MSE < 1.2e-7 (<0.00011%)   |   "
             "Optional QSA Sparse Indexer: Per-row Q8 (132 B/blk, -0.93 GiB @ 1M)",
             ha="center", va="center", fontsize=7.3, color="#1E293B", fontweight="normal")
@@ -266,7 +266,7 @@ def make_fig3():
     ax1.plot(bs, tq_mse_ip, ":^", color="#E66101", lw=1.5, ms=5.8, label=r"TurboQuant$_{\mathrm{mse}}$ (biased)")
     ax1.plot(bs, opq_ip, "-o", color=C_OPQ, lw=2.3, ms=7.2, zorder=6, label=r"OPQuant $s_{\mathrm{ip}}$ (0-bit unbiased, FWHT)")
 
-    ax1.annotate("3.96x lower $D_{\mathrm{prod}}$\nthan TQ$_{\mathrm{prod}}$ (2b)\n+10.2% R@1, 0 QJL bits",
+    ax1.annotate(r"3.96x lower $D_{\mathrm{prod}}$" + "\n" + r"than TQ$_{\mathrm{prod}}$ (2b)" + "\n+10.2% R@1, 0 QJL bits",
                  xy=(2.0, opq_ip[1]), xytext=(1.08, 1.35e-5),
                  fontsize=7.3, color=C_OPQ_DARK, fontweight="bold",
                  arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=1.0, connectionstyle="arc3,rad=-0.15"))
