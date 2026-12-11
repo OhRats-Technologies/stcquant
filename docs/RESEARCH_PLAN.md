@@ -1,7 +1,7 @@
 # OPQuant Research Plan & Execution Status
 
 **Working Paper Title (Double-Blind Safe):**
-*Decoupled Asymmetric Voronoi Quantization: Formally Verified Hardware-Exact Compression for Million-Token Inference*
+*Decoupled Asymmetric Voronoi Quantization: Formally Verified Compression for Gibbs-Simplex Attention and Vector Search*
 *(Camera-ready system name: OPQuant - OhRats Pack Quantization)*
 
 **Target Venues:** MLSys / NeurIPS / ICLR.
