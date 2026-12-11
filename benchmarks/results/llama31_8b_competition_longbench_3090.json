@@ -1,0 +1,171 @@
+{
+  "model": "unsloth/Meta-Llama-3.1-8B-Instruct",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "num_layers": 32,
+  "kv_heads": 8,
+  "head_dim": 128,
+  "wikitext_ppl_kl": {
+    "bf16": {
+      "packed_bpe": 16.0,
+      "ppl": 7.6683,
+      "ppl_delta": 0.0,
+      "mean_kl": 0.0,
+      "top1_agree": 1.0,
+      "wall_s": 3.5
+    },
+    "opquant": {
+      "packed_bpe": 3.313,
+      "ppl": 8.0158,
+      "ppl_delta": 0.3475,
+      "mean_kl": 0.046878,
+      "top1_agree": 0.90576,
+      "wall_s": 4.1
+    },
+    "opquant_k5v3": {
+      "packed_bpe": 4.125,
+      "ppl": 7.7843,
+      "ppl_delta": 0.116,
+      "mean_kl": 0.013115,
+      "top1_agree": 0.94824,
+      "wall_s": 4.0
+    },
+    "opquant_k6v4": {
+      "packed_bpe": 5.125,
+      "ppl": 7.6769,
+      "ppl_delta": 0.0086,
+      "mean_kl": 0.003891,
+      "top1_agree": 0.96948,
+      "wall_s": 4.1
+    },
+    "turboquant_outlier_3.5": {
+      "packed_bpe": 3.625,
+      "ppl": 7.8539,
+      "ppl_delta": 0.1856,
+      "mean_kl": 0.022342,
+      "top1_agree": 0.92981,
+      "wall_s": 4.6
+    },
+    "turboquant_outlier_2.5": {
+      "packed_bpe": 2.625,
+      "ppl": 8.7976,
+      "ppl_delta": 1.1293,
+      "mean_kl": 0.121339,
+      "top1_agree": 0.84998,
+      "wall_s": 4.6
+    },
+    "turboquant_mse_3.5": {
+      "packed_bpe": 3.625,
+      "ppl": 7.9254,
+      "ppl_delta": 0.2571,
+      "mean_kl": 0.032988,
+      "top1_agree": 0.91992,
+      "wall_s": 4.2
+    },
+    "kivi_2b": {
+      "packed_bpe": 2.5,
+      "ppl": 11.3437,
+      "ppl_delta": 3.6754,
+      "mean_kl": 0.374128,
+      "top1_agree": 0.74182,
+      "wall_s": 3.9
+    },
+    "polykv_k8v3": {
+      "packed_bpe": 5.5,
+      "ppl": 7.7414,
+      "ppl_delta": 0.0731,
+      "mean_kl": 0.008314,
+      "top1_agree": 0.95825,
+      "wall_s": 4.0
+    },
+    "opquant_rev": {
+      "packed_bpe": 3.313,
+      "ppl": 11.4881,
+      "ppl_delta": 3.8198,
+      "mean_kl": 0.37499,
+      "top1_agree": 0.74524,
+      "wall_s": 3.9
+    }
+  },
+  "gsm8k": {
+    "bf16": {
+      "packed_bpe": 16.0,
+      "correct": 85,
+      "total": 100,
+      "accuracy": 0.85,
+      "avg_out_tokens": 229.3,
+      "wall_s": 103.1
+    },
+    "opquant": {
+      "packed_bpe": 3.313,
+      "correct": 86,
+      "total": 100,
+      "accuracy": 0.86,
+      "avg_out_tokens": 220.2,
+      "wall_s": 135.5
+    },
+    "opquant_k5v3": {
+      "packed_bpe": 4.125,
+      "correct": 82,
+      "total": 100,
+      "accuracy": 0.82,
+      "avg_out_tokens": 238.6,
+      "wall_s": 124.6
+    },
+    "opquant_k6v4": {
+      "packed_bpe": 5.125,
+      "correct": 86,
+      "total": 100,
+      "accuracy": 0.86,
+      "avg_out_tokens": 229.5,
+      "wall_s": 125.9
+    },
+    "turboquant_outlier_3.5": {
+      "packed_bpe": 3.625,
+      "correct": 82,
+      "total": 100,
+      "accuracy": 0.82,
+      "avg_out_tokens": 230.6,
+      "wall_s": 243.5
+    },
+    "turboquant_outlier_2.5": {
+      "packed_bpe": 2.625,
+      "correct": 80,
+      "total": 100,
+      "accuracy": 0.8,
+      "avg_out_tokens": 236.6,
+      "wall_s": 289.8
+    },
+    "turboquant_mse_3.5": {
+      "packed_bpe": 3.625,
+      "correct": 77,
+      "total": 100,
+      "accuracy": 0.77,
+      "avg_out_tokens": 226.8,
+      "wall_s": 171.7
+    },
+    "kivi_2b": {
+      "packed_bpe": 2.5,
+      "correct": 75,
+      "total": 100,
+      "accuracy": 0.75,
+      "avg_out_tokens": 220.9,
+      "wall_s": 111.8
+    },
+    "polykv_k8v3": {
+      "packed_bpe": 5.5,
+      "correct": 86,
+      "total": 100,
+      "accuracy": 0.86,
+      "avg_out_tokens": 228.1,
+      "wall_s": 120.1
+    },
+    "opquant_rev": {
+      "packed_bpe": 3.313,
+      "correct": 58,
+      "total": 100,
+      "accuracy": 0.58,
+      "avg_out_tokens": 212.5,
+      "wall_s": 134.3
+    }
+  }
+}
