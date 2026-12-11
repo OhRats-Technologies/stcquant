@@ -60,6 +60,7 @@ Every theorem must depend strictly on standard axioms `[propext, Classical.choic
 4. **Actual packed bpe accounting:** Always report *actual packed bits/element* including all FP16/FP32 scales and metadata (e.g., `OPQuant` = `3.313` bpe, `K4 q4_0` = `4.500`, `V2-Voronoi` = `2.125`, `TurboQuant 3.5b` = `3.625`, `PolyKV K8/V3` = `5.500`). Never compare nominal payload bits against packed bits.
 5. **No fabricated numbers:** Every point in `paper/figures/` must be generated programmatically by `paper/scripts/generate_figures.py` directly from `benchmarks/results/*.json`.
 6. **Writing style:** Keep prose concise, objective, and free of em dashes or emojis. Separate benchmark anchors from practitioner guidelines.
+7. **Always commit and push `paper/main.pdf` with `paper/main.tex`:** Every time `paper/main.tex` is updated, recompile `paper/main.pdf` via `latexmk -pdf` and commit and push both `paper/main.tex` and `paper/main.pdf` together in the same commit.
 
 ---
 
