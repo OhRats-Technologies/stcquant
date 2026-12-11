@@ -1,0 +1,372 @@
+{
+  "protocol": {
+    "preregistered_at_utc": "2026-12-11T22:05:05.786688Z",
+    "calibration_dataset": "WikiText-103 validation split (first 2,048 tokens)",
+    "test_dataset_reserved": "WikiText-103 test split (first 4,096 tokens, 16x256-token chunks for paired bootstrap CIs)",
+    "primary_predictor": "2-probe 4^-b law from (K4, V2): gamma_42 = 16 * KL(K4,V_BF16) / KL(K_BF16,V2); delta_b* = 0.5 * log2(gamma_42)",
+    "secondary_predictors": [
+      "Small-noise 2-probe 4^-b law from (K4, V3): gamma_43 = 4 * KL(K4,V_BF16) / KL(K_BF16,V3)",
+      "Empirical-slope 4-probe law: AK*2^(-beta_K*bK) + AV*2^(-beta_V*bV) fitted from (K3,K4,V2,V3)"
+    ],
+    "null_baselines": {
+      "null_1_symmetric": {
+        "B6": "K3/V3",
+        "B8": "K4/V4"
+      },
+      "null_2_fixed_2bit_gap": {
+        "B6": "K4/V2",
+        "B8": "K5/V3"
+      }
+    },
+    "pass_fail_criteria": {
+      "sole_primary_predictor": "gamma_42 (2-probe 4^-b law from K4 & V2). gamma_43 and emp_slope are strictly secondary diagnostics and do NOT count toward primary pass/fail.",
+      "three_outcome_verdict_rule": {
+        "PASS_ADAPTIVE": "Primary predictor gamma_42 achieves (a) >= 10/12 hit-or-tie AND >= 8/12 strict Top-1 exact hits, (b) strictly lower mean & max regret than Null 1 (symmetric), AND (c) strictly lower mean or max regret than Null 2 (fixed 2-bit gap) OR strictly lower median relative error on within-cell non-anchor KL ratios than a fixed gamma=16 (2-bit gap) surrogate.",
+        "INCONCLUSIVE_VS_FIXED_GAP": "Primary predictor gamma_42 meets (a) and (b) (beating symmetric) but ties Null 2 (fixed 2-bit gap) on both split regret and within-cell ratio error because tested models fall in a homogeneous ~2-bit-gap regime.",
+        "FALSIFIED": "Primary predictor gamma_42 fails (a) (< 10/12 hit-or-tie or < 8/12 exact hits), OR fails (b) (loses to symmetric), OR has strictly worse mean regret than Null 2 (fixed 2-bit gap)."
+      },
+      "within_cell_ratio_metric": "Compute Spearman rho WITHIN each of the 12 (model, budget) cells and average (never pooled raw KLs across budgets/models), and compute median relative error on the 30 non-anchor within-cell KL ratios (KL_split / KL_cell_best, excluding the trivial 1.0 anchor per cell), comparing gamma_42 directly against a fixed gamma=16 surrogate.",
+      "tie_transparency": "Report BOTH strict Top-1 exact hits AND 95%-CI tie-inclusive hits for gamma_42, Null 1 (symmetric), and Null 2 (fixed 2-bit gap) side by side.",
+      "slope_audit": "Report empirical decay exponents (beta_K, beta_V) vs theoretical 2.0 (4^-b) across all 6 models."
+    }
+  },
+  "models": {
+    "Qwen3-4B-Instruct": {
+      "repo_id": "Qwen/Qwen3-4B-Instruct-2507",
+      "arch": "Qwen3ForCausalLM",
+      "L": 36,
+      "Hq": 32,
+      "Hkv": 8,
+      "D": 128,
+      "has_qk_norm": true,
+      "transform": "FWHT-128 (exact full-head)",
+      "val_bf16_ppl": 6.4439,
+      "cal_wall_s": 4.37,
+      "probes_val_2k": {
+        "kl_k3": 0.275109,
+        "kl_k4": 0.04661,
+        "kl_v2": 0.0419,
+        "kl_v3": 0.009071,
+        "beta_K_emp": 2.561,
+        "beta_V_emp": 2.208
+      },
+      "estimates": {
+        "gamma_42": 17.799,
+        "delta_b_42": 2.077,
+        "gamma_43": 20.552,
+        "delta_b_43": 2.181
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K4/V2",
+        "B8_gamma42": "K5/V3",
+        "B6_gamma43": "K4/V2",
+        "B8_gamma43": "K5/V3",
+        "B6_emp_slope": "K4/V2",
+        "B8_emp_slope": "K5/V3",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 8.4553,
+          "K3/V3": 2.2248,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 8.4553,
+          "K4/V4": 2.2248,
+          "K5/V3": 1.0,
+          "K6/V2": 2.0252
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 18.3679,
+          "K3/V3": 3.2107,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 16.2381,
+          "K4/V4": 2.8626,
+          "K5/V3": 1.0,
+          "K6/V2": 2.5482
+        }
+      }
+    },
+    "Qwen2.5-3B": {
+      "repo_id": "Qwen/Qwen2.5-3B",
+      "arch": "Qwen2ForCausalLM",
+      "L": 36,
+      "Hq": 16,
+      "Hkv": 2,
+      "D": 128,
+      "has_qk_norm": false,
+      "transform": "FWHT-128 (exact full-head)",
+      "val_bf16_ppl": 5.2421,
+      "cal_wall_s": 4.03,
+      "probes_val_2k": {
+        "kl_k3": 4.784486,
+        "kl_k4": 1.294803,
+        "kl_v2": 0.061102,
+        "kl_v3": 0.014432,
+        "beta_K_emp": 1.886,
+        "beta_V_emp": 2.082
+      },
+      "estimates": {
+        "gamma_42": 339.052,
+        "delta_b_42": 4.203,
+        "gamma_43": 358.878,
+        "delta_b_43": 4.244
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K4/V2",
+        "B8_gamma42": "K6/V2",
+        "B6_gamma43": "K4/V2",
+        "B8_gamma43": "K6/V2",
+        "B6_emp_slope": "K4/V2",
+        "B8_emp_slope": "K6/V2",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 15.2818,
+          "K3/V3": 3.831,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 36.473,
+          "K4/V4": 9.1435,
+          "K5/V3": 2.3867,
+          "K6/V2": 1.0
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 13.0413,
+          "K3/V3": 3.5393,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 30.6885,
+          "K4/V4": 8.3255,
+          "K5/V3": 2.3397,
+          "K6/V2": 1.0
+        }
+      }
+    },
+    "Llama-3.1-8B-Instruct": {
+      "repo_id": "unsloth/Meta-Llama-3.1-8B-Instruct",
+      "arch": "LlamaForCausalLM",
+      "L": 32,
+      "Hq": 32,
+      "Hkv": 8,
+      "D": 128,
+      "has_qk_norm": false,
+      "transform": "FWHT-128 (exact full-head)",
+      "val_bf16_ppl": 4.885,
+      "cal_wall_s": 4.3,
+      "probes_val_2k": {
+        "kl_k3": 0.038869,
+        "kl_k4": 0.009718,
+        "kl_v2": 0.031765,
+        "kl_v3": 0.008125,
+        "beta_K_emp": 2.0,
+        "beta_V_emp": 1.967
+      },
+      "estimates": {
+        "gamma_42": 4.895,
+        "delta_b_42": 1.146,
+        "gamma_43": 4.784,
+        "delta_b_43": 1.129
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K4/V2",
+        "B8_gamma42": "K5/V3",
+        "B6_gamma43": "K4/V2",
+        "B8_gamma43": "K5/V3",
+        "B6_emp_slope": "K4/V2",
+        "B8_emp_slope": "K5/V3",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 3.796,
+          "K3/V3": 1.1285,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 3.796,
+          "K4/V4": 1.1285,
+          "K5/V3": 1.0,
+          "K6/V2": 3.1215
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 3.7978,
+          "K3/V3": 1.1328,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 3.733,
+          "K4/V4": 1.1176,
+          "K5/V3": 1.0,
+          "K6/V2": 3.0672
+        }
+      }
+    },
+    "Mistral-7B-Instruct-v0.3": {
+      "repo_id": "mistralai/Mistral-7B-Instruct-v0.3",
+      "arch": "MistralForCausalLM",
+      "L": 32,
+      "Hq": 32,
+      "Hkv": 8,
+      "D": 128,
+      "has_qk_norm": false,
+      "transform": "FWHT-128 (exact full-head)",
+      "val_bf16_ppl": 4.0431,
+      "cal_wall_s": 2.59,
+      "probes_val_2k": {
+        "kl_k3": 0.019593,
+        "kl_k4": 0.004577,
+        "kl_v2": 0.02115,
+        "kl_v3": 0.004913,
+        "beta_K_emp": 2.098,
+        "beta_V_emp": 2.106
+      },
+      "estimates": {
+        "gamma_42": 3.462,
+        "delta_b_42": 0.896,
+        "gamma_43": 3.726,
+        "delta_b_43": 0.949
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K3/V3",
+        "B8_gamma42": "K4/V4",
+        "B6_gamma43": "K3/V3",
+        "B8_gamma43": "K4/V4",
+        "B6_emp_slope": "K3/V3",
+        "B8_emp_slope": "K4/V4",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 3.1597,
+          "K3/V3": 1.0,
+          "K4/V2": 1.0903
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 3.1597,
+          "K4/V4": 1.0,
+          "K5/V3": 1.0903,
+          "K6/V2": 3.634
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 3.4693,
+          "K3/V3": 1.0,
+          "K4/V2": 1.0498
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 3.4729,
+          "K4/V4": 1.0,
+          "K5/V3": 1.0462,
+          "K6/V2": 3.7424
+        }
+      }
+    },
+    "SmolLM2-1.7B-Instruct": {
+      "repo_id": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+      "arch": "LlamaForCausalLM",
+      "L": 24,
+      "Hq": 32,
+      "Hkv": 32,
+      "D": 64,
+      "has_qk_norm": false,
+      "transform": "FWHT-64 (exact full-head)",
+      "val_bf16_ppl": 6.1431,
+      "cal_wall_s": 1.8,
+      "probes_val_2k": {
+        "kl_k3": 0.124397,
+        "kl_k4": 0.031899,
+        "kl_v2": 0.08818,
+        "kl_v3": 0.020342,
+        "beta_K_emp": 1.963,
+        "beta_V_emp": 2.116
+      },
+      "estimates": {
+        "gamma_42": 5.788,
+        "delta_b_42": 1.267,
+        "gamma_43": 6.272,
+        "delta_b_43": 1.325
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K4/V2",
+        "B8_gamma42": "K5/V3",
+        "B6_gamma43": "K4/V2",
+        "B8_gamma43": "K5/V3",
+        "B6_emp_slope": "K4/V2",
+        "B8_emp_slope": "K5/V3",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 4.2963,
+          "K3/V3": 1.2462,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 4.2963,
+          "K4/V4": 1.2462,
+          "K5/V3": 1.0,
+          "K6/V2": 3.0038
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 4.079,
+          "K3/V3": 1.2054,
+          "K4/V2": 1.0
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 4.3994,
+          "K4/V4": 1.2829,
+          "K5/V3": 1.0,
+          "K6/V2": 3.1652
+        }
+      }
+    },
+    "Phi-3.5-mini-instruct": {
+      "repo_id": "microsoft/Phi-3.5-mini-instruct",
+      "arch": "Phi3ForCausalLM",
+      "L": 32,
+      "Hq": 32,
+      "Hkv": 32,
+      "D": 96,
+      "has_qk_norm": false,
+      "transform": "3x FWHT-32 (block-tiled, non-pow2 D=96)",
+      "val_bf16_ppl": 4.0423,
+      "cal_wall_s": 2.59,
+      "probes_val_2k": {
+        "kl_k3": 0.0605,
+        "kl_k4": 0.018121,
+        "kl_v2": 0.079217,
+        "kl_v3": 0.015635,
+        "beta_K_emp": 1.739,
+        "beta_V_emp": 2.341
+      },
+      "estimates": {
+        "gamma_42": 3.66,
+        "delta_b_42": 0.936,
+        "gamma_43": 4.636,
+        "delta_b_43": 1.106
+      },
+      "preregistered_predictions": {
+        "B6_gamma42": "K3/V3",
+        "B8_gamma42": "K4/V4",
+        "B6_gamma43": "K4/V2",
+        "B8_gamma43": "K5/V3",
+        "B6_emp_slope": "K3/V3",
+        "B8_emp_slope": "K5/V3",
+        "predicted_ratios_B6_42": {
+          "K2/V4": 3.1953,
+          "K3/V3": 1.0,
+          "K4/V2": 1.0547
+        },
+        "predicted_ratios_B8_42": {
+          "K3/V5": 3.1953,
+          "K4/V4": 1.0,
+          "K5/V3": 1.0547,
+          "K6/V2": 3.4826
+        },
+        "predicted_ratios_B6_emp": {
+          "K2/V4": 2.6936,
+          "K3/V3": 1.0,
+          "K4/V2": 1.2785
+        },
+        "predicted_ratios_B8_emp": {
+          "K3/V5": 2.9013,
+          "K4/V4": 1.0068,
+          "K5/V3": 1.0,
+          "K6/V2": 3.8382
+        }
+      }
+    }
+  },
+  "wall_min": 1.67
+}

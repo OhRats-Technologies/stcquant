@@ -73,6 +73,7 @@ class GeneralSplitQuantizer:
 
     def __init__(self, spec: str, head_dim: int, device: torch.device):
         self.spec = spec
+        self.method = spec
         self.head_dim = head_dim
         self.device = device
         self.H = make_block_hadamard(head_dim, device)
