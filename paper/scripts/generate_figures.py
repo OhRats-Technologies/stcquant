@@ -513,13 +513,183 @@ def make_fig5():
     save_fig(fig, "fig5_cross_model_summary")
 
 
+
+
+# ==============================================================================
+# FIGURE 6: Preliminary Pareto Walls (Red Frontier vs. Gray Dominated Interior)
+# ==============================================================================
+def make_fig6():
+    q3_main = load_json("qwen3_4b_vs_competition_3090.json")
+    q3_foll = load_json("qwen3_4b_followup_pareto_3090.json")
+    q3_outl = load_json("qwen3_4b_outlier_turboquant_3090.json")
+    q3_b32  = load_json("qwen3_4b_block32_fairness_3090.json")
+    oai     = load_json("openai3_1536_sec41_3090.json")
+
+    wt = {}
+    wt.update(q3_main.get("wikitext_ppl_kl", {}))
+    wt.update(q3_foll.get("wikitext_scaling_grid", {}))
+    wt.update(q3_outl.get("wikitext_ppl_kl", {}))
+    b32_wt = q3_b32.get("wikitext_8k", {})
+
+    C_WALL = "#D62728"   # Red Pareto frontier
+    C_DOM  = "#A0A4AB"   # Gray dominated interior
+    C_DOM_EDGE = "#6B7280"
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(11.4, 3.7), gridspec_kw={"width_ratios": [1.18, 0.92, 1.0]})
+
+    # --- Panel (a): KV Compression-Fidelity Pareto Wall (Qwen3-4B, 8K WikiText-103) ---
+    add_list = [
+        ("K8/V4", wt["grid_k8_v4"]["packed_bpe"], wt["grid_k8_v4"]["mean_kl"]),
+        ("OPQ K6/V4", wt["opquant_k6v4"]["packed_bpe"], wt["opquant_k6v4"]["mean_kl"]),
+        ("OPQ K5/V3", wt["opquant_k5v3"]["packed_bpe"], wt["opquant_k5v3"]["mean_kl"]),
+        ("OPQ K4(q4_0)/V2", wt["opquant"]["packed_bpe"], wt["opquant"]["mean_kl"]),
+        ("OPQ K4(LM)/V2", wt["opquant_k4lm_v2"]["packed_bpe"], wt["opquant_k4lm_v2"]["mean_kl"]),
+        ("K3/V2", wt["grid_k3_v2"]["packed_bpe"], wt["grid_k3_v2"]["mean_kl"]),
+        ("PolyKV K8/V3", wt["polykv_k8v3"]["packed_bpe"], wt["polykv_k8v3"]["mean_kl"]),
+        ("TQ-Outl 3.5b", wt["turboquant_outlier_3.5"]["packed_bpe"], wt["turboquant_outlier_3.5"]["mean_kl"]),
+        ("TQ-Outl 3.25b", wt["turboquant_outlier32_3.25"]["packed_bpe"], wt["turboquant_outlier32_3.25"]["mean_kl"]),
+        ("TQ-Outl 2.5b", wt["turboquant_outlier_2.5"]["packed_bpe"], wt["turboquant_outlier_2.5"]["mean_kl"]),
+        ("Unif q3_0 blk32", wt["uniform_fwht_q3"]["packed_bpe"], wt["uniform_fwht_q3"]["mean_kl"]),
+        ("Sym K3/V3", wt["grid_k3_v3"]["packed_bpe"], wt["grid_k3_v3"]["mean_kl"]),
+        ("K4/V3", wt["grid_k4_v3"]["packed_bpe"], wt["grid_k4_v3"]["mean_kl"]),
+        ("K4/V4", wt["grid_k4_v4"]["packed_bpe"], wt["grid_k4_v4"]["mean_kl"]),
+        ("K5/V2", wt["grid_k5_v2"]["packed_bpe"], wt["grid_k5_v2"]["mean_kl"]),
+        ("K6/V2", wt["grid_k6_v2"]["packed_bpe"], wt["grid_k6_v2"]["mean_kl"]),
+        ("K8/V2", wt["grid_k8_v2"]["packed_bpe"], wt["grid_k8_v2"]["mean_kl"]),
+        ("K3/V4", wt["grid_k3_v4"]["packed_bpe"], wt["grid_k3_v4"]["mean_kl"]),
+        ("Rev K2/V4", wt["opquant_rev"]["packed_bpe"], wt["opquant_rev"]["mean_kl"]),
+    ]
+    if "tq_mse_3.5_blk32" in b32_wt:
+        add_list.append(("TQ-3.5 blk32", b32_wt["tq_mse_3.5_blk32"]["packed_bpe"], b32_wt["tq_mse_3.5_blk32"]["mean_kl"]))
+        add_list.append(("TQ-3.0 blk32", b32_wt["tq_mse_3.0_blk32"]["packed_bpe"], b32_wt["tq_mse_3.0_blk32"]["mean_kl"]))
+
+    pts_xy = [(lbl, 16.0 / bpe, -math.log10(max(kl, 1e-6))) for lbl, bpe, kl in add_list]
+    pareto, dominated = [], []
+    for i, (lbl, xi, yi) in enumerate(pts_xy):
+        is_dom = any((xj >= xi and yj >= yi and (xj > xi or yj > yi)) for j, (_, xj, yj) in enumerate(pts_xy) if j != i)
+        (dominated if is_dom else pareto).append((lbl, xi, yi))
+    pareto.sort(key=lambda t: t[1])
+
+    ax1.scatter([p[1] for p in dominated], [p[2] for p in dominated], s=56, color=C_DOM,
+                edgecolors=C_DOM_EDGE, lw=0.7, alpha=0.88, zorder=3, label="Dominated baselines / off-ridge")
+    ax1.plot([p[1] for p in pareto], [p[2] for p in pareto], "-o", color=C_WALL, lw=2.3, ms=8.0,
+             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="Non-dominated Pareto wall")
+
+    ann_wall = {
+        "K8/V4": (7, -2),
+        "OPQ K6/V4": (7, 4),
+        "OPQ K5/V3": (7, 5),
+        "OPQ K4(q4_0)/V2": (6, 8),
+        "OPQ K4(LM)/V2": (7, -2),
+        "K3/V2": (-34, 8),
+    }
+    ann_dom = {
+        "PolyKV K8/V3": (-58, -12),
+        "TQ-Outl 3.5b": (-58, 7),
+        "TQ-3.5 blk32": (-62, -11),
+        "Sym K3/V3": (-52, -10),
+        "Rev K2/V4": (-50, 6),
+        "TQ-Outl 2.5b": (-62, 5),
+    }
+    for lbl, xi, yi in pareto:
+        if lbl in ann_wall:
+            dx, dy = ann_wall[lbl]
+            ax1.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
+                         fontsize=6.8, fontweight="bold", color="#991B1B")
+    for lbl, xi, yi in dominated:
+        if lbl in ann_dom:
+            dx, dy = ann_dom[lbl]
+            ax1.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
+                         fontsize=6.4, color="#4B5563")
+
+    ax1.set_xlim(2.35, 6.55)
+    ax1.set_ylim(-0.55, 2.75)
+    ax1.set_xlabel(r"KV Compression Ratio ($16 / \mathrm{bpe}$, higher is better)")
+    ax1.set_ylabel(r"Fidelity $-\log_{10}(\mathrm{KL})$ (higher is better)")
+    ax1.set_title("(a) KV Rate-Fidelity Pareto Wall (Qwen3-4B)")
+    ax1.legend(loc="lower left", fontsize=6.8, frameon=True, framealpha=0.92)
+
+    # --- Panel (b): 24 GB Single-GPU Context-Retrieval Pareto Wall (Qwen4-35B-A3B) ---
+    cap_wall = [("q4_0 (4.50b)", 640.0, 100.0), ("OPQuant (3.31b+Q8)", 1048.6, 100.0)]
+    cap_dom  = [("INT8 (~8.25b)", 256.0, 100.0), ("q3_0 (3.75b)", 640.0, 0.0), ("q2_0 (2.75b)", 1048.6, 0.0)]
+
+    ax2.scatter([p[1] for p in cap_dom], [p[2] for p in cap_dom], s=66, color=C_DOM,
+                edgecolors=C_DOM_EDGE, lw=0.8, zorder=3, label="Dominated / collapsed")
+    ax2.plot([p[1] for p in cap_wall], [p[2] for p in cap_wall], "-o", color=C_WALL, lw=2.3, ms=8.5,
+             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="24 GB VRAM Pareto wall")
+    ax2.fill_between([0, 1048.6], [0, 0], [100, 100], color="#FEE2E2", alpha=0.18, zorder=1)
+
+    ax2.annotate("OPQuant 1M\n(100%, 215 MiB free)", (1048.6, 100.0), xytext=(-92, -26),
+                 textcoords="offset points", fontsize=7.0, fontweight="bold", color="#991B1B")
+    ax2.annotate("q4_0 cap\n(OOM >655K)", (640.0, 100.0), xytext=(-36, -26),
+                 textcoords="offset points", fontsize=6.8, fontweight="bold", color="#991B1B")
+    ax2.annotate("INT8 cap", (256.0, 100.0), xytext=(-14, -20), textcoords="offset points", fontsize=6.8, color="#4B5563")
+    ax2.annotate("q3_0 (0%)", (640.0, 0.0), xytext=(-22, 8), textcoords="offset points", fontsize=6.8, color="#4B5563")
+    ax2.annotate("q2_0 (0%)", (1048.6, 0.0), xytext=(-44, 8), textcoords="offset points", fontsize=6.8, color="#4B5563")
+
+    ax2.set_xlim(120, 1140)
+    ax2.set_ylim(-12, 116)
+    ax2.set_xlabel("In-VRAM Context Capacity (K tokens, RTX 3090)")
+    ax2.set_ylabel("Retrieval Accuracy (NIAH / RULER %)")
+    ax2.set_title("(b) 24 GB Serving Pareto Wall (35B-A3B)")
+    ax2.legend(loc="center left", fontsize=6.8, frameon=True, framealpha=0.92)
+
+    # --- Panel (c): GPU Vector-Quantization Throughput-Accuracy Pareto Wall (OpenAI3-1536) ---
+    r = oai["results"]
+    vq_pts = [
+        ("OPQ K4 q4_0", 0.1 / r["opquant_k4_q4_0"]["quant_time_s"], -math.log10(r["opquant_k4_q4_0"]["ip_mse_dprod"])),
+        ("OPQ V2-Voro", 0.1 / r["opquant_v2_voronoi"]["quant_time_s"], -math.log10(r["opquant_v2_voronoi"]["ip_mse_dprod"])),
+        ("TQ-MSE 4b", 0.1 / r["turboquant_mse_4b"]["quant_time_s"], -math.log10(r["turboquant_mse_4b"]["ip_mse_dprod"])),
+        ("TQ-MSE 3b", 0.1 / r["turboquant_mse_3b"]["quant_time_s"], -math.log10(r["turboquant_mse_3b"]["ip_mse_dprod"])),
+        ("TQ-MSE 2b", 0.1 / r["turboquant_mse_2b"]["quant_time_s"], -math.log10(r["turboquant_mse_2b"]["ip_mse_dprod"])),
+        ("TQ-prod 4b", 0.1 / r["turboquant_prod_4b"]["quant_time_s"], -math.log10(r["turboquant_prod_4b"]["ip_mse_dprod"])),
+        ("TQ-prod 3b", 0.1 / r["turboquant_prod_3b"]["quant_time_s"], -math.log10(r["turboquant_prod_3b"]["ip_mse_dprod"])),
+        ("TQ-prod 2b", 0.1 / r["turboquant_prod_2b"]["quant_time_s"], -math.log10(r["turboquant_prod_2b"]["ip_mse_dprod"])),
+    ]
+    vq_wall, vq_dom = [], []
+    for i, (lbl, xi, yi) in enumerate(vq_pts):
+        is_dom = any((xj >= xi and yj >= yi and (xj > xi or yj > yi)) for j, (_, xj, yj) in enumerate(vq_pts) if j != i)
+        (vq_dom if is_dom else vq_wall).append((lbl, xi, yi))
+    vq_wall.sort(key=lambda t: t[1])
+
+    ax3.scatter([p[1] for p in vq_dom], [p[2] for p in vq_dom], s=60, color=C_DOM,
+                edgecolors=C_DOM_EDGE, lw=0.7, alpha=0.88, zorder=3, label="Dominated (TurboQuant)")
+    ax3.plot([p[1] for p in vq_wall], [p[2] for p in vq_wall], "-o", color=C_WALL, lw=2.3, ms=8.0,
+             markeredgecolor="#7F1D1D", markeredgewidth=0.9, zorder=5, label="Non-dominated Pareto wall")
+
+    vq_ann = {
+        "OPQ K4 q4_0": (-68, 7), "OPQ V2-Voro": (-68, -14), "TQ-MSE 4b": (7, 5),
+        "TQ-prod 4b": (7, -3), "TQ-MSE 2b": (7, -3), "TQ-prod 2b": (7, -3),
+    }
+    for lbl, xi, yi in vq_wall:
+        if lbl in vq_ann:
+            dx, dy = vq_ann[lbl]
+            ax3.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
+                         fontsize=6.9, fontweight="bold", color="#991B1B")
+    for lbl, xi, yi in vq_dom:
+        if lbl in vq_ann:
+            dx, dy = vq_ann[lbl]
+            ax3.annotate(lbl, (xi, yi), xytext=(dx, dy), textcoords="offset points",
+                         fontsize=6.6, color="#4B5563")
+
+    ax3.set_xlim(0.3, 6.95)
+    ax3.set_ylim(3.25, 5.45)
+    ax3.set_xlabel("RTX 3090 Encoding Throughput (M vecs/s)")
+    ax3.set_ylabel(r"IP Accuracy $-\log_{10}(D_{\mathrm{prod}})$")
+    ax3.set_title("(c) GPU VQ Pareto Wall (OpenAI3-1536)")
+    ax3.legend(loc="lower right", fontsize=6.8, frameon=True, framealpha=0.92)
+
+    fig.tight_layout(w_pad=1.5)
+    save_fig(fig, "fig6_pareto_walls")
+
 def main():
     make_fig1()
     make_fig2()
     make_fig3()
     make_fig4()
     make_fig5()
-    print("All 5 figures regenerated cleanly.")
+    make_fig6()
+    print("All 6 figures regenerated cleanly.")
 
 
 if __name__ == "__main__":

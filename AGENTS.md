@@ -87,3 +87,10 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
   * Cross-architecture GPU benchmarks (Ada `sm_89`, Hopper `sm_90`, Blackwell `sm_100`/`sm_120`, AMD CDNA/RDNA).
   * Final integration of LongBench-E + Axis 3/5/6 numbers into `paper/main.tex`, tightening `\hbox` table margins, and freezing double-blind artifact.
   * Separate follow-up note (kept outside the main LLM KV paper): IBM Quantum Heron QPU shot-complexity comparison of depth-1 $H^{\otimes 8}$ SWAP/Hadamard inner-product estimation vs. classical $b$-bit `OPQuant` $s_{\text{ip}}$.
+
+## Latest Session State (2026-12-11)
+- **Full handoff ledger:** See `docs/SESSION_STATE.md` for all completed JSON results, live GPU queue PIDs/logs, and the next-session paper finalization checklist.
+- **Lean 4:** 61 theorems/lemmas verified across 5 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only).
+- **Manuscript:** `paper/main.tex` + `paper/main.pdf` (14 pages, 6 figures including the 3-panel red-frontier vs. gray-interior Pareto Wall `paper/figures/fig6_pareto_walls.pdf`, zero double-blind leaks).
+- **Newly completed:** Track C matched block-32 fairness (`qwen3_4b_block32_fairness_3090.json`), Track B $\gamma(N)$ & Axis 5 entropy (`axis5_6_heterogeneity_scaling_3090.json`), and **Track D Stage 1 preregistered 6-model $\hat{\gamma}$ predictions (`gamma_preregistered_predictions.json`, commit `6882fc9`)** spanning 3 distinct regimes (`Mistral-7B` 3.46, `Phi-3.5-mini` 3.66, `Llama-3.1-8B` 4.89, `SmolLM2-1.7B` 5.79, `Qwen3-4B` 17.80, `Qwen2.5-3B` 339.05).
+- **Running unattended on RTX 3090 (`/tmp/run_tracks_def.sh` -> `/tmp/opq_tracks_def.log`):** Track D-Stage2 (disjoint 4K test + 16-chunk bootstrap verdict), Tracks E1/E2 (official KIVI `g=32, R=128` on Qwen3-4B & Llama-3.1-8B), and Track F (5-seed / 15-query 1M-token RULER on Qwen4-35B-A3B).
