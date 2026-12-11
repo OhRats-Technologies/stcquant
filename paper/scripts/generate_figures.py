@@ -216,7 +216,7 @@ def make_fig2():
                            facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.9)
     ax.add_patch(strip)
     ax.text(50.0, 3.75,
-            "Machine-Checked in Lean 4 (47 Theorems/Lemmas, 0 sorry):   Model split bK* - bV* = 0.5 log2(gamma)   |   "
+            "Machine-Checked in Lean 4 (50 Theorems/Lemmas, 0 sorry):   Model split bK* - bV* = 0.5 log2(gamma)   |   "
             "{-10,-3,+3,+10} excess MSE < 1.2e-7 (<0.00011%)   |   "
             "Optional QSA Indexer: Per-row Q8 (132 B/blk, 3.88x, -0.93 GiB @ 1M)",
             ha="center", va="center", fontsize=7.2, color="#1E293B", fontweight="normal")
@@ -235,13 +235,15 @@ def make_fig3():
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 3.75), gridspec_kw={"width_ratios": [1.16, 1.0]})
 
+    bh = dec.get("block_haar_fwht_100k", {})
     bs = np.array([1, 2, 3, 4], dtype=float)
     D_emb = 1536.0
     tq_mse_ip = [r[f"turboquant_mse_{int(b)}b"]["ip_mse_dprod"] for b in bs]
     tq_prod_ip = [r[f"turboquant_prod_{int(b)}b"]["ip_mse_dprod"] for b in bs]
-    rbq_haar_ip = [dr[f"rabitq_ext_{int(b)}b_haar"]["ip_mse_dprod"] for b in bs]
-    opq_fwht_ip = [dr[f"opq_{int(b)}b_s_ip"]["ip_mse_dprod"] for b in bs]
+    rbq_alg1_ip = [dr[f"rabitq_alg1_exact_{int(b)}b_haar"]["ip_mse_dprod"] for b in bs]
     opq_haar_ip = [dr[f"opq_{int(b)}b_haar_s_ip"]["ip_mse_dprod"] for b in bs]
+    bh32_bs = np.array([2, 3, 4], dtype=float)
+    bh32_ip = [bh[f"block_haar_fwht_B32_{int(b)}b"]["ip_mse_dprod"] for b in bh32_bs]
 
     b_cont = np.linspace(1.0, 4.2, 100)
     lb_ip = (1.0 / D_emb) * (4.0 ** (-b_cont))
@@ -249,19 +251,19 @@ def make_fig3():
 
     ax1.plot(b_cont, ub_ip, "--", color="#B91C1C", lw=1.1, alpha=0.8, label=r"TQ$_{\mathrm{prod}}$ UB: $\frac{\sqrt{3}\pi^2}{d}4^{-b}$")
     ax1.plot(b_cont, lb_ip, "--", color=C_POLY, lw=1.1, alpha=0.8, label=r"Shannon LB: $\frac{1}{d}4^{-b}$")
-    ax1.plot(bs, tq_prod_ip, "-s", color=C_TQ, lw=1.7, ms=5.8, label=r"TurboQuant$_{\mathrm{prod}}$ (QJL, 2-pass)")
-    ax1.plot(bs, tq_mse_ip, ":^", color="#E66101", lw=1.3, ms=5.2, alpha=0.8, label=r"TurboQuant$_{\mathrm{mse}}$ (biased)")
-    ax1.plot(bs, rbq_haar_ip, "--D", color=C_KIVI, lw=1.6, ms=5.4, zorder=5, label="Extended RaBitQ (unif. + 13-step search)")
-    ax1.plot(bs, opq_fwht_ip, "-o", color=C_OPQ, lw=2.0, ms=6.2, zorder=6, label=r"OPQuant $s_{\mathrm{ip}}$ (FWHT-256, O(1) enc.)")
-    ax1.plot(bs, opq_haar_ip, "-*", color=C_OPQ_DARK, lw=1.8, ms=7.8, zorder=7, label=r"OPQuant $s_{\mathrm{ip}}$ (Haar, exact unbiased)")
+    ax1.plot(bs, tq_prod_ip, "-s", color=C_TQ, lw=1.7, ms=5.8, label=r"TurboQuant$_{\mathrm{prod}}$ (Haar + QJL)")
+    ax1.plot(bs, tq_mse_ip, ":^", color="#E66101", lw=1.3, ms=5.2, alpha=0.8, label=r"TurboQuant$_{\mathrm{mse}}$ (Haar, biased)")
+    ax1.plot(bs, rbq_alg1_ip, "--D", color=C_KIVI, lw=1.6, ms=5.4, zorder=5, label="Extended RaBitQ Alg.1 (Haar, exact opt)")
+    ax1.plot(bs, opq_haar_ip, "-o", color=C_OPQ, lw=2.0, ms=6.2, zorder=6, label=r"OPQuant $s_{\mathrm{ip}}$ (Haar, exact unbiased)")
+    ax1.plot(bh32_bs, bh32_ip, "-*", color=C_OPQ_DARK, lw=1.8, ms=7.8, zorder=7, label=r"Block-Haar-FWHT $B{=}32$ (48x less mat)")
 
-    ax1.annotate("3.96x vs TQ_prod (2b)\n7.8x faster enc. vs RaBitQ",
-                 xy=(2.0, opq_fwht_ip[1]), xytext=(1.05, 1.35e-5),
-                 fontsize=7.0, color=C_OPQ_DARK, fontweight="bold",
+    ax1.annotate("4.25x vs TQ_prod (2b)\nExact unbiased (Haar & B=32)",
+                 xy=(2.0, opq_haar_ip[1]), xytext=(1.02, 1.35e-5),
+                 fontsize=6.9, color=C_OPQ_DARK, fontweight="bold",
                  arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=0.9, connectionstyle="arc3,rad=-0.15"))
-    ax1.annotate("17.1% lower than RaBitQ\n5.67x lower than TQ_prod",
-                 xy=(4.0, opq_haar_ip[3]), xytext=(2.25, 2.3e-6),
-                 fontsize=7.0, color=C_OPQ_DARK, fontweight="bold",
+    ax1.annotate("17.0% lower than RaBitQ Alg.1\n5.68x lower than TQ_prod (Haar)",
+                 xy=(4.0, opq_haar_ip[3]), xytext=(1.95, 2.15e-6),
+                 fontsize=6.9, color=C_OPQ_DARK, fontweight="bold",
                  arrowprops=dict(arrowstyle="->", color=C_OPQ_DARK, lw=0.9))
 
     ax1.set_yscale("log")
