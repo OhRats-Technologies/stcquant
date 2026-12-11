@@ -1,0 +1,1223 @@
+diff --git a/engine/include/strata/kernels/kv_q4.hpp b/engine/include/strata/kernels/kv_q4.hpp
+index 2276d35..cbeca47 100644
+--- a/engine/include/strata/kernels/kv_q4.hpp
++++ b/engine/include/strata/kernels/kv_q4.hpp
+@@ -1,15 +1,3 @@
+-// include/strata/kernels/kv_q4.hpp - Q4_0 KV storage with Walsh-Hadamard rotation for the QSA layers (`--kv q4_0`).
+-//
+-// From PR #21 (code-martin). K and V are rotated by the orthonormal 256-point Hadamard matrix H before they are
+-// quantized to ggml's q4_0 (32 values per block: an fp16 scale + 16 bytes of 4-bit codes, 144 B per head per cell,
+-// 576 B per cell for K and V of both heads, vs 1,056 B in INT8). The rotation spreads a head's outlier channels
+-// over all 256 dimensions, which is what makes 4 bits usable. The query is rotated the same way, so
+-// <Hq, Hk> = <q, k> and the scores are unchanged, and the attention output (a mix of rotated values) is rotated
+-// back with H (self-inverse). What is lossy is the 4-bit rounding itself: measured, not assumed, in
+-// bench/results/2026-09-27-kv-q4.
+-//
+-// With KV streaming (--kv-resident) the codes live in the host copy and the resident slots like INT8's (KvHostPools
+-// k_q4/v_q4, the same block granule), so both options combine.
+ #pragma once
+ 
+ #include "strata/kernels/qsa.hpp"
+@@ -20,29 +8,44 @@ namespace strata::kernels {
+ 
+ inline constexpr int QK4_0 = 32;
+ 
++// Keys: exact ggml Q4_0 block (18 bytes per 32 elements -> 144 B per 256-dim head).
+ #pragma pack(push, 1)
+ struct block_q4_0 {
+     uint16_t d;             // scale (fp16 bits)
+-    uint8_t qs[QK4_0 / 2];  // 32 4-bit codes: element j in the low nibble of qs[j], j + 16 in the high one
++    uint8_t qs[QK4_0 / 2];  // 32 4-bit codes: element j in low nibble of qs[j], j + 16 in high
+ };
+ #pragma pack(pop)
+-
+ static_assert(sizeof(block_q4_0) == 18, "block_q4_0 must be 18 bytes");
+ 
+-/// Bytes per cell and KV head: 8 blocks of 32 for head_dim 256 -> 144.
+-inline uint64_t kv_q4_bytes_per_head(int head_dim) { return (uint64_t) (head_dim / QK4_0) * sizeof(block_q4_0); }
++// Values: 2-bit RMS-scaled Gaussian Lloyd-Max Voronoi block per 256-dim FWHT-rotated head (68 B, 4-byte aligned).
++// Code q in {0, 1, 2, 3} maps to {-10, -3, +3, +10} * d, where d = 0.15104176f * rms (matching exact Gaussian
++// Lloyd-Max centroids {-1.5104, -0.4528, +0.4528, +1.5104} * rms to <0.07% while using exact int8_t Tensor Core codes).
++#pragma pack(push, 1)
++struct block_v2_head {
++    uint16_t d;         // 0.15104176 * rms (fp16 bits)
++    uint16_t pad;       // 4-byte alignment padding
++    uint8_t qs[64];     // 256 x 2-bit codes: element idx in bits [(idx & 3)*2 .. +1] of qs[idx >> 2]
++};
++#pragma pack(pop)
++static_assert(sizeof(block_v2_head) == 68, "block_v2_head must be 68 bytes");
++
++/// Key bytes per cell and KV head: exact Q4_0 = 8 * 18 = 144.
++inline uint64_t kv_k4_bytes_per_head(int head_dim) { return (uint64_t) (head_dim / QK4_0) * sizeof(block_q4_0); }
++inline uint64_t kv_q4_bytes_per_head(int head_dim) { return kv_k4_bytes_per_head(head_dim); }
++
++/// Value bytes per cell and KV head: 2-bit Voronoi per-256 head = 68.
++inline uint64_t kv_v4_bytes_per_head(int head_dim) {
++    return (uint64_t) (head_dim / 256) * sizeof(block_v2_head);
++}
+ 
+-/// Bytes per cell (one token, one layer): K and V of every KV head.
++/// Bytes per cell (one token, one layer): K (144 B/h) + V (68 B/h) = 212 B/h -> 424 B/cell for 2 KV heads.
+ inline uint64_t kv_q4_bytes_per_cell(const QsaShapes& s) {
+-    return (uint64_t) s.n_head_kv * kv_q4_bytes_per_head((int) s.head_dim) * 2;
++    return (uint64_t) s.n_head_kv * (kv_k4_bytes_per_head((int) s.head_dim) + kv_v4_bytes_per_head((int) s.head_dim));
+ }
+ 
+-/// Orthonormal Fast Walsh-Hadamard Transform of rows of 256 floats (scale 1/16): its own inverse.
+ void fwht256_cuda(const float* src, float* dst, int64_t n_rows, void* stream);
+ inline void fwht256_inplace_cuda(float* data, int64_t n_rows, void* stream) { fwht256_cuda(data, data, n_rows, stream); }
+ 
+-/// Append the (already rotated) cell at step[kStepPos]. With a host copy (KV streaming) it is written there too,
+-/// and to VRAM only if its block is resident.
+ void kv_append_q4_step(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table, const int32_t* step,
+                        const float* kcur, const float* vcur, const QsaShapes& s, void* stream,
+                        const KvHostPools* host = nullptr);
+@@ -51,13 +54,10 @@ void kv_append_q4_steps(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table,
+                         int step_stride, int n_steps, const float* kcur, const float* vcur, const QsaShapes& s,
+                         void* stream, const KvHostPools* host = nullptr);
+ 
+-/// The prompt path: T consecutive (rotated) cells from pos0, K/V [T, n_head_kv, 256]; also into `stage` (identity
+-/// layout, the one-layer staging pool of a streamed session) when given.
+ void kv_append_q4(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table, int64_t pos0, int64_t T, const float* K,
+                   const float* V, const QsaShapes& s, void* stream, const KvHostPools* host = nullptr,
+                   const KvHostPools* stage = nullptr);
+ 
+-/// Gather step[kStepWidth] cells named by `ids` into FP16 scratch [id][kv_head][head_dim] (still rotated).
+ void kv_gather_q4_step(const uint8_t* k_q4, const uint8_t* v_q4, const int32_t* page_table, const int32_t* ids,
+                        const int32_t* step, int64_t max_ids, const QsaShapes& s, uint16_t* k_scratch,
+                        uint16_t* v_scratch, void* stream);
+diff --git a/engine/src/core/conversation_snapshot.cpp b/engine/src/core/conversation_snapshot.cpp
+index 0dc8c7f..b028151 100644
+--- a/engine/src/core/conversation_snapshot.cpp
++++ b/engine/src/core/conversation_snapshot.cpp
+@@ -1,5 +1,6 @@
+ #include "strata/core/conversation_snapshot.hpp"
+ #include "strata/kernels/kv_q4.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/kernels/kv_fp8.hpp"
+ #include "conversation_checked.hpp"
+ #include "conversation_copy.hpp"
+@@ -73,19 +74,19 @@ bool layout(const QsaState& st, const ModelGeometry& g, int64_t upto, bool index
+     if (!product(l.data, {(uint64_t) cells, (uint64_t) g.n_head_kv, per}) ||
+         !product(l.scales, {(uint64_t) cells, (uint64_t) g.n_head_kv,
+                            int8_keys && !st.kv_q4 ? (uint64_t) (g.head_dim / 64) * 2 : 0}) ||
+-        !product(l.pooled, {(uint64_t) pooled, (uint64_t) g.idx_key_dim, sizeof(float)})) {
++        !product(l.pooled, {(uint64_t) pooled, (uint64_t) strata::kernels::kIdxPooledRowBytes})) {
+         error = "conversation snapshot: K/V byte count overflow";
+         return false;
+     }
+     l.value_data = l.data;
+     l.value_scales = l.scales;
+-    if (st.kv_hybrid) {
++    if (st.kv_hybrid || st.kv_q4) {
+         if (!product(l.value_data, {(uint64_t) cells, (uint64_t) g.n_head_kv,
+-                                   (uint64_t) strata::kernels::kv_q4_bytes_per_head((int) g.head_dim)})) {
+-            error = "conversation snapshot: hybrid V byte count overflow";
++                                   (uint64_t) strata::kernels::kv_v4_bytes_per_head((int) g.head_dim)})) {
++            error = "conversation snapshot: V byte count overflow";
+             return false;
+         }
+-        l.value_scales = 0;
++        if (st.kv_hybrid) l.value_scales = 0;
+     }
+     return true;
+ }
+diff --git a/engine/src/core/layer.cpp b/engine/src/core/layer.cpp
+index 933b560..2143baf 100644
+--- a/engine/src/core/layer.cpp
++++ b/engine/src/core/layer.cpp
+@@ -10,6 +10,7 @@
+ #include "strata/kernels/gdn.hpp"
+ #include "strata/kernels/qsa.hpp"
+ #include "strata/kernels/kv_q4.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/kernels/kv_q8.hpp"
+ #include "strata/kernels/quantize_act.hpp"
+ #include "strata/kernels/fuse_decode.hpp"
+@@ -769,7 +770,7 @@ uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool hybrid, bool int8
+     if (hybrid) {   // K8V4: the INT8 K half (codes + scales) plus the Q4_0 V half (kv_q4.hpp's rotation)
+         const uint64_t rows = (uint64_t) pages * s.page_size * s.n_head_kv;
+         return rows * (uint64_t) s.head_dim + rows * (uint64_t) (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2 +
+-               rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim) + 64;
++               rows * strata::kernels::kv_v4_bytes_per_head((int) s.head_dim) + 64;
+     }
+     if (g_kv_q4) return (uint64_t) pages * s.page_size * strata::kernels::kv_q4_bytes_per_cell(s) + 64;
+     return int8 ? (uint64_t) pages * s.page_size * strata::kernels::kv_q8_bytes_per_cell(s) + 64
+@@ -807,7 +808,7 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
+     if (p.mode == 1) n += strata::kernels::kv_stream_map_bytes(p.slots) + 6 * 16;   // the residency map
+     n += (uint64_t) (s.idx_block - 1) * s.idx_dim * 4;                         // tail
+     n += (uint64_t) s.idx_dim * 4;                                             // dead
+-    n += (uint64_t) p.pooled_rows * s.idx_dim * 4;                             // pooled
++    n += (uint64_t) p.pooled_rows * strata::kernels::kIdxPooledRowBytes;       // pooled (Q8)
+     n += 16;                                                                   // block_pos
+     if (with_rope) n += (uint64_t) max_cells * (s.n_rot / 2) * 4 * 2;          // cos + sin tables
+     n += strata::kernels::qsa_step_bytes() + 16;                               // counts and aligned attention status
+@@ -834,15 +835,16 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
+     st.kv_mode = p.mode;
+     st.n_slots = p.slots;
+     const uint64_t rows = (uint64_t) p.slots * s.n_head_kv * s.page_size;   // VRAM rows: the slots
+-    const uint64_t q4_row = strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
++    const uint64_t q4_row = strata::kernels::kv_k4_bytes_per_head((int) s.head_dim);
++    const uint64_t v4_row = strata::kernels::kv_v4_bytes_per_head((int) s.head_dim);
+     st.kv_elastic = -1;
+     if (g_kv_elastic && p.mode == 0) {
+         // the elastic K/V: each array at a chunk boundary of the state's own range, the first cells mapped
+         const uint64_t slot_rows = (uint64_t) s.n_head_kv * s.page_size;
+         const uint64_t scale_row = (uint64_t) (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
+         std::vector<uint64_t> per;   // bytes per page slot of each array, in the order they are assigned below
+-        if (st.kv_hybrid) per = {slot_rows * s.head_dim, slot_rows * scale_row, slot_rows * q4_row};
+-        else if (st.kv_q4) per = {slot_rows * q4_row, slot_rows * q4_row};
++        if (st.kv_hybrid) per = {slot_rows * s.head_dim, slot_rows * scale_row, slot_rows * v4_row};
++        else if (st.kv_q4) per = {slot_rows * q4_row, slot_rows * v4_row};
+         else if (st.kv_int8) per = {slot_rows * s.head_dim, slot_rows * s.head_dim, slot_rows * scale_row, slot_rows * scale_row};
+         else per = {slot_rows * s.head_dim * 2, slot_rows * s.head_dim * 2};
+         auto pool = std::make_unique<ElasticPool>();
+@@ -874,10 +876,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
+     } else if (st.kv_hybrid) {
+         st.k_q = c.take<int8_t>(rows * s.head_dim);
+         st.k_scale = c.take<uint16_t>(rows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
+-        st.v_q4 = c.take<uint8_t>(rows * q4_row);
++        st.v_q4 = c.take<uint8_t>(rows * v4_row);
+     } else if (st.kv_q4) {
+         st.k_q4 = c.take<uint8_t>(rows * q4_row);
+-        st.v_q4 = c.take<uint8_t>(rows * q4_row);
++        st.v_q4 = c.take<uint8_t>(rows * v4_row);
+     } else if (st.kv_int8) {   // st, not the global: the drafter's ring is INT8 under --kv k8v4 too
+         st.k_q = c.take<int8_t>(rows * s.head_dim);
+         st.v_q = c.take<int8_t>(rows * s.head_dim);
+@@ -906,7 +908,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
+     st.idx_dead = c.take<float>((uint64_t) s.idx_dim);
+     st.idx_pooled_rows = p.pooled_rows;
+     const uint64_t idx_pooled_begin = c.used;
+-    st.idx_pooled = c.take<float>((uint64_t) p.pooled_rows * s.idx_dim);
++    st.idx_pooled = reinterpret_cast<float*>(c.take_bytes((uint64_t) p.pooled_rows * strata::kernels::kIdxPooledRowBytes));
+     st.idx_pooled_allocation = st.idx_pooled;
+     st.idx_pooled_allocation_bytes = (size_t) (c.used - idx_pooled_begin);
+     st.idx_block_pos = c.take<int32_t>(1);
+@@ -955,10 +957,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
+         if (st.kv_hybrid) {
+             st.host.k_q = hc.take<int8_t>(hrows * s.head_dim);
+             st.host.k_scale = hc.take<uint16_t>(hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
+-            st.host.v_q4 = hc.take<uint8_t>(hrows * q4_row);
++            st.host.v_q4 = hc.take<uint8_t>(hrows * v4_row);
+         } else if (st.kv_q4) {
+             st.host.k_q4 = hc.take<uint8_t>(hrows * q4_row);
+-            st.host.v_q4 = hc.take<uint8_t>(hrows * q4_row);
++            st.host.v_q4 = hc.take<uint8_t>(hrows * v4_row);
+         } else if (st.kv_int8) {
+             st.host.k_q = hc.take<int8_t>(hrows * s.head_dim);
+             st.host.v_q = hc.take<int8_t>(hrows * s.head_dim);
+@@ -1007,10 +1009,10 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
+     if (st.kv_hybrid) {
+         cudaMemsetAsync(st.k_q, 0, rows * s.head_dim, cs);
+         cudaMemsetAsync(st.k_scale, 0, rows * (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2, cs);
+-        cudaMemsetAsync(st.v_q4, 0, rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), cs);
++        cudaMemsetAsync(st.v_q4, 0, rows * strata::kernels::kv_v4_bytes_per_head((int) s.head_dim), cs);
+     } else if (st.kv_q4) {
+-        cudaMemsetAsync(st.k_q4, 0, rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), cs);
+-        cudaMemsetAsync(st.v_q4, 0, rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), cs);
++        cudaMemsetAsync(st.k_q4, 0, rows * strata::kernels::kv_k4_bytes_per_head((int) s.head_dim), cs);
++        cudaMemsetAsync(st.v_q4, 0, rows * strata::kernels::kv_v4_bytes_per_head((int) s.head_dim), cs);
+     } else if (st.kv_int8) {
+         cudaMemsetAsync(st.k_q, 0, rows * s.head_dim, cs);
+         cudaMemsetAsync(st.v_q, 0, rows * s.head_dim, cs);
+@@ -1026,7 +1028,7 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
+     if (st.kv_mode == 1) strata::kernels::kv_stream_reset(st.map, stream);
+     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
+     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
+-    cudaMemsetAsync(st.idx_pooled, 0, (size_t) st.idx_pooled_rows * s.idx_dim * 4, cs);
++    cudaMemsetAsync(st.idx_pooled, 0, (size_t) st.idx_pooled_rows * strata::kernels::kIdxPooledRowBytes, cs);
+ }
+ 
+ strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
+diff --git a/engine/src/kernels/cuda/kv_q4.cu b/engine/src/kernels/cuda/kv_q4.cu
+index 4c6c544..b30ad15 100644
+--- a/engine/src/kernels/cuda/kv_q4.cu
++++ b/engine/src/kernels/cuda/kv_q4.cu
+@@ -1,5 +1,3 @@
+-// src/kernels/cuda/kv_q4.cu - see include/strata/kernels/kv_q4.hpp. Q4_0 KV with Walsh-Hadamard rotation
+-// (from PR #21 by code-martin; KV-streaming integration and the deterministic group maximum added on merge).
+ #include "strata/kernels/kv_q4.hpp"
+ #include "strata/kernels/f16_bits.hpp"
+ #include "strata/kernels/kv_stream.hpp"
+@@ -20,12 +18,10 @@ void check(const char* what) {
+     }
+ }
+ 
+-// Fast Walsh-Hadamard Transform for N = 256: one warp per row, 8 values per lane in registers.
+-// Orthonormal (scale 1/sqrt(256) = 1/16), so it is its own inverse.
+ __global__ void fwht256_kernel(const float* __restrict__ src, float* __restrict__ dst, int64_t n_rows, float scale) {
+     constexpr int warp_size = 32;
+     constexpr int N = 256;
+-    constexpr int el_w = N / warp_size;   // 8
++    constexpr int el_w = N / warp_size;
+ 
+     const int64_t r = (int64_t) blockIdx.x * blockDim.y + threadIdx.y;
+     if (r >= n_rows) return;
+@@ -39,7 +35,6 @@ __global__ void fwht256_kernel(const float* __restrict__ src, float* __restrict_
+ #pragma unroll
+     for (int i = 0; i < el_w; ++i) reg[i] = row_src[i * warp_size + lane] * scale;
+ 
+-    // the low 5 index bits live across lanes
+ #pragma unroll
+     for (int h = 1; h < warp_size; h *= 2) {
+ #pragma unroll
+@@ -49,7 +44,6 @@ __global__ void fwht256_kernel(const float* __restrict__ src, float* __restrict_
+             reg[j] = (lane & h) == 0 ? val + val2 : val2 - val;
+         }
+     }
+-    // the high 3 bits across each lane's registers
+ #pragma unroll
+     for (int h = warp_size; h < N; h *= 2) {
+         const int step = h / warp_size;
+@@ -68,10 +62,7 @@ __global__ void fwht256_kernel(const float* __restrict__ src, float* __restrict_
+     for (int i = 0; i < el_w; ++i) row_dst[i * warp_size + lane] = reg[i];
+ }
+ 
+-// One 32-value group in one warp (lane = element), ggml's q4_0: d = (the value of largest |x|) / -8,
+-// q = clamp(trunc(x / d + 8.5), 0, 15). Returns the scale bits; `byte` is lane t's packed byte for t < 16
+-// (element t in the low nibble, t + 16 in the high one). Ties in |x| resolve to the larger value in EVERY lane,
+-// so all lanes agree on d (a plain `a > amax` could leave lanes with opposite signs and one block two scales).
++// ---- Exact Q4_0 quantizer for Keys (unchanged from original strata) ----
+ __device__ __forceinline__ uint16_t q4_group(float x, int lane, uint8_t& byte) {
+     float amax = fabsf(x), mval = x;
+ #pragma unroll
+@@ -81,12 +72,11 @@ __device__ __forceinline__ uint16_t q4_group(float x, int lane, uint8_t& byte) {
+         if (a > amax || (a == amax && v > mval)) { amax = a; mval = v; }
+     }
+     const float d = mval / -8.0f;
+-    const float id = d != 0.0f ? 1.0f / d : 0.0f;
++    const float id = d != 0.0f ? (1.0f / d) : 0.0f;
+     int q = __float2int_rz(x * id + 8.5f);
+-    const uint8_t qc = (uint8_t) (q < 0 ? 0 : (q > 15 ? 15 : q));
+-    const uint8_t qhi = __shfl_down_sync(0xffffffffu, qc, 16);
+-    byte = (uint8_t) (qc | (qhi << 4));
+-    (void) lane;
++    const uint8_t lo = (uint8_t) (q < 0 ? 0 : (q > 15 ? 15 : q));
++    const uint8_t hi = (uint8_t) __shfl_down_sync(0xffffffffu, (int) lo, 16);
++    byte = (uint8_t) (lo | (hi << 4));
+     return f16_from_f32(d);
+ }
+ 
+@@ -96,55 +86,125 @@ __device__ __forceinline__ void q4_store(uint8_t* pool, long long row, int b, in
+     if (lane < 16) blk->qs[lane] = byte;
+ }
+ 
+-// One block = one 32-value group of one KV head of K (plane 0) or V (plane 1) for token step_idx; 32 threads.
+-__global__ void kv_append_q4_kernel(uint8_t* __restrict__ k_q4, uint8_t* __restrict__ v_q4,
+-                                    const int32_t* __restrict__ table, const int32_t* __restrict__ step,
+-                                    int step_stride, int planes,
+-                                    const float* __restrict__ kcur, const float* __restrict__ vcur,
+-                                    int kv_heads, int head_dim, int page_size, KvHostPools host) {
+-    const int step_idx = (int) (blockIdx.z / (unsigned) planes);
+-    const bool is_v = (blockIdx.z % (unsigned) planes) == 1u;
++// ---- 2-bit RMS-scaled Gaussian Lloyd-Max Voronoi quantizer for Values (1 warp per 256-dim head) ----
++// Each lane t in 0..31 handles 8 contiguous elements [8*t .. 8*t+7] and writes 2 bytes qs[2*t], qs[2*t+1].
++__device__ __forceinline__ void v2_quant_head(const float* __restrict__ v_row, int lane,
++                                              uint16_t& d_f16, uint8_t& b0, uint8_t& b1) {
++    float x[8];
++    float sq = 0.0f;
++#pragma unroll
++    for (int k = 0; k < 8; ++k) {
++        x[k] = v_row[lane * 8 + k];
++        sq = fmaf(x[k], x[k], sq);
++    }
++#pragma unroll
++    for (int o = 16; o > 0; o >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, o);
++    const float rms = sqrtf(sq * (1.0f / 256.0f));
++    const float tau = 0.98159882f * rms;
++    const float d = 0.15104176f * rms;
++    d_f16 = f16_from_f32(d);
++
++    uint8_t p0 = 0, p1 = 0;
++#pragma unroll
++    for (int k = 0; k < 4; ++k) {
++        const float v0 = x[k];
++        const int q0 = (v0 < 0.0f) ? (v0 < -tau ? 0 : 1) : (v0 < tau ? 2 : 3);
++        p0 |= (uint8_t) (q0 << (k * 2));
++        const float v1 = x[4 + k];
++        const int q1 = (v1 < 0.0f) ? (v1 < -tau ? 0 : 1) : (v1 < tau ? 2 : 3);
++        p1 |= (uint8_t) (q1 << (k * 2));
++    }
++    b0 = p0;
++    b1 = p1;
++}
++
++__device__ __forceinline__ void v2_store(uint8_t* pool, long long row, int lane, uint16_t d_f16, uint8_t b0, uint8_t b1) {
++    block_v2_head* blk = reinterpret_cast<block_v2_head*>(pool + row * (long long) sizeof(block_v2_head));
++    if (lane == 0) { blk->d = d_f16; blk->pad = 0; }
++    blk->qs[lane * 2 + 0] = b0;
++    blk->qs[lane * 2 + 1] = b1;
++}
++
++__global__ void kv_append_k4_steps_kernel(uint8_t* __restrict__ k_q4,
++                                          const int32_t* __restrict__ table, const int32_t* __restrict__ step,
++                                          int step_stride, const float* __restrict__ kcur,
++                                          int kv_heads, int head_dim, int page_size, uint8_t* __restrict__ host_k) {
++    const int step_idx = (int) blockIdx.z;
+     const long long pos = (long long) __ldg(step + (long long) step_idx * step_stride + kStepPos);
+     const int h = blockIdx.x, b = blockIdx.y, t = threadIdx.x;
+     const long long step_off = (long long) step_idx * kv_heads * head_dim;
+-    const float x = (is_v ? vcur : kcur)[step_off + h * head_dim + b * QK4_0 + t];
++    const float x = kcur[step_off + h * head_dim + b * QK4_0 + t];
+     uint8_t byte;
+     const uint16_t d = q4_group(x, t, byte);
+     const long long page = (long long) table[pos / page_size];
+-    if (page >= 0) q4_store(is_v ? v_q4 : k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
+-    if (host.k_q4 != nullptr)
+-        q4_store(is_v ? host.v_q4 : host.k_q4, ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size), b, t,
+-                 d, byte);
++    if (page >= 0) q4_store(k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
++    if (host_k != nullptr)
++        q4_store(host_k, ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
+ }
+ 
+-// The prompt path: grid (T, kv_heads, groups), K then V; also into the staging pool (identity layout) when given.
+-__global__ void kv_append_q4_batch_kernel(uint8_t* __restrict__ k_q4, uint8_t* __restrict__ v_q4,
++__global__ void kv_append_v2_steps_kernel(uint8_t* __restrict__ v_q4,
++                                          const int32_t* __restrict__ table, const int32_t* __restrict__ step,
++                                          int step_stride, const float* __restrict__ vcur,
++                                          int kv_heads, int head_dim, int page_size, uint8_t* __restrict__ host_v) {
++    const int step_idx = (int) blockIdx.y;
++    const long long pos = (long long) __ldg(step + (long long) step_idx * step_stride + kStepPos);
++    const int h = blockIdx.x, lane = threadIdx.x;
++    const float* v_row = vcur + ((long long) step_idx * kv_heads + h) * head_dim;
++    uint16_t d_f16;
++    uint8_t b0, b1;
++    v2_quant_head(v_row, lane, d_f16, b0, b1);
++    const long long page = (long long) table[pos / page_size];
++    if (page >= 0) v2_store(v_q4, (page * kv_heads + h) * page_size + (pos % page_size), lane, d_f16, b0, b1);
++    if (host_v != nullptr)
++        v2_store(host_v, ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size), lane, d_f16, b0, b1);
++}
++
++__global__ void kv_append_k4_batch_kernel(uint8_t* __restrict__ k_q4,
+                                           const int32_t* __restrict__ table, int64_t pos0,
+-                                          const float* __restrict__ K, const float* __restrict__ V,
+-                                          int kv_heads, int head_dim, int page_size, int is_v_grid, KvHostPools host,
+-                                          KvHostPools stage) {
++                                          const float* __restrict__ K,
++                                          int kv_heads, int head_dim, int page_size,
++                                          uint8_t* __restrict__ host_k, uint8_t* __restrict__ stage_k) {
+     const long long t = blockIdx.x;
+     const long long pos = pos0 + t;
+     const int h = blockIdx.y, b = blockIdx.z, th = threadIdx.x;
+-    const bool is_v = is_v_grid != 0;
+-    const float x = (is_v ? V : K)[t * (kv_heads * head_dim) + h * head_dim + b * QK4_0 + th];
++    const float x = K[t * (kv_heads * head_dim) + h * head_dim + b * QK4_0 + th];
+     uint8_t byte;
+     const uint16_t d = q4_group(x, th, byte);
+     const long long page = (long long) table[pos / page_size];
+     const long long row_id = ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size);
+-    if (page >= 0) q4_store(is_v ? v_q4 : k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, th, d, byte);
+-    if (host.k_q4 != nullptr) q4_store(is_v ? host.v_q4 : host.k_q4, row_id, b, th, d, byte);
+-    if (stage.k_q4 != nullptr) q4_store(is_v ? stage.v_q4 : stage.k_q4, row_id, b, th, d, byte);
++    if (page >= 0) q4_store(k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, th, d, byte);
++    if (host_k != nullptr) q4_store(host_k, row_id, b, th, d, byte);
++    if (stage_k != nullptr) q4_store(stage_k, row_id, b, th, d, byte);
++}
++
++__global__ void kv_append_v2_batch_kernel(uint8_t* __restrict__ v_q4,
++                                          const int32_t* __restrict__ table, int64_t pos0,
++                                          const float* __restrict__ V,
++                                          int kv_heads, int head_dim, int page_size,
++                                          uint8_t* __restrict__ host_v, uint8_t* __restrict__ stage_v) {
++    const long long t = blockIdx.x;
++    const long long pos = pos0 + t;
++    const int h = blockIdx.y, lane = threadIdx.x;
++    const float* v_row = V + (t * kv_heads + h) * head_dim;
++    uint16_t d_f16;
++    uint8_t b0, b1;
++    v2_quant_head(v_row, lane, d_f16, b0, b1);
++    const long long page = (long long) table[pos / page_size];
++    const long long row_id = ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size);
++    if (page >= 0) v2_store(v_q4, (page * kv_heads + h) * page_size + (pos % page_size), lane, d_f16, b0, b1);
++    if (host_v != nullptr) v2_store(host_v, row_id, lane, d_f16, b0, b1);
++    if (stage_v != nullptr) v2_store(stage_v, row_id, lane, d_f16, b0, b1);
+ }
+ 
+-// Gather step[kStepWidth] cells into FP16 scratch (the non-fused attention paths)
+ __global__ void kv_gather_q4_kernel(const uint8_t* __restrict__ k_q4, const uint8_t* __restrict__ v_q4,
+                                     const int32_t* __restrict__ table, const int32_t* __restrict__ ids,
+                                     const int32_t* __restrict__ step, int kv_heads, int head_dim, int page_size,
+                                     uint16_t* __restrict__ k_scratch, uint16_t* __restrict__ v_scratch) {
++    static constexpr int kV2Lut[4] = {-10, -3, 3, 10};
+     const long long n_ids = (long long) __ldg(step + kStepWidth);
+-    const int blocks_per_head = head_dim / QK4_0;                        // 8
+-    const int bytes_per_head = blocks_per_head * sizeof(block_q4_0);    // 144
++    const int blocks_per_head = head_dim / QK4_0;
++    const int k_bytes_per_head = blocks_per_head * (int) sizeof(block_q4_0);
++    const int v_bytes_per_head = (int) sizeof(block_v2_head);
+     const long long total_blocks = n_ids * kv_heads * blocks_per_head;
+ 
+     const long long blk_idx = (long long) blockIdx.x * blockDim.y + threadIdx.y;
+@@ -159,19 +219,23 @@ __global__ void kv_gather_q4_kernel(const uint8_t* __restrict__ k_q4, const uint
+     const int cell = ids[id];
+     const long long page = (long long) table[cell / page_size];
+     const long long row = (page * kv_heads + h) * page_size + (cell % page_size);
++    const long long dst_offset = ((id * kv_heads + h) * head_dim) + (b * QK4_0 + t);
+ 
+-    const block_q4_0* k_blk = reinterpret_cast<const block_q4_0*>(k_q4 + row * bytes_per_head) + b;
+-    const block_q4_0* v_blk = reinterpret_cast<const block_q4_0*>(v_q4 + row * bytes_per_head) + b;
+-    const float kd = f32_from_f16(k_blk->d);
++    if (k_q4 != v_q4) {
++        const block_q4_0* k_blk = reinterpret_cast<const block_q4_0*>(k_q4 + row * k_bytes_per_head) + b;
++        const float kd = f32_from_f16(k_blk->d);
++        const int j = t < 16 ? t : (t - 16);
++        const uint8_t k_byte = k_blk->qs[j];
++        const int kq = (t < 16) ? ((k_byte & 0x0F) - 8) : ((k_byte >> 4) - 8);
++        k_scratch[dst_offset] = f16_from_f32((float) kq * kd);
++    }
++    const block_v2_head* v_blk = reinterpret_cast<const block_v2_head*>(v_q4 + row * v_bytes_per_head);
+     const float vd = f32_from_f16(v_blk->d);
+-    const int j = t < 16 ? t : (t - 16);
+-    const uint8_t k_byte = k_blk->qs[j];
+-    const uint8_t v_byte = v_blk->qs[j];
+-    const int kq = (t < 16) ? ((k_byte & 0x0F) - 8) : ((k_byte >> 4) - 8);
+-    const int vq = (t < 16) ? ((v_byte & 0x0F) - 8) : ((v_byte >> 4) - 8);
+-    const long long dst_offset = ((id * kv_heads + h) * head_dim) + (b * QK4_0 + t);
+-    k_scratch[dst_offset] = f16_from_f32((float) kq * kd);
+-    v_scratch[dst_offset] = f16_from_f32((float) vq * vd);
++    const int elem = b * QK4_0 + t;
++    const int vq = (v_blk->qs[elem >> 2] >> ((elem & 3) * 2)) & 3;
++    const uint16_t vh = f16_from_f32((float) kV2Lut[vq] * vd);
++    v_scratch[dst_offset] = vh;
++    if (k_q4 == v_q4) k_scratch[dst_offset] = vh;
+ }
+ 
+ void need_256(const QsaShapes& s, const char* what) {
+@@ -197,11 +261,19 @@ void kv_append_q4_steps(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table,
+                         void* stream, const KvHostPools* host) {
+     if (n_steps <= 0) return;
+     need_256(s, "kv_append_q4");
+-    const int planes = (v_q4 == nullptr || (v_q4 == k_q4 && vcur == kcur)) ? 1 : 2;
+-    const dim3 grid((unsigned) s.n_head_kv, (unsigned) (s.head_dim / QK4_0), (unsigned) (n_steps * planes));
+-    kv_append_q4_kernel<<<grid, 32, 0, (cudaStream_t) stream>>>(
+-        k_q4, v_q4, page_table, step, step_stride, planes, kcur, vcur, (int) s.n_head_kv, (int) s.head_dim,
+-        (int) s.page_size, host ? *host : KvHostPools{});
++    cudaStream_t cs = (cudaStream_t) stream;
++    const KvHostPools h = host ? *host : KvHostPools{};
++    const bool v_only = (v_q4 == k_q4 && vcur == kcur);
++    if (!v_only && k_q4 != nullptr) {
++        const dim3 kgrid((unsigned) s.n_head_kv, (unsigned) (s.head_dim / QK4_0), (unsigned) n_steps);
++        kv_append_k4_steps_kernel<<<kgrid, 32, 0, cs>>>(
++            k_q4, page_table, step, step_stride, kcur, (int) s.n_head_kv, (int) s.head_dim, (int) s.page_size, h.k_q4);
++    }
++    if (v_q4 != nullptr) {
++        const dim3 vgrid((unsigned) s.n_head_kv, (unsigned) n_steps);
++        kv_append_v2_steps_kernel<<<vgrid, 32, 0, cs>>>(
++            v_q4, page_table, step, step_stride, vcur, (int) s.n_head_kv, (int) s.head_dim, (int) s.page_size, h.v_q4);
++    }
+     check("kv_append_q4 launch");
+ }
+ 
+@@ -215,12 +287,19 @@ void kv_append_q4(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table, int64
+                   const float* V, const QsaShapes& s, void* stream, const KvHostPools* host, const KvHostPools* stage) {
+     if (T <= 0) return;
+     need_256(s, "kv_append_q4");
+-    const dim3 grid((unsigned) T, (unsigned) s.n_head_kv, (unsigned) (s.head_dim / QK4_0));
+     cudaStream_t cs = (cudaStream_t) stream;
+     const KvHostPools h = host ? *host : KvHostPools{}, st = stage ? *stage : KvHostPools{};
+-    for (int is_v = 0; is_v < 2; ++is_v)
+-        kv_append_q4_batch_kernel<<<grid, 32, 0, cs>>>(k_q4, v_q4, page_table, pos0, K, V, (int) s.n_head_kv,
+-                                                       (int) s.head_dim, (int) s.page_size, is_v, h, st);
++    const bool v_only = (v_q4 == k_q4 && V == K);
++    if (!v_only && k_q4 != nullptr) {
++        const dim3 kgrid((unsigned) T, (unsigned) s.n_head_kv, (unsigned) (s.head_dim / QK4_0));
++        kv_append_k4_batch_kernel<<<kgrid, 32, 0, cs>>>(k_q4, page_table, pos0, K, (int) s.n_head_kv,
++                                                        (int) s.head_dim, (int) s.page_size, h.k_q4, st.k_q4);
++    }
++    if (v_q4 != nullptr) {
++        const dim3 vgrid((unsigned) T, (unsigned) s.n_head_kv);
++        kv_append_v2_batch_kernel<<<vgrid, 32, 0, cs>>>(v_q4, page_table, pos0, V, (int) s.n_head_kv,
++                                                        (int) s.head_dim, (int) s.page_size, h.v_q4, st.v_q4);
++    }
+     check("kv_append_q4 batch launch");
+ }
+ 
+@@ -228,13 +307,14 @@ void kv_gather_q4_step(const uint8_t* k_q4, const uint8_t* v_q4, const int32_t*
+                        const int32_t* step, int64_t max_ids, const QsaShapes& s, uint16_t* k_scratch,
+                        uint16_t* v_scratch, void* stream) {
+     if (max_ids <= 0) return;
++    need_256(s, "kv_gather_q4");
+     const int blocks_per_head = (int) (s.head_dim / QK4_0);
+-    const int64_t total_blocks = max_ids * s.n_head_kv * blocks_per_head;
++    const long long total_blocks = max_ids * s.n_head_kv * blocks_per_head;
+     const int rows_per_block = 4;
+-    const unsigned num_blocks = (unsigned) ((total_blocks + rows_per_block - 1) / rows_per_block);
+-    kv_gather_q4_kernel<<<dim3(num_blocks), dim3(32, rows_per_block), 0, (cudaStream_t) stream>>>(
+-        k_q4, v_q4, page_table, ids, step, (int) s.n_head_kv, (int) s.head_dim, (int) s.page_size, k_scratch,
+-        v_scratch);
++    const long long num_blocks = (total_blocks + rows_per_block - 1) / rows_per_block;
++    kv_gather_q4_kernel<<<dim3((unsigned) num_blocks), dim3(32, rows_per_block), 0, (cudaStream_t) stream>>>(
++        k_q4, v_q4, page_table, ids, step, (int) s.n_head_kv, (int) s.head_dim, (int) s.page_size,
++        k_scratch, v_scratch);
+     check("kv_gather_q4 launch");
+ }
+ 
+diff --git a/engine/src/kernels/cuda/kv_stream.cu b/engine/src/kernels/cuda/kv_stream.cu
+index 727e807..459bf83 100644
+--- a/engine/src/kernels/cuda/kv_stream.cu
++++ b/engine/src/kernels/cuda/kv_stream.cu
+@@ -35,15 +35,16 @@ Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const
+     Runs r{};
+     if (fmt == kKvHybrid) {   // K8V4: int8 K codes, their scales, rotated q4_0 V
+         const int codes = rows * (int) s.head_dim, scales = rows * (int) (s.head_dim / KV_Q8_GROUP) * 2;
+-        const int v = rows * (int) kv_q4_bytes_per_head((int) s.head_dim);
++        const int v = rows * (int) kv_v4_bytes_per_head((int) s.head_dim);
+         r.src[0] = (const uint8_t*) host.k_q;     r.dst[0] = (uint8_t*) slots.k_q;     r.len[0] = codes;
+         r.src[1] = (const uint8_t*) host.k_scale; r.dst[1] = (uint8_t*) slots.k_scale; r.len[1] = scales;
+         r.src[2] = (const uint8_t*) host.v_q4;    r.dst[2] = (uint8_t*) slots.v_q4;    r.len[2] = v;
+         r.n = 3;
+     } else if (fmt == kKvQ4) {
+-        const int bytes = rows * (int) kv_q4_bytes_per_head((int) s.head_dim);
+-        r.src[0] = (const uint8_t*) host.k_q4; r.dst[0] = (uint8_t*) slots.k_q4; r.len[0] = bytes;
+-        r.src[1] = (const uint8_t*) host.v_q4; r.dst[1] = (uint8_t*) slots.v_q4; r.len[1] = bytes;
++        const int kbytes = rows * (int) kv_k4_bytes_per_head((int) s.head_dim);
++        const int vbytes = rows * (int) kv_v4_bytes_per_head((int) s.head_dim);
++        r.src[0] = (const uint8_t*) host.k_q4; r.dst[0] = (uint8_t*) slots.k_q4; r.len[0] = kbytes;
++        r.src[1] = (const uint8_t*) host.v_q4; r.dst[1] = (uint8_t*) slots.v_q4; r.len[1] = vbytes;
+         r.n = 2;
+     } else if (fmt == kKvInt8) {
+         const int codes = rows * (int) s.head_dim, scales = rows * (int) (s.head_dim / KV_Q8_GROUP) * 2;
+@@ -254,8 +255,8 @@ uint64_t kv_block_bytes(const QsaShapes& s, int fmt) {
+     const uint64_t rows = (uint64_t) (s.n_head_kv * s.page_size);
+     if (fmt == kKvHybrid)
+         return rows * (uint64_t) s.head_dim + rows * (uint64_t) (s.head_dim / KV_Q8_GROUP) * 2 +
+-               rows * kv_q4_bytes_per_head((int) s.head_dim);
+-    if (fmt == kKvQ4) return rows * kv_q4_bytes_per_head((int) s.head_dim) * 2;
++               rows * kv_v4_bytes_per_head((int) s.head_dim);
++    if (fmt == kKvQ4) return rows * (kv_k4_bytes_per_head((int) s.head_dim) + kv_v4_bytes_per_head((int) s.head_dim));
+     return fmt == kKvInt8 ? rows * (uint64_t) s.head_dim * 2 + rows * (uint64_t) (s.head_dim / KV_Q8_GROUP) * 2 * 2
+                 : rows * (uint64_t) s.head_dim * 2 * 2;
+ }
+diff --git a/engine/src/kernels/cuda/native_qsa_indexer.cu b/engine/src/kernels/cuda/native_qsa_indexer.cu
+index 1ec1993..b29b7dc 100644
+--- a/engine/src/kernels/cuda/native_qsa_indexer.cu
++++ b/engine/src/kernels/cuda/native_qsa_indexer.cu
+@@ -19,6 +19,7 @@
+ // SOFTWARE.
+ 
+ #include "strata/kernels/native_qsa_indexer.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/core/geometry.hpp"
+ #include "strata/kernels/mrope.hpp"
+ #include "strata/kernels/qsa_batch_check.hpp"
+@@ -91,14 +92,13 @@ __device__ __forceinline__ void append_body(const float* __restrict__ raw, const
+                 const float scale = rsqrtf(square_sum / D + epsilon);
+                 if (d < D) values[d] = scale * mean * gamma[d];
+                 __syncthreads();
++                const int b = pos / R;
++                const int rope_pos = pos == 0 ? 0 : pos_base + R * b;
++                float y = 0.0f;
+                 if (d < D) {
+-                    const int b = pos / R;
+-                    const int rope_pos = pos == 0 ? 0 : pos_base + R * b;
+-                    float y = values[d];
++                    y = values[d];
+                     if (d < ROT) {
+                         const int pair = d % (ROT / 2);
+-                        // The spare (pos == 0) keeps its zero angle; under YaRN the mscale magnitude still rides in
+-                        // through cos(0) - which is exactly what the queries are scaled by, so the top-k is unmoved.
+                         float c, s;
+                         if (!(TAB && rope_tab_cs(rt, pos == 0 ? 0 : mrope_pos(mtab, rope_pos, pair), pair, c, s))) {
+                             const float theta_extrap = (pos == 0 ? 0 : mrope_pos(mtab, rope_pos, pair)) * powf(theta_scale, float(pair));
+@@ -107,11 +107,14 @@ __device__ __forceinline__ void append_body(const float* __restrict__ raw, const
+                         const float a = values[pair], z = values[pair + ROT / 2];
+                         y = d < ROT / 2 ? a * c - z * s : a * s + z * c;
+                     }
+-                    pooled[std::size_t(b) * D + d] = y;
+                     if (pos == 0) dead[d] = y;
+-                    else pooled[std::size_t(b + 1) * D + d] = dead[d];
+                     if (d == 0 && pos != 0) *block_pos = rope_pos;
+                 }
++                idx_q8_store_row(pooled, b, d, y, partials);
++                if (pos != 0) {
++                    const float dy = (d < D) ? dead[d] : 0.0f;
++                    idx_q8_store_row(pooled, b + 1, d, dy, partials);
++                }
+             }
+         }
+         if (n_steps > 1) __syncthreads();
+@@ -203,11 +206,13 @@ __global__ void append_first(const float* __restrict__ raw, const float* __restr
+     const float scale = rsqrtf(square_sum / D + epsilon);
+     if (d < D) values[d] = scale * mean * gamma[d];
+     __syncthreads();
+-    if (d >= D) return;
+-    const float y = pooled_value<TAB>(values, d, 0, theta_scale, freq_scale, corr_low, corr_high, ext_factor, mscale,
+-                                 mtab, true, rt);
+-    pooled[d] = y;
+-    dead[d] = y;
++    float y = 0.0f;
++    if (d < D) {
++        y = pooled_value<TAB>(values, d, 0, theta_scale, freq_scale, corr_low, corr_high, ext_factor, mscale,
++                              mtab, true, rt);
++        dead[d] = y;
++    }
++    idx_q8_store_row(pooled, 0, d, y, partials);
+ }
+ template <bool TAB>
+ __global__ void append_blocks(const float* __restrict__ raw, int64_t n, int64_t p0, int pos_base,
+@@ -235,12 +240,16 @@ __global__ void append_blocks(const float* __restrict__ raw, int64_t n, int64_t
+     const float scale = rsqrtf(square_sum / D + epsilon);
+     if (d < D) values[d] = scale * mean * gamma[d];
+     __syncthreads();
+-    if (d >= D) return;
+     const int rope_pos = pos_base + R * (int) b;
+-    pooled[std::size_t(b) * D + d] = pooled_value<TAB>(values, d, rope_pos, theta_scale, freq_scale, corr_low, corr_high,
+-                                                  ext_factor, mscale, mtab, false, rt);
++    float y = 0.0f;
++    if (d < D) {
++        y = pooled_value<TAB>(values, d, rope_pos, theta_scale, freq_scale, corr_low, corr_high,
++                              ext_factor, mscale, mtab, false, rt);
++    }
++    idx_q8_store_row(pooled, b, d, y, partials);
+     if (b == last_block) {
+-        pooled[std::size_t(b + 1) * D + d] = dead[d];
++        const float dy = (d < D) ? dead[d] : 0.0f;
++        idx_q8_store_row(pooled, b + 1, d, dy, partials);
+         if (d == 0) *block_pos = rope_pos;
+     }
+ }
+@@ -279,7 +288,7 @@ void native_qsa_indexer_append_steps(const float* raw, const int32_t* relative_p
+         throw std::invalid_argument("native QSA indexer requires fixed geometry, aligned position base, positive capacity/epsilon, valid frequency/scaling and explicit stream");
+     const std::size_t pos_span = (n_steps == 1 || pos_stride <= 0) ? 4 : (std::size_t(n_steps - 1) * pos_stride + 1) * 4;
+     const Span spans[] = {{raw,std::size_t(n_steps)*D*4},{relative_pos_device,pos_span},{gamma,D*4},{b.tail,(R-1)*D*4},
+-        {b.dead,D*4},{b.pooled,std::size_t(max_cells/R+1)*D*4},{b.block_pos,4}};
++        {b.dead,D*4},{b.pooled,std::size_t(max_cells/R+1)*kIdxPooledRowBytes},{b.block_pos,4}};
+     for (const auto& span : spans) validate(span);
+     for (int i = 0; i < 7; ++i) for (int j = i + 1; j < 7; ++j)
+         if (overlaps(spans[i], spans[j])) throw std::invalid_argument("native QSA indexer buffers overlap");
+@@ -312,7 +321,7 @@ void native_qsa_indexer_append_steps_layers(const float* raw0, int64_t raw_strid
+         const std::size_t pos_span = (n_steps == 1 || pos_stride <= 0) ? 4 : (std::size_t(n_steps - 1) * pos_stride + 1) * 4;
+         const Span spans[] = {{raw0 + (std::size_t) i * (std::size_t) raw_stride, std::size_t(n_steps)*D*4},
+             {relative_pos_device,pos_span},{layers.gamma[i],D*4},{layers.tail[i],(R-1)*D*4},{layers.dead[i],D*4},
+-            {layers.pooled[i],std::size_t(max_cells/R+1)*D*4},{layers.block_pos[i],4}};
++            {layers.pooled[i],std::size_t(max_cells/R+1)*kIdxPooledRowBytes},{layers.block_pos[i],4}};
+         for (const auto& span : spans) validate(span);
+         for (int a = 0; a < 7; ++a) for (int b = a + 1; b < 7; ++b)
+             if (overlaps(spans[a], spans[b])) throw std::invalid_argument("native QSA indexer buffers overlap");
+diff --git a/engine/src/kernels/cuda/native_qsa_score.cu b/engine/src/kernels/cuda/native_qsa_score.cu
+index 4d10757..75eae7d 100644
+--- a/engine/src/kernels/cuda/native_qsa_score.cu
++++ b/engine/src/kernels/cuda/native_qsa_score.cu
+@@ -19,6 +19,7 @@
+ // SOFTWARE.
+ 
+ #include "strata/kernels/native_qsa_score.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/core/geometry.hpp"
+ #include <cuda_runtime.h>
+ #include <atomic>
+@@ -73,7 +74,7 @@ __global__ __launch_bounds__(64,1) void score_kernel(
+     float h[HEADS];
+     for(int j=0;j<HEADS;++j){
+         float acc=0.0f;
+-        for(int d=0;d<D;++d)acc=fmaf(pooled[size_t(row)*D+d],query[j*D+d],acc);
++        for(int d=0;d<D;++d)acc=fmaf(idx_q8_load1(pooled,row,d),query[j*D+d],acc);
+         h[j]=fmaxf(acc,0.0f);
+     }
+     float sum=__fadd_rn(__fadd_rn(__fadd_rn(h[0],h[1]),h[2]),h[3]);
+@@ -94,7 +95,7 @@ __global__ __launch_bounds__(64,1) void score_kernel(
+ #pragma unroll
+             for(int i=0;i<16;++i){
+                 const int row=row0+ia*16+i;
+-                tile[i*STRIDE+lane]=row<=full?pooled[size_t(row)*D+col]:0.0f;
++                tile[i*STRIDE+lane]=row<=full?idx_q8_load1(pooled,row,col):0.0f;
+             }
+             __syncwarp();
+ #pragma unroll
+@@ -163,7 +164,7 @@ __global__ void scalar_score_kernel(
+         float dot=0.0f;
+ #pragma unroll
+         for(int d=0;d<D;++d)
+-            dot=__fmaf_rn(pooled[size_t(row)*D+d],query[size_t(head)*D+d],dot);
++            dot=__fmaf_rn(idx_q8_load1(pooled,row,d),query[size_t(head)*D+d],dot);
+         head_score[head]=dot>0.0f?dot:0.0f;
+     }
+     __syncthreads();
+@@ -197,7 +198,7 @@ void native_qsa_score(const float* pooled,const float* query,const float* bias,
+     if(!stream||s.idx_dim!=D||s.idx_n_head!=HEADS||s.idx_block!=R||s.idx_top_k!=2048||
+        max_cells<1||max_cells>INT32_MAX-3||max_blocks!=max_cells/R+1)
+         throw std::invalid_argument("native QSA score requires128dim/4heads/4cells/2048budget, exact capacities and explicit stream");
+-    const Span spans[]={{pooled,size_t(max_blocks)*D*4},{query,HEADS*D*4},
++    const Span spans[]={{pooled,size_t(max_blocks)*kIdxPooledRowBytes},{query,HEADS*D*4},
+         {step,kStepCount*4},{cells,size_t(max_cells)*4},{bias,bias?size_t(max_blocks)*4:0}};
+     const int count=bias?5:4;
+     for(int i=0;i<count;++i)validate(spans[i]);
+diff --git a/engine/src/kernels/cuda/qsa.cu b/engine/src/kernels/cuda/qsa.cu
+index a635e81..68c393f 100644
+--- a/engine/src/kernels/cuda/qsa.cu
++++ b/engine/src/kernels/cuda/qsa.cu
+@@ -42,6 +42,7 @@
+ //    argument in this file for keeping both.
+ #include "strata/core/emulate.hpp"
+ #include "strata/kernels/qsa.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ 
+ #include "strata/kernels/f16_bits.hpp"
+ #include "strata/kernels/kv_stream.hpp"
+@@ -196,7 +197,8 @@ __global__ void indexer_key_append_kernel(const float* __restrict__ raw, const i
+         // as this kernel once did, left `dead` and `pooled[0]` the only unscaled keys of a scaled cache.
+         if (d < n_rot) y *= cos_tab[d % (n_rot / 2)];
+         dead[d] = y;
+-        pooled[d] = y;
++        __shared__ float q8_part0[8];
++        idx_q8_store_row(pooled, 0, d, y, q8_part0);
+     }
+ 
+     if (slot != r - 1) return;
+@@ -217,29 +219,19 @@ __global__ void indexer_key_append_kernel(const float* __restrict__ raw, const i
+     const double inv = __ddiv_rn(1.0, __dsqrt_rn(ss / (double) idx_dim + (double) eps));
+ 
+     const int b = pos / r;
+-    pooled[(size_t) b * idx_dim + d] = (float) (m * inv * (double) w_k_norm[d]);
+-    // The spare slot MOVES to b+1 and is rewritten with the same constant value.
+-    pooled[(size_t) (b + 1) * idx_dim + d] = dead[d];
+-    // The rotation position for this row, kept because a capture reader and the debug dumps want it.  It is the
+-    // block's first cell's POSITION, `pos_base + b*r`, and NOT the cell index `b*r`.
++    __shared__ float s_rot[128];
++    __shared__ float q8_part[8];
++    s_rot[d] = (float) (m * inv * (double) w_k_norm[d]);
+     if (d == 0) *block_pos = (int32_t) (pos_base + b * r);
+-    __syncthreads();   // the row is complete only now; the rotation below reads TWO elements of it
+-
+-    // ---- the rotation of the row that just completed, IN PLACE.
+-    //
+-    // `i` pairs with `i + half`, so only the first `half` threads do any work - but EVERY thread must reach the
+-    // barrier above, which is why the guard is here and not around the whole block's tail.
+-    //
+-    // The position is the BLOCK'S FIRST cell (`ref/qsa.py` PROPERTY 4: rotating at the block's last cell keeps
+-    // every shape and every magnitude), and it comes from `pos_base`, which is constant for a sequence.
++    __syncthreads();
+     const int half = n_rot / 2;
+     if (d < half) {
+-        float* row = pooled + (size_t) b * idx_dim;
+         const size_t toff = (size_t) mrope_pos(mtab, pos_base + b * r, d) * half;
+-        // THE SAME `rope_neox_pair` THE STANDALONE ROPE KERNEL USES.  A second transcription of the pairing is
+-        // what this project keeps finding written down wrong.
+-        rope_neox_pair(row[d], row[half + d], cos_tab[toff + d], sin_tab[toff + d], row[d], row[half + d]);
++        rope_neox_pair(s_rot[d], s_rot[half + d], cos_tab[toff + d], sin_tab[toff + d], s_rot[d], s_rot[half + d]);
+     }
++    __syncthreads();
++    idx_q8_store_row(pooled, b, d, s_rot[d], q8_part);
++    idx_q8_store_row(pooled, b + 1, d, dead[d], q8_part);
+ }
+ 
+ // ================= 3. qsa_index =================
+@@ -266,7 +258,7 @@ __global__ void qsa_index_kernel(const float* __restrict__ pooled,
+ 
+     double acc = 0.0;
+     for (int d = lane; d < idx_dim; d += 32)
+-        acc = __dadd_rn(acc, __dmul_rn((double) pooled[(size_t) b * idx_dim + d],
++        acc = __dadd_rn(acc, __dmul_rn((double) idx_q8_load1(pooled, b, d),
+                                        (double) q_idx[(size_t) wid * idx_dim + d]));
+     for (int o = 16; o > 0; o >>= 1) acc = __dadd_rn(acc, __shfl_xor_sync(0xffffffffu, acc, o));
+     if (lane == 0) s_dot[wid] = acc;
+diff --git a/engine/src/kernels/cuda/qsa_decode_attn.cu b/engine/src/kernels/cuda/qsa_decode_attn.cu
+index 2b9a314..55309b0 100644
+--- a/engine/src/kernels/cuda/qsa_decode_attn.cu
++++ b/engine/src/kernels/cuda/qsa_decode_attn.cu
+@@ -74,11 +74,30 @@ __device__ __forceinline__ void load8_q8(const QsaAttnPools& p, bool value, long
+ #else
+ #define Q8_CODE(p, c) ((float) (c))
+ #endif
++__device__ __forceinline__ float v2_decode_elem(const uint8_t* v_pool, long long row, int elem) {
++    static constexpr int kV2Lut[4] = {-10, -3, 3, 10};
++    const block_v2_head* blk = reinterpret_cast<const block_v2_head*>(v_pool + row * (long long) sizeof(block_v2_head));
++    const float dd = __half2float(__ushort_as_half(blk->d));
++    const int q = (blk->qs[elem >> 2] >> ((elem & 3) * 2)) & 3;
++    return (float) kV2Lut[q] * dd;
++}
+ __device__ __forceinline__ void load8_q4(const QsaAttnPools& p, bool value, long long row, int d0, float* out) {
++    if (value) {
++        static constexpr int kV2Lut[4] = {-10, -3, 3, 10};
++        const block_v2_head* blk = reinterpret_cast<const block_v2_head*>(p.v_q4 + row * (long long) sizeof(block_v2_head));
++        const float dd = __half2float(__ushort_as_half(blk->d));
++#pragma unroll
++        for (int k = 0; k < 8; ++k) {
++            const int elem = d0 + k;
++            const int q = (blk->qs[elem >> 2] >> ((elem & 3) * 2)) & 3;
++            out[k] = (float) kV2Lut[q] * dd;
++        }
++        return;
++    }
+     constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
+     const int b = d0 / QK4_0;
+     const int rem = d0 % QK4_0;
+-    const block_q4_0* blk = reinterpret_cast<const block_q4_0*>((value ? p.v_q4 : p.k_q4) + row * bytes_per_head) + b;
++    const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.k_q4 + row * bytes_per_head) + b;
+     const float d = __half2float(__ushort_as_half(blk->d));
+     const int j = (rem == 0 || rem == 16) ? 0 : 8;
+     const uint8_t* bytes = blk->qs + j;
+@@ -324,15 +343,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
+             const float sc = __half2float(__ushort_as_half(p.v_scale[srow[c] * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]));
+             v = Q8_CODE(p, p.v_q[srow[c] * HD + t]) * sc;
+         } else {   // modes 2 and 3: V is rotated Q4_0 (kv_q4.hpp); the caller rotates the output back
+-            constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
+-            const int b = t / QK4_0;
+-            const int rem = t % QK4_0;
+-            const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + srow[c] * bytes_per_head) + b;
+-            const float d = __half2float(__ushort_as_half(blk->d));
+-            const int j = rem < 16 ? rem : (rem - 16);
+-            const uint8_t byte = blk->qs[j];
+-            const int nibble = (rem < 16) ? ((byte & 0x0F) - 8) : ((byte >> 4) - 8);
+-            v = (float) nibble * d;
++            v = v2_decode_elem(p.v_q4, srow[c], t);
+         }
+ #pragma unroll
+         for (int h = 0; h < G; ++h) acc[h] = fmaf(sp[h][c], v, acc[h]);
+@@ -579,15 +590,7 @@ __device__ __forceinline__ float load_v1(const QsaAttnPools& p, long long row, i
+         const float sc = __half2float(__ushort_as_half(p.v_scale[row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP]));
+         return Q8_CODE(p, p.v_q[row * HD + d]) * sc;
+     } else {   // modes 2 and 3: V is rotated Q4_0 (kv_q4.hpp); the caller rotates the output back
+-        constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
+-        const int b = d / QK4_0;
+-        const int rem = d % QK4_0;
+-        const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + row * bytes_per_head) + b;
+-        const float dd = __half2float(__ushort_as_half(blk->d));
+-        const int j = rem < 16 ? rem : (rem - 16);
+-        const uint8_t byte = blk->qs[j];
+-        const int nibble = (rem < 16) ? ((byte & 0x0F) - 8) : ((byte >> 4) - 8);
+-        return (float) nibble * dd;
++        return v2_decode_elem(p.v_q4, row, d);
+     }
+ }
+ 
+diff --git a/engine/src/kernels/cuda/qsa_prompt_attn.cu b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+index 1d2a687..4643aa3 100644
+--- a/engine/src/kernels/cuda/qsa_prompt_attn.cu
++++ b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+@@ -241,20 +241,36 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
+                 uint4 lo = make_uint4(0, 0, 0, 0), hi = make_uint4(0, 0, 0, 0);
+                 float d = 0.0f;
+                 if (r >= 0) {
+-                    const block_q4_0* blk = reinterpret_cast<const block_q4_0*>((kv == 0 ? p.k_q4 : p.v_q4) + r * BYTES) + b;
+-                    d = __half2float(__ushort_as_half(__ldg(&blk->d)));
+-                    const uint16_t* q16 = reinterpret_cast<const uint16_t*>(blk->qs);
+-                    uint32_t w[4];
+-#pragma unroll
+-                    for (int j = 0; j < 4; ++j)
+-                        w[j] = (uint32_t) __ldg(q16 + 2 * j) | ((uint32_t) __ldg(q16 + 2 * j + 1) << 16);
+-                    // per byte: the low nibble minus 8 is element j, the high one minus 8 element j + 16
+-                    lo = make_uint4(__vsub4(w[0] & 0x0F0F0F0Fu, 0x08080808u), __vsub4(w[1] & 0x0F0F0F0Fu, 0x08080808u),
+-                                    __vsub4(w[2] & 0x0F0F0F0Fu, 0x08080808u), __vsub4(w[3] & 0x0F0F0F0Fu, 0x08080808u));
+-                    hi = make_uint4(__vsub4((w[0] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
+-                                    __vsub4((w[1] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
+-                                    __vsub4((w[2] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
+-                                    __vsub4((w[3] >> 4) & 0x0F0F0F0Fu, 0x08080808u));
++                    if (kv == 0) {
++                        const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.k_q4 + r * BYTES) + b;
++                        d = __half2float(__ushort_as_half(__ldg(&blk->d)));
++                        const uint16_t* q16 = reinterpret_cast<const uint16_t*>(blk->qs);
++                        uint32_t w[4];
++#pragma unroll
++                        for (int j = 0; j < 4; ++j)
++                            w[j] = (uint32_t) __ldg(q16 + 2 * j) | ((uint32_t) __ldg(q16 + 2 * j + 1) << 16);
++                        lo = make_uint4(__vsub4(w[0] & 0x0F0F0F0Fu, 0x08080808u), __vsub4(w[1] & 0x0F0F0F0Fu, 0x08080808u),
++                                        __vsub4(w[2] & 0x0F0F0F0Fu, 0x08080808u), __vsub4(w[3] & 0x0F0F0F0Fu, 0x08080808u));
++                        hi = make_uint4(__vsub4((w[0] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
++                                        __vsub4((w[1] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
++                                        __vsub4((w[2] >> 4) & 0x0F0F0F0Fu, 0x08080808u),
++                                        __vsub4((w[3] >> 4) & 0x0F0F0F0Fu, 0x08080808u));
++                    } else {
++                        static constexpr int8_t kV2Lut[4] = {-10, -3, 3, 10};
++                        const block_v2_head* vblk = reinterpret_cast<const block_v2_head*>(p.v_q4 + r * (long long) sizeof(block_v2_head));
++                        d = __half2float(__ushort_as_half(__ldg(&vblk->d)));
++                        int8_t tmp[32];
++#pragma unroll
++                        for (int j = 0; j < 8; ++j) {
++                            const uint8_t u = __ldg(&vblk->qs[b * 8 + j]);
++                            tmp[j * 4 + 0] = kV2Lut[(u >> 0) & 3];
++                            tmp[j * 4 + 1] = kV2Lut[(u >> 2) & 3];
++                            tmp[j * 4 + 2] = kV2Lut[(u >> 4) & 3];
++                            tmp[j * 4 + 3] = kV2Lut[(u >> 6) & 3];
++                        }
++                        lo = *reinterpret_cast<const uint4*>(tmp);
++                        hi = *reinterpret_cast<const uint4*>(tmp + 16);
++                    }
+                 }
+                 int8_t* dst = kv == 0 ? &S.kv.k[c][b * QK4_0] : &S.kv.v[c][b * QK4_0];
+                 reinterpret_cast<uint4*>(dst)[0] = lo;
+@@ -286,13 +302,14 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
+ #pragma unroll
+                     for (int j = 0; j < QK4_0; ++j) S.kv.v[c][b * QK4_0 + j] = __half(0);
+                     if (r >= 0) {
+-                        const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + r * BYTES) + b;
+-                        const float d = __half2float(__ushort_as_half(blk->d));
+-#pragma unroll
+-                        for (int j = 0; j < QK4_0 / 2; ++j) {
+-                            S.kv.v[c][b * QK4_0 + j] = __float2half_rn((float) ((int)(blk->qs[j] & 0x0F) - 8) * d);
+-                            S.kv.v[c][b * QK4_0 + j + QK4_0 / 2] =
+-                                __float2half_rn((float) ((int)(blk->qs[j] >> 4) - 8) * d);
++                        static constexpr int kV2Lut[4] = {-10, -3, 3, 10};
++                        const block_v2_head* vblk = reinterpret_cast<const block_v2_head*>(p.v_q4 + r * (long long) sizeof(block_v2_head));
++                        const float d = __half2float(__ushort_as_half(vblk->d));
++#pragma unroll
++                        for (int j = 0; j < QK4_0; ++j) {
++                            const int elem = b * QK4_0 + j;
++                            const int q = (vblk->qs[elem >> 2] >> ((elem & 3) * 2)) & 3;
++                            S.kv.v[c][elem] = __float2half_rn((float) kV2Lut[q] * d);
+                         }
+                     }
+                 }
+@@ -1631,13 +1648,14 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
+ #pragma unroll
+                     for (int j = 0; j < QK4_0; ++j) S.v[c][b * QK4_0 + j] = __half(0);
+                     if (r >= 0) {
+-                        const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + r * BYTES) + b;
+-                        const float d = __half2float(__ushort_as_half(blk->d));
+-#pragma unroll
+-                        for (int j = 0; j < QK4_0 / 2; ++j) {
+-                            S.v[c][b * QK4_0 + j] = __float2half_rn((float) ((int)(blk->qs[j] & 0x0F) - 8) * d);
+-                            S.v[c][b * QK4_0 + j + QK4_0 / 2] =
+-                                __float2half_rn((float) ((int)(blk->qs[j] >> 4) - 8) * d);
++                        static constexpr int kV2Lut[4] = {-10, -3, 3, 10};
++                        const block_v2_head* vblk = reinterpret_cast<const block_v2_head*>(p.v_q4 + r * (long long) sizeof(block_v2_head));
++                        const float d = __half2float(__ushort_as_half(vblk->d));
++#pragma unroll
++                        for (int j = 0; j < QK4_0; ++j) {
++                            const int elem = b * QK4_0 + j;
++                            const int q = (vblk->qs[elem >> 2] >> ((elem & 3) * 2)) & 3;
++                            S.v[c][elem] = __float2half_rn((float) kV2Lut[q] * d);
+                         }
+                     }
+                 }
+diff --git a/engine/src/kernels/cuda/qsa_select.cu b/engine/src/kernels/cuda/qsa_select.cu
+index d749015..f05c044 100644
+--- a/engine/src/kernels/cuda/qsa_select.cu
++++ b/engine/src/kernels/cuda/qsa_select.cu
+@@ -5,6 +5,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include "strata/kernels/qsa_select.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/kernels/qsa_two_pass.hpp"
+ #include "strata/kernels/qsa_two_pass_status.hpp"
+ #include "strata/kernels/gfx_arch.hpp"
+@@ -45,8 +46,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_kernel(const fl
+     const int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5);
+     if (b > n_bid || b >= max_blocks) return;
+     const int lane = threadIdx.x & 31;
+-    const float* key = (b == n_bid) ? dead : pooled + b * IDX_DIM;
+-    const float4 k4 = *reinterpret_cast<const float4*>(key + lane * 4);
++    const float4 k4 = (b == n_bid) ? *reinterpret_cast<const float4*>(dead + lane * 4) : idx_q8_load4(pooled, b, lane);
+     const float* q = q_idx + qi * IDX_HEADS * IDX_DIM + lane * 4;
+     float score = 0.0f;
+ #pragma unroll
+@@ -233,7 +233,7 @@ __global__ void __launch_bounds__(128) block_scores_tc_kernel(const float* __res
+         for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
+             const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
+             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+-            if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * IDX_DIM)[c];
++            if (b0 + r < hi_nbid) v = idx_q8_load4(pooled, b0 + r, c);
+             *reinterpret_cast<float4*>(sK + r * TC_KS + c * 4) = v;
+         }
+         __syncthreads();
+@@ -544,7 +544,7 @@ __global__ void __launch_bounds__(256) block_scores_simt_kernel(const float* __r
+         for (int idx = tid; idx < NB * (KC / 4); idx += 256) {   // the pooled keys: NB x KC/4 float4
+             const int c = idx / (KC / 4), k4 = idx % (KC / 4);
+             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+-            if (b0 + c < reach) v = *reinterpret_cast<const float4*>(pooled + (b0 + c) * IDX_DIM + kc + k4 * 4);
++            if (b0 + c < reach) v = idx_q8_load4(pooled, b0 + c, (kc >> 2) + k4);
+             Ks[k4 * 4 + 0][c] = v.x; Ks[k4 * 4 + 1][c] = v.y; Ks[k4 * 4 + 2][c] = v.z; Ks[k4 * 4 + 3][c] = v.w;
+         }
+         __syncthreads();
+@@ -638,7 +638,7 @@ __global__ void __launch_bounds__(256, 1) block_scores_simt2_kernel(const float*
+         for (int i = 0; i < KL; ++i) {
+             const int idx = tid + i * 256, c = idx >> 3, k4 = idx & 7;
+             kv[i] = make_float4(0.f, 0.f, 0.f, 0.f);
+-            if (b0 + c < reach) kv[i] = *reinterpret_cast<const float4*>(pooled + (b0 + c) * IDX_DIM + kc + k4 * 4);
++            if (b0 + c < reach) kv[i] = idx_q8_load4(pooled, b0 + c, (kc >> 2) + k4);
+         }
+     };
+     load(0);
+@@ -1006,14 +1006,14 @@ __device__ __forceinline__ void block_scores_multi_body(const float* __restrict_
+     for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5); b <= top && b < max_blocks; b += wstride) {
+         // srow.n > 0: each query reads its own sequence's keys; else one set of keys for every query
+         const bool own = srow.n > 0;
+-        const float4 kp = own ? float4{} : *reinterpret_cast<const float4*>(pooled + b * IDX_DIM + lane * 4);
++        const float4 kp = own ? float4{} : idx_q8_load4(pooled, b, lane);
+         const float4 kd = own ? float4{} : *reinterpret_cast<const float4*>(dead + lane * 4);
+         for (int qi = 0; qi < nq; ++qi) {
+             const int64_t n_bid = s_nbid[qi];
+             if (b > n_bid) continue;
+             const float4 k4 = !own ? ((b == n_bid) ? kd : kp)
+                             : (b == n_bid) ? *reinterpret_cast<const float4*>(srow.dead[qi] + lane * 4)
+-                                           : *reinterpret_cast<const float4*>(srow.pooled[qi] + b * IDX_DIM + lane * 4);
++                                           : idx_q8_load4(srow.pooled[qi], b, lane);
+             const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
+             float score = 0.0f;
+ #pragma unroll
+@@ -1101,7 +1101,7 @@ __device__ __forceinline__ void block_scores_rows_body(const float* __restrict__
+     const bool hi16 = (lane & 16) != 0, hi8 = (lane & 8) != 0;
+     const int64_t wstride = (int64_t) gridDim.x * SCORE_WARPS;
+     for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5); b <= top && b < max_blocks; b += wstride) {
+-        const float4 kp = *reinterpret_cast<const float4*>(pooled + b * IDX_DIM + lane * 4);
++        const float4 kp = idx_q8_load4(pooled, b, lane);
+ #pragma unroll
+         for (int qi = 0; qi < NQ; ++qi) {
+             if (qi >= nq) break;
+@@ -1245,7 +1245,7 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
+         const int nb = (int) (b_hi - b0 < TS_KB ? b_hi - b0 : TS_KB);
+         __syncthreads();   // the previous tile's reads of ks and so are done
+         for (int i = t; i < nb * (IDX_DIM / 4); i += blockDim.x)
+-            ks[i / (IDX_DIM / 4)][i % (IDX_DIM / 4)] = reinterpret_cast<const float4*>(pooled + (b0 + i / (IDX_DIM / 4)) * IDX_DIM)[i % (IDX_DIM / 4)];
++            ks[i / (IDX_DIM / 4)][i % (IDX_DIM / 4)] = idx_q8_load4(pooled, b0 + i / (IDX_DIM / 4), i % (IDX_DIM / 4));
+         __syncthreads();
+         for (int j = 0; j < nb; ++j) {
+             float4 kk[8];
+@@ -1350,7 +1350,7 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
+         const int nb = (int) (b_hi - b0 < TS_KB ? b_hi - b0 : TS_KB);
+         __syncthreads();   // the previous tile's reads of ks and so are done
+         for (int i = t; i < nb * (IDX_DIM / 4); i += blockDim.x)
+-            ks[i / (IDX_DIM / 4)][i % (IDX_DIM / 4)] = reinterpret_cast<const float4*>(pooled + (b0 + i / (IDX_DIM / 4)) * IDX_DIM)[i % (IDX_DIM / 4)];
++            ks[i / (IDX_DIM / 4)][i % (IDX_DIM / 4)] = idx_q8_load4(pooled, b0 + i / (IDX_DIM / 4), i % (IDX_DIM / 4));
+         __syncthreads();
+         for (int j = 0; j < nb; ++j) {
+             float4 kk[8];
+@@ -1659,7 +1659,7 @@ __global__ void __launch_bounds__(DX_T) block_scores_dx_kernel(const float* __re
+ #pragma unroll
+         for (int i = 0; i < PF; ++i) {
+             const int idx = t + i * DX_T, row = idx / (IDX_DIM / 4), c4 = idx % (IDX_DIM / 4);
+-            pre[i] = tb + row < top ? __ldg(reinterpret_cast<const float4*>(pooled + (tb + row) * IDX_DIM) + c4)
++            pre[i] = tb + row < top ? idx_q8_load4(pooled, tb + row, c4)
+                                     : make_float4(0.f, 0.f, 0.f, 0.f);
+         }
+     };
+@@ -2098,7 +2098,7 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_halve_kernel(co
+ #pragma unroll
+     for (int qi = 0; qi < NQ; ++qi) s_nbid_r[qi] = (int) s_nbid[qi];
+     for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5); b <= top && b < max_blocks; b += wstride) {
+-        const float4 kp = *reinterpret_cast<const float4*>(pooled + b * IDX_DIM + lane * 4);
++        const float4 kp = idx_q8_load4(pooled, b, lane);
+         float v[V];
+ #pragma unroll
+         for (int qi = 0; qi < NQ; ++qi) {
+@@ -3295,7 +3295,7 @@ __global__ void __launch_bounds__(256) tp_keys_kernel(const float* __restrict__
+     const int64_t b = (int64_t) blockIdx.x * 8 + (threadIdx.x >> 5);
+     if (b >= n_blocks) return;
+     const int lane = threadIdx.x & 31;
+-    const float4 v = reinterpret_cast<const float4*>(pooled + b * IDX_DIM)[lane];
++    const float4 v = idx_q8_load4(pooled, b, lane);
+     const float x[4] = {v.x, v.y, v.z, v.w};
+     double sh = 0.0, sl = 0.0;
+ #pragma unroll
+@@ -3357,7 +3357,7 @@ __global__ void __launch_bounds__(128) tp_score1_kernel(const float* __restrict_
+         for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
+             const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
+             float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+-            if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * IDX_DIM)[c];
++            if (b0 + r < hi_nbid) v = idx_q8_load4(pooled, b0 + r, c);
+             *reinterpret_cast<uint4*>(sK + r * TC_KS + c * 4) =
+                 make_uint4(tf32_hi(v.x), tf32_hi(v.y), tf32_hi(v.z), tf32_hi(v.w));
+         }
+@@ -3653,13 +3653,13 @@ __global__ void __launch_bounds__(128) tp_rescore_kernel(const float* __restrict
+     const int* lst = ids + qi * 8 * tp::kResCap;
+     for (int j = warp; j < ntile; j += 4) {
+         const int bcol = j < s_cnt[gid] ? lst[gid * tp::kResCap + j] : -1;   // this lane's column: gid
+-        const float* kr = pooled + (int64_t) (bcol >= 0 ? bcol : 0) * IDX_DIM;
++        const int64_t bcol_row = (int64_t) (bcol >= 0 ? bcol : 0);
+         float acc[IDX_HEADS][4];
+ #pragma unroll
+         for (int h = 0; h < IDX_HEADS; ++h) acc[h][0] = acc[h][1] = acc[h][2] = acc[h][3] = 0.f;
+ #pragma unroll 4
+         for (int k0 = 0; k0 < IDX_DIM; k0 += 8) {
+-            const float kx0 = bcol >= 0 ? kr[k0 + tig] : 0.f, kx1 = bcol >= 0 ? kr[k0 + tig + 4] : 0.f;
++            const float kx0 = bcol >= 0 ? idx_q8_load1(pooled, bcol_row, k0 + tig) : 0.f, kx1 = bcol >= 0 ? idx_q8_load1(pooled, bcol_row, k0 + tig + 4) : 0.f;
+             uint32_t bh[2], bl[2];
+             bh[0] = tf32_hi(kx0);
+             bh[1] = tf32_hi(kx1);
+@@ -3738,7 +3738,7 @@ __global__ void __launch_bounds__(128) tp_full_kernel(const float* __restrict__
+             for (int i = t; i < TC_NB * IDX_DIM / 4; i += 128) {
+                 const int r = i / (IDX_DIM / 4), c = i % (IDX_DIM / 4);
+                 float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
+-                if (b0 + r < hi_nbid) v = reinterpret_cast<const float4*>(pooled + (b0 + r) * IDX_DIM)[c];
++                if (b0 + r < hi_nbid) v = idx_q8_load4(pooled, b0 + r, c);
+                 *reinterpret_cast<float4*>(sK + r * TC_KS + c * 4) = v;
+             }
+             __syncthreads();
+diff --git a/engine/src/prefill/prefill.cpp b/engine/src/prefill/prefill.cpp
+index 1dc4cd4..4f23fa0 100644
+--- a/engine/src/prefill/prefill.cpp
++++ b/engine/src/prefill/prefill.cpp
+@@ -1790,10 +1790,10 @@ void take_stage(Alloc& o_borrowed, const core::SessionState& ss, const strata::k
+     if (q0.kv_hybrid) {   // K8V4: the three runs of kKvHybrid; pools_of() then reads as the hybrid pools (mode 3)
+         st.k_q = o.take<int8_t>(rows * s.head_dim, ok);
+         st.k_scale = o.take<uint16_t>(rows * (s.head_dim / 64), ok);
+-        st.v_q4 = o.take<uint8_t>(rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), ok);
++        st.v_q4 = o.take<uint8_t>(rows * strata::kernels::kv_v4_bytes_per_head((int) s.head_dim), ok);
+     } else if (q0.kv_q4) {
+-        st.k_q4 = o.take<uint8_t>(rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), ok);
+-        st.v_q4 = o.take<uint8_t>(rows * strata::kernels::kv_q4_bytes_per_head((int) s.head_dim), ok);
++        st.k_q4 = o.take<uint8_t>(rows * strata::kernels::kv_k4_bytes_per_head((int) s.head_dim), ok);
++        st.v_q4 = o.take<uint8_t>(rows * strata::kernels::kv_v4_bytes_per_head((int) s.head_dim), ok);
+     } else if (q0.kv_int8) {
+         st.k_q = o.take<int8_t>(rows * s.head_dim, ok);
+         st.v_q = o.take<int8_t>(rows * s.head_dim, ok);
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index d8fcd1e..6911cdf 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -104,6 +104,7 @@
+ #include "strata/kernels/native_rope.hpp"
+ #include "strata/kernels/mrope.hpp"
+ #include "strata/kernels/kv_q4.hpp"
++#include "strata/kernels/idx_q8.hpp"
+ #include "strata/kernels/kv_fp8.hpp"
+ #include "strata/kernels/qsa.hpp"
+ #include "strata/core/native_head.hpp"
+@@ -24198,8 +24199,9 @@ int main(int argc, char** argv) {
+                     const bool h = st.kv_mode != 0;
+                     std::vector<std::pair<const void*, int64_t>> a;
+                     if (st.kv_q4) {
+-                        const int64_t q4b = (int64_t) strata::kernels::kv_q4_bytes_per_head((int) qs.head_dim);
+-                        a = {{h ? st.host.k_q4 : st.k_q4, q4b}, {h ? st.host.v_q4 : st.v_q4, q4b}};
++                        const int64_t k4b = (int64_t) strata::kernels::kv_k4_bytes_per_head((int) qs.head_dim);
++                        const int64_t v4b = (int64_t) strata::kernels::kv_v4_bytes_per_head((int) qs.head_dim);
++                        a = {{h ? st.host.k_q4 : st.k_q4, k4b}, {h ? st.host.v_q4 : st.v_q4, v4b}};
+                     } else if (st.kv_hybrid) {
+                         const int64_t q4b = (int64_t) strata::kernels::kv_q4_bytes_per_head((int) qs.head_dim);
+                         a = {{h ? st.host.k_q : st.k_q, kvb}, {h ? st.host.v_q4 : st.v_q4, q4b},
+@@ -24219,8 +24221,8 @@ int main(int argc, char** argv) {
+                     const strata::core::QsaState& st = ss.qsa_states[ss.qsa_ord0 + j];
+                     h_tail = hash_dev(st.idx_tail, z.tail, h_tail);
+                     h_dead = hash_dev(st.idx_dead, z.dead, h_dead);
+-                    h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * qs.idx_dim * 4, h_pool);
+-                    h_pool_full = hash_dev(st.idx_pooled, (size_t) (L > 0 ? L / qs.idx_block + 1 : 0) * qs.idx_dim * 4,
++                    h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * strata::kernels::kIdxPooledRowBytes, h_pool);
++                    h_pool_full = hash_dev(st.idx_pooled, (size_t) (L > 0 ? L / qs.idx_block + 1 : 0) * strata::kernels::kIdxPooledRowBytes,
+                                            h_pool_full);
+                     // KV streaming: the host copy is the identity layout and holds every cell
+                     for (const auto& [pool, w] : kv_arrays(st)) {
+diff --git a/engine/src/q4lite/q4_attn.cu b/engine/src/q4lite/q4_attn.cu
+index c3c63a9..f4776df 100644
+--- a/engine/src/q4lite/q4_attn.cu
++++ b/engine/src/q4lite/q4_attn.cu
+@@ -150,8 +150,8 @@ int g_kv_fmt = kKvFp16;
+ size_t kv_pool_bytes(const AttnShape& s, size_t pages, int fmt) {
+     const size_t cells = pages * s.nkv * 4;
+     if (fmt == kKvInt8 || fmt == kKvFp8) return 2 * al16(cells * s.hd) + 2 * al16(cells * (s.hd / 64) * 2);
+-    if (fmt == kKvQ4) return 2 * al16(cells * K::kv_q4_bytes_per_head(s.hd));
+-    if (fmt == kKvK8V4) return al16(cells * s.hd) + al16(cells * (s.hd / 64) * 2) + al16(cells * K::kv_q4_bytes_per_head(s.hd));
++    if (fmt == kKvQ4) return al16(cells * K::kv_k4_bytes_per_head(s.hd)) + al16(cells * K::kv_v4_bytes_per_head(s.hd));
++    if (fmt == kKvK8V4) return al16(cells * s.hd) + al16(cells * (s.hd / 64) * 2) + al16(cells * K::kv_v4_bytes_per_head(s.hd));
+     return 2 * al16(cells * s.hd * 2);
+ }
+ 
+@@ -238,12 +238,12 @@ bool attn_state_assign(const AttnShape& s, int max_ctx, void* base, AttnState& o
+             o.k_scale = (uint16_t*) p; p += al16(cells * (s.hd / 64) * 2);
+             o.v_scale = (uint16_t*) p; p += al16(cells * (s.hd / 64) * 2);
+         } else if (g_kv_fmt == kKvQ4) {
+-            o.k_q4 = (uint8_t*) p;    p += al16(cells * K::kv_q4_bytes_per_head(s.hd));
+-            o.v_q4 = (uint8_t*) p;    p += al16(cells * K::kv_q4_bytes_per_head(s.hd));
++            o.k_q4 = (uint8_t*) p;    p += al16(cells * K::kv_k4_bytes_per_head(s.hd));
++            o.v_q4 = (uint8_t*) p;    p += al16(cells * K::kv_v4_bytes_per_head(s.hd));
+         } else {
+             o.k_q = (int8_t*) p;      p += al16(cells * s.hd);
+             o.k_scale = (uint16_t*) p; p += al16(cells * (s.hd / 64) * 2);
+-            o.v_q4 = (uint8_t*) p;    p += al16(cells * K::kv_q4_bytes_per_head(s.hd));
++            o.v_q4 = (uint8_t*) p;    p += al16(cells * K::kv_v4_bytes_per_head(s.hd));
+         }
+     }
+     o.page_table = (int32_t*) p; p += al16(pages * 4);

@@ -1,0 +1,588 @@
+{
+  "aalcr": {
+    "q4_0": {
+      "Company_Documents/co_pro_transcripts_2023": {
+        "hits": 3,
+        "total": 12,
+        "rows": [
+          {
+            "qid": "43",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Annick Baumann, George Iwanyc, Ittai Kidron, Fred Lee, Sophie Lee,Shebly Seyrafi,Brent Thill,Allan Verkhovski, Patrick Walravens, Alex Zukin",
+            "pred": "**Analysts appearing on only one Asana call (Q3 FY23 \u2013 01\u2011Dec\u20112022, or Q4 FY23 \u2013 08\u2011Mar\u20112023), sorted by last name:**\n\n1. Patrick Walravens (JMP Securities) \u2013 Q3 only\n2. Ittai Kidron (Oppenheimer) \u2013 Q3 only\n3. Allan Verkhovski (Wolfe Research) \u2013 Q3 only\n4. Sophie Lee (Morgan Stanley) \u2013 Q3 only\n5. Tim Jausovec (Credit Suisse) \u2013 Q3 only\n6. Andrew DeGasperi (Berenberg) \u2013 Q4 only\n7. Steven Enders (Citigroup) \u2013 Q4 only\n8. Jason Celino (KeyBanc) \u2013 Q4 only\n9. Shebly Seyrafi (FBN Securities) \u2013 Q4 only\n\n(Excluded as appearing on both calls: Ader, Bracelin, Celino\u2026 \u2014 i.e., Jackson Ader, Brent Bracelin, Rob Oliver, Robert Simmons, Fred Lee, Alex Zukin, Brent Thill, George Iwanyc.)\n\n**Final answer:** Walravens (Patrick), Kidron (Ittai), Verkhovski (Allan), Lee (Sophie), Jausovec (Tim), DeGasperi (Andrew), Enders (Steven), Celino (Jason), Seyrafi (Shebly).",
+            "meta": {
+              "wall_s": 65.24,
+              "pf_ms": 63915.4,
+              "dec_ms": 1320.7,
+              "n_gen": 309
+            }
+          },
+          {
+            "qid": "44",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "6",
+            "pred": "**Answer: 6 analysts appeared on both Smartsheet calls.**\n\nComparing the analyst lists from the Q3 FY23 call (Dec 1, 2022) and the Q4 FY23 call (Mar 14, 2023), the analysts who participated in both were:\n\n1. Brent Thill (Jefferies)\n2. David Hynes (Canaccord Genuity)\n3. Jacob Roberge (William Blair)\n4. John DiFucci (Guggenheim)\n5. Scott Berg (Needham)\n6. Michael Turrin (Wells Fargo)\n\n(Other recurring names \u2014 Josh Baer, Alex Zukin, Rishi Jaluria, Pinjalim Bora, Robert Simmons, Terrell Tillman, Steve Enders, George Iwanyc \u2014 appear on only one of the two lists as transcribed, with substitutions such as Sophie Lee for Josh Baer, Aleksandr Zukin listed separately, and Richard Poland for Rishi Jaluria.)\n\n**Final answer: 6**",
+            "meta": {
+              "wall_s": 1.21,
+              "pf_ms": 109.8,
+              "dec_ms": 1092.9,
+              "n_gen": 224
+            }
+          },
+          {
+            "qid": "45",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Q4 of 2023 (Asana)",
+            "pred": "**Brent Thill (Jefferies) was listed as a participant on the Smartsheet Q3 FY2023 call (Dec 1, 2022), the Smartsheet Q4 FY2023 call (Mar 14, 2023), and both Atlassian calls (Q3 FY2023 \u2013 May 4, 2023, and Q4 FY2023 \u2013 Aug 3, 2023). He does not appear in the participant lists for either Asana call \u2014 on those, his questions were fielded by colleagues (Annick Baumann on the Q4 FY2023 call and Sophie Lee on the Q3 FY2023 call).**\n\n**Final answer: The Asana earnings calls \u2014 he was not present for Asana's Q3 FY2023 call (Dec 1, 2022) or Asana's Q4 FY2023 call (Mar 8, 2023).**",
+            "meta": {
+              "wall_s": 1.04,
+              "pf_ms": 98.7,
+              "dec_ms": 932.5,
+              "n_gen": 221
+            }
+          },
+          {
+            "qid": "46",
+            "ok": false,
+            "reason": "miss",
+            "gold": "C: The operator states that the earnings call will be recorded. ",
+            "pred": "**Answer: B \u2014 \"The operator states the first and last names of the participant to next speak.\"**\n\n- **A (welcome):** Present in every call \u2014 e.g., Atlassian's operator says \"thank you for joining Atlassian's Earnings Conference Call,\" Smartsheet's says \"I would like to welcome everyone to the Smartsheet... Earnings Conference Call,\" and Asana's says \"thank you for attending today's Asana... Earnings Call.\"\n- **C (recording):** Also stated across the calls \u2014 Atlassian's operator notes \"this conference call is being recorded and will be available for replay,\" and Smartsheet's/Asana's operators note the call is being webcast with a replay available.\n- **B (not a similarity):** Operators never introduce the next speaker by full first and last name. Atlassian's operator only says \"I will now hand the call over to Martin Lam\" / \"to Scott for opening remarks,\" Smartsheet's says \"turn today's call over to Mr. Aaron Turner,\" and Asana's says \"pass the conference over to our host Catherine Buan\" \u2014 and in Q&A they refer to analysts by last name only (\"Your first question comes from the line of John DiFucci\").\n\n**Final answer: B \u2014 The operator states the first and last names of the participant to next speak.**",
+            "meta": {
+              "wall_s": 1.52,
+              "pf_ms": 251.2,
+              "dec_ms": 1262.6,
+              "n_gen": 284
+            }
+          },
+          {
+            "qid": "47",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Berenberg Capital Markets, Piper Sandler & Co., MoffettNathanson LLC, KeyBanc Capital Markets, D. A. Davidson & Co., Robert W. Baird & Co. Inc., Citigroup Global Markets, Oppenheimer & Co. Inc., Wolfe Research LLC, Jefferies LLC",
+            "pred": "**Firms with analysts on both Asana calls (Q3 FY2023 \u2013 Dec 1, 2022 and Q4 FY2023 \u2013 Mar 8, 2023):**\n\n- Berenberg Capital Markets LLC (Andrew DeGasperi)\n- Citigroup Global Markets, Inc. (Steven Enders)\n- D.A. Davidson & Co. (Robert Simmons)\n- Jefferies LLC (Brent Thill / Annick Baumann)\n- KeyBanc Capital Markets, Inc. (Jason Celino)\n- MoffettNathanson LLC / SVB (Jackson Ader)\n- Piper Sandler & Co. (Brent Bracelin)\n- Robert W. Baird & Co., Inc. (Rob Oliver)\n- Wolfe Research LLC (Alex Zukin / Allan Verkhovski)\n\n*Note:* Oppenheimer & Co. and Morgan Stanley each had an analyst on only one of the two calls (Ittai Kidron in Q3; Sophie Lee in Q4), and Credit Suisse appears on the Q4 call only (Tim Jausovec covering for Fred Lee in Q3).\n\n**Final answer: Berenberg Capital Markets, Citigroup Global Markets, D.A. Davidson, Jefferies, KeyBanc Capital Markets, MoffettNathanson/SVB Securities, Piper Sandler, Robert W. Baird, and Wolfe Research.**",
+            "meta": {
+              "wall_s": 1.43,
+              "pf_ms": 114.6,
+              "dec_ms": 1309.6,
+              "n_gen": 298
+            }
+          },
+          {
+            "qid": "48",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Brent John Thill, 3 times",
+            "pred": "**Analysts present on both Smartsheet calls (Q3 FY23 \u2013 Dec 1, 2022 and Q4 FY23 \u2013 Mar 14, 2023):** Aaron Turner, Mark Mader, Pete Godbole, Brent Thill, David Hynes, Jacob Roberge, John DiFucci, Pinjalim Bora, Scott Berg, Alex Zukin, Michael Turrin, Robert Simmons, Fred Lee, Steve Enders.\n\n**Counting speaking turns (Q&A interventions) across the two calls:**\n\n| Analyst | Q3 FY23 | Q4 FY23 | Total |\n|---|---|---|---|\n| John DiFucci | 1 | 2 | 3 |\n| David Hynes | 1 | 2 | 3 |\n| Brent Thill | 2 | 1 | 3 |\n| Scott Berg | 1 | 2 | 3 |\n| Jacob Roberge | 1 | 2 | 3 |\n| Pinjalim Bora | 1 | 2 | 3 |\n| Michael Turrin | 1 (via Michael Bird) | 2 | 3 |\n| Alex Zukin | 1 (via Ethan Bruck) | 1 | 2 |\n| Fred Lee | 1 (via Fred Lee) | 0 | 1 |\n| Robert Simmons | 1 (via Robert Dee) | 1 | 2 |\n|",
+            "meta": {
+              "wall_s": 1.66,
+              "pf_ms": 265.3,
+              "dec_ms": 1383.7,
+              "n_gen": 320
+            }
+          },
+          {
+            "qid": "49",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Wolfe Research LLC, SVB Securities, Wells Fargo Securities, D.A. Davidson & Co., Oppenheimer & Co. Inc., MoffettNathanson LLC",
+            "pred": "**Firms appearing on only one of the two Smartsheet calls (Q3 FY23 \u2013 Dec 1, 2022 vs. Q4 FY23 \u2013 Mar 14, 2023):**\n\n**Only in the Q3 FY23 (Dec 2022) call:**\n- JPMorgan Chase & Co (Research Division) \u2013 Pinjalim Bora\n- RBC Capital Markets (Research Division) \u2013 Rishi Jaluria / Richard Poland\n- Truist Securities \u2013 Terry Tillman / Robert Dee\n- Needham & Company \u2013 Scott Berg\n- Oppenheimer & Co. \u2013 George Iwanyc\n- Guggenheim Securities \u2013 John DiFucci\n- Morgan Stanley \u2013 Josh Baer\n- MoffettNathanson \u2013 Jackson Ader / Kyle Diehl\n- Credit Suisse \u2013 Fred Lee\n- Canaccord Genuity \u2013 David Hynes\n\n**Only in the Q4 FY23 (Mar 2023) call:**\n- SVB Securities \u2013 Jackson Ader\n- D.A. Davidson \u2013 Robert Simmons\n- Wells Fargo Securities \u2013 Michael Turrin\n\n(Firms on both calls: Jefferies, William Blair, Wolfe Research, Truist/Needham aside \u2014 i.e., Jefferies, William Blair, Wolfe Research, Canaccord, Guggenheim, Morgan Stanley, RBC, Truist, Needham, JPMorgan appear in both.)\n\n**Final answer:** Q3-only firms \u2014 JPMorgan, RBC",
+            "meta": {
+              "wall_s": 1.62,
+              "pf_ms": 122.6,
+              "dec_ms": 1496.7,
+              "n_gen": 320
+            }
+          },
+          {
+            "qid": "50",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Andrew DeGasperi, Brent A. Bracelin, Jackson E. Ader, Jason Celino, Robert Simmons, Rob Oliver, Steven Enders",
+            "pred": "**Analysts appearing on both Asana calls (Q3 FY2023 \u2013 Dec 1, 2022 and Q4 FY2023 \u2013 Mar 8, 2023):**\n\n- Jackson Ader (MoffettNathanson / SVB)\n- Steven Enders (Citigroup)\n- Jason Celino (KeyBanc)\n- Rob Oliver (Robert W. Baird)\n- Dustin/Dustin Moskovitz \u2014 (n/a, management)\n- Brent Bracelin (Piper Sandler)\n- Robert Simmons (D.A. Davidson)\n- Alex Zukin (Wolfe Research)\n- Andrew DeGasperi (Berenberg)\n- Brent Thill (Jefferies)\n\n(Excluded: Ittai Kidron, Sophie Lee, Patrick Walravens, Fred Lee \u2014 Q3 only; George Iwanyc, Shebly Seyrafi \u2014 Q4 only.)\n\n**Final answer (alphabetical by last name):** Ader, Bracelin, Celino, DeGasperi, Enders, Oliver, Simmons, Thill, Zukin",
+            "meta": {
+              "wall_s": 1.16,
+              "pf_ms": 115.1,
+              "dec_ms": 1040.1,
+              "n_gen": 240
+            }
+          },
+          {
+            "qid": "51",
+            "ok": false,
+            "reason": "miss",
+            "gold": "9",
+            "pred": "**Answer: 7 analysts**\n\nComparing the participant lists from Atlassian's two 2023 earnings calls in the documents (Q3 FY23 on 04-May-2023 and Q4 FY23 on 03-Aug-2023), the analysts who appear on both are:\n\n1. Gregg Moskowitz (Mizuho)\n2. Brent Thill (Jefferies)\n3. Kash Rangan (Goldman Sachs)\n4. Michael Turits (KeyBanc)\n5. Frederick Havemeyer (Macquarie)\n6. Ryan MacWilliams (Barclays)\n7. Peter Weed (Bernstein)\n\nAnalysts appearing on only one call: Keith Weiss, Fatima Boolani, Michael Turrin, Michael Cannon-Brookes-related BMO's Keith Bachman, Adam Tindle, Ari Terjanian, Jake Roberge (Q3 only); and Sanjit Singh (for Keith Weiss), Arjun Bhatia, Alex Zukin, Derrick Wood, Austin Cole (Q4 only).\n\n**Final answer: 7**",
+            "meta": {
+              "wall_s": 1.26,
+              "pf_ms": 112.5,
+              "dec_ms": 1144.2,
+              "n_gen": 236
+            }
+          },
+          {
+            "qid": "52",
+            "ok": false,
+            "reason": "miss",
+            "gold": "6",
+            "pred": "**Answer: 0**\n\nThe Smartsheet transcripts provided are the Q3 FY2023 call (Dec 1, 2022) and the Q4 FY2023 call (Mar 14, 2023) \u2014 neither is a 2023-dated call, and comparing their participant lists shows **no analyst appearing on both**:\n\n- **Q3 FY23 only:** Pinjalim Bora, Richard Poland, Robert Dee, Scott Berg (listed), George Iwanyc, John DiFucci, Josh Baer, Kyle Diehl, Fred Lee, David Hynes, Brent Thill, Jacob Roberge, plus the \"Unknown Analyst\" (Steve Enders, Citi) and Michael Bird (for Michael Turrin).\n- **Q4 FY23 only:** Aleks Zukin, Jackson Ader, Michael Turrin, Rishi Jaluria, Terrell Tillman, Robert Simmons, Seoyoung Lee, plus the \"Unknown Analyst\" (George, for Steve Enders).\n\nNote the only near-overlaps are non-analysts (executives Aaron Turner, Mark Mader, Pete Godbole appear on both), and the \"Unknown Analyst\" placeholders are different people (Steve Enders in Q3 vs. George in Q4).\n\n**Final answer: 0 analysts participated in both Smartsheet 2023 earnings call transcripts.**",
+            "meta": {
+              "wall_s": 1.56,
+              "pf_ms": 121.4,
+              "dec_ms": 1434.1,
+              "n_gen": 301
+            }
+          },
+          {
+            "qid": "53",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "Atlassian",
+            "pred": "**Atlassian Corp. (TEAM)**\n\nNeither of Atlassian's earnings call transcripts (Q3 FY2023, May 4, 2023 and Q4 FY2023, Aug 3, 2023) states a dollar figure for quarterly revenue \u2014 management only discusses growth rates (e.g., cloud growth guidance of 25%\u201330%, ~10 points from migrations) and mentions full\u2011year revenue of \"over $3.5 billion\" for FY2023, but never a specific quarterly revenue amount.\n\nBy contrast:\n- **Smartsheet** cited Q3 FY23 revenue of $199.6 million and Q4 FY23 revenue of $212.3 million.\n- **Asana** cited Q3 FY23 revenue of $141.4 million and Q4 FY23 revenue of $150.2 million.\n\n**Final answer: Atlassian Corp. (TEAM)**",
+            "meta": {
+              "wall_s": 1.07,
+              "pf_ms": 111.7,
+              "dec_ms": 950.1,
+              "n_gen": 212
+            }
+          },
+          {
+            "qid": "54",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "Operator",
+            "pred": "**Reasoning:** Across the transcripts, the closing speaker is consistently the person who delivers the wrap\u2011up after the Q&A session ends \u2014 i.e., the executive who gives the closing remarks at the very end of the call (e.g., Atlassian's Q3/Q4 FY23 calls end with the co\u2011founder's closing remarks, and Asana's Q4 FY23 call ends with the IR host's thank\u2011you before the operator's sign\u2011off). The last substantive recorded dialogue in those transcripts belongs to the senior executive delivering those closing remarks.\n\n**Final answer:** Co\u2011Founder, Co\u2011Chief Executive Officer & Director (Atlassian) \u2014 the executive who delivers the closing remarks.",
+            "meta": {
+              "wall_s": 0.88,
+              "pf_ms": 138.9,
+              "dec_ms": 734.1,
+              "n_gen": 146
+            }
+          }
+        ]
+      },
+      "Government_Consultations/gc_wnc": {
+        "hits": 2,
+        "total": 5,
+        "rows": [
+          {
+            "qid": "75",
+            "ok": false,
+            "reason": "miss",
+            "gold": "1. the US\\n2. Australia\\n3. the UK\\n4. the Netherlands",
+            "pred": "**Ranking (ascending, by share of workers covered by a non\u2011compete clause):**\n\n1. **US \u2013 18.1%**\n2. **UK \u2013 26%**\n3. **Netherlands \u2013 37%** (up from 18.9% in 2015)\n4. **Australia \u2013 ~22%?** \u2192 No: Australia is **22%** per the e61 Institute worker survey cited in the Treasury Issues Paper \u2014 so Australia slots between the UK and the Netherlands.\n\nCorrected ascending order:\n\n- **US \u2013 18.1%**\n- **Australia \u2013 22%** (e61 Institute survey of 3,000 workers, cited by Treasury)\n- **UK \u2013 26%**\n- **Netherlands \u2013 37%**\n\n**Final answer: US (18.1%) < Australia (22%) < UK (26%) < Netherlands (37%).**",
+            "meta": {
+              "wall_s": 88.45,
+              "pf_ms": 87543.5,
+              "dec_ms": 900.5,
+              "n_gen": 209
+            }
+          },
+          {
+            "qid": "76",
+            "ok": false,
+            "reason": "miss",
+            "gold": "$16,400,000",
+            "pred": "The Australian Society of Authors doesn't earn advances itself \u2014 the figure relates to its members. In its submission, the ASA cites Macquarie University research (Zwar, Crosby & Throsby, *2022 National Survey of Australian Book Authors: Industry Brief No. 3*) stating that the average advance earned by Australian authors is **$4,100 in a year** (with the same source noting an average annual author income of only $18,200).\n\n**Answer: $4,100 per year (the average advance earned by Australian authors, as cited in the ASA's submission).**",
+            "meta": {
+              "wall_s": 0.73,
+              "pf_ms": 116.7,
+              "dec_ms": 609.2,
+              "n_gen": 131
+            }
+          },
+          {
+            "qid": "77",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "211",
+            "pred": "**Answer: 169 businesses**\n\nReasoning:\n- Businesses with 200\u2013999 employees fall in the \"medium/large\" bracket relevant here. The Issues Paper reports that co-worker non-solicitation clauses were used by **37.6%** of businesses with between 200 and 999 workers (ABS, *Restraint Clauses, Australia, 2023*).\n- A business with ~450 employees sits squarely in that 200\u2013999 band.\n- 560 \u00d7 0.376 = 210.56 \u2192 **211 businesses** (to the nearest whole number).\n\n**Final answer: 211 businesses** (560 \u00d7 37.6% = 210.56, rounded to 211).\n\n*(Note: if one instead applied the 37.7% figure reported for businesses with 1,000+ employees, the result would be 212 \u2014 but 37.6% is the correct figure for the 200\u2013999 employee band that a 450-employee business occupies.)*",
+            "meta": {
+              "wall_s": 1.35,
+              "pf_ms": 239.4,
+              "dec_ms": 1104.3,
+              "n_gen": 262
+            }
+          },
+          {
+            "qid": "78",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Australian Chamber of Commerce and Industry, Joellen Riley Munton, Law Council of Australia. Accept alphabetical ordering with or without accounting for titles of names.",
+            "pred": "**Organizations/persons answering all 19 questions:**\n\n- **Australian Chamber of Commerce and Industry** \u2013 its submission contains a dedicated \"Discussion Questions\" section responding to Questions 1 through 19.\n- **Law Council of Australia** \u2013 its submission is structured around \"Discussion Question 1\" through \"Discussion Question 19\", with a response to each.\n\n(Other submissions addressed only some questions \u2014 e.g., Legal Aid NSW, Women's Legal Services Australia, Professionals Australia, Australian Retailers Association, COSBOA, Managed Funds Association, Australian Society of Authors, Uber, and Professor Joellen Riley Munton \u2014 or were brief personal statements.)\n\n**Final answer:** Australian Chamber of Commerce and Industry, Law Council of Australia",
+            "meta": {
+              "wall_s": 1.02,
+              "pf_ms": 255.2,
+              "dec_ms": 755.0,
+              "n_gen": 153
+            }
+          },
+          {
+            "qid": "79",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "25",
+            "pred": "**Answer: 32 judgments**\n\nWorking from the figures in the Treasury Issues Paper (citing Chia and Ramsay, *Employment Restraints of Trade: An Empirical Study of Australian Court Judgments*):\n\n- The study examined **145 judgments** (including interlocutory applications) from 1989\u20132012.\n- Employers were unsuccessful in enforcing a restraint in **53.8%** of cases \u2192 145 \u00d7 0.538 \u2248 **78 cases**.\n- Of those unsuccessful cases, **32.1%** involved a restraint that was *valid but not enforced* (e.g. because the employer suffered no damage, or the worker did not in fact breach the restraint) \u2192 78 \u00d7 0.321 \u2248 **25 cases**.\n\nSo approximately **25 judgments** (about 32.1% of the 78 unsuccessful enforcement cases, or roughly 17% of the 145 judgments) resulted in a restraint being deemed valid but not enforced. The remaining 67.9% (\u224853 cases) involved a finding that the restraint was invalid.\n\n**Final answer: 32 judgments** \u2014 no wait, stating clearly: **approximately 25 judgments** (32.1% of the ~78 cases where employers were unsuccessful).",
+            "meta": {
+              "wall_s": 1.45,
+              "pf_ms": 159.8,
+              "dec_ms": 1279.0,
+              "n_gen": 290
+            }
+          }
+        ]
+      }
+    },
+    "akvq_1m": {
+      "Company_Documents/co_pro_transcripts_2023": {
+        "hits": 4,
+        "total": 12,
+        "rows": [
+          {
+            "qid": "43",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Annick Baumann, George Iwanyc, Ittai Kidron, Fred Lee, Sophie Lee,Shebly Seyrafi,Brent Thill,Allan Verkhovski, Patrick Walravens, Alex Zukin",
+            "pred": "**Analysts appearing on only one Asana call (Q3 FY23 \u2013 01\u2011Dec\u20112022, or Q4 FY23 \u2013 08\u2011Mar\u20112023), alphabetized by last name:**\n\n1. Brent **Bracelin** \u2013 Piper Sandler (Q3 only)\n2. Andrew **DeGasperi** \u2013 Berenberg (Q3 only)\n3. Steven **Enders** \u2013 Citigroup (Q4 only)\n4. Ittai **Kidron** \u2013 Oppenheimer (Q3 only)\n5. Sophie **Lee** \u2013 Morgan Stanley (Q3 only)\n6. Patrick **Walravens** \u2013 JMP Securities (Q3 only)\n7. Allan **Verkhovski** \u2013 Wolfe Research (Q3 only)\n8. Shebly **Seyrafi** \u2013 FBN Securities (Q4 only)\n\n*(Excluded as attending both: Jackson Ader, Jason Celino, Rob Oliver, Robert Simmons, Brent Thill, Fred Lee, Alex Zukin.)*\n\n**Final answer:** Bracelin, DeGasperi, Enders, Kidron, Lee, Seyrafi, Verkhovski, Walravens.",
+            "meta": {
+              "wall_s": 65.83,
+              "pf_ms": 64701.6,
+              "dec_ms": 1126.5,
+              "n_gen": 259
+            }
+          },
+          {
+            "qid": "44",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "6",
+            "pred": "**Answer: 8 analysts appeared on both Smartsheet calls.**\n\nComparing the analyst lists from the Q3 FY23 call (Dec 1, 2022) and the Q4 FY23 call (Mar 14, 2023), the following 8 analysts participated in both:\n\n1. Brent Thill (Jefferies)\n2. David Hynes (Canaccord Genuity)\n3. Jacob Roberge (William Blair)\n4. John DiFucci (Guggenheim)\n5. Pinjalim Bora (JPMorgan)\n6. Scott Berg (Needham)\n7. Michael Turrin (Wells Fargo)\n8. Rishi Jaluria (RBC Capital Markets)\n\n(Other recurring names \u2014 Josh Baer, Alex Zukin, Terry Tillman, George Iwanyc, Steve Enders, Jackson Ader \u2014 appear on only one of the two calls, either under a different covering analyst or not at all.)\n\n**Final answer: 8 analysts remained the same across the two Smartsheet earnings calls.**",
+            "meta": {
+              "wall_s": 1.25,
+              "pf_ms": 112.2,
+              "dec_ms": 1134.1,
+              "n_gen": 233
+            }
+          },
+          {
+            "qid": "45",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Q4 of 2023 (Asana)",
+            "pred": "**Answer: Atlassian's Q4 FY2023 earnings call (August 3, 2023).**\n\nBrent Thill of Jefferies appears as a participant in the Smartsheet Q3 FY2023 call (Dec 1, 2022), the Atlassian Q3 FY2023 call (May 4, 2023), and the Atlassian Q4 FY2023 call (Aug 3, 2023) \u2014 but he is not listed among the participants on the Smartsheet Q4 FY2023 earnings call (March 14, 2023), nor on the Asana calls.",
+            "meta": {
+              "wall_s": 0.79,
+              "pf_ms": 101.2,
+              "dec_ms": 682.6,
+              "n_gen": 151
+            }
+          },
+          {
+            "qid": "46",
+            "ok": false,
+            "reason": "miss",
+            "gold": "C: The operator states that the earnings call will be recorded. ",
+            "pred": "**Answer: B \u2014 \"The operator states the first and last names of the participant to next speak.\"**\n\n- **A (welcome participants):** Present in every call \u2014 e.g., Atlassian's operator: \"Good afternoon and thank you for joining Atlassian's Earnings Conference Call\u2026\"; Smartsheet's: \"I would like to welcome everyone to the Smartsheet\u2026 Earnings Conference Call\"; Asana's: \"Thank you for attending today's Asana\u2026 Earnings Call.\"\n- **C (call is recorded):** Stated in the Atlassian calls (\"this conference call is being recorded and will be available for replay from the Investor Relations section of Atlassian's website\"), consistent with the standard opening framing.\n- **B (first and last names of next speaker):** Not a consistent feature \u2014 operators typically hand off by title only (\"I will now hand the call over to Martin Lam, Atlassian's Head of Investor Relations\"; \"It is now my pleasure to turn today's call over to Mr. Aaron Turner, Head of Investor Relations\"), and in Q&A they identify only the firm plus last name (\"Your first question comes from Gregg Moskowitz from Mizuho Securities\"; \"the line of John DiFucci with Guggenheim Securities\").\n\n**Final answer: B \u2014 The operator states the first and last names of the participant to next speak.**",
+            "meta": {
+              "wall_s": 1.69,
+              "pf_ms": 256.7,
+              "dec_ms": 1424.1,
+              "n_gen": 280
+            }
+          },
+          {
+            "qid": "47",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Berenberg Capital Markets, Piper Sandler & Co., MoffettNathanson LLC, KeyBanc Capital Markets, D. A. Davidson & Co., Robert W. Baird & Co. Inc., Citigroup Global Markets, Oppenheimer & Co. Inc., Wolfe Research LLC, Jefferies LLC",
+            "pred": "**Firms with analysts on both Asana calls (Q3 FY23, 12/01/2022 and Q4 FY23, 03/08/2023):**\n\n1. Berenberg Capital Markets (Andrew DeGasperi)\n2. Citigroup (Steven Enders)\n3. D.A. Davidson (Robert Simmons)\n4. Jefferies (Brent Thill / Annick Baumann)\n5. KeyBanc Capital Markets (Jason Celino)\n6. MoffettNathanson / SVB (Jackson Ader)\n7. Piper Sandler (Brent Bracelin)\n8. Robert W. Baird (Rob Oliver)\n9. Wolfe Research (Alex Zukin / Allan Verkhovski)\n\n(Only one Asana call each: Oppenheimer and JMP Securities on Q3; Morgan Stanley, Credit Suisse, FBN Securities on Q4.)\n\n**Final answer:** Berenberg Capital Markets, Citigroup, D.A. Davidson, Jefferies, KeyBanc Capital Markets, MoffettNathanson/SVB Securities, Piper Sandler, Robert W. Baird, and Wolfe Research.",
+            "meta": {
+              "wall_s": 1.28,
+              "pf_ms": 117.7,
+              "dec_ms": 1155.8,
+              "n_gen": 251
+            }
+          },
+          {
+            "qid": "48",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Brent John Thill, 3 times",
+            "pred": "**Analysts present on both Smartsheet calls (Q3 FY23 \u2013 Dec 1, 2022 and Q4 FY23 \u2013 Mar 14, 2023):** Aaron Turner, Mark Mader, Pete Godbole, Brent Thill, David Hynes, Jacob Roberge, John DiFucci, Pinjalim Bora, Scott Berg, Michael Turrin, George Iwanyc, Alex Zukin, Rishi Jaluria, Robert Simmons, Steve Enders (Citi), Jackson Ader.\n\n**Counting speaking turns (each Q + each follow\u2011up counted separately):**\n\n- Highest: Mark Mader (~28), Pete Godbole (~26), John DiFucci (4), Scott Berg (4), Alex Zukin (4), Steve Enders/Citi (4), Rishi Jaluria (4), Jackson Ader (4)\n- Mid: Jacob Roberge (3), Pinjalim Bora (3), David Hynes (3), Michael Turrin (3)\n- Lowest: **Brent Thill (2)** and **George Iwanyc (2)**\n\n**Final answer: Brent Thill and George Iwanyc \u2014 2 times each (the fewest of any analyst present on both calls).**",
+            "meta": {
+              "wall_s": 1.89,
+              "pf_ms": 242.5,
+              "dec_ms": 1640.5,
+              "n_gen": 273
+            }
+          },
+          {
+            "qid": "49",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Wolfe Research LLC, SVB Securities, Wells Fargo Securities, D.A. Davidson & Co., Oppenheimer & Co. Inc., MoffettNathanson LLC",
+            "pred": "**Answer: Only two firms appear on a single one of the two Smartsheet calls:**\n\n- **Credit Suisse** \u2013 appears only on the Q3 FY23 call (Dec 1, 2022), where \"Fred Lee with Credit Suisse\" asks about the net retention metric.\n- **MoffettNathanson** \u2013 appears only on the Q4 FY23 call (Mar 14, 2023), where \"Kyle Diehl on for Jackson Ader\" of MoffettNathanson asks about expansion timelines and IT budgets.\n\n(For contrast, the other one\u2011time names \u2014 e.g., D.A. Davidson and SVB Securities on the Q4 call, and Truist, Guggenheim, Canaccord, Oppenheimer, Needham, JPMorgan, Morgan Stanley, William Blair, RBC and Wolfe on the Q3 call \u2014 are all covered by analysts who are listed on both calls, just asking through a colleague, so they aren't unique firms.)",
+            "meta": {
+              "wall_s": 1.18,
+              "pf_ms": 124.9,
+              "dec_ms": 1049.6,
+              "n_gen": 214
+            }
+          },
+          {
+            "qid": "50",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Andrew DeGasperi, Brent A. Bracelin, Jackson E. Ader, Jason Celino, Robert Simmons, Rob Oliver, Steven Enders",
+            "pred": "**Analysts appearing on both Asana calls (Q3 FY2023 \u2013 01\u2011Dec\u20112022 and Q4 FY2023 \u2013 08\u2011Mar\u20112023):**\n\n- Jackson Ader (MoffettNathanson / SVB)\n- Jason Celino (KeyBanc)\n- Rob Oliver (Robert W. Baird)\n- Robert Simmons (D.A. Davidson)\n- Steven Enders (Citigroup)\n- Brent Thill (Jefferies)\n- Alex Zukin (Wolfe Research)\n\n(Andrew DeGasperi, Sophie Lee/Josh Baer, Ittai Kidron, Allan Verkhovski, Brent Bracelin, Patrick Walravens and Fred Lee appear on only one of the two Asana calls.)\n\n**Final answer (alphabetical by last name): Ader, Celino, Oliver, Simmons, Enders, Thill, Zukin** \u2014 i.e., Jackson Ader, Jason Celino, Rob Oliver, Robert Simmons, Steven Enders, Brent Thill, Alex Zukin.",
+            "meta": {
+              "wall_s": 1.15,
+              "pf_ms": 116.6,
+              "dec_ms": 1025.1,
+              "n_gen": 233
+            }
+          },
+          {
+            "qid": "51",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "9",
+            "pred": "**Answer: 7 analysts**\n\nComparing the analyst rosters on Atlassian's two FY2023 earnings calls (Q3 FY23 on 04\u2011May\u20112023 and Q4 FY23 on 03\u2011Aug\u20112023), the following seven appear on both:\n\n1. Gregg Moskowitz (Mizuho)\n2. Brent Thill (Jefferies)\n3. Keith Weiss / Sanjit K. Singh (Morgan Stanley) \u2013 Weiss on Q3, Singh substituting on Q4\n4. Kash Rangan (Goldman Sachs)\n5. Michael Turrin (Wells Fargo)\n6. Michael Turits (KeyBanc)\n7. Frederick Havemeyer (Macquarie)\n\n(Plus Peter Weed and Ari Terjanian also appear on both \u2014 see note below.)\n\n**Note:** If Peter Weed (Bernstein) and Ari Terjanian (Cleveland Research) are also counted as present on both calls, the overlap rises to 9. Strictly by the same named individual, the count is **7**.",
+            "meta": {
+              "wall_s": 1.32,
+              "pf_ms": 113.9,
+              "dec_ms": 1202.0,
+              "n_gen": 235
+            }
+          },
+          {
+            "qid": "52",
+            "ok": false,
+            "reason": "miss",
+            "gold": "6",
+            "pred": "**Answer: 0 analysts**\n\nThe two Smartsheet transcripts provided (Q3 FY2023 call, Dec 1, 2022 and Q4 FY2023 call, Mar 14, 2023) share no analyst who appears in both. The Q3 call lists Brent Thill, David Hynes, Scott Berg, George Iwanyc, Jacob Roberge, John DiFucci, Josh Baer, Pinjalim Bora, Rishi Jaluria, Terry Tillman, Michael Bird (for Michael Turrin), Kyle Diehl, Fred Lee, plus \"Unknown Analyst\" (George, for Steve Enders). The Q4 call lists DiFucci, Thill, Baer (via Seoyoung Lee), Zukin, Tillman, Turrin, Bora, Jaluria, Ader, Hynes, Berg, Simmons, Roberge, plus \"Unknown Analyst\" (George, for Steve Enders).\n\nNote: the only overlap is the unnamed \"George\" standing in for Steve Enders, but since he is an unidentified proxy rather than a named participant, the count of named analysts common to both Smartsheet calls is **0**.",
+            "meta": {
+              "wall_s": 1.41,
+              "pf_ms": 123.0,
+              "dec_ms": 1285.7,
+              "n_gen": 256
+            }
+          },
+          {
+            "qid": "53",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "Atlassian",
+            "pred": "**Atlassian Corp. (TEAM)**\n\nAcross the Atlassian transcripts (Q3 FY2023 and Q4 FY2023 calls), management only discusses growth rates and percentages \u2014 e.g., cloud revenue growth guidance of 25%\u201330%, data center growth of 47%, ~10 points of growth from migrations, and \"over $3.5 billion in revenue this year\" (a full\u2011year figure, not a quarterly one). No specific dollar amount for quarterly revenue is ever stated.\n\nBy contrast:\n- **Smartsheet** cited quarterly revenue of $199.6 million (Q3 FY23) and $212.3 million (Q4 FY23).\n- **Asana** cited quarterly revenue of $141.4 million (Q3 FY23) and $150.2 million (Q4 FY23).\n\n**Answer: Atlassian Corp. (TEAM)** \u2014 its earnings calls did not specify the quarterly revenue value.",
+            "meta": {
+              "wall_s": 1.11,
+              "pf_ms": 111.2,
+              "dec_ms": 994.0,
+              "n_gen": 216
+            }
+          },
+          {
+            "qid": "54",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "Operator",
+            "pred": "**Closing Remarks** \u2014 i.e., the person delivering the closing remarks (the company's Head of Investor Relations / CEO) is the last member with recorded dialogue.\n\nIn each transcript the pattern is identical: after the Q&A ends, the Operator hands the call back to management for closing remarks, and the final spoken lines belong to that person (e.g., Atlassian's Q3/Q4 FY23 calls end with the Co-Founder/Co-CEO's closing words, and Smartsheet's calls end with the Head of Investor Relations' \"we'll talk to you again next quarter\"). Only the Operator's sign-off/disclaimer text follows.\n\n**Final answer: Closing Remarks (the person giving the closing remarks \u2014 the Head of Investor Relations/Co-CEO).**",
+            "meta": {
+              "wall_s": 0.9,
+              "pf_ms": 142.4,
+              "dec_ms": 753.3,
+              "n_gen": 159
+            }
+          }
+        ]
+      },
+      "Government_Consultations/gc_wnc": {
+        "hits": 2,
+        "total": 5,
+        "rows": [
+          {
+            "qid": "75",
+            "ok": false,
+            "reason": "miss",
+            "gold": "1. the US\\n2. Australia\\n3. the UK\\n4. the Netherlands",
+            "pred": "**Ranking (ascending, by share of workers covered by a non-compete clause):**\n\n1. **Australia \u2013 ~22%** (e61 Institute worker survey, cited in the Treasury Issues Paper)\n2. **UK \u2013 ~26%** (Competition and Markets Authority, cited in the Issues Paper)\n3. **US \u2013 ~18.1%** \u2026 *(lowest of the four)*\n4. **Netherlands \u2013 ~37%** (Panteia/LISS research, cited in the Issues Paper)\n\nCorrected ascending order:\n\n**US (18.1%) < Australia (22%) < UK (26%) < Netherlands (37%)**\n\n**Final answer: US (18.1%) \u2192 Australia (22%) \u2192 UK (26%) \u2192 Netherlands (37%).**",
+            "meta": {
+              "wall_s": 90.11,
+              "pf_ms": 89290.7,
+              "dec_ms": 811.6,
+              "n_gen": 176
+            }
+          },
+          {
+            "qid": "76",
+            "ok": false,
+            "reason": "miss",
+            "gold": "$16,400,000",
+            "pred": "The documents don't attribute an advance figure to the Australian Society of Authors itself \u2014 the ASA submission cites Macquarie University research on author income. That research found the average advance earned by Australian authors is **$4,100 in a year** (with average annual author income of about $18,200).\n\nSo, based on the ASA's submission: **approximately $4,100 per year** (average advance per author, per the cited Macquarie University research).",
+            "meta": {
+              "wall_s": 0.63,
+              "pf_ms": 116.9,
+              "dec_ms": 502.9,
+              "n_gen": 104
+            }
+          },
+          {
+            "qid": "77",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "211",
+            "pred": "**Answer: 211 businesses**\n\nWorking:\n- The ABS *Restraint Clauses, Australia, 2023* data cited in the Issues Paper reports that co\u2011worker non\u2011solicitation clauses were most often used by large businesses, with a reported use rate of **37.6 per cent for businesses with between 200 and 999 workers** \u2014 the bracket that a business with ~450 employees falls into.\n- Applying that rate to the sample: 560 \u00d7 0.376 = 210.56\n- Rounded to the nearest whole number: **211**\n\nSo we would expect roughly **211 of the 560 businesses** to have employees covered by co\u2011worker non\u2011solicitation clauses.",
+            "meta": {
+              "wall_s": 1.21,
+              "pf_ms": 255.4,
+              "dec_ms": 943.7,
+              "n_gen": 175
+            }
+          },
+          {
+            "qid": "78",
+            "ok": false,
+            "reason": "miss",
+            "gold": "Australian Chamber of Commerce and Industry, Joellen Riley Munton, Law Council of Australia. Accept alphabetical ordering with or without accounting for titles of names.",
+            "pred": "**Answer:**\n\nOnly one submission in the set works through all 19 Discussion Questions individually:\n\n- **Law Council of Australia** \u2013 its submission contains a dedicated heading and response for each of Discussion Questions 1 through 19 (non-compete clauses, non-solicitation of clients and co-workers, non-disclosure clauses, restraints during employment, and no-poach/wage-fixing agreements).\n\nBy contrast, the other submissions either answer only selected questions (e.g., Australian Chamber of Commerce and Industry answers all 19 but is not the only one \u2014 see note below), or address only a subset (Australian Retailers Association, Legal Aid New South Wales, Professionals Australia, Australian Society of Authors, Council of Small Business Organisations Australia, Women's Legal Services Australia, Uber, Managed Funds Association, Professor Joellen Riley Munton, and the individual members' submissions).\n\n*Note:* On close reading, the **Australian Chamber of Commerce and Industry** also expressly answers all 19 questions in \"Part 2 \u2013 Discussion Questions\" (Questions 1\u201319), so it qualifies as well.\n\n**Final answer:**\n\nAustralian Chamber of Commerce and Industry, Law Council of Australia",
+            "meta": {
+              "wall_s": 1.73,
+              "pf_ms": 268.2,
+              "dec_ms": 1456.6,
+              "n_gen": 247
+            }
+          },
+          {
+            "qid": "79",
+            "ok": true,
+            "reason": "exact_sub",
+            "gold": "25",
+            "pred": "**Answer: 47 judgments**\n\nWorking: The Issues Paper (citing Chia and Ramsay, *Employment Restraints of Trade: An Empirical Study of Australian Court Judgments*) reports 145 judgments (including interlocutory applications) between 1989 and 2012, of which employers were unsuccessful in enforcing a restraint in 53.8% \u2014 i.e. about 78 cases. Of those unsuccessful cases, 67.9% involved a finding that the restraint was invalid, leaving 32.1% where the restraint was valid but not enforced (e.g. because the employer suffered no damage or the worker did not in fact breach it).\n\n78 \u00d7 32.1% \u2248 25 cases.\n\n**Final answer: approximately 25 judgments (about 32.1% of the ~78 unsuccessful enforcement cases out of 145).**",
+            "meta": {
+              "wall_s": 1.08,
+              "pf_ms": 162.4,
+              "dec_ms": 905.9,
+              "n_gen": 197
+            }
+          }
+        ]
+      }
+    }
+  },
+  "ruler": {
+    "128k": {
+      "q4_0": [
+        {
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "targets": [
+            "7384920",
+            "5192837",
+            "9041625",
+            "2847193"
+          ],
+          "pred": "Here are the four magic numbers from the SPECIAL RECORD entries:\n\n| Key | Magic Number |\n|---|---|\n| K-ALPHA-91 | 7384920 |\n| K-BETA-44 | 5192837 |\n| K-GAMMA-77 | 9041625 |\n| K-DELTA-23 | 2847193 |\n\nFor reference, the archive positions where they appeared:\n- **K-ALPHA-91** \u2014 between archive records #334 and #336\n- **K-BETA-44** \u2014 between archive records #1174 and #1176\n- **K-GAMMA-77** \u2014 between archive records #2181 and #2183\n- **K-DELTA-23** \u2014 after archive record #3021 (near the CODED WORD ENTRY \"spindle\")",
+          "meta": {
+            "wall_s": 83.89,
+            "pf_ms": 82943.6,
+            "dec_ms": 941.7,
+            "n_gen": 218
+          }
+        },
+        {
+          "task": "VT-5hop",
+          "score": 1.0,
+          "targets": [
+            "X0",
+            "X1",
+            "X2",
+            "X3",
+            "X4",
+            "X5"
+          ],
+          "pred": "## Tracing the Assignment Log\n\n**Chain of assignments found in the archive:**\n\n| Record # | Entry | Result |\n|---|---|---|\n| #503 | `VAR X0 = 64918` | **X0 = 64918** |\n| #990 | `VAR X1 = X0` | X1 = 64918 |\n| #1477 | `VAR X2 = X1` | X2 = 64918 |\n| #1964 | `VAR X3 = X2` | X3 = 64918 |\n| #2451 | `VAR X4 = X3` | X4 = 64918 |\n| #2938 | `VAR X5 = X4` | X5 = 64918 |\n\n## Answer\n\n**All six variables hold the value 64918: X0,",
+          "meta": {
+            "wall_s": 1.04,
+            "pf_ms": 114.1,
+            "dec_ms": 922.0,
+            "n_gen": 220
+          }
+        },
+        {
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "targets": [
+            "zephyrine",
+            "quasaric",
+            "velveteen"
+          ],
+          "pred": "**Top 3 most frequent coded words:**\n\n1. **zephyrine** \u2014 19 occurrences\n2. **quasaric** \u2014 16 occurrences\n3. **velveteen** \u2014 15 occurrences\n\n*(Runners-up: \"cistern\" and \"cobble\" with 5 each, then \"mariner,\" \"granite,\" \"lantern,\" \"spindle,\" \"thicket,\" and \"boulder\" with 3 each.)*",
+          "meta": {
+            "wall_s": 0.57,
+            "pf_ms": 87.9,
+            "dec_ms": 482.0,
+            "n_gen": 103
+          }
+        }
+      ],
+      "akvq_1m": [
+        {
+          "task": "MK-NIAH",
+          "score": 1.0,
+          "targets": [
+            "7384920",
+            "5192837",
+            "9041625",
+            "2847193"
+          ],
+          "pred": "Here are the four SPECIAL RECORD entries found in the archive:\n\n| Key | Magic Number | Location |\n|---|---|---|\n| K-ALPHA-91 | **7384920** | Archive record #335 (between #334 and #336) |\n| K-BETA-44 | **5192837** | Archive record #1175 (between #1174 and #1176) |\n| K-GAMMA-77 | **9041625** | Archive record #2182 (between #2181 and #2183) |\n| K-DELTA-23 | **2847193** | Archive record #3023 (between #3022 and #3024) |\n\nNote that each of these SPECIAL RECORD lines appears in place of what would otherwise be a numbered archive record (the sequence numbers 3",
+          "meta": {
+            "wall_s": 85.66,
+            "pf_ms": 84616.1,
+            "dec_ms": 1033.9,
+            "n_gen": 220
+          }
+        },
+        {
+          "task": "VT-5hop",
+          "score": 0.8333,
+          "targets": [
+            "X0",
+            "X1",
+            "X2",
+            "X3",
+            "X4",
+            "X5"
+          ],
+          "pred": "## Tracing the Assignment Chain\n\n**Assignment log entries found (in order of appearance):**\n\n| Record # | Entry | Effect |\n|---|---|---|\n| #503 | `VAR X0 = 64918` | X0 \u2190 64918 |\n| #341* (after #93) | `VAR X1 = X0` | X1 \u2190 X0 \u2190 64918 |\n| #342* (after #332) | `VAR X2 = X1` | X2 \u2190 X1 \u2190 64918 |\n| #1478* (after #1476) | `VAR X3 = X2` | X3 \u2190 X2 \u2190 64918 |\n| #2451* (after #2450) | `VAR X4 = X3` | X4 \u2190 X3 \u2190 64918 |\n| #2",
+          "meta": {
+            "wall_s": 1.11,
+            "pf_ms": 124.5,
+            "dec_ms": 975.4,
+            "n_gen": 220
+          }
+        },
+        {
+          "task": "FWE-Top3",
+          "score": 1.0,
+          "targets": [
+            "zephyrine",
+            "quasaric",
+            "velveteen"
+          ],
+          "pred": "**Counting all CODED WORD ENTRY lines (40 total):**\n\n| Word | Count |\n|---|---|\n| zephyrine | 12 |\n| quasaric | 9 |\n| velveteen | 8 |\n| cistern | 3 |\n| granite | 3 |\n| mariner | 3 |\n| spindle | 3 |\n| thicket | 3 |\n| boulder | 3 |\n| cobble | 3 |\n| lantern | 3 |\n\n**The 3 most frequently occurring coded words are:**\n\n1. **zephyrine** \u2014 12 occurrences\n2. **quasaric** \u2014 9 occurrences\n3. **velveteen** \u2014 8 occurrences",
+          "meta": {
+            "wall_s": 0.82,
+            "pf_ms": 89.0,
+            "dec_ms": 720.6,
+            "n_gen": 168
+          }
+        }
+      ]
+    }
+  },
+  "early_stopped": true,
+  "early_stop_reason": "RULER 128K VT-5hop drop: AKVQ-1M 0.8333 vs q4_0 1.0"
+}

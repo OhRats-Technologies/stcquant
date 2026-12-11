@@ -1,0 +1,38 @@
+[
+  {
+    "tag": "64k_akvq_k4v2",
+    "format": "asymmetric_k4_q4_0_v2_lloyd_voronoi_68B",
+    "prompt_tokens": 64000,
+    "max_context": 65536,
+    "mtp": true,
+    "ok": true,
+    "expert_slots": 10240,
+    "free_vram_mib": 4749,
+    "prefill_tok_s": 1520.0,
+    "prefill_s": 42.1,
+    "decode_tok_s": 230.5,
+    "wall_s": 81.8,
+    "needles_hit": 3,
+    "buried_math_ok": true,
+    "conv_hits": "5/5",
+    "answer_preview": "Here are the answers to your questions based on the data provided:\n\n**1. Secret Passkeys**\n*   **ALPHA-PASSKEY:** cobalt-7419-falcon\n*   **BETA-PASSKEY:** amber-3862-glacier\n*   **GAMMA-PASSKEY:** crimson-9054-quartz\n\n**2. Warehouse Shipment Calculation**\n*   14 crates \u00d7 $27 = $378\n*   9 crates \u00d7 $19 = $171\n*   **Total Cost:** $549\n\n**3. Trip Constraints**\n*   **Destination:** Montreal (from Ottawa)\n*   **Transport:** Train\n*   **Budget:** $450 CAD total\n*   **Dietary Restrictions:** Strictly vegetarian with a peanut allergy\n# 1. 2026-02-17 "
+  },
+  {
+    "tag": "640k_akvq_k4v2",
+    "format": "asymmetric_k4_q4_0_v2_lloyd_voronoi_68B",
+    "prompt_tokens": 640000,
+    "max_context": 655360,
+    "mtp": true,
+    "ok": true,
+    "expert_slots": 10240,
+    "free_vram_mib": 1556,
+    "prefill_tok_s": 1311.36,
+    "prefill_s": 488.04,
+    "decode_tok_s": 148.43,
+    "wall_s": 528.7,
+    "needles_hit": 3,
+    "buried_math_ok": true,
+    "conv_hits": "5/5",
+    "answer_preview": "1. **Secret passkeys:**\n   - ALPHA-PASSKEY = cobalt-7419-falcon\n   - BETA-PASSKEY = amber-3862-glacier\n   - GAMMA-PASSKEY = crimson-9054-quartz\n\n2. **Warehouse shipment total:**\n   - 14 crates \u00d7 $27 = $378\n   - 9 crates \u00d7 $19 = $171\n   - **Total: $549**\n\n3. **Your 4 trip constraints:**\n   - **Destination:** Montreal from Ottawa\n   - **Transport:** Train preferred\n   - **Budget:** $450 CAD total\n   - **Dietary:** Strictly vegetarian with a peanut allergy\n# \u9898\u89e3 | #\u5408\u5e76\u533a\u95f4#\n\n**\u94fe\u63a5\uff1a** [\u5408\u5e76\u533a\u95f4_\u725b\u5ba2\u9898\u9738_\u725b\u5ba2\u7f51 (nowcoder.com)](https://www"
+  }
+]

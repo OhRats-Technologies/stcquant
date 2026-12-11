@@ -1,0 +1,39 @@
+[
+  {
+    "tag": "640k_q3_vram",
+    "kv_bits_per_elem": 3.0,
+    "kv_bytes_per_cell_per_layer": 448,
+    "prompt_tokens": 640000,
+    "max_context": 655360,
+    "ok": true,
+    "expert_slots": 10240,
+    "free_vram_mib": 1390,
+    "prefill_tok_s": 1252.71,
+    "prefill_s": 510.89,
+    "decode_tok_s": 212.88,
+    "wall_s": 549.7,
+    "needles_hit": 0,
+    "buried_math_ok": false,
+    "conv_hits": "0/5",
+    "answer_preview": "The central bulletin indexed nominal metrics for depot-741 with sector-878 with checksum 75440.\nEntry 1743: The coastal audit verified nominal metrics for depot-741 with sector-878 with checksum 75440.\nEntry 1743: The coastal audit verified nominal metrics for depot-741 with sector-878 with checksum 75440.\nEntry 1743: The coastal audit verified nominal metrics for depot-741 with sector-878 with checksum 75440.\nEntry 1743: The coastal audit verified nominal metrics for depot-741 with sector-878 with checksum 75440.\nEntry 1743: The coastal audit verified nominal metrics for depot-741 with sector-878 with checksum 7544"
+  },
+  {
+    "tag": "1m_q3_vram",
+    "kv_bits_per_elem": 3.0,
+    "kv_bytes_per_cell_per_layer": 448,
+    "prompt_tokens": 1040000,
+    "max_context": 1048576,
+    "ok": false,
+    "expert_slots": 9488,
+    "free_vram_mib": -1,
+    "prefill_tok_s": 0.0,
+    "prefill_s": 0.0,
+    "decode_tok_s": 0.0,
+    "wall_s": 35.3,
+    "needles_hit": 0,
+    "buried_math_ok": false,
+    "conv_hits": "0/5",
+    "answer_preview": "",
+    "error_tail": "strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,\n                 so a reply can differ slightly from a run without the cache (same quality:\n                 bench/results/2026-09-27-cache-parity).\n                 PROFILE, ranked by routing frequency, no eviction.\nstrata generate: pre-filled 9488 of 9488 slots from the profile in 1.0 s (12127 MB/s); slot 0 verified\nstrata generate: R4 hit path ON - resident experts are computed on the GPU\nstrata generate: 7 expert-pool workers + the host thread\nstrata generate: session is up (engine 0.1.74.2)\nstrata generate: sampling greedy\nstrata generate: token graph hit path: 9488 resident experts, decided on the device\nprefill: CPU share rule: the card's link reads 13.1 GB/s and 752 of 10240 experts are not on it (1.0 GB, a stream floor of 75 ms), 7 pool workers: chunks up to 3072 tokens take the share, experts of up to 8 tokens go to the CPU. STRATA_PREFILL_CPU_SHARE_AUTO=0 keeps 3,072 and 8; STRATA_PREFILL_CPU_SHARE_MAX / _NT set them by hand.\nprefill: the CPU share is ON by default for prompt chunks up to 3072 tokens (the idle CPU takes some of the experts the GPU would stream; answers can differ slightly from 0.1.40.3, mean KL ~0.004 below 1024 tokens, ~0.011 at 1-3K). STRATA_PREFILL_CPU_SHARE=0 turns it off, STRATA_PREFILL_CPU_SHARE_MAX=1024 keeps the old limit.\nstrata: prompt kernels: every chunk runs 40 of 40 layers on the FP16 path.\nstrata generate: prompt path borrows 481 cache slots (0.58 GiB)\nstrata generate: prefill gemm: cublasCreate: cuBLAS status 1"
+  }
+]
