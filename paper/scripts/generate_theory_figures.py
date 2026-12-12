@@ -74,7 +74,7 @@ def make_fig_axis1_incoherence():
     ax.scatter(d_3x2k, 1.0 / np.sqrt(tiled_blocks), marker="s", s=42, color=C_RED, edgecolor="#7F1D1D", lw=0.7, zorder=5, label=r"Tiled power-of-2 blocks")
     ax.scatter(d_3x2k, 2.0 / np.sqrt(3.0 * d_3x2k), marker="D", s=44, color=C_DARK, edgecolor="#001D30", lw=0.7, zorder=6)
 
-    for d_val, tb, lbl, dx in [(96, 32, "1.50x", 18), (1536, 256, "2.12x", -440)]:
+    for d_val, tb, lbl, dx in [(96, 32, "1.50x", 18), (1536, 256, "2.12x", -520)]:
         y_top = 1.0 / math.sqrt(tb)
         y_bot = 2.0 / math.sqrt(3.0 * d_val)
         ax.annotate("", xy=(d_val, y_bot * 1.06), xytext=(d_val, y_top * 0.94),
@@ -100,7 +100,7 @@ def make_fig_axis1_incoherence():
 # 2. Section 3.2: Axis 3 Right-Triangle Projection Geometry
 # ==============================================================================
 def make_fig_axis3_triangle():
-    fig, ax = plt.subplots(figsize=(5.4, 3.45))
+    fig, ax = plt.subplots(figsize=(6.4, 3.35))
     ax.set_aspect("equal")
     ax.axis("off")
     theta = math.radians(31.0)
@@ -109,17 +109,25 @@ def make_fig_axis3_triangle():
     p_norm = np.array([1.0, 0.0])
     p_ip = np.array([1.0 / math.cos(theta), 0.0])
 
-    t_arc = np.linspace(-0.08, 0.72, 120)
+    # Unit circle arc (norm = ||y||)
+    t_arc = np.linspace(-0.04, 0.62, 120)
     ax.plot(np.cos(t_arc), np.sin(t_arc), ":", color="#94A3B8", lw=1.35)
 
+    # Tangent hyperplane <y, x> = ||y||^2 passing through y and p_ip
     t_dir = np.array([-y[1], y[0]])
-    t_line = np.vstack([y + 0.24 * t_dir, p_ip - 0.14 * t_dir])
+    t_line = np.vstack([y + 0.22 * t_dir, p_ip - 0.14 * t_dir])
     ax.plot(t_line[:, 0], t_line[:, 1], "--", color=C_RED, lw=1.3, alpha=0.88)
-    ax.text(1.22, -0.17, r"$\langle y, x\rangle = \|y\|^2$", fontsize=8.2, color=C_RED, ha="center")
+    ax.text(1.25, -0.17, r"$\langle y, x\rangle = \|y\|^2$", fontsize=8.3, color=C_RED, ha="center")
 
-    ax.plot([-0.03, 1.34], [0.0, 0.0], "-", color="#CBD5E1", lw=1.35, zorder=1)
+    # Ray along code direction c with explicit arrowhead and label "quantized ray span(c)"
+    ax.add_patch(FancyArrowPatch((-0.14, 0.0), (1.37, 0.0), arrowstyle="-|>", mutation_scale=10,
+                                 color="#64748B", lw=1.3, zorder=1))
+    ax.text(1.40, 0.0, r"quantized ray $\mathrm{span}(c)$", fontsize=8.5, color="#1E293B", va="center", ha="left")
+
+    # Orthogonal drop y -> p_mse
     ax.plot([y[0], p_mse[0]], [y[1], p_mse[1]], "--", color=C_BLUE, lw=1.35)
 
+    # Right-angle markers at p_mse and y
     sq = 0.052
     ax.plot([p_mse[0] - sq, p_mse[0] - sq, p_mse[0]], [0, sq, sq], color=C_BLUE, lw=1.0)
     u_y = -y / np.linalg.norm(y)
@@ -127,6 +135,7 @@ def make_fig_axis3_triangle():
     c1, c2, c3 = y + sq * u_y, y + sq * (u_y + u_t), y + sq * u_t
     ax.plot([c1[0], c2[0], c3[0]], [c1[1], c2[1], c3[1]], color=C_RED, lw=1.0)
 
+    # Crisp vector arrows
     for end_pt, col, lw_v, zo in [
         (y, "#0F172A", 2.0, 5),
         (p_ip, C_RED, 1.5, 3),
@@ -135,25 +144,28 @@ def make_fig_axis3_triangle():
         ax.add_patch(FancyArrowPatch((0, 0), tuple(end_pt), arrowstyle="-|>", mutation_scale=12,
                                      color=col, lw=lw_v, shrinkA=0, shrinkB=2, zorder=zo))
 
-    ax.scatter([p_mse[0]], [0], s=40, color=C_BLUE, zorder=6)
-    ax.scatter([p_norm[0]], [0], s=40, color=C_GREEN, zorder=6)
-    ax.scatter([p_ip[0]], [0], s=40, color=C_RED, zorder=6)
-    ax.scatter([y[0]], [y[1]], s=40, color="#0F172A", zorder=6)
+    ax.scatter([p_mse[0]], [0], s=42, color=C_BLUE, zorder=6)
+    ax.scatter([p_norm[0]], [0], s=42, color=C_GREEN, zorder=6)
+    ax.scatter([p_ip[0]], [0], s=42, color=C_RED, zorder=6)
+    ax.scatter([y[0]], [y[1]], s=42, color="#0F172A", zorder=6)
 
     ax.add_patch(Arc((0, 0), 0.40, 0.40, angle=0, theta1=0, theta2=math.degrees(theta), color="#334155", lw=1.15))
-    ax.text(0.23, 0.055, r"$\theta$", fontsize=9.4, color="#334155")
+    ax.text(0.24, 0.055, r"$\theta$", fontsize=9.4, color="#334155")
 
-    ax.text(y[0] - 0.06, y[1] + 0.06, r"$y = Hx$", fontsize=9.2, fontweight="bold", color="#0F172A")
-    ax.text(p_mse[0] - 0.03, -0.10, r"$s_{\mathrm{mse}} c$", fontsize=8.8, fontweight="bold", color=C_BLUE, ha="center")
-    ax.text(p_norm[0] - 0.02, -0.23, r"$s_{\mathrm{norm}} c$", fontsize=8.6, fontweight="bold", color=C_GREEN, ha="center")
-    ax.add_patch(FancyArrowPatch((p_norm[0], -0.155), (p_norm[0], -0.03), arrowstyle="->", mutation_scale=8, color=C_GREEN, lw=0.95))
-    ax.text(p_ip[0] + 0.04, 0.07, r"$s_{\mathrm{ip}} c$", fontsize=9.0, fontweight="bold", color=C_RED)
-    ax.text(p_mse[0] - 0.12, 0.25, r"$\sin\theta$", fontsize=8.8, color=C_BLUE)
-    ax.text(1.06, 0.34, r"$\tan\theta$", fontsize=9.0, color=C_RED)
-    ax.text(0.45, 0.72, r"$s_{\mathrm{mse}} s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$" + "\n" + r"$\mathrm{NMSE}(s_{\mathrm{ip}}) = \tan^2\theta$",
-            fontsize=8.4, color="#1E293B", bbox=dict(boxstyle="round,pad=0.35", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.8))
-    ax.set_xlim(-0.08, 1.38)
-    ax.set_ylim(-0.30, 0.88)
+    ax.text(y[0] + 0.02, y[1] + 0.06, r"$y = Hx$", fontsize=9.2, fontweight="bold", color="#0F172A", ha="center")
+    ax.text(p_mse[0] - 0.04, -0.10, r"$s_{\mathrm{mse}} c$", fontsize=8.8, fontweight="bold", color=C_BLUE, ha="center")
+    ax.text(p_norm[0] - 0.02, -0.24, r"$s_{\mathrm{norm}} c$", fontsize=8.6, fontweight="bold", color=C_GREEN, ha="center")
+    ax.add_patch(FancyArrowPatch((p_norm[0], -0.165), (p_norm[0], -0.03), arrowstyle="->", mutation_scale=8, color=C_GREEN, lw=0.95))
+    ax.text(p_ip[0] + 0.05, 0.08, r"$s_{\mathrm{ip}} c$", fontsize=9.0, fontweight="bold", color=C_RED)
+    ax.text(p_mse[0] - 0.13, 0.25, r"$\sin\theta$", fontsize=8.8, color=C_BLUE)
+    ax.text(1.07, 0.34, r"$\tan\theta$", fontsize=9.0, color=C_RED)
+
+    # Clean formula box positioned clearly to the left of the tangent line (zero overlap)
+    ax.text(0.42, 0.78, r"$s_{\mathrm{mse}} s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$" + "\n" + r"$\mathrm{NMSE}(s_{\mathrm{ip}}) = \tan^2\theta$",
+            fontsize=8.4, color="#1E293B", ha="center", va="center",
+            bbox=dict(boxstyle="round,pad=0.35", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.85))
+    ax.set_xlim(-0.18, 1.98)
+    ax.set_ylim(-0.30, 0.94)
     ax.set_title("Right-Triangle Projection Law for Scalar Rescaling")
     fig.tight_layout()
     save_fig(fig, "fig_axis3_triangle")
@@ -209,10 +221,10 @@ def make_fig_axis2_tangent():
 
     ax.scatter([4.0], [2.0], s=68, color=C_RED, edgecolor="#7F1D1D", zorder=6)
     ax.scatter([3.0], [3.0], s=58, color="#475569", marker="s", zorder=6)
-    ax.annotate(r"Optimum $(b_K^*, b_V^*)$", xy=(4.0, 2.0), xytext=(4.25, 1.15),
+    ax.annotate(r"Optimum $(b_K^*, b_V^*)$", xy=(4.0, 2.0), xytext=(4.65, 1.85),
                 fontsize=8.2, fontweight="bold", color=C_RED,
                 arrowprops=dict(arrowstyle="->", color=C_RED, lw=1.0))
-    ax.annotate(r"Symmetric" + "\n" + r"($\frac{\gamma+1}{2\sqrt{\gamma}}\times$)", xy=(3.0, 3.0), xytext=(1.70, 3.65),
+    ax.annotate(r"Symmetric" + "\n" + r"($\frac{\gamma+1}{2\sqrt{\gamma}}\times$)", xy=(3.0, 3.0), xytext=(1.68, 3.30),
                 fontsize=8.0, color="#334155",
                 arrowprops=dict(arrowstyle="->", color="#475569", lw=1.0))
 
@@ -258,9 +270,10 @@ def make_fig_vector_search():
     ax1.scatter(bs, kron, marker="*", s=78, color=C_RED, zorder=7, label=r"OPQuant $E_8$ + $H_3 \otimes H_{512}$ (zero matrix)")
 
     ax1.annotate("1.56x vs. RaBitQ\n1.28x vs. 1D (4b)",
-                 xy=(4.0, opqe8[3]), xytext=(2.05, 2.0e-6),
-                 fontsize=7.3, fontweight="bold", color=C_DARK,
-                 arrowprops=dict(arrowstyle="->", color=C_DARK, lw=0.9))
+                 xy=(4.0, opqe8[3]), xytext=(3.10, 6.0e-5),
+                 fontsize=7.2, fontweight="bold", color=C_DARK, ha="center",
+                 bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor="#CBD5E1", alpha=0.92, lw=0.6),
+                 arrowprops=dict(arrowstyle="->", color=C_DARK, lw=0.95, connectionstyle="arc3,rad=-0.12"))
     ax1.annotate("1.20x vs. 1D/RaBitQ\n(E8 Shell-1, 1b)",
                  xy=(1.0, opqe8[0]), xytext=(1.35, 7.5e-4),
                  fontsize=7.2, fontweight="bold", color=C_DARK,
