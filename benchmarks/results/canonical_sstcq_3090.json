@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-12T13:17:25.721496",
+  "timestamp": "2026-12-12T14:05:21.236537",
   "track1_synthetic": {
     "scaling": {
       "D64": {
@@ -590,7 +590,7 @@
       }
     }
   },
-  "total_wall_s": 596.8,
+  "total_wall_s": 1.3,
   "track3_dense_llms": {
     "Qwen3-4B": {
       "bf16_wt_ppl": 10.3989,
@@ -869,5 +869,26 @@
       }
     },
     "wall_s": 596.7
+  },
+  "track4_1m_scale": {
+    "n_tokens": 1048576,
+    "layout_sim": {
+      "num_layers": 36,
+      "kv_heads": 8,
+      "head_dim": 128
+    },
+    "r_k_exact": 3.5,
+    "r_v_exact": 2.0,
+    "packed_bpe": 2.875,
+    "bf16_kv_gib": 144.0,
+    "sstcq_payload_gib": 24.75,
+    "sstcq_packed_gib": 25.875,
+    "saved_gib_vs_bf16": 118.125,
+    "savings_pct_vs_bf16": 82.03,
+    "quant_1m_tokens_s": 0.346,
+    "throughput_m_vecs_per_s": 3.03,
+    "needle_top1_hits": "16/16",
+    "needle_mean_cosine": 0.995848,
+    "wall_s": 1.33
   }
 }

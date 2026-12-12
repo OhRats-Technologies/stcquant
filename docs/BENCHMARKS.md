@@ -54,3 +54,9 @@ Measured `C = MSE * 4^R` and `gap_db = 10 log10(C)` against Shannon's Gaussian r
 | `Llama-3.1-8B` | `4.01b` | `SS-TCQ-16` (unif) | `4.008` | `0.00588` | `7.733` | `0.00536` | `2.861` |
 | `Llama-3.1-8B` | `4.01b` | `SS-TCQ-64` (unif) | `4.008` | `0.00549` | `7.723` | `0.00516` | `2.849` |
 | `Llama-3.1-8B` | `4.01b` | `SS-TCQ-64` (Fisher) | `4.006` | `0.00521` | `7.696` | `0.00477` | `2.864` |
+
+## Track 4: 1M-Token (`1,048,576`) `SS-TCQ` Scale & Retrieval (`K ~3.50b`, `V ~2.00b`, `2.875` Packed bpe)
+
+* **KV Footprint (`36 layers x 8 KV heads x 128 dim x 1,048,576 tokens`):** `25.88 GiB` packed `SS-TCQ` vs. `144.00 GiB` BF16 (`118.12 GiB` saved, `82.0%` reduction).
+* **1M Quantization Latency (`fast_radius=True`, RTX 3090):** `0.35s` (`3.03 M vecs/s` across `1,048,576` vectors).
+* **1M Needle Retrieval (`16` planted needles across `1,048,576` tokens):** `16/16` top-1 recall (`mean cosine = 0.99585`).

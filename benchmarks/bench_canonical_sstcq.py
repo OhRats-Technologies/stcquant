@@ -415,6 +415,97 @@ def run_track3() -> dict:
     return out
 
 
+
+
+# ==============================================================================
+# TRACK 4: 1M-Token (1,048,576) SS-TCQ Memory, Latency & Retrieval Benchmark
+# ==============================================================================
+@torch.no_grad()
+def run_track4_1m() -> dict:
+    t0 = time.time()
+    n_tokens = 1_048_576
+    d_head = 128
+    print(f"\n=== [TRACK 4] 1M-Token ({n_tokens:,}) SS-TCQ Memory, Speed & Retrieval ===", flush=True)
+    q64 = SSTCQQuantizer(nu=6, device=dev)
+    signs = make_rht_signs(d_head, stages=2, seed=2026, device=dev)
+
+    # Asymmetric KV rates (e.g., K at 3.50 bpe, V at 2.00 bpe -> 2.75 bpe average payload)
+    rK_target, rV_target = 3.50, 2.00
+    kmax_k, ex_rK = find_kmax_for_rate(d_head, rK_target)
+    kmax_v, ex_rV = find_kmax_for_rate(d_head, rV_target)
+    avg_payload_bpe = 0.5 * (ex_rK + ex_rV)
+    packed_bpe = avg_payload_bpe + 0.125  # +0.125 bpe scale metadata
+
+    # Exact memory footprint for n_tokens across a 36-layer GQA-style KV layout (8 KV heads x 128 dim = 1024 dims/layer)
+    num_layers = 36
+    kv_heads = 8
+    total_elems_per_side = n_tokens * num_layers * kv_heads * d_head
+    gib = 1024.0 ** 3
+    bf16_kv_gib = (2.0 * total_elems_per_side * 2.0) / gib  # K + V in BF16 (2 bytes)
+    sstcq_payload_gib = (
+        total_elems_per_side * (ex_rK / 8.0) + total_elems_per_side * (ex_rV / 8.0)
+    ) / gib
+    sstcq_packed_gib = (total_elems_per_side * 2.0 * (packed_bpe / 8.0)) / gib
+    savings_vs_bf16_pct = (1.0 - sstcq_packed_gib / bf16_kv_gib) * 100.0
+
+    # Quantize 1,048,576 vectors (N = 1,048,576, D = 128) in 65,536-token chunks using fast_radius=True
+    g = torch.Generator(device=dev).manual_seed(42)
+    X_1m = torch.randn(n_tokens, d_head, generator=g, device=dev)
+    X_1m = X_1m / torch.sqrt((X_1m ** 2).mean(dim=-1, keepdim=True))
+    # Plant 16 distinct "needle" keys at known positions across the 1M stream
+    needle_positions = [i * (n_tokens // 16) + 7 for i in range(16)]
+    needles = X_1m[needle_positions].clone()
+
+    # Warmup on first chunk
+    _ = q64.quantize(X_1m[:65536], K_max=kmax_k, scale_lam=0.0, signs=signs, chunk=65536, fast_radius=True)
+    torch.cuda.synchronize()
+
+    t_q0 = time.time()
+    Q_1m = torch.empty_like(X_1m)
+    for st in range(0, n_tokens, 65536):
+        en = min(st + 65536, n_tokens)
+        Q_1m[st:en] = q64.quantize(
+            X_1m[st:en], K_max=kmax_k, scale_lam=0.0, signs=signs, chunk=65536, fast_radius=True
+        )
+    torch.cuda.synchronize()
+    quant_1m_s = time.time() - t_q0
+
+    # Evaluate cosine similarity and top-1 recall on all 16 planted needles across the full 1M stream
+    sims = needles @ Q_1m.T  # [16, 1,048,576]
+    pred_pos = sims.argmax(dim=-1).tolist()
+    top1_hits = sum(1 for p_gt, p_pr in zip(needle_positions, pred_pos) if p_gt == p_pr)
+    needle_cos = torch.nn.functional.cosine_similarity(needles, Q_1m[needle_positions], dim=-1).mean().item()
+
+    del X_1m, Q_1m, sims, needles
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    res = {
+        "n_tokens": n_tokens,
+        "layout_sim": {"num_layers": num_layers, "kv_heads": kv_heads, "head_dim": d_head},
+        "r_k_exact": round(ex_rK, 4),
+        "r_v_exact": round(ex_rV, 4),
+        "packed_bpe": round(packed_bpe, 4),
+        "bf16_kv_gib": round(bf16_kv_gib, 3),
+        "sstcq_payload_gib": round(sstcq_payload_gib, 3),
+        "sstcq_packed_gib": round(sstcq_packed_gib, 3),
+        "saved_gib_vs_bf16": round(bf16_kv_gib - sstcq_packed_gib, 3),
+        "savings_pct_vs_bf16": round(savings_vs_bf16_pct, 2),
+        "quant_1m_tokens_s": round(quant_1m_s, 3),
+        "throughput_m_vecs_per_s": round((n_tokens / quant_1m_s) / 1e6, 2),
+        "needle_top1_hits": f"{top1_hits}/16",
+        "needle_mean_cosine": round(needle_cos, 6),
+        "wall_s": round(time.time() - t0, 2),
+    }
+    print(
+        f"  1M Tokens ({packed_bpe:.3f} packed bpe): KV={sstcq_packed_gib:.2f} GiB vs BF16 {bf16_kv_gib:.2f} GiB "
+        f"(saves {res['saved_gib_vs_bf16']:.2f} GiB / {savings_vs_bf16_pct:.1f}%) | "
+        f"1M quant time={quant_1m_s:.2f}s ({res['throughput_m_vecs_per_s']:.2f} M vecs/s) | "
+        f"Needles={top1_hits}/16 (cos={needle_cos:.5f})",
+        flush=True,
+    )
+    return res
+
 if __name__ == "__main__":
     t_all = time.time()
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
@@ -429,6 +520,9 @@ if __name__ == "__main__":
         res_path.write_text(json.dumps(data, indent=2))
     if mode in ("3", "all"):
         data["track3_dense_llms"] = run_track3()
+        res_path.write_text(json.dumps(data, indent=2))
+    if mode in ("4", "all"):
+        data["track4_1m_scale"] = run_track4_1m()
         res_path.write_text(json.dumps(data, indent=2))
     data["total_wall_s"] = round(time.time() - t_all, 1)
     res_path.write_text(json.dumps(data, indent=2))
