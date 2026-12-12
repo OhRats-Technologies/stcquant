@@ -21,7 +21,7 @@
 \usepackage{enumitem}
 \usepackage{fancyhdr}
 \usepackage[numbers,sort&compress]{natbib}
-\setlength{\bibsep}{1.2pt}
+\setlength{\bibsep}{0pt}
 
 \definecolor{opqblue}{HTML}{0072B2}
 \definecolor{opqdark}{HTML}{004C78}
@@ -167,14 +167,7 @@ Existing quantization methods occupy specific corners of this six-axis design sp
 \section{Geometry of Basis and Rescaling (Axes 1 \& 3)}
 \label{sec:basis_scaling}
 
-We derive each axis by asking the natural sequence of design questions in order. Figure~\ref{fig:sec3} illustrates the geometry of Basis (Axis~1) and Rescaling (Axis~3).
-
-\begin{figure}[!htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig_sec3_basis_scaling.pdf}
-  \caption{\textbf{Geometry of Basis (Axis~1) and Rescaling (Axis~3).} (a) Orthogonal incoherence $\mu(H) = \max_{i,j}|H_{ij}|$ versus dimension $D$: \textsc{FWHT} saturates $1/\sqrt{D}$ at $D=2^k$, orthogonal DCT achieves $\sqrt{2/D}$ for arbitrary $D$, and Kronecker lifting $H_3 \otimes H_{2^k}$ achieves $2/\sqrt{3D}$ at $D=3\cdot 2^k$ (improving $1.50\times$--$2.12\times$ over tiled power-of-2 blocks). (b) For any quantized direction $c$ at angle $\theta$ to $y = Hx$, the three canonical scales lie on one ray: $s_{\text{mse}} c$ is the orthogonal foot onto $\mathrm{span}(c)$, $s_{\text{norm}} c$ lies on the sphere $\|y\|$, and $s_{\text{ip}} c$ meets the tangent hyperplane $\langle y, x\rangle = \|y\|^2$, yielding $\mathrm{NMSE}(s_{\text{ip}}) = \tan^2\theta$ and $s_{\text{mse}} s_{\text{ip}} = s_{\text{norm}}^2$ by similar triangles.}
-  \label{fig:sec3}
-\end{figure}
+We derive each axis by asking the natural sequence of design questions in order.
 
 \subsection{How should we eliminate outliers without storing a rotation matrix?}
 
@@ -194,11 +187,25 @@ For any orthogonal matrices $A \in O(r)$ and $B \in O(m)$ with entry bounds $\mu
 By the mixed-product property, $(A\otimes B)^\top(A\otimes B) = (A^\top A)\otimes(B^\top B) = I_r \otimes I_m = I_{rm}$. Entrywise, $|(A\otimes B)_{(i_1,j_1),(i_2,j_2)}| = |A_{i_1 i_2}|\,|B_{j_1 j_2}| \le \mu(A)\mu(B)$, with equality at the maximizing entries of $A$ and $B$.
 \end{proof}
 
-Consider the smallest non-trivial odd factor $r = 3$, which appears in common dimensions $D = 3\cdot 2^k$. Because $4 \nmid 3$, no $3\times 3$ orthogonal matrix can reach $1/\sqrt{3}$: geometrically, two orthogonal unit vectors in $\mathbb{R}^3$ cannot both point near the flat cube corners $(\pm 1/\sqrt{3}, \pm 1/\sqrt{3}, \pm 1/\sqrt{3})$, since dot products of $\pm 1$ triples equal $\pm 1$ or $\pm 3$, never $0$. Pulling one coordinate down to restore orthogonality forces another coordinate up to at least $2/3$. The zero-storage symmetric Householder reflector $H_3 = I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top$ saturates this exact $O(3)$ minimax limit (\thmlink{o3_ref}{thm:o3_minimax}{see Theorem~\ref{thm:o3_minimax}} in Appendix~\ref{app:o3_proof}), yielding $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions (Figure~\ref{fig:sec3}a). Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$.
+Consider the smallest non-trivial odd factor $r = 3$, which appears in common dimensions $D = 3\cdot 2^k$. Because $4 \nmid 3$, no $3\times 3$ orthogonal matrix can reach $1/\sqrt{3}$: geometrically, two orthogonal unit vectors in $\mathbb{R}^3$ cannot both point near the flat cube corners $(\pm 1/\sqrt{3}, \pm 1/\sqrt{3}, \pm 1/\sqrt{3})$, since dot products of $\pm 1$ triples equal $\pm 1$ or $\pm 3$, never $0$. Pulling one coordinate down to restore orthogonality forces another coordinate up to at least $2/3$. The zero-storage symmetric Householder reflector $H_3 = I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top$ saturates this exact $O(3)$ minimax limit (\thmlink{o3_ref}{thm:o3_minimax}{see Theorem~\ref{thm:o3_minimax}} in Appendix~\ref{app:o3_proof}), yielding $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions (Figure~\ref{fig:axis1_incoh}). Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.72\textwidth]{figures/fig_axis1_incoherence.pdf}
+  \caption{\textbf{Axis~1 orthogonal incoherence $\mu(H) = \max_{i,j}|H_{ij}|$ versus dimension $D$.} \textsc{FWHT} saturates $1/\sqrt{D}$ at $D=2^k$; Kronecker lifting $H_3 \otimes H_{2^k}$ achieves $2/\sqrt{3D}$ at $D=3\cdot 2^k$, cutting peak incoherence $1.50\times$--$2.12\times$ below tiled power-of-2 blocks.}
+  \label{fig:axis1_incoh}
+\end{figure}
 
 \subsection{Once quantized to a direction $c$, what scalar multiplier $s$ is optimal?}
 
 Suppose a rotated vector $y = Hx \neq 0$ is quantized to any code vector $c = Q(y)$ forming angle $\theta \in [0, \pi/2)$ with $y$, so its squared cosine alignment is $\alpha := \cos^2\theta = \frac{\langle y, c\rangle^2}{\|y\|_2^2 \|c\|_2^2} \in (0, 1]$. Every scalar-rescaled quantizer reconstructs $\hat{y}(s) = s c$ along the ray $\mathrm{span}(c)$. Define normalized MSE $\mathrm{NMSE}(s) := \|sc - y\|_2^2 / \|y\|_2^2$ and relative self-inner-product bias $\mathrm{Bias}(s) := (\langle y, sc\rangle - \|y\|_2^2)/\|y\|_2^2$.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.60\textwidth]{figures/fig_axis3_triangle.pdf}
+  \caption{\textbf{Axis~3 right-triangle projection law.} Along the quantized ray $\mathrm{span}(c)$, $s_{\text{mse}} c$ is the orthogonal projection of $y$, $s_{\text{norm}} c$ lies on the sphere $\|y\|$, and $s_{\text{ip}} c$ meets the tangent hyperplane $\langle y, x\rangle = \|y\|^2$, giving $s_{\text{mse}} s_{\text{ip}} = s_{\text{norm}}^2$ and $\mathrm{NMSE}(s_{\text{ip}}) = \tan^2\theta$.}
+  \label{fig:axis3_tri}
+\end{figure}
 
 \begin{theorem}[Right-Triangle Bias-MSE Parabola and Codebook Equivalence \thmback{s5_t2}{Sec.~5}]
 \label{thm:bias_mse}
@@ -216,7 +223,7 @@ Consequently:
 \end{theorem}
 
 \begin{proof}
-Look at the right triangle in Figure~\ref{fig:sec3}(b). Decompose $s c - y = (s_{\text{mse}} c - y) + (s - s_{\text{mse}}) c$. Since $s_{\text{mse}} c$ is the orthogonal projection of $y$ onto $\mathrm{span}(c)$, the two error legs are perpendicular. By Pythagoras,
+Look at the right triangle in Figure~\ref{fig:axis3_tri}. Decompose $s c - y = (s_{\text{mse}} c - y) + (s - s_{\text{mse}}) c$. Since $s_{\text{mse}} c$ is the orthogonal projection of $y$ onto $\mathrm{span}(c)$, the two error legs are perpendicular. By Pythagoras,
 \begin{equation*}
   \|sc - y\|_2^2 \;=\; \|s_{\text{mse}} c - y\|_2^2 + (s - s_{\text{mse}})^2 \|c\|_2^2 \;=\; (1 - \alpha)\|y\|_2^2 + (s - s_{\text{mse}})^2 \|c\|_2^2.
 \end{equation*}
@@ -245,14 +252,7 @@ On any cell $[a, b]$ of width $\Delta = b - a$, non-subtractive randomized round
 \section{Geometry of Packing, Shaping, and Rate Allocation (Axes 4, 5, 2 \& 6)}
 \label{sec:packing_rate}
 
-Figure~\ref{fig:sec4} summarizes the geometry of high-dimensional lattice shaping (Axes~4 \& 5) and convex asymmetric rate allocation (Axis~2).
 
-\begin{figure}[!htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig_sec4_packing_rate.pdf}
-  \caption{\textbf{Geometry of Packing/Shaping (Axes~4 \& 5) and Rate Allocation (Axis~2).} (a) Under Zador-Gersho's factorization, increasing lattice dimension $m$ reduces both the packing gap ($G(\Lambda)\cdot 2\pi e$) and the spherical-shaping gap simultaneously at strictly fixed rate. (b) For any attention asymmetry $\gamma$, the iso-budget line $b_K + b_V = B$ is tangent to the convex iso-distortion curve $\gamma 4^{-b_K} + 4^{-b_V} = c$ along the optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$.}
-  \label{fig:sec4}
-\end{figure}
 
 \subsection{Why does 1D scalar quantization lose 4.35 dB, and how do $m$-dimensional lattices recover it?}
 
@@ -261,12 +261,19 @@ Theorem~\ref{thm:bias_mse}(4) shows that higher codebook alignment $\alpha$ (low
   C_m \;=\; \underbrace{\big(G(\Lambda) \cdot 2\pi e\big)}_{\text{Axis 4: Packing}} \;\cdot\; \underbrace{\left(\frac{((m+2)/m)^{(m+2)/2}}{e}\right)}_{\text{Axis 5: Shaping}}.
 \end{equation}
 
-This factorization exposes the exact geometric role of dimension $m$ (Figure~\ref{fig:sec4}a):
+This factorization exposes the exact geometric role of dimension $m$ (Figure~\ref{fig:axes45_zador}):
 \begin{itemize}
   \item At $m=1$ (1D scalar, $G(\mathbb{Z}) = \frac{1}{12}$), $C_1 = \frac{\sqrt{3}\pi}{2} \approx 2.721\times$ ($+4.35$~dB), split between $+1.53$~dB of packing loss ($\frac{\pi e}{6}$) and $+2.81$~dB of shaping loss ($\frac{3\sqrt{3}}{e}$). Attempting to close the shaping gap via variable-rate entropy coding breaks $O(1)$ random access and recovers at most $0.09$~bits/coord at $b=2$ (since $H(p) \le 2$ bits for 4 symmetric levels).
   \item As $m$ increases, \textbf{both factors contract toward $1$ at strictly fixed rate without an entropy coder}: the shaping factor $((m+2)/m)^{(m+2)/2}/e$ decays monotonically to $1$ by high-dimensional radial concentration ($+2.81$~dB at $m=1$, $+1.06$~dB at $m=4$, $+0.50$~dB at $m=8$), while optimal lattice packing $G(\Lambda) \cdot 2\pi e$ tightens simultaneously ($+1.53$~dB at $\mathbb{Z}$, $+1.17$~dB at $D_4$, $+0.88$~dB at $E_8$, approaching $0$~dB as $m \to \infty$).
 \end{itemize}
 Thus $m$ is a free axis parameter trading decoding complexity against asymptotic distortion: $m=1$ is fastest, $m=8$ ($E_8$, $C_8 < 1.376\times$ / $+1.38$~dB) captures roughly two-thirds of the total possible $1\text{D} \to \infty\text{D}$ dB gain before decoding complexity escalates at $m=24$ (Leech $\Lambda_{24}$, $+0.68$~dB).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.68\textwidth]{figures/fig_axes45_zador.pdf}
+  \caption{\textbf{Axes~4 \& 5 Zador-Gersho dimensional convergence.} Increasing lattice dimension $m$ reduces both the packing gap ($G(\Lambda)\cdot 2\pi e$) and the spherical-shaping gap simultaneously at fixed rate.}
+  \label{fig:axes45_zador}
+\end{figure}
 
 \subsection{How do we index $q^m$ lattice points with zero lookup tables?}
 
@@ -291,6 +298,13 @@ Theorem~\ref{thm:voronoi_bijection} holds for any dimension $m$, lattice basis $
 
 In softmax attention, Value perturbations contract inside the simplex ($\|\sum_i w_i(\hat{v}_i - v_i)\|_2^2 \le \varepsilon_V^2$, independent of $N$), while Key perturbations distort weights multiplicatively by $e^{\pm 2\beta \varepsilon_K}$. Modeling coupled distortion across $L$ layers with Key sensitivities $\gamma_{K,\ell} > 0$ and Value sensitivities $\gamma_{V,\ell} > 0$ under average rate $\bar{b}$ (total budget $B = 2L\bar{b}$) as $\sum_{\ell=1}^L (\gamma_{K,\ell} 4^{-b_{K,\ell}} + \gamma_{V,\ell} 4^{-b_{V,\ell}})$ yields a single unified allocation law.
 
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.66\textwidth]{figures/fig_axis2_tangent.pdf}
+  \caption{\textbf{Axis~2 convex iso-distortion tangent.} The iso-budget line $b_K + b_V = B$ is tangent to the convex distortion contours $\gamma 4^{-b_K} + 4^{-b_V} = c$ along the optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$.}
+  \label{fig:axis2_tan}
+\end{figure}
+
 \begin{theorem}[Asymmetric Rate Allocation, Flat-Basin Sensitivity, Mixed-Radix Snapping, and Axis-2/6 Decoupling \thmback{s5_t5}{Sec.~5}]
 \label{thm:rate_law}
 Let $G_K = (\prod_\ell \gamma_{K,\ell})^{1/L}$ and $G_V = (\prod_\ell \gamma_{V,\ell})^{1/L}$ be the geometric-mean sensitivities, and $\gamma := G_K / G_V$.
@@ -305,7 +319,7 @@ Let $G_K = (\prod_\ell \gamma_{K,\ell})^{1/L}$ and $G_V = (\prod_\ell \gamma_{V,
   \begin{equation}
     \frac{\mathcal{E}(\gamma, \hat{b}_K, \hat{b}_V)}{\mathcal{E}(\gamma, b_K^*, b_V^*)} \;=\; \frac{\sqrt{\rho} + 1/\sqrt{\rho}}{2},
   \end{equation}
-  so a $2\times$ estimation error ($\rho \in [\tfrac{1}{2}, 2]$) costs $<6.1\%$ distortion (Figure~\ref{fig:sec4}b).
+  so a $2\times$ estimation error ($\rho \in [\tfrac{1}{2}, 2]$) costs $<6.1\%$ distortion (Figure~\ref{fig:axis2_tan}).
   \item \textbf{Mixed-radix rate snapping:} Shifting off the continuous optimum by $|\eta| \le \frac{1}{2}\log_2 r$ multiplies distortion by at most $(r + 1/r)/2$. While power-of-2 integer bit-widths ($r=2$) incur up to $5/4 = 1.25\times$ ($0.97$~dB) rounding loss, snapping onto mixed-radix levels with adjacent ratio $\le 3/2$ (half-step $r = \sqrt{3/2}$) cuts worst-case rounding loss to $<1.021\times$ ($<0.09$~dB).
 \end{enumerate}
 \end{theorem}
@@ -354,7 +368,7 @@ We evaluate 100,000 unit-normalized 1,536-dim \texttt{OpenAI3} DBpedia embedding
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_vec_e8_10seed.pdf}
-  \caption{\textbf{Empirical verification of Axes 1, 3, 4, and 5 on \texttt{OpenAI3-1536} (100K train, 1K query, 10 Haar seeds).} (a) Across $b=1..4$, bijective $E_8/qE_8 + s_{\text{ip}}$ cuts $D_{\text{prod}}$ by $1.20\times$--$1.28\times$ below 1D \textsc{EDEN}/\textsc{OPQuant}, $1.20\times$--$1.56\times$ below Extended \textsc{RaBitQ}, and $3.20\times$--$7.28\times$ below $\textsc{TurboQuant}_{\text{prod}}$. Red stars show zero-matrix global $H_3 \otimes H_{512}$ (2-stage RHT + $E_8$), matching dense Haar-1536 to within $0.9\%$. (b) Across 10 seeds, $E_8/qE_8$ achieves the highest Recall@1 at every bit-width.}
+  \caption{\textbf{10-seed vector search on \texttt{OpenAI3-1536} (100K train, 1K query).} (a) Inner-product distortion $D_{\text{prod}}$ across $b=1..4$, including zero-matrix $H_3 \otimes H_{512}$ (red stars). (b) Matched Haar-1536 Recall@1 (mean $\pm$ std).}
   \label{fig:vec_e8}
 \end{figure}
 
@@ -417,7 +431,7 @@ We then test Theorem~\ref{thm:rate_law}(2)'s zero-shot two-probe rule across six
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_axis2_gamma_6models.pdf}
-  \caption{\textbf{Empirical verification of Axis 2 asymmetric rate allocation.} (a) Measured WikiText-103 KL across 17 $(b_K, b_V)$ pairs on \texttt{Qwen3-4B}; yellow boxes mark the optimal ridge. (b) Worst-case KL regret across budgets $B\in\{6,8\}$ for zero-shot two-probe calibration vs. fixed 2-bit gap and symmetric splits across six architectures.}
+  \caption{\textbf{Axis~2 asymmetric rate verification.} (a) Measured 8K WikiText-103 KL grid on \texttt{Qwen3-4B} (yellow boxes mark the optimal ridge). (b) Worst-case KL regret across budgets $B\in\{6,8\}$ for six LLM architectures.}
   \label{fig:axis2}
 \end{figure}
 
@@ -451,27 +465,27 @@ Two-probe calibration hits or statistically ties the empirical oracle on \textbf
 \subsection{Axes 1, 2, 4, 5 \& 6 on Dense LLMs: \texttt{Phi-3.5-mini}, \texttt{Qwen3-4B}, and \texttt{Llama-3.1-8B}}
 \label{sec:exp_dense}
 
-Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main} verify all six axes together on live dense LLMs: non-power-of-2 global mixing ($H_3 \otimes H_{32}$) on \texttt{Phi-3.5-mini} ($D=96$, 4K WikiText-103), and progressive stacking of 1D $\to$ $E_8/qE_8$ $\to$ mixed-radix $\to$ decoupled Axis-2/6 Fisher water-filling on \texttt{Qwen3-4B} and \texttt{Llama-3.1-8B} across 8K WikiText-103, GSM8K ($n=100$), Clean RULER 32K, and stratified LongBench-E ($n=312$, 13 tasks).
+We evaluate non-power-of-2 global mixing ($H_3 \otimes H_{32}$) on \texttt{Phi-3.5-mini} ($D=96$, 4K WikiText-103; Figure~\ref{fig:phi35}) and progressive stacking of 1D $\to$ $E_8/qE_8$ $\to$ mixed-radix $\to$ decoupled Axis-2/6 Fisher water-filling on \texttt{Qwen3-4B} and \texttt{Llama-3.1-8B} across 8K WikiText-103, GSM8K ($n=100$), RULER 32K, and stratified LongBench-E ($n=312$, 13 tasks; Figure~\ref{fig:dense_llm} and Table~\ref{tab:llm_main}).
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig_axis1_axis6_stack.pdf}
-  \caption{\textbf{Axis 1 global Kronecker mixing and progressive stacking of Axes 2, 4, 5, and 6 on dense LLMs.} (a) On \texttt{Phi-3.5-mini} ($D=96 = 3\cdot 32$, 4K WikiText-103), zero-storage global $H_3 \otimes H_{32}$ cuts KL $1.18\times$ on 1D and $1.57\times$ on $E_8$ vs. tiled $3\times\textsc{FWHT-32}$. (b) On \texttt{Llama-3.1-8B} and \texttt{Qwen3-4B} (8K WikiText-103), combining $E_8/qE_8$, mixed-radix allocation, and 1-pass decoupled Axis-2/6 Fisher water-filling ($\sim 1$~s calibration) cuts KL $1.82\times$ below 1D \textsc{OPQuant} at 3.12~bpe and $1.57\times$--$2.75\times$ below \textsc{TurboQuant} (3.5b, 3.625 packed bpe) at matched memory.}
-  \label{fig:axis16}
+  \includegraphics[width=0.64\textwidth]{figures/fig_phi35_kronecker.pdf}
+  \caption{\textbf{Axis~1 global $H_3 \otimes H_{32}$ on \texttt{Phi-3.5-mini} ($D=96$, 4K WikiText-103).} Zero-storage global mixing cuts KL by $1.18\times$ on 1D and $1.57\times$ on $E_8$ relative to tiled $3\times\textsc{FWHT-32}$.}
+  \label{fig:phi35}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig_llm_and_1m.pdf}
-  \caption{\textbf{Dense LLM rate-distortion and million-token single-GPU serving.} (a) On \texttt{Qwen3-4B} (8K WikiText-103), \textsc{OPQuant} $E_8/qE_8$ shifts the entire asymmetric Pareto frontier downward, reaching KL $0.062$ and $90\%$ GSM8K at 3.313 bpe with zero residual buffer. (b) On one 24~GB RTX~3090 serving \texttt{Qwen4-35B-A3B}, asymmetric KV compression plus per-row \texttt{Q8} sparse-indexer compression ($3.88\times$) reduces 1M-token attention state to 4.46~GiB (4.73~GiB with shared RoPE/pages), fitting 1,048,576 tokens completely in VRAM where \texttt{q4\_0} and \texttt{INT8} OOM. (c) Across 5 randomized seeds $\times$ 3 RULER tasks at 1M context, \textsc{OPQuant} achieves 15/15 exact passes (Wilson 95\% CI $[79.6\%, 100\%]$).}
-  \label{fig:llm_1m}
+  \includegraphics[width=\textwidth]{figures/fig_dense_llm_frontier.pdf}
+  \caption{\textbf{Dense GQA LLM evaluation (8K WikiText-103).} (a) Rate-distortion frontier on \texttt{Qwen3-4B}. (b) Matched-memory KL progression across Axes~2, 4, 5, and 6 on \texttt{Llama-3.1-8B} and \texttt{Qwen3-4B}.}
+  \label{fig:dense_llm}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[!htbp]
   \centering
   \footnotesize
   \setlength{\tabcolsep}{4.5pt}
-  \caption{\textbf{Cross-model LLM evaluation (single RTX~3090, 24~GB).} Packed bpe includes all scales and metadata. \textbf{Top:} Dense GQA models on 8K WikiText-103 KL, GSM8K ($n=100$, greedy), Clean RULER 32K (6 queries/method), and LongBench-E ($n=312$, 13 tasks). \textbf{Bottom:} Million-token serving on \texttt{Qwen4-35B-A3B} (all 10,240 experts resident in VRAM; 1M RULER $= 5$ randomized seeds $\times$ 3 tasks $= 15$ queries with Wilson 95\% CI).}
+  \caption{\textbf{Dense LLM benchmark comparison (single RTX~3090, 24~GB).} Packed bpe includes all scales and metadata. Evaluates 8K WikiText-103 KL, GSM8K ($n=100$, greedy), RULER 32K, and stratified LongBench-E ($n=312$, 13 tasks).}
   \label{tab:llm_main}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lccccccc@{}}
@@ -499,30 +513,49 @@ Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main
     \textsc{TurboQuant}-MSE (3.0b) & 3.125 & 0.4001 & 54.0\% & 0.0\% & -- & -- & -- \\
     \textbf{\textsc{OPQuant} $E_8$ mixed-radix ($q_V{=}3$)} & \textbf{2.917} & \textbf{0.1607} & -- & -- & -- & -- & -- \\
     \textsc{TurboQuant} (2.5b, official) & 2.625 & 2.1673 & 11.0\% & -- & 0.1213 & 80.0\% & 46.65 \\
-    \midrule
-    \multicolumn{8}{c}{\textbf{Million-Token Consumer-GPU Serving (\texttt{Qwen4-35B-A3B}, RTX~3090 24~GB, 100\% VRAM)}} \\
-    \midrule
-    \textbf{Configuration} & \textbf{1M KV + Indexer} & \textbf{Free VRAM} & \textbf{Passkey / Math / Conv.} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M} & \textbf{Prefill (1M)} \\
-    \midrule
-    \texttt{q4\_0} (\texttt{K4/V4} + FP32 indexer) & 6.88 GiB (7.14 total) & OOM (1M) & 3/3 / PASS / 5/5 (640K) & 100.0\% (3/3) & 100.0\% (3/3) & OOM & OOM \\
-    \textbf{\textsc{OPQuant} (K4/V2 + 8-bit indexer)} & \textbf{4.46 GiB (4.73 total)} & \textbf{215 MiB (1M)} & \textbf{3/3 / PASS / 5/5 (1M)} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{15/15 [79.6, 100]\%} & \textbf{1,174 tok/s} \\
     \bottomrule
   \end{tabular}
   }
 \end{table}
 
 \begin{itemize}
-  \item \textbf{Axis 1 on non-power-of-2 heads (\texttt{Phi-3.5-mini}, $D=96$):} Replacing tiled $3\times\textsc{FWHT-32}$ with zero-storage global $H_3 \otimes H_{32}$ cuts 4K WikiText KL by $1.18\times$ on 1D \texttt{K3/V3} ($0.0866 \to 0.0736$) and $1.57\times$ on $E_8$ \texttt{K3/V3} ($0.1204 \to 0.0766$, $+3.06\%$ Top-1), confirming Theorem~\ref{thm:kronecker} and Theorem~\ref{thm:o3_minimax} directly inside live attention heads (Figure~\ref{fig:axis16}a).
+  \item \textbf{Axis 1 on non-power-of-2 heads (\texttt{Phi-3.5-mini}, $D=96$):} Replacing tiled $3\times\textsc{FWHT-32}$ with zero-storage global $H_3 \otimes H_{32}$ cuts 4K WikiText KL by $1.18\times$ on 1D \texttt{K3/V3} ($0.0866 \to 0.0736$) and $1.57\times$ on $E_8$ \texttt{K3/V3} ($0.1204 \to 0.0766$, $+3.06\%$ Top-1), confirming Theorem~\ref{thm:kronecker} and Theorem~\ref{thm:o3_minimax} directly inside live attention heads (Figure~\ref{fig:phi35}).
   \item \textbf{Axes 2, 4, 5 \& 6 progressive stack on \texttt{Llama-3.1-8B}:} At matched 3.12~bpe, switching on each theoretical axis produces strictly monotonic KL drops: 1D integer \texttt{K4/V2} ($0.0507$) $\to$ $E_8$ integer \texttt{K4/V2} ($0.0395$) $\to$ $E_8$ mixed-radix following $\hat{\gamma}=4.89$ ($0.0310$) $\to$ decoupled Axis-2/6 1-pass Fisher water-filling ($0.0278$, $1.82\times$ below 1D in less memory, calibrated in $1.05$~s). At matched 3.63~bpe, \textsc{OPQuant} $E_8$ reaches KL $0.0156$ (uniform layers) and $0.0142$ (decoupled Axis-2/6), beating \textsc{TurboQuant} 3.5b ($0.0223$, official KV configuration totaling 3.625 packed bpe with FP16 norms) by $1.57\times$ at the exact same memory. On stratified LongBench-E ($n=312$, 13 tasks), \textsc{OPQuant} ($3.313$ bpe) scores \textbf{50.44}, matching \texttt{BF16} ($51.54$, 95\% CI $[-3.38, +1.18]$), \textsc{TurboQuant} 3.5b ($49.21$, CI $[-2.11, +4.90]$), and official \textsc{KIVI-2b} ($48.22$, CI $[-3.78, +7.92]$) while running $1.79\times$ faster than \textsc{TurboQuant} ($27.0$ vs. $48.2$~min).
   \item \textbf{Asymmetric ridge, $E_8$, and decoupled Axis-2/6 on \texttt{Qwen3-4B}:} At matched per-head 3.125~bpe, 1D \textsc{OPQuant} cuts KL $4.25\times$ below symmetric \texttt{K3/V3} ($0.128$ vs. $0.542$) and $3.13\times$ below \textsc{TurboQuant}-MSE 3.0b ($0.400$), while $E_8/qE_8$ cuts KL further to $0.1019$ (and $1.52\times$ at 4.125~bpe: $0.0317 \to 0.0208$). At 3.624~bpe, decoupled Axis-2/6 Fisher ($0.78$~s) + $E_8$ reaches \textbf{KL $0.0402$} ($1.92\times$ below uniform-layer $E_8$ and $2.75\times$ below \textsc{TurboQuant} 3.5b at $0.1105$). Pairing block-32 Keys with $E_8/4E_8$ Values ($3.313$ bpe, zero residual buffer) reaches \textbf{KL $0.0616$ and $90.0\%$ GSM8K}, matching \textsc{KIVI-2b}'s short-context GSM8K ($91\%$, aided by its 128-token \texttt{BF16} residual buffer) with $2.07\times$ lower 8K WikiText KL and $100\%$ RULER 32K.
 \end{itemize}
 
+\clearpage
 \subsection{Axis 6: Sparse Support and Million-Token Serving on One 24~GB GPU}
 \label{sec:exp_1m}
 
-As a full-scale systems instantiation of the six-axis framework, we deploy fused Ampere (\texttt{sm\_86}) CUDA kernels for \textsc{OPQuant} inside a C++/CUDA inference engine serving \texttt{Qwen4-35B-A3B} (10 query-sparse attention layers, 2 KV heads/layer, $D=256$, all 10,240 MoE experts and multi-token prediction heads resident in VRAM) on a single 24~GB RTX~3090 (Table~\ref{tab:llm_main} bottom and Figure~\ref{fig:llm_1m}b--c).
+As a full-scale systems instantiation of the six-axis framework, we deploy fused Ampere (\texttt{sm\_86}) CUDA kernels for \textsc{OPQuant} inside a C++/CUDA inference engine serving \texttt{Qwen4-35B-A3B} (10 query-sparse attention layers, 2 KV heads/layer, $D=256$, all 10,240 MoE experts and multi-token prediction heads resident in VRAM) on a single 24~GB RTX~3090 (Figure~\ref{fig:qwen4_1m} and Table~\ref{tab:qwen4_1m}).
 
-At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routing indexers requires 6.88~GiB (7.14~GiB with 0.266~GiB shared RoPE and page tables) and OOMs past 655K tokens. Combining asymmetric KV compression (4.141~GiB) with Axis~6 per-row \texttt{Q8} sparse-indexer compression ($1.250 \to 0.322$~GiB, exact $3.88\times$) shrinks the total 1M-token attention footprint to \textbf{4.463~GiB} (4.729~GiB with shared RoPE/pages), fitting completely inside 24~GB VRAM with 215~MiB free. The engine sustains 1,174~tok/s prefill and 118.9~tok/s multi-token decode, passes 3/3 passkeys, buried math (\$549), and 5/5 conversation recall at 1,040,000 tokens, ties \texttt{q4\_0} on the AA-LCR long-context reasoning benchmark ($2/17$ vs. $2/17$ exact match), and achieves \textbf{15/15 exact passes} across 5 randomized seeds $\times$ 3 RULER tasks at 1M context ($\approx 951\text{K}$ prefix; Wilson 95\% CI $[79.6\%, 100\%]$).
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{figures/fig_qwen4_1m_serving.pdf}
+  \caption{\textbf{Million-token serving of \texttt{Qwen4-35B-A3B} on one 24~GB RTX~3090.} (a) Total VRAM breakdown at 1,048,576 tokens. (b) RULER exact recall scaling up to 1M context (5 randomized seeds $\times$ 3 tasks, Wilson 95\% CI).}
+  \label{fig:qwen4_1m}
+\end{figure}
+
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \caption{\textbf{Million-token single-GPU serving on \texttt{Qwen4-35B-A3B} (RTX~3090, 24~GB, 100\% VRAM).} 1M RULER evaluates 5 randomized seeds $\times$ 3 tasks ($n=15$, $\approx 951\text{K}$-token prefix) with Wilson 95\% CI.}
+  \label{tab:qwen4_1m}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    \textbf{Configuration} & \textbf{1M KV + Indexer} & \textbf{Free VRAM} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M ($n{=}15$)} & \textbf{Prefill / Decode} \\
+    \midrule
+    \texttt{q4\_0} (\texttt{K4/V4} + FP32 indexer) & 6.88 GiB (7.14 total) & OOM (1M) & 100.0\% (3/3) & 100.0\% (3/3) & OOM & OOM \\
+    \textbf{\textsc{OPQuant} (K4/V2 + 8-bit indexer)} & \textbf{4.46 GiB (4.73 total)} & \textbf{215 MiB} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{15/15 [79.6, 100]\%} & \textbf{1,174 / 118.9 tok/s} \\
+    \bottomrule
+  \end{tabular}
+  }
+\end{table}
+
+At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routing indexers requires 6.88~GiB (7.14~GiB including 0.266~GiB shared RoPE and page tables) and runs out of memory past 655K tokens. Combining asymmetric KV compression (4.141~GiB) with Axis~6 per-row \texttt{Q8} sparse-indexer compression ($1.250 \to 0.322$~GiB, exact $3.88\times$) shrinks the total 1M-token attention footprint to \textbf{4.463~GiB} (4.729~GiB with shared RoPE and page tables), fitting completely inside 24~GB VRAM with 215~MiB free. The engine sustains 1,174~tok/s prefill and 118.9~tok/s multi-token decode while achieving \textbf{15/15 exact passes} across 5 randomized seeds $\times$ 3 RULER tasks at 1M context ($\approx 951\text{K}$ prefix; Wilson 95\% CI $[79.6\%, 100\%]$).
 
 \clearpage
 % ==============================================================================
@@ -532,7 +565,7 @@ At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routi
 Online vector and attention quantization reduces cleanly to six orthogonal design axes. Solving each axis from first principles: zero-storage Kronecker orthogonal transforms, right-triangle bias-MSE rescaling, bijective $m$-dimensional nested Voronoi lattices $\Lambda/q\Lambda$ that tighten both packing and shaping gaps at fixed rate, and decoupled asymmetric water-filling with mixed-radix snapping, replaces ad-hoc precision heuristics with a single smooth theoretical and algorithmic family. Instantiated with Hadamard/Householder transforms and $E_8$ lattices across 10-seed vector search, six LLM architectures, and million-token single-GPU serving, every empirical measurement tracks the theory directly.
 
 \FloatBarrier
-{\small
+{\footnotesize\setlength{\parskip}{0pt}\setlength{\bibsep}{0pt}\linespread{0.94}\selectfont
 \bibliographystyle{plainnat}
 \bibliography{references}
 }
