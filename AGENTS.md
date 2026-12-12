@@ -89,8 +89,10 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
   * Separate follow-up note (kept outside the main LLM KV paper): IBM Quantum Heron QPU shot-complexity comparison of depth-1 $H^{\otimes 8}$ SWAP/Hadamard inner-product estimation vs. classical $b$-bit `OPQuant` $s_{\text{ip}}$.
 
 ## Latest Session State (2026-12-11)
-- **Full handoff ledger:** See `docs/SESSION_STATE.md` for all completed JSON results, live GPU queue PIDs/logs, and remaining E2/F drop-in steps.
+- **Status:** Submission-ready. All unattended GPU tracks (D, E1, E2, F) completed and integrated into `paper/main.tex` and `paper/main.pdf`.
 - **Lean 4:** 61 theorems/lemmas verified across 5 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only).
-- **Manuscript:** `paper/main.tex` + `paper/main.pdf` (14 pages, 6 figures including the tight 2-panel `fig6_pareto_walls.pdf`, zero overfull hboxes, zero double-blind leaks).
-- **Completed:** Track D-Stage2 preregistered 6-model $\hat{\gamma}_{42}$ verification (`0d84fc4`, SHA `6882fc9`, verdict `PASS_ADAPTIVE`: 11/12 hit-or-tie, 1.021x mean / 1.158x max regret; strictly blind 4-model subtotal 7/8 hit-or-tie, 1.031x mean / 1.158x max regret) and Track E1 official `KIVI-2b (g=32, R=128)` on `Qwen3-4B` (`62de70b`, KL `0.128`, GSM8K `91.0%`, RULER 32K `84.7%`).
-- **Running unattended on RTX 3090 (`/tmp/run_tracks_ef.sh`, PID `1968562`, log `/tmp/opq_tracks_ef.log`):** Track E2 (`Llama-3.1-8B` official KIVI-2b LongBench-E; WikiText KL `0.1856` and GSM8K `85.0%` already recorded) followed by Track F (5-seed / 15-query 1M-token RULER on `Qwen4-35B-A3B` with Wilson 95% CI).
+- **Manuscript:** `paper/main.tex` + `paper/main.pdf` (14 pages, 6 vector figures, zero overfull hboxes, zero undefined references, zero double-blind leaks).
+- **Headline Verified Results:**
+  - **Track D (`0d84fc4`, SHA `6882fc9`):** Preregistered 6-model zero-shot $\hat{\gamma}_{42}$ verification verdict `PASS_ADAPTIVE` (`11/12` hit-or-tie, `1.021x` mean / `1.158x` max regret; strictly blind 4-model subtotal `7/8`, `1.031x` mean / `1.158x` max).
+  - **Tracks E1/E2 (`62de70b`, `08e8ce5`):** Official `KIVI-2b (g=32, R=128)` on `Qwen3-4B` (KL `0.1277`, GSM8K `91.0%`, RULER 32K `84.7%`) and `Llama-3.1-8B` (KL `0.1856`, GSM8K `85.0%`, LongBench-E `48.22`).
+  - **Track F (`83e7d8e`):** 5-seed / 15-query 1M-token RULER on `Qwen4-35B-A3B` (`15/15` exact passes, Wilson 95% CI `[79.6%, 100.0%]`, 100% VRAM on one 24 GB RTX 3090).

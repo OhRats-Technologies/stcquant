@@ -497,7 +497,7 @@ def make_fig5():
     # --- Panel C: Qwen4-35B-A3B RULER Scaling (128K -> 512K -> 1M) ---
     has_ms = bool(r1m_ms and "summary" in r1m_ms and r1m_ms["summary"].get("total_queries", 0) >= 15)
     r1m_val = r1m_ms["summary"]["mean_fractional_score"] * 100.0 if has_ms else 100.0
-    ctxs = ["128K\n(121K tok)", "512K\n(487K tok)", "1M\n(955K, n=15)" if has_ms else "1M\n(955K tok)"]
+    ctxs = ["128K\n(121K tok)", "512K\n(487K tok)", "1M\n(951K, n=15)" if has_ms else "1M\n(955K tok)"]
     xc = np.arange(len(ctxs))
     q4_scores = [100.0, 100.0, 0.0]
     opq_scores = [100.0, 100.0, r1m_val]
@@ -517,8 +517,13 @@ def make_fig5():
             ax3.text(bar.get_x() + bar.get_width()/2, 6.0, "OOM", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color="#B91C1C")
     for i, bar in enumerate(bc2):
         h = bar.get_height()
-        lbl = f"{h:.1f}%" if (i == 2 and has_ms and h < 99.95) else "100%"
-        ax3.text(bar.get_x() + bar.get_width()/2, h + 1.8, lbl, ha="center", va="bottom", fontsize=7.4, fontweight="bold", color=C_OPQ_DARK)
+        if i == 2 and has_ms:
+            ex_n = r1m_ms["summary"]["exact_passes"]
+            tot_n = r1m_ms["summary"]["total_queries"]
+            lbl = f"{ex_n}/{tot_n}"
+        else:
+            lbl = "100%"
+        ax3.text(bar.get_x() + bar.get_width()/2, h + 2.2, lbl, ha="center", va="bottom", fontsize=7.4, fontweight="bold", color=C_OPQ_DARK)
 
     ax3.set_xticks(xc)
     ax3.set_xticklabels(ctxs, fontsize=7.5)
