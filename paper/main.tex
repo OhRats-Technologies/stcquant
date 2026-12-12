@@ -13,6 +13,7 @@
 \usepackage{multirow}
 \usepackage{xcolor}
 \usepackage{tcolorbox}
+\tcbuselibrary{breakable}
 \usepackage{hyperref}
 \usepackage{caption}
 \usepackage{subcaption}
@@ -58,6 +59,7 @@
     fonttitle=\bfseries\footnotesize,
     title={Lemma~\thelemmacnt: #1},
     boxrule=0.75pt,
+    breakable,
     arc=2pt,
     left=6pt,right=6pt,top=4pt,bottom=4pt,
     toptitle=2.5pt,bottomtitle=2.5pt,
@@ -79,6 +81,7 @@
     fonttitle=\bfseries\footnotesize,
     title={Proposition~\thepropcnt: #1},
     boxrule=0.75pt,
+    breakable,
     arc=2pt,
     left=6pt,right=6pt,top=4pt,bottom=4pt,
     toptitle=2.5pt,bottomtitle=2.5pt,
@@ -99,6 +102,7 @@
     fonttitle=\bfseries\footnotesize,
     title={Theorem~\thethmcnt: #1},
     boxrule=0.75pt,
+    breakable,
     arc=2pt,
     left=6pt,right=6pt,top=4pt,bottom=4pt,
     toptitle=2.5pt,bottomtitle=2.5pt,
@@ -143,6 +147,7 @@
 }
 \fancyfoot[C]{\small\thepage}
 
+\raggedbottom
 \begin{document}
 
 % Full-width title + abstract header above two-column main paper
@@ -191,7 +196,7 @@ Most existing methods fix these choices together as a single recipe. We treat th
 \begin{itemize}
   \item \textbf{Rank-WF $E_8$} (Section~\ref{sec:packing_rate}): a fixed-rate realization of optimal radial bit allocation for nested $E_8$ Voronoi codes, with one nearest-point search per block, a combinatorial rank index of $0.13$--$0.15$~bits per coordinate, and conformal steps calibrated once on synthetic Gaussians.
   \item \textbf{Two-probe Key/Value calibration} (Lemma~\ref{lem:flat_basin}): two single-tensor probes recover the Key/Value sensitivity ratio, with a closed-form robustness bound, validated in a preregistered test on six LLM architectures.
-  \item \textbf{Zero-storage transforms for $D = 3\cdot 2^k$} (Section~\ref{sec:basis_scaling}): $H_3 \otimes H_{2^k}$ with the minimax-optimal $3\times 3$ factor (Lemma~\ref{lem:o3_minimax}), plus a short analysis of why a second randomized Hadamard stage matters on spike inputs (Lemma~\ref{lem:rht2}).
+  \item \textbf{Zero-storage transforms for $D = 3\cdot 2^k$} (Section~\ref{sec:basis_scaling}): $H_3 \otimes H_{2^k}$, built on the minimax-optimal $3\times 3$ factor (Lemma~\ref{lem:o3_minimax}, a known bound that we prove in short form), benchmarked against Paley $H_{12}$ lifts and dense Haar rotations.
   \item \textbf{Evaluation and system}: vector search, KV-cache compression on six LLMs, and fused CUDA kernels serving 1M-token contexts on one 24~GB GPU.
 \end{itemize}
 Classical results that we restate in our notation are credited where they appear.
@@ -250,7 +255,7 @@ We derive each axis in sequence, keeping the main text concise and placing all c
 
 Raw activations and embeddings concentrate energy in a few outlier coordinates. Applying an orthogonal matrix $H \in O(D)$ ($H^\top H = I_D$) preserves all inner products and norms ($\langle Hq, Hk\rangle = \langle q, k\rangle$) while bounding every rotated coordinate by $|(Hx)_i| \le \mu(H)\sum_j |x_j|$, where $\mu(H) := \max_{i,j}|H_{ij}|$ is the \emph{incoherence} of $H$.
 
-For any $N \times N$ orthogonal matrix, unit column norms force $1 = \sum_{i=1}^N H_{ij}^2 \le N\,\mu(H)^2$, giving the universal lower bound $\mu(H) \ge 1/\sqrt{N}$. Equality holds if and only if $\sqrt{N}\,H$ is a real Hadamard matrix, which can exist only when $N \in \{1, 2\}$ or $4 \mid N$. Whenever $N = 2^k$, Sylvester's Fast Walsh-Hadamard Transform (\textsc{FWHT}, $H_{2^k} = H_2^{\otimes k}$) saturates $1/\sqrt{N}$ in $O(N\log N)$ additions with zero stored parameters. For arbitrary $N$, the orthogonal Discrete Cosine Transform (DCT) runs in $O(N\log N)$ with $\mu = \sqrt{2/N}$ (within $\sqrt{2}\times$ of the lower bound), while exact minimax incoherence $\min_{Q\in O(N)} \max_{i,j}|Q_{ij}|$ for general odd $N$ remains open.
+For any $N \times N$ orthogonal matrix, unit column norms force $1 = \sum_{i=1}^N H_{ij}^2 \le N\,\mu(H)^2$, giving the universal lower bound $\mu(H) \ge 1/\sqrt{N}$. Equality holds if and only if $\sqrt{N}\,H$ is a real Hadamard matrix, which can exist only when $N \in \{1, 2\}$ or $4 \mid N$. Whenever $N = 2^k$, Sylvester's Fast Walsh-Hadamard Transform (\textsc{FWHT}, $H_{2^k} = H_2^{\otimes k}$) saturates $1/\sqrt{N}$ in $O(N\log N)$ additions with zero stored parameters. For arbitrary $N$, the orthogonal Discrete Cosine Transform (DCT) runs in $O(N\log N)$ with $\mu = \sqrt{2/N}$ (within $\sqrt{2}\times$ of the lower bound), while exact minimax incoherence $\min_{Q\in O(N)} \max_{i,j}|Q_{ij}|$ for general odd $N$ remains open \citep{jaming2015flat}.
 
 Whenever a dimension factors as $D = r \cdot m$, tiling independent blocks of size $m$ traps outlier energy inside each tile. Kronecker composition lifts any orthogonal factor $A \in O(r)$ against a fast transform $B \in O(m)$ into a global zero-storage transform: by the mixed-product property, $A \otimes B \in O(rm)$ and
 \begin{equation}
@@ -259,13 +264,13 @@ Whenever a dimension factors as $D = r \cdot m$, tiling independent blocks of si
 \end{equation}
 \prooflink{l1}{app:proof_kronecker}
 
-For the smallest non-trivial odd factor $r = 3$, no $3\times 3$ orthogonal matrix can reach $1/\sqrt{3}$: geometrically, two orthogonal unit vectors in $\mathbb{R}^3$ cannot both align with the flat cube corners $(\pm 1/\sqrt{3}, \pm 1/\sqrt{3}, \pm 1/\sqrt{3})$, since dot products of $\pm 1$ triples equal $\pm 1$ or $\pm 3$, never $0$. Pulling one coordinate down to restore orthogonality forces another up to at least $2/3$:
+For the smallest non-trivial odd factor $r = 3$, no $3\times 3$ orthogonal matrix can reach $1/\sqrt{3}$: geometrically, two orthogonal unit vectors in $\mathbb{R}^3$ cannot both align with the flat cube corners $(\pm 1/\sqrt{3}, \pm 1/\sqrt{3}, \pm 1/\sqrt{3})$, since dot products of $\pm 1$ triples equal $\pm 1$ or $\pm 3$, never $0$. Pulling one coordinate down to restore orthogonality forces another up to at least $2/3$. This is the $n=3$ case of the flat-orthogonal-matrix problem of \citet{jaming2015flat}; \citet{teixeira2026deepholes} recently proved the bound with a complete classification of the extremal matrices (which include $-H_3$). We include a short proof for completeness:
 
 \begin{lemmabox}{Exact $O(3)$ Minimax Incoherence}{lem:o3_minimax}
 Every orthogonal matrix $Q \in O(3)$ satisfies $\max_{i,j}|Q_{ij}| \ge \frac{2}{3}$. Moreover, the symmetric Householder reflector $H_3 := I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top$ is orthogonal, involutive ($H_3^2 = I_3$), and attains this lower bound with $\mu(H_3) = \frac{2}{3}$ (as does any signed row or column permutation of $H_3$). \prooflink{l2}{app:proof_o3}
 \end{lemmabox}
 
-Combining Eq.~\eqref{eq:kronecker} and Lemma~\ref{lem:o3_minimax} gives $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions with zero stored matrix and involutive symmetry ($H_D^\top = H_D$) for every $D = 3\cdot 2^k$ (Figure~\ref{fig:axis1_incoh}). Whenever $4 \mid D$ (including $D=96=12\cdot 8$ and $D=1536=12\cdot 128$), Kronecker products with known Hadamard matrices such as Paley $H_{12} \otimes H_{2^k}$ \citep{tseng2024quipsharp,ashkboos2024quarot} attain the universal lower bound $1/\sqrt{D}$ ($13.4\%$ lower incoherence than $H_3 \otimes H_{2^k}$) at the cost of storing a non-symmetric $12\times 12$ sign matrix; we benchmark both directly in Section~\ref{sec:experiments}. Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$. A single stage collapses a 1-sparse spike to perfectly flat block norms, which is far from the block-norm spread of a Haar rotation; a second stage restores Haar-like block-norm variance for this input. We prove this only for 1-sparse inputs (Lemma~\ref{lem:rht2}) and rely on it empirically for general inputs, where the synthetic-Gaussian calibration of Section~\ref{sec:packing_rate} assumes Haar-like block statistics:
+Combining Eq.~\eqref{eq:kronecker} and Lemma~\ref{lem:o3_minimax} gives $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions with zero stored matrix and involutive symmetry ($H_D^\top = H_D$) for every $D = 3\cdot 2^k$ (Figure~\ref{fig:axis1_incoh}). Whenever $4 \mid D$ (including $D=96=12\cdot 8$ and $D=1536=12\cdot 128$), Kronecker products with known Hadamard matrices such as Paley $H_{12} \otimes H_{2^k}$ \citep{tseng2024quipsharp,ashkboos2024quarot} attain the universal lower bound $1/\sqrt{D}$ ($13.4\%$ lower incoherence than $H_3 \otimes H_{2^k}$) at the cost of storing a non-symmetric $12\times 12$ sign matrix; we benchmark both directly in Section~\ref{sec:experiments}. Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$. A single stage collapses a 1-sparse spike to perfectly flat block norms, which is far from the block-norm spread of a Haar rotation; a second stage restores Haar-like block-norm variance for this input. Lemma~\ref{lem:rht2} computes this exactly for 1-sparse inputs. For general inputs, \citet{benbasat2026rht} prove that two RHT stages make every coordinate's marginal $O(D^{-1/2})$-close to Gaussian, and that three stages give the decaying cross-coordinate covariance that block (vector) quantizers need; our $E_8$ pipeline uses two stages, so its block-level behavior on general inputs is supported empirically (Section~\ref{sec:exp_vec}) rather than proved:
 
 \begin{lemmabox}{2-Stage RHT on a 1-Sparse Spike}{lem:rht2}
 Let $H \in \mathbb{R}^{D\times D}$ be any normalized Hadamard matrix ($H_{ik}^2 = 1/D$, orthogonal rows), $e_j$ a 1-sparse unit spike, and $B \subseteq \{1,\dots,D\}$ any $m$-dimensional block. Under 1-stage RHT ($y^{(1)} = H\Sigma_1 e_j$), $\|y^{(1)}_B\|_2^2 = m/D$ deterministically (variance $0$). Under 2-stage RHT ($y^{(2)} = H\Sigma_2 H\Sigma_1 e_j$),
@@ -647,7 +652,7 @@ At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routi
 \section{Conclusion}
 \label{sec:conclusion}
 
-We organized the six design choices of online vector and KV-cache quantization around classical high-rate theory: a zero-storage rotation with \textsc{EDEN}-style scalar rescaling, a nested lattice used without radial companding, and classical bit allocation applied at three nested scales. On this footing we contributed Rank-Partitioned Water-Filled $E_8$, which realizes optimal radial allocation at strictly fixed rate without calibration data; a two-probe Key/Value calibration rule with a robustness bound, validated in a preregistered six-model test; and zero-storage $H_3 \otimes H_{2^k}$ transforms for $D = 3\cdot 2^k$. \textsc{OPQuant} lowers inner-product distortion below Extended \textsc{RaBitQ} and $\textsc{TurboQuant}_{\text{prod}}$ in vector search, matches or improves on \textsc{TurboQuant}, \textsc{KIVI}, and \textsc{PolyKV} in KV-cache KL at equal or lower memory, is better than or comparable to \textsc{NestQuant} with the same asymmetric split, and serves 1M-token contexts on a single 24~GB GPU. Open questions include a proof of block-norm statistics for general inputs under two-stage RHT, larger-sample downstream evaluations, and multi-GPU and newer-architecture kernels.
+We organized the six design choices of online vector and KV-cache quantization around classical high-rate theory: a zero-storage rotation with \textsc{EDEN}-style scalar rescaling, a nested lattice used without radial companding, and classical bit allocation applied at three nested scales. On this footing we contributed Rank-Partitioned Water-Filled $E_8$, which realizes optimal radial allocation at strictly fixed rate without calibration data; a two-probe Key/Value calibration rule with a robustness bound, validated in a preregistered six-model test; and zero-storage $H_3 \otimes H_{2^k}$ transforms for $D = 3\cdot 2^k$. \textsc{OPQuant} lowers inner-product distortion below Extended \textsc{RaBitQ} and $\textsc{TurboQuant}_{\text{prod}}$ in vector search, matches or improves on \textsc{TurboQuant}, \textsc{KIVI}, and \textsc{PolyKV} in KV-cache KL at equal or lower memory, is better than or comparable to \textsc{NestQuant} with the same asymmetric split, and serves 1M-token contexts on a single 24~GB GPU. Open questions include whether a third RHT stage \citep{benbasat2026rht} measurably helps $E_8$ block quantization on real activations, larger-sample downstream evaluations, and multi-GPU and newer-architecture kernels.
 
 {\scriptsize\linespread{0.92}\selectfont
 \setlength{\bibsep}{0.5pt}
