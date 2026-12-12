@@ -90,7 +90,7 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
 
 ## Latest Session State (2026-12-11)
 - **Status:** Complete theory-first preprint and canonical unified library (`opq/core.py`). All GPU tracks finished and integrated.
-- **Lean 4:** **70 theorems/lemmas** verified across 6 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only), including `OPQ/OptimalAxisTheory.lean` ($O(3)$ minimax $H_3$, Kronecker $H_3 \otimes H_{2^k}$, mixed-radix `< 1.021x`, 8D $E_8$ Zador-Gersho `< 1.376x`, Conway-Sloane $\Lambda/q\Lambda$ bijection, and Axis-2/6 KKT decoupling).
+- **Lean 4:** **70 theorems/lemmas** verified across 6 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only), including `OPQ/OptimalAxisTheory.lean` ($O(3)$ minimax $H_3$, Kronecker $H_3 \otimes H_{2^k}$, mixed-radix `13/12` (ratio 3/2), 8D $E_8$ Zador-Gersho `< 1.376x`, Conway-Sloane $\Lambda/q\Lambda$ bijection, and Axis-2/6 KKT decoupling).
 - **Manuscript:** *OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested $E_8$ Lattices* (Fernando Nogueira, OhRats Technologies | University of Ottawa) — `paper/main.tex` + `paper/main.pdf` (15 pages, single-column with clickable navigation header, 5 figures via `paper/scripts/generate_theory_figures.py`, zero overfull hboxes, zero undefined references).
 - **Key Verified Benchmarks:**
   - `e8_openai3_10seed_3090.json`: 10-seed Haar-1536 `OpenAI3-1536` (`E8/qE8` beats 1D EDEN and Extended RaBitQ on every metric across $b=1..4$; zero-matrix $H_3 \otimes H_{512}$ matches dense Haar within `0.9%`).

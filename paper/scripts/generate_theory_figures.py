@@ -582,7 +582,7 @@ def make_fig_qwen4_1m():
     idx_vram = [1.250, 1.250, 0.322]
     xb = np.arange(len(labels))
     wb = 0.50
-    ax1.bar(xb, base_vram, wb, color="#CBD5E1", edgecolor="#64748B", lw=0.65, label="Model Weights (19.3 GiB)")
+    ax1.bar(xb, base_vram, wb, color="#CBD5E1", edgecolor="#64748B", lw=0.65, label="Model + Experts + MTP + RoPE/Pages (19.3 GiB)")
     ax1.bar(xb, kv_vram, wb, bottom=base_vram, color=C_BLUE, edgecolor=C_NAVY, lw=0.65, label="1M KV Cache")
     ax1.bar(xb, idx_vram, wb, bottom=np.array(base_vram) + np.array(kv_vram), color=C_GREEN, edgecolor="#064E3B", lw=0.65, label="1M Sparse Indexer")
     ax1.axhline(24.0, color=C_RED, ls="--", lw=1.5, zorder=6)

@@ -7,7 +7,7 @@
     2. Meso + Macro Axis 2/6 Decoupled K/V + Per-Layer Factorization
     3. Master 3-Scale Hierarchical Water-Filling Theorem (unifying Axes 2, 5 & 6 in one theorem!)
     4. KKT non-negative water-filling (unifying bit allocation with sparse eviction)
-    5. Two-probe gamma recovery, flat-basin robustness (< 1.061x), and mixed-radix snapping (< 1.021x)
+    5. Two-probe gamma recovery, flat-basin robustness (< 1.061x), and mixed-radix snapping (13/12 at radix ratio 3/2)
     6. Attention softmax/simplex asymmetry, FWHT pullback, Q8 indexer, and 1M VRAM certificate
 -/
 import Mathlib
@@ -825,7 +825,8 @@ theorem gamma_estimation_concrete_bounds (ρ : ℝ) :
 /-! ### 2. Axis 2: Smooth Mixed-Radix Rate-Rounding Bound -/
 
 /-- **Mixed-Radix Rate-Rounding Bound**:
-If adjacent available codebook sizes have ratio `r^2 = q2 / q1` (half-step `|eta| <= (1/2) log2(r)`),
+If adjacent available radices have ratio `r = q2 / q1` (bit levels `log2 r` apart, so the
+half-step is `|eta| <= (1/2) log2(r)`),
 snapping any continuous optimal rate `b*` to the closer level multiplies distortion by at most
 `(r + 1/r) / 2`. -/
 theorem mixed_radix_rounding_penalty_bound {r η : ℝ} (hr : 1 ≤ r)
@@ -871,18 +872,12 @@ theorem mixed_radix_rounding_penalty_bound {r η : ℝ} (hr : 1 ≤ r)
     field_simp
   linarith
 
-/-- Concrete mixed-radix bound: at adjacent radix ratio `q2 / q1 <= 3/2` (`r = sqrt(3/2)`),
-worst-case snapping distortion is strictly below `1.021x` (`< 0.09 dB`), vs. `1.25x` (`0.97 dB`)
-for power-of-2 integer bit-widths. -/
+/-- Concrete mixed-radix bound: at adjacent radix ratio `r = q2 / q1 = 3/2`,
+worst-case snapping distortion is exactly `13/12` (`< 1.084x`, `0.35 dB`), vs. `5/4 = 1.25x`
+(`0.97 dB`) for integer bit-widths (`r = 2`). -/
 theorem mixed_radix_step_3_2_concrete :
-    (Real.sqrt (3 / 2 : ℝ) + 1 / Real.sqrt (3 / 2 : ℝ)) / 2 < (1021 / 1000 : ℝ) := by
-  have hs_pos : 0 < Real.sqrt (3 / 2 : ℝ) := Real.sqrt_pos.mpr (by norm_num)
-  have hs_sq : Real.sqrt (3 / 2 : ℝ) ^ 2 = 3 / 2 := Real.sq_sqrt (by norm_num)
-  have hs_gt : (1.2247 : ℝ) < Real.sqrt (3 / 2 : ℝ) := by nlinarith
-  have hs_lt : Real.sqrt (3 / 2 : ℝ) < (1.2248 : ℝ) := by nlinarith
-  have hinv_lt : 1 / Real.sqrt (3 / 2 : ℝ) < (0.8166 : ℝ) := by
-    rw [div_lt_iff₀ hs_pos]; nlinarith
-  linarith
+    ((3 / 2 : ℝ) + 1 / (3 / 2 : ℝ)) / 2 = 13 / 12 ∧ (13 / 12 : ℝ) < 1084 / 1000 := by
+  constructor <;> norm_num
 
 
 /-! ### 1. Key Softmax Perturbation Bounds & Extreme-Value Bit-Width Lower Bound -/
