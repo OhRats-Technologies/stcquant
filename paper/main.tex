@@ -85,7 +85,7 @@
   left=8pt,right=8pt,top=6pt,bottom=6pt
 }
 
-\title{\vspace*{0.65in}\Large\bfseries OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested $E_8$ Lattices}
+\title{\vspace*{0.65in}\Large\bfseries OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested Voronoi Lattices}
 \author{
   \textbf{Fernando Nogueira} \\
   OhRats Technologies \quad\textbar\quad University of Ottawa \\
@@ -101,7 +101,7 @@
 \begin{abstract}
 Online vector quantization compresses high-dimensional embeddings and Transformer key-value (KV) caches on the fly, without offline training. Existing methods typically choose a rotation, a scalar quantizer, and a precision split in isolation, leaving a sizable gap to information-theoretic limits. We present \textsc{OPQuant}, a unified quantization framework built by decomposing online compression into six independent axes: orthogonal basis design, asymmetric rate allocation, scalar rescaling, lattice packing, shaping, and sparse support.
 
-Solving each axis from first principles yields simple, lookup-table-free algorithms that close the main bottlenecks of scalar methods. We introduce zero-storage global Hadamard and Kronecker-Householder rotations for both power-of-two and non-power-of-two dimensions, exact scalar rescaling that achieves unbiased inner products without a separate residual sketch, and bijective 8D nested $E_8$ Voronoi lattices that cut the asymptotic distortion gap to Shannon's bound from $2.72\times$ down to $1.38\times$ at fixed rate. For attention, a two-probe calibration rule predicts each model's optimal key-to-value precision split in seconds and decouples cleanly from per-layer and sparse-support allocation. All analytical bounds are formally verified in Lean~4. Across nearest-neighbor search, six LLM architectures, and million-token inference on a single 24~GB GPU, \textsc{OPQuant} consistently improves over scalar baselines in both accuracy and memory.
+Solving each axis from first principles yields simple, lookup-table-free algorithms that close the main bottlenecks of scalar methods. We establish minimax zero-storage Kronecker rotations for factored dimensions, exact scalar rescaling that achieves unbiased inner products without a separate residual sketch, and bijective $m$-dimensional nested Voronoi lattices ($\Lambda/q\Lambda$) that simultaneously reduce packing and shaping losses at fixed rate. For attention, a two-probe calibration rule predicts each model's optimal key-to-value precision split in seconds and decouples cleanly from per-layer and sparse-support allocation. All analytical bounds are formally verified in Lean~4. Instantiated with Hadamard/Householder transforms and $E_8$ lattices, \textsc{OPQuant} consistently improves over scalar baselines in accuracy and memory across nearest-neighbor search, six LLM architectures, and million-token inference on a single 24~GB GPU.
 \end{abstract}
 
 \clearpage
@@ -139,13 +139,13 @@ Existing quantization methods occupy specific corners of this six-axis design sp
 \textsc{EDEN} \citep{vargaftik2022eden} introduced rotated Gaussian Lloyd-Max quantization with both MSE-optimal scaling and unbiased inner-product scaling $s_{\text{ip}} = \|x\|_2^2/\langle Rx, Q(Rx)\rangle$. \citet{benbasat2026turboquant} later showed that \textsc{EDEN}-unbiased dominates $\textsc{TurboQuant}_{\text{prod}}$ \citep{zandieh2025turboquant}, which spends one bit on a separate Johnson-Lindenstrauss sign sketch \citep{zandieh2024qjl}. Independently, \textsc{RaBitQ} \citep{gao2024rabitq} and Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} paired projection rescaling with uniform integer grids and an $O(D\log D)$ rescaling search. \textsc{PolarQuant} \citep{han2025polarquant} uses recursive polar transforms. To replace dense $O(D^2)$ Haar rotations with $O(D\log D)$ fast transforms, \textsc{DASHQuant} \citep{feng2026dashquant}, \citet{benbasat2026rht}, and \textsc{TORQUE} \citep{benbasat2026torque} analyzed single- and multi-stage randomized Hadamard transforms (RHTs), additive dithering, and outlier handling. All of these operate on scalar ($m=1$) coordinates and symmetric bit budgets.
 
 \paragraph{KV-Cache Compression.}
-\textsc{KIVI} \citep{liu2024kivi} quantizes unrotated Keys per channel and Values per token to 2 bits while retaining recent tokens in a \texttt{BF16} residual buffer. \textsc{KVQuant} \citep{hooper2024kvquant} adds pre-RoPE per-channel Key quantization, non-uniform datatypes, and sparse outlier extraction. \textsc{AsymKV} \citep{tao2025asymkv} varies Key and Value bit-widths heuristically across layers without rotation, and \textsc{PolyKV} \citep{patel2026polykv} pairs unrotated 8-bit Keys with rotated 3-bit Values. None provides a general rate-allocation law that predicts a model's optimal K/V split zero-shot, nor couples asymmetric water-filling with zero-LUT 8D lattice packing.
+\textsc{KIVI} \citep{liu2024kivi} quantizes unrotated Keys per channel and Values per token to 2 bits while retaining recent tokens in a \texttt{BF16} residual buffer. \textsc{KVQuant} \citep{hooper2024kvquant} adds pre-RoPE per-channel Key quantization, non-uniform datatypes, and sparse outlier extraction. \textsc{AsymKV} \citep{tao2025asymkv} varies Key and Value bit-widths heuristically across layers without rotation, and \textsc{PolyKV} \citep{patel2026polykv} pairs unrotated 8-bit Keys with rotated 3-bit Values. None provides a general rate-allocation law that predicts a model's optimal K/V split zero-shot, nor couples predictive asymmetric water-filling with zero-LUT nested lattice packing.
 
 \begin{table}[t]
   \centering
   \small
   \setlength{\tabcolsep}{5pt}
-  \caption{\textbf{Placement of prior art across the six axes.} \textsc{OPQuant} unifies minimax zero-storage rotations, decoupled scalar rescaling, zero-LUT $E_8/qE_8$ lattice packing/shaping, and predictive asymmetric rate allocation.}
+  \caption{\textbf{Placement of prior art across the six axes.} \textsc{OPQuant} decouples all six axes in general form rather than fixing a single transform, precision split, or scalar grid.}
   \label{tab:prior_art}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lcccccc@{}}
@@ -159,7 +159,7 @@ Existing quantization methods occupy specific corners of this six-axis design sp
     Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} & Haar / Hadamard & Symmetric & $s_{\text{ip}}$ & 1D uniform grid & Uniform \\
     \textsc{DASHQuant} \citep{feng2026dashquant} & 1-stage RHT & Symmetric & Dithered & 1D uniform & Uniform \\
     \textsc{TurboQuant}$_{\text{prod}}$ \citep{zandieh2025turboquant} & Dense Haar & Symmetric & $(b{-}1)$ + QJL & 1D Lloyd-Max & Uniform \\
-    \textbf{OPQuant (Ours)} & \textbf{\textsc{FWHT} / $H_3 \otimes H_{2^k}$} & \textbf{Predictive, mixed-radix} & \textbf{Continuous $s(\lambda)$} & \textbf{8D $E_8/qE_8$ (zero LUT)} & \textbf{Per-layer KKT + sparse routing} \\
+    \textbf{OPQuant (Ours)} & \textbf{Kronecker} & \textbf{Asymmetric} & \textbf{Continuous $s(\lambda)$} & \textbf{$m$D $\Lambda/q\Lambda$} & \textbf{KKT / sparse} \\
     \bottomrule
   \end{tabular}
   }
@@ -174,7 +174,7 @@ We derive the theory by asking the natural sequence of design questions in order
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_theory_geometry.pdf}
-  \caption{\textbf{Geometric core of the six-axis theory.} (a) \textbf{Axis 3:} For any quantized direction $c$ at angle $\theta$ to $y = Hx$, the three canonical scales lie on one ray: $s_{\text{mse}} c$ is the orthogonal foot onto $\mathrm{span}(c)$, $s_{\text{norm}} c$ lies on the sphere $\|y\|$, and $s_{\text{ip}} c$ meets the tangent hyperplane $\langle y, x\rangle = \|y\|^2$, yielding $\mathrm{NMSE}(s_{\text{ip}}) = \tan^2\theta$ and $s_{\text{mse}} s_{\text{ip}} = s_{\text{norm}}^2$ by similar triangles. (b) \textbf{Axes 4 \& 5:} Moving from 1D scalar quantization to 8D $E_8$ lattices cuts both the packing gap ($+1.53 \to +0.88$~dB) and spherical-shaping gap ($+2.81 \to +0.50$~dB) simultaneously at fixed rate. (c) \textbf{Axis 2:} The iso-budget line $b_K + b_V = B$ is tangent to the convex iso-distortion curve $\gamma 4^{-b_K} + 4^{-b_V} = c$ along the optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$.}
+  \caption{\textbf{Geometric core of the six-axis theory.} (a) \textbf{Axis 3:} For any quantized direction $c$ at angle $\theta$ to $y = Hx$, the three canonical scales lie on one ray: $s_{\text{mse}} c$ is the orthogonal foot onto $\mathrm{span}(c)$, $s_{\text{norm}} c$ lies on the sphere $\|y\|$, and $s_{\text{ip}} c$ meets the tangent hyperplane $\langle y, x\rangle = \|y\|^2$, yielding $\mathrm{NMSE}(s_{\text{ip}}) = \tan^2\theta$ and $s_{\text{mse}} s_{\text{ip}} = s_{\text{norm}}^2$ by similar triangles. (b) \textbf{Axes 4 \& 5:} Under Zador-Gersho's factorization, increasing lattice dimension $m$ reduces both the packing gap ($G_m 2\pi e$) and spherical-shaping gap simultaneously at fixed rate (e.g., $m=8$ via $E_8$ cuts total gap from $+4.35$ to $+1.38$~dB). (c) \textbf{Axis 2:} The iso-budget line $b_K + b_V = B$ is tangent to the convex iso-distortion curve $\gamma 4^{-b_K} + 4^{-b_V} = c$ along the optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$.}
   \label{fig:geometry}
 \end{figure}
 
@@ -185,26 +185,26 @@ Raw Transformer activations and embeddings concentrate energy in a handful of ou
 What is the smallest possible incoherence? Because every column of $H$ has unit Euclidean norm, $1 = \sum_{i=1}^D H_{ij}^2 \le D\,\mu(H)^2$, so $\mu(H) \ge 1/\sqrt{D}$. Whenever $D = 2^k$, the normalized Walsh-Hadamard matrix $H_{2^k}$ satisfies $|(H_{2^k})_{ij}| = 1/\sqrt{D}$ identically, saturating the bound with $O(D\log D)$ butterfly operations and zero stored parameters.
 
 \paragraph{What if $D$ is not a power of 2?}
-Modern architectures routinely use dimensions $D = 3\cdot 2^k$, such as $D = 96$ (\texttt{Phi-3.5-mini}) or $D = 1536$ (\texttt{OpenAI3}). Tiling smaller power-of-2 blocks leaves energy trapped inside each tile. Can we mix globally across all three blocks with zero matrix storage, and what is the best possible $3\times 3$ orthogonal mixing matrix?
+Tiling smaller power-of-2 blocks leaves energy trapped inside each tile. Whenever a dimension factors as $D = r \cdot m$, can we build a global, zero-storage orthogonal transform by composing small orthogonal factors?
 
-\begin{theorem}[Exact $O(3)$ Minimax Incoherence and Kronecker Lifting]
+\begin{theorem}[Kronecker Incoherence Lifting and Exact $O(3)$ Minimax Factor]
 \label{thm:o3_minimax}
-Every $3\times 3$ orthogonal matrix $Q \in O(3)$ satisfies $\max_{i,j}|Q_{ij}| \ge \frac{2}{3}$. Moreover, the zero-storage symmetric Householder reflector
+For any orthogonal matrices $A \in O(r)$ and $B \in O(m)$ with entry bounds $\mu(A)$ and $\mu(B)$, the Kronecker product $A \otimes B \in O(rm)$ is orthogonal with incoherence $\mu(A \otimes B) = \mu(A)\mu(B)$, applying in $O(rm(r + \log m))$ operations when $B$ is fast. For the smallest odd factor $r = 3$, every $Q \in O(3)$ satisfies $\max_{i,j}|Q_{ij}| \ge \frac{2}{3}$, and the zero-storage symmetric Householder reflector
 \begin{equation}
   H_3 \;=\; I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top \;=\; \frac{1}{3}\begin{pmatrix} 1 & -2 & -2 \\ -2 & 1 & -2 \\ -2 & -2 & 1 \end{pmatrix}
 \end{equation}
-is orthogonal, involutive ($H_3^2 = I_3$), and attains $\max_{i,j}|(H_3)_{ij}| = \frac{2}{3}$. For any $D = 3\cdot 2^k$, the Kronecker transform $H_D = H_3 \otimes H_{2^k}$ is orthogonal, executes in $O(D\log D)$ additions with zero stored matrices, and has exact global incoherence $\mu(H_D) = \frac{2}{\sqrt{3D}}$.
+is orthogonal, involutive ($H_3^2 = I_3$), and attains $\max_{i,j}|(H_3)_{ij}| = \frac{2}{3}$.
 \end{theorem}
 
 \begin{proof}
-Let $u, v \in \mathbb{R}^3$ be the first two columns of $Q \in O(3)$, with $\|u\|_2 = \|v\|_2 = 1$, $\langle u, v\rangle = 0$, and $|u_i|, |v_i| \le M$ for all $i$. Suppose for contradiction that $M < 2/3$. Since $u_0 v_0 + u_1 v_1 + u_2 v_2 = 0$, two of the three terms share a sign; relabeling coordinates, $|u_0 v_0| = |u_1 v_1| + |u_2 v_2|$. Because $u_1^2 + u_2^2 = 1 - u_0^2 \ge 1 - M^2$ and $u_1^2, u_2^2 \le M^2$, expanding $(M^2 - u_1^2)(M^2 - u_2^2) \ge 0$ gives $u_1^2 u_2^2 \ge M^2(1 - 2M^2) > 0$, and likewise $v_1^2 v_2^2 \ge M^2(1 - 2M^2)$. By AM-GM,
+First, $(A\otimes B)^\top(A\otimes B) = (A^\top A)\otimes(B^\top B) = I_r \otimes I_m = I_{rm}$, and $|(A\otimes B)_{(i_1,j_1),(i_2,j_2)}| = |A_{i_1 i_2}|\,|B_{j_1 j_2}| \le \mu(A)\mu(B)$ with equality at the maximizing entries. Next, let $u, v \in \mathbb{R}^3$ be the first two columns of $Q \in O(3)$, with $\|u\|_2 = \|v\|_2 = 1$, $\langle u, v\rangle = 0$, and $|u_i|, |v_i| \le M$ for all $i$. Suppose for contradiction that $M < 2/3$. Since $u_0 v_0 + u_1 v_1 + u_2 v_2 = 0$, two of the three terms share a sign; relabeling coordinates, $|u_0 v_0| = |u_1 v_1| + |u_2 v_2|$. Because $u_1^2 + u_2^2 = 1 - u_0^2 \ge 1 - M^2$ and $u_1^2, u_2^2 \le M^2$, expanding $(M^2 - u_1^2)(M^2 - u_2^2) \ge 0$ gives $u_1^2 u_2^2 \ge M^2(1 - 2M^2) > 0$, and likewise $v_1^2 v_2^2 \ge M^2(1 - 2M^2)$. By AM-GM,
 \begin{equation*}
   M^4 \;\ge\; |u_0 v_0|^2 \;=\; (|u_1 v_1| + |u_2 v_2|)^2 \;\ge\; 4|u_1 u_2 v_1 v_2| \;\ge\; 4M^2(1 - 2M^2).
 \end{equation*}
-Dividing by $M^2 \ge 1/3 > 0$ yields $9M^2 \ge 4$, i.e., $M \ge 2/3$, a contradiction. Direct multiplication verifies $H_3^\top H_3 = I_3$ and $\max|H_3| = 2/3$. Finally, $(A\otimes B)^\top(A\otimes B) = (A^\top A)\otimes(B^\top B) = I$ and $\max|(A\otimes B)_{pq}| = \mu(A)\mu(B)$, giving $\frac{2}{3}\cdot\frac{1}{\sqrt{D/3}} = \frac{2}{\sqrt{3D}}$.
+Dividing by $M^2 \ge 1/3 > 0$ yields $9M^2 \ge 4$, i.e., $M \ge 2/3$, a contradiction. Direct multiplication verifies $H_3^\top H_3 = I_3$ and $\max|H_3| = 2/3$.
 \end{proof}
 
-At $D=1536$, $H_3 \otimes H_{512}$ cuts worst-case peak coordinate amplitude $2.12\times$ below tiled $6\times\textsc{FWHT-256}$ ($0.0295$ vs. $0.0625$); at $D=96$, $H_3 \otimes H_{32}$ cuts it $1.50\times$ below $3\times\textsc{FWHT-32}$ ($0.118$ vs. $0.177$). Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$ for unbiased inner-product estimation.
+In particular, lifting $H_3$ against $H_{2^k}$ yields a zero-storage $O(D\log D)$ global transform $H_D = H_3 \otimes H_{2^k}$ with exact incoherence $\mu(H_D) = \frac{2}{\sqrt{3D}}$ for every $D = 3\cdot 2^k$ (cutting worst-case peak amplitude $1.50\times$ below tiled $3\times\textsc{FWHT-32}$ at $D=96$ and $2.12\times$ below $6\times\textsc{FWHT-256}$ at $D=1536$). Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$ for unbiased inner-product estimation.
 
 \subsection{Once quantized to a direction $c$, what scalar multiplier $s$ is optimal?}
 
@@ -250,37 +250,38 @@ On any cell $[a, b]$ of width $\Delta = b - a$, non-subtractive randomized round
 \section{Geometry of Packing, Shaping, and Rate Allocation (Axes 4, 5, 2 \& 6)}
 \label{sec:packing_rate}
 
-\subsection{Why does 1D scalar quantization lose 4.35 dB, and how does $E_8$ recover it?}
+\subsection{Why does 1D scalar quantization lose 4.35 dB, and how do $m$-dimensional lattices recover it?}
 
-Theorem~\ref{thm:bias_mse}(4) tells us that better codebooks (higher $\alpha$, lower MSE) simultaneously improve both MSE reconstruction and unbiased inner-product variance. Yet every scalar quantizer ($m=1$) quantizes coordinates independently inside 1D intervals. By the high-resolution Zador-Gersho theorem \citep{zador1963development,gersho1979asymptotically}, an $m$-dimensional lattice quantizer with normalized second moment $G_m$ applied to an isotropic Gaussian $\mathcal{N}(0, I_m)$ at rate $b$ bits/coordinate achieves asymptotic per-coordinate MSE $C_m \cdot 4^{-b}$, where the gap $C_m$ above Shannon's lower bound $4^{-b}$ factors identically into \textbf{Axis 4 (space-filling)} and \textbf{Axis 5 (spherical shaping)}:
+Theorem~\ref{thm:bias_mse}(4) shows that higher codebook alignment $\alpha$ (lower MSE) simultaneously improves both MSE reconstruction and unbiased inner-product variance. Yet every scalar quantizer ($m=1$) quantizes coordinates independently inside 1D intervals. By the high-resolution Zador-Gersho theorem \citep{zador1963development,gersho1979asymptotically}, any $m$-dimensional lattice quantizer $\Lambda \subset \mathbb{R}^m$ with normalized second moment $G(\Lambda)$ applied to an isotropic Gaussian $\mathcal{N}(0, I_m)$ at rate $b$ bits/coordinate achieves asymptotic per-coordinate MSE $C_m \cdot 4^{-b}$, where the gap $C_m$ above Shannon's lower bound $4^{-b}$ factors identically into \textbf{Axis 4 (space-filling)} and \textbf{Axis 5 (spherical shaping)}:
 \begin{equation}
-  C_m \;=\; \underbrace{\big(G_m \cdot 2\pi e\big)}_{\text{Axis 4: Packing}} \;\cdot\; \underbrace{\left(\frac{((m+2)/m)^{(m+2)/2}}{e}\right)}_{\text{Axis 5: Shaping}}.
+  C_m \;=\; \underbrace{\big(G(\Lambda) \cdot 2\pi e\big)}_{\text{Axis 4: Packing}} \;\cdot\; \underbrace{\left(\frac{((m+2)/m)^{(m+2)/2}}{e}\right)}_{\text{Axis 5: Shaping}}.
 \end{equation}
 
-Figure~\ref{fig:geometry}(b) reveals a striking geometric fact:
+This factorization exposes the exact geometric role of dimension $m$ (Figure~\ref{fig:geometry}b):
 \begin{itemize}
-  \item At $m=1$ (1D scalar, $G_1 = \frac{1}{12}$), $C_1 = \frac{\sqrt{3}\pi}{2} \approx 2.721\times$ ($+4.35$~dB), split between $+1.53$~dB of packing loss ($\frac{\pi e}{6}$) and $+2.81$~dB of shaping loss ($\frac{3\sqrt{3}}{e}$). Trying to close the shaping gap via variable-rate entropy coding breaks $O(1)$ random access and yields only $0.09$~bits/coord at $b=2$ (since $H(p) \le 2$ bits for 4 symmetric levels).
-  \item At $m=8$ using the Gosset lattice $E_8 = D_8 \cup (D_8 + \tfrac{1}{2}\mathbf{1})$ ($G(E_8) \approx 0.07168$), \textbf{both gaps drop at once without any entropy coder}: packing drops from $+1.53$~dB to $+0.88$~dB ($<1.225\times$), and 8D radial concentration collapses the shaping gap from $+2.81$~dB down to $+0.50$~dB ($<1.124\times$), cutting the total asymptotic gap to $C_8 < 1.376\times$ ($+1.38$~dB), nearly $2\times$ tighter than 1D Lloyd-Max while remaining strictly fixed-rate.
+  \item At $m=1$ (1D scalar, $G(\mathbb{Z}) = \frac{1}{12}$), $C_1 = \frac{\sqrt{3}\pi}{2} \approx 2.721\times$ ($+4.35$~dB), split between $+1.53$~dB of packing loss ($\frac{\pi e}{6}$) and $+2.81$~dB of shaping loss ($\frac{3\sqrt{3}}{e}$). Attempting to close the shaping gap via variable-rate entropy coding breaks $O(1)$ random access and recovers at most $0.09$~bits/coord at $b=2$ (since $H(p) \le 2$ bits for 4 symmetric levels).
+  \item As $m$ increases, \textbf{both factors contract toward $1$ at strictly fixed rate without an entropy coder}: the shaping factor $((m+2)/m)^{(m+2)/2}/e$ decays monotonically to $1$ by high-dimensional radial concentration ($+2.81$~dB at $m=1$, $+1.06$~dB at $m=4$, $+0.50$~dB at $m=8$), while optimal lattice packing $G(\Lambda) \cdot 2\pi e$ tightens simultaneously ($+1.53$~dB at $\mathbb{Z}$, $+1.17$~dB at $D_4$, $+0.88$~dB at $E_8$, approaching $0$~dB as $m \to \infty$).
 \end{itemize}
+Thus $m$ is a free axis parameter trading decoding complexity against asymptotic distortion: $m=1$ is fastest, $m=8$ ($E_8$, $C_8 < 1.376\times$ / $+1.38$~dB) captures roughly two-thirds of the total possible $1\text{D} \to \infty\text{D}$ dB gain before decoding complexity escalates at $m=24$ (Leech $\Lambda_{24}$, $+0.68$~dB).
 
-\subsection{How do we index $q^8$ lattice points with zero lookup tables?}
+\subsection{How do we index $q^m$ lattice points with zero lookup tables?}
 
-A general $m$-dimensional vector quantizer requires an exponentially large centroid table. The $E_8$ lattice avoids tables completely because nearest-point decoding $Q_{E_8}(x)$ reduces via Conway-Sloane's algorithm \citep{conway1982fast} to two parity-corrected integer roundings ($D_8$ and $D_8 + \tfrac{1}{2}$). To turn infinite $E_8$ into a finite fixed-rate codebook of exact size $q^8$ (rate $b = \log_2 q$ bits/coordinate for any integer radix $q \ge 2$), we use a shifted nested Voronoi code $(E_8 - a) / q E_8$ with unimodular generator matrix $B$ ($\det B = 1$).
+A general $m$-dimensional vector quantizer requires an exponentially large centroid table. Any lattice $\Lambda = B\mathbb{Z}^m$ equipped with an algebraic nearest-point decoder $Q_\Lambda$ avoids lookup tables completely: to turn infinite $\Lambda$ into a finite fixed-rate codebook of exact size $q^m$ (rate $b = \log_2 q$ bits/coordinate for any integer radix $q \ge 2$), we fold $\Lambda$ modulo its coarse sublattice $q\Lambda$ via a shifted nested Voronoi code $(\Lambda - a) / q\Lambda$ \citep{conway1982fast}.
 
 \begin{theorem}[Conway-Sloane Nested Voronoi Coset Bijection]
 \label{thm:voronoi_bijection}
-Let $B \in \mathbb{R}^{m\times m}$ be any invertible lattice basis ($B^{-1} B = I$), $q \ge 1$ an integer radix, $a \in \mathbb{R}^m$ any shift (e.g., an $E_8$ deep hole $a = (1,0,\dots,0)$ to center even-$q$ shells), and $u(k) \in \mathbb{Z}^m$ the integer coordinates of $Q_\Lambda((Bk - a)/q)$. Then the codeword map
+Let $B \in \mathbb{R}^{m\times m}$ be any invertible lattice basis ($B^{-1} B = I$), $q \ge 1$ an integer radix, $a \in \mathbb{R}^m$ any shift vector, and $u(k) \in \mathbb{Z}^m$ the integer coordinates of $Q_\Lambda((Bk - a)/q)$. Then the codeword map
 \begin{equation}
   c(k) \;=\; (Bk - a) - q B u(k), \qquad k \in \{0, \dots, q-1\}^m,
 \end{equation}
-is strictly injective with exact algebraic inverse $k = \big(B^{-1}(c(k) + a)\big) \bmod q$.
+is strictly injective on $\{0,\dots,q-1\}^m$ with exact algebraic inverse $k = \big(B^{-1}(c(k) + a)\big) \bmod q$.
 \end{theorem}
 
 \begin{proof}
 Suppose $c(k_1) = c(k_2)$. Adding $a$ and multiplying on the left by $B^{-1}$ gives $k_1 - q\, u(k_1) = k_2 - q\, u(k_2)$ in $\mathbb{Z}^m$. Reducing each coordinate modulo $q$ annihilates the $q\, u(k)$ terms, leaving $k_1 \equiv k_2 \pmod q$. Because $k_1, k_2 \in \{0, \dots, q-1\}^m$, we conclude $k_1 = k_2$.
 \end{proof}
 
-Composing this exact $q^8$-codeword lattice with a closed-form power-law radial compander $r \mapsto \beta r^{\gamma_{\text{rad}}}$ (and $E_8$'s 240-root Shell-1 at $q=2$, $b=1$) produces a smooth, zero-LUT codebook family at any radix $q \in \{2, 3, 4, 5, 6, 8, 12, 16, 32\}$. When ultra-lightweight scalar ($m=1$) 2-bit unpacking is desired, snapping 1D Gaussian Lloyd-Max centroids onto exact integer ratios $\{-10, -3, +3, +10\}\cdot d$ ($d = 0.15104176\,\mathrm{RMS}$) incurs excess MSE bounded by $\delta^2 < 1.2\times 10^{-7}$ ($<0.00011\%$ relative) by the Pythagorean Lloyd-cell decomposition $\sum(x_i - \tilde{c}_m)^2 \le \sum(x_i - c_m^*)^2 + n\delta^2$.
+Theorem~\ref{thm:voronoi_bijection} holds for any dimension $m$, lattice basis $B$, shift $a$, and radix $q$. Composing this exact $q^m$-codeword nested lattice with a closed-form power-law radial compander $r \mapsto \beta r^{\gamma_{\text{rad}}}$ yields a smooth, zero-LUT fixed-rate codebook family at any radix $q \ge 2$. At the $m=1$ scalar endpoint, snapping 2-bit Gaussian Lloyd-Max centroids onto exact integer ratios $\{-10, -3, +3, +10\}\cdot d$ ($d = 0.15104176\,\mathrm{RMS}$) incurs excess MSE bounded by $\delta^2 < 1.2\times 10^{-7}$ ($<0.00011\%$ relative) by the Pythagorean Lloyd-cell decomposition $\sum(x_i - \tilde{c}_j)^2 \le \sum(x_i - c_j^*)^2 + n\delta^2$.
 
 \subsection{How should a bit budget $B$ be split across Keys, Values, layers, and support?}
 
@@ -320,12 +321,12 @@ All analytical theorems in Sections~\ref{sec:basis_scaling} and \ref{sec:packing
 \section{The OPQuant Framework}
 \label{sec:opquant}
 
-Combining the six decoupled solutions yields a single parameterized operator $\mathcal{Q}_{\text{OPQ}}(\mathcal{T}, q, g, \lambda, m)$ (implemented in our unified \texttt{opq/} library) with no hardcoded bit-width bias:
+Combining the six decoupled solutions yields a single parameterized operator $\mathcal{Q}_{\text{OPQ}}(\mathcal{T}, q, g, \lambda, \Lambda)$ (implemented in our unified \texttt{opq/} library):
 \begin{enumerate}
-  \item \textbf{Transform $\mathcal{T}$ (Axis 1):} Applies exact zero-storage \textsc{FWHT} for $D = 2^k$ or Kronecker-Householder $H_3 \otimes H_{2^k}$ for $D = 3\cdot 2^k$, optionally composed with random $\pm 1$ sign flips ($k$-stage RHT) when unbiased inner-product estimation is required. Because $H^\top = H$, Values remain rotated in cache and $H$ executes only once on the aggregated attention output $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$.
-  \item \textbf{Lattice \& Packing $(m, q)$ (Axes 4 \& 5):} Quantizes blocks of $m=8$ coordinates using the bijective Conway-Sloane $E_8/qE_8$ nested Voronoi code with radial companding (or $m=1$ scalar integer-ratio / Lloyd-Max when scalar register unpacking is preferred) at any radix $q \in \{2, 3, 4, 5, 6, 8, 12, 16, 32\}$.
+  \item \textbf{Transform $\mathcal{T}$ (Axis 1):} Applies a zero-storage Kronecker orthogonal transform (instantiated as \textsc{FWHT} for $D = 2^k$ and $H_3 \otimes H_{2^k}$ for $D = 3\cdot 2^k$), optionally composed with random $\pm 1$ sign flips ($k$-stage RHT) when unbiased inner-product estimation is required. Because $H^\top = H$, Values remain rotated in cache and $H$ executes only once on the aggregated attention output $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$.
+  \item \textbf{Lattice \& Packing $(\Lambda, q)$ (Axes 4 \& 5):} Quantizes $m$-coordinate blocks via a radial-companded nested Voronoi code $(\Lambda - a)/q\Lambda$ at any radix $q \in \{2, 3, 4, 5, 6, 8, 12, 16, 32\}$. In our implementation, we instantiate $m=8$ with the Gosset lattice $E_8 = D_8 \cup (D_8 + \tfrac{1}{2}\mathbf{1})$ (decoded via two parity-corrected $D_8$ roundings, using deep-hole shift $a = (1,0,\dots,0)$ for even-$q$ shells and the 240-root Shell-1 at $q=2$) alongside $m=1$ scalar Lloyd-Max / integer-ratio codes for ultra-fast register unpacking.
   \item \textbf{Scale Granularity \& Invariant $(g, \lambda)$ (Axis 3):} Stores one FP16 scale per group of $g$ coordinates ($g \in \{32, 64, 128, D\}$) using $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$: $\lambda = 0$ for MSE-optimal KV caching, $\lambda = 1$ for unbiased vector search, and $\lambda = 1/2$ for exact norm preservation.
-  \item \textbf{Automatic Rate Calibration (Axes 2 \& 6):} Given a target LLM and memory budget $B$, two validation probes ($<5$~s) estimate $\hat{\gamma}$ via Theorem~\ref{thm:rate_law}(2) and automatically select the optimal $(q_K, q_V)$ pair along $b_K^* - b_V^* = \frac{1}{2}\log_2\hat{\gamma}$. On sparse-attention architectures with pooled routing keys, per-row 8-bit integer (\texttt{Q8}) compression of the sparse routing indexer shrinks each 512~B routing block to 132~B ($3.88\times$) orthogonally to the KV quantizer.
+  \item \textbf{Automatic Rate Calibration (Axes 2 \& 6):} Given a target LLM and memory budget $B$, two validation probes ($<5$~s) estimate $\hat{\gamma}$ via Theorem~\ref{thm:rate_law}(2) and select optimal mixed-radix levels along $b_K^* - b_V^* = \frac{1}{2}\log_2\hat{\gamma}$, optionally combined with 1-pass per-layer Fisher sensitivities via Theorem~\ref{thm:rate_law}(1). On sparse-attention architectures with pooled routing keys, per-row 8-bit integer (\texttt{Q8}) compression of the sparse routing indexer shrinks each 512~B routing block to 132~B ($3.88\times$) orthogonally to the KV quantizer.
 \end{enumerate}
 
 % ==============================================================================
@@ -516,7 +517,7 @@ At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routi
 \section{Conclusion}
 \label{sec:conclusion}
 
-Online vector and attention quantization reduces cleanly to six orthogonal design questions. Solving each axis from first principles: minimax zero-storage $2^k$ and $3\cdot 2^k$ transforms, right-triangle bias-MSE rescaling, bijective 8D $E_8/qE_8$ nested Voronoi lattices that close both packing and shaping gaps at fixed rate, and decoupled asymmetric water-filling with mixed-radix snapping, replaces ad-hoc precision heuristics with a single smooth theoretical and algorithmic family. Across 10-seed vector search, six LLM architectures, and million-token single-GPU serving, every empirical measurement tracks the theory directly.
+Online vector and attention quantization reduces cleanly to six orthogonal design axes. Solving each axis from first principles: zero-storage Kronecker orthogonal transforms, right-triangle bias-MSE rescaling, bijective $m$-dimensional nested Voronoi lattices $\Lambda/q\Lambda$ that tighten both packing and shaping gaps at fixed rate, and decoupled asymmetric water-filling with mixed-radix snapping, replaces ad-hoc precision heuristics with a single smooth theoretical and algorithmic family. Instantiated with Hadamard/Householder transforms and $E_8$ lattices across 10-seed vector search, six LLM architectures, and million-token single-GPU serving, every empirical measurement tracks the theory directly.
 
 \FloatBarrier
 {\small

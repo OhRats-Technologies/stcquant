@@ -1,6 +1,6 @@
 # OPQuant (`opq`)
 
-**OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested $E_8$ Lattices**
+**OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested Voronoi Lattices**
 
 **Author:** Fernando Nogueira (OhRats Technologies | University of Ottawa)  
 **Paper:** [`paper/main.pdf`](paper/main.pdf)
@@ -63,7 +63,7 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
 
 ```bibtex
 @misc{nogueira2026opquant,
-  title={OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested E8 Lattices},
+  title={OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested Voronoi Lattices},
   author={Nogueira, Fernando},
   year={2026},
   howpublished={\url{https://github.com/OhRats-Technologies/opq}}
