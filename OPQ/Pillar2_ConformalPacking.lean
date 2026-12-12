@@ -9,10 +9,12 @@
     4. Pythagorean 1D Lloyd-cell certificate for integer-ratio scalar fallback
 -/
 import Mathlib
+import OPQ.Pillar3_HierarchicalWaterFilling
 
 namespace OPQ.Pillar2_ConformalPacking
 
 open Finset Real Matrix
+open OPQ.Pillar3_HierarchicalWaterFilling
 
 /-! ### 3. Axes 4 & 5 Platonic Gap: Panter-Dite Space-Filling × Shaping Factorization -/
 
@@ -173,86 +175,37 @@ theorem conformal_radial_companding_obstruction
       = (σr ^ 2 + ((m : ℝ) - 1) * σt ^ 2) / (m : ℝ) ↔ σr = σt) := by
   have hm_ge2 : (2 : ℝ) ≤ (m : ℝ) := by exact_mod_cast hm
   have hm_pos : (0 : ℝ) < (m : ℝ) := by linarith
-  have hm1_pos : (0 : ℝ) < (m : ℝ) - 1 := by linarith
   have hw1 : (0 : ℝ) < 1 / (m : ℝ) := div_pos zero_lt_one hm_pos
-  have hw2 : (0 : ℝ) < ((m : ℝ) - 1) / (m : ℝ) := div_pos hm1_pos hm_pos
-  have hw_sum : (1 : ℝ) / (m : ℝ) + ((m : ℝ) - 1) / (m : ℝ) = 1 := by
-    rw [← add_div]; field_simp; ring
-  have hr2_pos : 0 < σr ^ 2 := sq_pos_of_pos hσr
-  have ht2_pos : 0 < σt ^ 2 := sq_pos_of_pos hσt
-  have hrhs : (1 : ℝ) / (m : ℝ) * σr ^ 2 + (((m : ℝ) - 1) / (m : ℝ)) * σt ^ 2
-      = (σr ^ 2 + ((m : ℝ) - 1) * σt ^ 2) / (m : ℝ) := by
-    field_simp
+  have hw2 : (0 : ℝ) < ((m : ℝ) - 1) / (m : ℝ) := div_pos (by linarith) hm_pos
+  let w : Fin 2 → ℝ := ![1 / (m : ℝ), ((m : ℝ) - 1) / (m : ℝ)]
+  let lam : Fin 2 → ℝ := ![σr ^ 2, σt ^ 2]
+  have hw_pos : ∀ i : Fin 2, 0 < w i := fun i => by fin_cases i; exact hw1; exact hw2
+  have hw_sum : ∑ i : Fin 2, w i = 1 := by
+    simp [Fin.sum_univ_two, w]; field_simp; ring
+  have hlam_pos : ∀ i : Fin 2, 0 < lam i := fun i => by
+    fin_cases i
+    · exact sq_pos_of_pos hσr
+    · exact sq_pos_of_pos hσt
+  have hspec := spectral_amgm_isotropy w lam hw_pos hw_sum hlam_pos
+  have hdet_eq : weightedDet w lam =
+      (σr ^ 2) ^ ((1 : ℝ) / (m : ℝ)) * (σt ^ 2) ^ (((m : ℝ) - 1) / (m : ℝ)) := by
+    simp [weightedDet, Fin.prod_univ_two, w, lam]
+  have htr_eq : weightedTrace w lam = (σr ^ 2 + ((m : ℝ) - 1) * σt ^ 2) / (m : ℝ) := by
+    simp [weightedTrace, Fin.sum_univ_two, w, lam]; field_simp
+  rw [← hdet_eq, ← htr_eq]
+  refine ⟨hspec.2.1, hspec.2.2.2.trans ?_⟩
   constructor
-  · rw [← hrhs]
-    exact Real.geom_mean_le_arith_mean2_weighted (le_of_lt hw1) (le_of_lt hw2)
-      (le_of_lt hr2_pos) (le_of_lt ht2_pos) hw_sum
-  · rw [← hrhs]
-    constructor
-    · intro heq
-      by_contra hne
-      have hsq_ne : σr ^ 2 ≠ σt ^ 2 := by
-        intro hsq
-        have h1 : Real.sqrt (σr ^ 2) = Real.sqrt (σt ^ 2) := congrArg Real.sqrt hsq
-        rw [Real.sqrt_sq (le_of_lt hσr), Real.sqrt_sq (le_of_lt hσt)] at h1
-        exact hne h1
-      set A := (1 : ℝ) / (m : ℝ) * σr ^ 2 + (((m : ℝ) - 1) / (m : ℝ)) * σt ^ 2
-      have hA_pos : 0 < A := add_pos (mul_pos hw1 hr2_pos) (mul_pos hw2 ht2_pos)
-      have hz1_pos : 0 < σr ^ 2 / A := div_pos hr2_pos hA_pos
-      have hz2_pos : 0 < σt ^ 2 / A := div_pos ht2_pos hA_pos
-      have hz1_ne1 : σr ^ 2 / A ≠ 1 := by
-        intro h1
-        have hA_eq : σr ^ 2 = A := by rwa [div_eq_one_iff_eq (ne_of_gt hA_pos)] at h1
-        have : (((m : ℝ) - 1) / (m : ℝ)) * (σr ^ 2 - σt ^ 2) = 0 := by
-          have hsub : σr ^ 2 - A = 0 := sub_eq_zero.mpr hA_eq
-          dsimp only [A] at hsub
-          have : σr ^ 2 - (1 / (m : ℝ) * σr ^ 2 + ((m : ℝ) - 1) / (m : ℝ) * σt ^ 2)
-              = ((m : ℝ) - 1) / (m : ℝ) * (σr ^ 2 - σt ^ 2) := by field_simp; ring
-          linarith
-        rcases mul_eq_zero.mp this with hzero | hdiff
-        · linarith
-        · exact hsq_ne (sub_eq_zero.mp hdiff)
-      have hlt1 : Real.log (σr ^ 2 / A) < σr ^ 2 / A - 1 :=
-        Real.log_lt_sub_one_of_pos hz1_pos hz1_ne1
-      have hle2 : Real.log (σt ^ 2 / A) ≤ σt ^ 2 / A - 1 :=
-        Real.log_le_sub_one_of_pos hz2_pos
-      have hcomb : (1 : ℝ) / (m : ℝ) * Real.log (σr ^ 2 / A) +
-          (((m : ℝ) - 1) / (m : ℝ)) * Real.log (σt ^ 2 / A) < 0 := by
-        have h1 : (1 : ℝ) / (m : ℝ) * Real.log (σr ^ 2 / A) <
-            (1 : ℝ) / (m : ℝ) * (σr ^ 2 / A - 1) := mul_lt_mul_of_pos_left hlt1 hw1
-        have h2 : (((m : ℝ) - 1) / (m : ℝ)) * Real.log (σt ^ 2 / A) ≤
-            (((m : ℝ) - 1) / (m : ℝ)) * (σt ^ 2 / A - 1) := mul_le_mul_of_nonneg_left hle2 (le_of_lt hw2)
-        have hsum_rhs : (1 : ℝ) / (m : ℝ) * (σr ^ 2 / A - 1) +
-            (((m : ℝ) - 1) / (m : ℝ)) * (σt ^ 2 / A - 1) = 0 := by
-          have hA_ne : A ≠ 0 := ne_of_gt hA_pos
-          calc (1 : ℝ) / (m : ℝ) * (σr ^ 2 / A - 1) + (((m : ℝ) - 1) / (m : ℝ)) * (σt ^ 2 / A - 1)
-              = ((1 : ℝ) / (m : ℝ) * σr ^ 2 + (((m : ℝ) - 1) / (m : ℝ)) * σt ^ 2) / A -
-                ((1 : ℝ) / (m : ℝ) + (((m : ℝ) - 1) / (m : ℝ))) := by ring
-            _ = A / A - 1 := by rw [hw_sum]
-            _ = 0 := by rw [div_self hA_ne, sub_self]
-        linarith
-      -- Contradict heq by taking log of both sides
-      have hG_pos : 0 < (σr ^ 2) ^ ((1 : ℝ) / (m : ℝ)) * (σt ^ 2) ^ (((m : ℝ) - 1) / (m : ℝ)) :=
-        mul_pos (Real.rpow_pos_of_pos hr2_pos _) (Real.rpow_pos_of_pos ht2_pos _)
-      have hlog_eq : Real.log ((σr ^ 2) ^ ((1 : ℝ) / (m : ℝ)) * (σt ^ 2) ^ (((m : ℝ) - 1) / (m : ℝ)))
-          = Real.log A := congrArg Real.log heq
-      rw [Real.log_mul (ne_of_gt (Real.rpow_pos_of_pos hr2_pos _)) (ne_of_gt (Real.rpow_pos_of_pos ht2_pos _)),
-          Real.log_rpow hr2_pos, Real.log_rpow ht2_pos] at hlog_eq
-      rw [Real.log_div (ne_of_gt hr2_pos) (ne_of_gt hA_pos),
-          Real.log_div (ne_of_gt ht2_pos) (ne_of_gt hA_pos)] at hcomb
-      have hlog_lhs : (1 : ℝ) / (m : ℝ) * (Real.log (σr ^ 2) - Real.log A) +
-          (((m : ℝ) - 1) / (m : ℝ)) * (Real.log (σt ^ 2) - Real.log A) = 0 := by
-        calc (1 : ℝ) / (m : ℝ) * (Real.log (σr ^ 2) - Real.log A) +
-              (((m : ℝ) - 1) / (m : ℝ)) * (Real.log (σt ^ 2) - Real.log A)
-            = ((1 : ℝ) / (m : ℝ) * Real.log (σr ^ 2) + (((m : ℝ) - 1) / (m : ℝ)) * Real.log (σt ^ 2)) -
-              ((1 : ℝ) / (m : ℝ) + (((m : ℝ) - 1) / (m : ℝ))) * Real.log A := by ring
-          _ = Real.log A - 1 * Real.log A := by rw [hlog_eq, hw_sum]
-          _ = 0 := by ring
-      linarith
-    · intro h
-      rw [h, ← Real.rpow_add ht2_pos, hw_sum, Real.rpow_one]
-      calc σt ^ 2 = ((1 : ℝ) / (m : ℝ) + (((m : ℝ) - 1) / (m : ℝ))) * σt ^ 2 := by rw [hw_sum, one_mul]
-        _ = (1 : ℝ) / (m : ℝ) * σt ^ 2 + (((m : ℝ) - 1) / (m : ℝ)) * σt ^ 2 := by ring
+  · intro hall
+    have h0 := hall 0
+    have h1 := hall 1
+    have hsq : σr ^ 2 = σt ^ 2 := by simpa [lam] using h0.trans h1.symm
+    have hrt := congrArg Real.sqrt hsq
+    rwa [Real.sqrt_sq (le_of_lt hσr), Real.sqrt_sq (le_of_lt hσt)] at hrt
+  · intro h i
+    rw [htr_eq, h]
+    have htr_simp : (σt ^ 2 + ((m : ℝ) - 1) * σt ^ 2) / (m : ℝ) = σt ^ 2 := by field_simp; ring
+    rw [htr_simp]
+    fin_cases i <;> simp [lam, h]
 
 
 /-! ### 4. 2-Bit Symmetric Voronoi / Lloyd-Max Partition Optimality -/

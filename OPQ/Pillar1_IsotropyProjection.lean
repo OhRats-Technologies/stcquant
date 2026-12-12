@@ -706,4 +706,449 @@ theorem sign_flip_second_moment_isotropy {D : ℕ} (i j : Fin D) :
 
 
 
+
+
+/-! ### 5. Conformal Group CO(D) = O(D) × R_{>0}: Spherical Inversion & 2-Stage RHT 2-Design Theorem -/
+
+/-- **Spherical Inversion Test-Channel Duality**:
+Along any quantized ray `c` with `⟨y, c⟩ > 0`, the MMSE backward test channel (`s_mse • c`) and
+the unbiased forward additive channel (`s_ip • c`) are exact spherical inverses across the sphere
+`S_{‖y‖}^{D-1}`: `‖s_mse • c‖₂ · ‖s_ip • c‖₂ = ‖y‖₂²`. -/
+theorem spherical_inversion_channel_duality {D : ℕ} (y c : Fin D → ℝ)
+    (hdot : 0 < ∑ i : Fin D, y i * c i) (hc : 0 < normSq c) :
+    let s_mse := (∑ i : Fin D, y i * c i) / normSq c
+    let s_ip  := normSq y / (∑ i : Fin D, y i * c i)
+    Real.sqrt (normSq (fun i => s_mse * c i)) * Real.sqrt (normSq (fun i => s_ip * c i)) =
+      normSq y := by
+  intro s_mse s_ip
+  have hy_nonneg : 0 ≤ normSq y := normSq_nonneg y
+  have hsmse_pos : 0 < s_mse := div_pos hdot hc
+  have hsip_nonneg : 0 ≤ s_ip := div_nonneg hy_nonneg (le_of_lt hdot)
+  have hscale_norm : ∀ (s : ℝ), normSq (fun i => s * c i) = s ^ 2 * normSq c := by
+    intro s; unfold normSq dotProduct
+    rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun i _ => by ring)
+  rw [hscale_norm s_mse, hscale_norm s_ip,
+      Real.sqrt_mul (sq_nonneg s_mse), Real.sqrt_mul (sq_nonneg s_ip),
+      Real.sqrt_sq (le_of_lt hsmse_pos), Real.sqrt_sq hsip_nonneg]
+  have hsq : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c :=
+    Real.mul_self_sqrt (le_of_lt hc)
+  calc s_mse * Real.sqrt (normSq c) * (s_ip * Real.sqrt (normSq c))
+      = (s_mse * s_ip) * (Real.sqrt (normSq c) * Real.sqrt (normSq c)) := by ring
+    _ = (s_mse * s_ip) * normSq c := by rw [hsq]
+    _ = normSq y := by
+        dsimp only [s_mse, s_ip]
+        have hdot_ne : (∑ i : Fin D, y i * c i) ≠ 0 := ne_of_gt hdot
+        have hc_ne : normSq c ≠ 0 := ne_of_gt hc
+        field_simp
+
+/-- Helper: 4-way Rademacher sign sum for distinct pairs `(k₁ ≠ k₂)` and `(l₁ ≠ l₂)`. -/
+private lemma sign_flip_distinct_pairs_sum {D : ℕ} (k1 k2 l1 l2 : Fin D)
+    (hk : k1 ≠ k2) (hl : l1 ≠ l2) :
+    (∑ σ : Fin D → Bool,
+      signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) =
+      if (k1 = l1 ∧ k2 = l2) ∨ (k1 = l2 ∧ k2 = l1) then (2 ^ D : ℝ) else 0 := by
+  have hsq : ∀ b : Bool, signVal b * signVal b = 1 := fun b => by cases b <;> simp [signVal]
+  by_cases hmatch : (k1 = l1 ∧ k2 = l2) ∨ (k1 = l2 ∧ k2 = l1)
+  · simp only [hmatch, ↓reduceIte]
+    have hone : ∀ σ : Fin D → Bool,
+        signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2) = 1 := by
+      intro σ
+      rcases hmatch with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · calc signVal (σ k1) * signVal (σ k2) * signVal (σ k1) * signVal (σ k2)
+            = (signVal (σ k1) * signVal (σ k1)) * (signVal (σ k2) * signVal (σ k2)) := by ring
+          _ = 1 := by rw [hsq, hsq, one_mul]
+      · calc signVal (σ k1) * signVal (σ k2) * signVal (σ k2) * signVal (σ k1)
+            = (signVal (σ k1) * signVal (σ k1)) * (signVal (σ k2) * signVal (σ k2)) := by ring
+          _ = 1 := by rw [hsq, hsq, one_mul]
+    simp_rw [hone]
+    simp [Finset.sum_const, Fintype.card_bool, Fintype.card_fin]
+  · simp only [hmatch, ↓reduceIte]
+    -- At least one coordinate appears with odd multiplicity (in fact multiplicity 1):
+    -- choose an index `u` that appears exactly once among `(k1, k2, l1, l2)`.
+    have hex : ∃ u : Fin D,
+        (u = k1 ∧ u ≠ k2 ∧ u ≠ l1 ∧ u ≠ l2) ∨
+        (u = k2 ∧ u ≠ k1 ∧ u ≠ l1 ∧ u ≠ l2) ∨
+        (u = l1 ∧ u ≠ k1 ∧ u ≠ k2 ∧ u ≠ l2) ∨
+        (u = l2 ∧ u ≠ k1 ∧ u ≠ k2 ∧ u ≠ l1) := by
+      by_cases h1 : k1 = l1
+      · by_cases h2 : k2 = l2
+        · exfalso; exact hmatch (Or.inl ⟨h1, h2⟩)
+        · refine ⟨k2, Or.inr (Or.inl ⟨rfl, Ne.symm hk, ?_, h2⟩)⟩
+          rw [← h1]; exact Ne.symm hk
+      · by_cases h2 : k1 = l2
+        · by_cases h3 : k2 = l1
+          · exfalso; exact hmatch (Or.inr ⟨h2, h3⟩)
+          · refine ⟨k2, Or.inr (Or.inl ⟨rfl, Ne.symm hk, h3, ?_⟩)⟩
+            rw [← h2]; exact Ne.symm hk
+        · exact ⟨k1, Or.inl ⟨rfl, hk, h1, h2⟩⟩
+    rcases hex with ⟨u, hu⟩
+    let flip : (Fin D → Bool) → (Fin D → Bool) := fun σ t => if t = u then !(σ u) else σ t
+    have hinv : ∀ σ, flip (flip σ) = σ := by
+      intro σ; ext t; dsimp only [flip]
+      by_cases ht : t = u
+      · subst ht; simp
+      · simp [ht]
+    have hneg_sign : ∀ b : Bool, signVal (!b) = -signVal b := fun b => by cases b <;> simp [signVal]
+    have hneg : ∀ σ,
+        signVal (flip σ k1) * signVal (flip σ k2) * signVal (flip σ l1) * signVal (flip σ l2) =
+        -(signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) := by
+      intro σ; dsimp only [flip]
+      rcases hu with ⟨rfl, h12, h13, h14⟩ | ⟨rfl, h21, h23, h24⟩ | ⟨rfl, h31, h32, h34⟩ | ⟨rfl, h41, h42, h43⟩
+      · simp only [↓reduceIte, Ne.symm h12, Ne.symm h13, Ne.symm h14, hneg_sign]; ring
+      · simp only [↓reduceIte, Ne.symm h21, Ne.symm h23, Ne.symm h24, hneg_sign]; ring
+      · simp only [↓reduceIte, Ne.symm h31, Ne.symm h32, Ne.symm h34, hneg_sign]; ring
+      · simp only [↓reduceIte, Ne.symm h41, Ne.symm h42, Ne.symm h43, hneg_sign]; ring
+    have hsum_eq :
+        ∑ σ : Fin D → Bool,
+          signVal (flip σ k1) * signVal (flip σ k2) * signVal (flip σ l1) * signVal (flip σ l2) =
+        ∑ σ : Fin D → Bool,
+          signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2) := by
+      refine Fintype.sum_bijective flip ⟨?_, ?_⟩ _ _ (fun _ => rfl)
+      · intro a b hab; have := congr_arg flip hab; simpa [hinv] using this
+      · intro b; exact ⟨flip b, hinv b⟩
+    have hsum_neg :
+        ∑ σ : Fin D → Bool,
+          signVal (flip σ k1) * signVal (flip σ k2) * signVal (flip σ l1) * signVal (flip σ l2) =
+        -(∑ σ : Fin D → Bool,
+          signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) := by
+      simp_rw [hneg, Finset.sum_neg_distrib]
+    linarith
+
+/-- Helper: Exact Rademacher fourth-moment bilinear identity over all `2^D` uniform sign flips:
+`E_σ[(∑ a_k σ_k)² (∑ b_l σ_l)²] = (∑ a_k²)(∑ b_l²) + 2 (∑ a_k b_k)² - 2 ∑ a_k² b_k²`. -/
+private lemma rademacher_fourth_moment_identity {D : ℕ} (a b : Fin D → ℝ) :
+    (∑ σ : Fin D → Bool, (∑ k : Fin D, a k * signVal (σ k)) ^ 2 *
+      (∑ l : Fin D, b l * signVal (σ l)) ^ 2) =
+      (2 ^ D : ℝ) * ((∑ k : Fin D, a k ^ 2) * (∑ l : Fin D, b l ^ 2) +
+        2 * (∑ k : Fin D, a k * b k) ^ 2 - 2 * (∑ k : Fin D, a k ^ 2 * b k ^ 2)) := by
+  have hsq : ∀ b : Bool, signVal b * signVal b = 1 := fun b => by cases b <;> simp [signVal]
+  have hdecomp : ∀ (u : Fin D → ℝ) (σ : Fin D → Bool),
+      (∑ k : Fin D, u k * signVal (σ k)) ^ 2 =
+        (∑ k : Fin D, u k ^ 2) +
+        ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1,
+          u k1 * u k2 * (signVal (σ k1) * signVal (σ k2)) := by
+    intro u σ
+    rw [sq, Finset.sum_mul]
+    have h1 : ∀ k1 : Fin D,
+        (u k1 * signVal (σ k1)) * (∑ k2 : Fin D, u k2 * signVal (σ k2)) =
+        u k1 ^ 2 + ∑ k2 ∈ Finset.univ.erase k1,
+          u k1 * u k2 * (signVal (σ k1) * signVal (σ k2)) := by
+      intro k1
+      rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ (Finset.mem_univ k1)]
+      congr 1
+      · calc u k1 * signVal (σ k1) * (u k1 * signVal (σ k1))
+            = u k1 ^ 2 * (signVal (σ k1) * signVal (σ k1)) := by ring
+          _ = u k1 ^ 2 := by rw [hsq, mul_one]
+      · refine Finset.sum_congr rfl (fun k2 _ => by ring)
+    simp_rw [h1, Finset.sum_add_distrib]
+  set A0 := ∑ k : Fin D, a k ^ 2
+  set B0 := ∑ l : Fin D, b l ^ 2
+  let A2 : (Fin D → Bool) → ℝ := fun σ =>
+    ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1, a k1 * a k2 * (signVal (σ k1) * signVal (σ k2))
+  let B2 : (Fin D → Bool) → ℝ := fun σ =>
+    ∑ l1 : Fin D, ∑ l2 ∈ Finset.univ.erase l1, b l1 * b l2 * (signVal (σ l1) * signVal (σ l2))
+  have hsum_off_zero : ∀ (u : Fin D → ℝ),
+      ∑ σ : Fin D → Bool,
+        (∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1, u k1 * u k2 * (signVal (σ k1) * signVal (σ k2))) = 0 := by
+    intro u
+    rw [Finset.sum_comm]
+    refine Finset.sum_eq_zero (fun k1 _ => ?_)
+    rw [Finset.sum_comm]
+    refine Finset.sum_eq_zero (fun k2 hk2 => ?_)
+    have hne : k1 ≠ k2 := (Finset.ne_of_mem_erase hk2).symm
+    rw [← Finset.mul_sum, sign_flip_second_moment_isotropy k1 k2, ite_eq_right_iff.mpr (fun h => absurd h hne), mul_zero]
+  have hA2_zero : ∑ σ : Fin D → Bool, A2 σ = 0 := hsum_off_zero a
+  have hB2_zero : ∑ σ : Fin D → Bool, B2 σ = 0 := hsum_off_zero b
+  have hA2B2 : ∑ σ : Fin D → Bool, A2 σ * B2 σ =
+      (2 ^ D : ℝ) * (2 * (∑ k : Fin D, a k * b k) ^ 2 - 2 * (∑ k : Fin D, a k ^ 2 * b k ^ 2)) := by
+    have hexpand : ∀ σ : Fin D → Bool,
+        A2 σ * B2 σ =
+        ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1,
+          ∑ l1 : Fin D, ∑ l2 ∈ Finset.univ.erase l1,
+            (a k1 * a k2 * b l1 * b l2) *
+              (signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) := by
+      intro σ; dsimp only [A2, B2]
+      rw [Finset.sum_mul]; refine Finset.sum_congr rfl (fun k1 _ => ?_)
+      rw [Finset.sum_mul]; refine Finset.sum_congr rfl (fun k2 _ => ?_)
+      rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun l1 _ => ?_)
+      rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun l2 _ => by ring)
+    simp_rw [hexpand]
+    -- Push sum over σ inside all 4 nested sums
+    rw [Finset.sum_comm]
+    have hinner : ∀ k1 : Fin D,
+        ∑ σ : Fin D → Bool, ∑ k2 ∈ Finset.univ.erase k1,
+          ∑ l1 : Fin D, ∑ l2 ∈ Finset.univ.erase l1,
+            (a k1 * a k2 * b l1 * b l2) *
+              (signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) =
+        ∑ k2 ∈ Finset.univ.erase k1,
+          (2 ^ D : ℝ) * (2 * (a k1 * b k1 * (a k2 * b k2))) := by
+      intro k1
+      rw [Finset.sum_comm]
+      refine Finset.sum_congr rfl (fun k2 hk2 => ?_)
+      have hk : k1 ≠ k2 := (Finset.ne_of_mem_erase hk2).symm
+      rw [Finset.sum_comm]
+      have hl1 : ∀ l1 : Fin D,
+          ∑ σ : Fin D → Bool, ∑ l2 ∈ Finset.univ.erase l1,
+            (a k1 * a k2 * b l1 * b l2) *
+              (signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) =
+          if l1 = k1 then (2 ^ D : ℝ) * (a k1 * b k1 * (a k2 * b k2))
+          else if l1 = k2 then (2 ^ D : ℝ) * (a k1 * b k1 * (a k2 * b k2))
+          else 0 := by
+        intro l1
+        rw [Finset.sum_comm]
+        have hl2 : ∀ l2 ∈ Finset.univ.erase l1,
+            ∑ σ : Fin D → Bool,
+              (a k1 * a k2 * b l1 * b l2) *
+                (signVal (σ k1) * signVal (σ k2) * signVal (σ l1) * signVal (σ l2)) =
+            if (k1 = l1 ∧ k2 = l2) ∨ (k1 = l2 ∧ k2 = l1)
+              then (2 ^ D : ℝ) * (a k1 * a k2 * b l1 * b l2) else 0 := by
+          intro l2 hl2_mem
+          have hl : l1 ≠ l2 := (Finset.ne_of_mem_erase hl2_mem).symm
+          rw [← Finset.mul_sum, sign_flip_distinct_pairs_sum k1 k2 l1 l2 hk hl]
+          split_ifs <;> ring
+        rw [Finset.sum_congr rfl hl2]
+        by_cases h1 : l1 = k1
+        · subst h1
+          rw [ite_eq_left_iff.mpr (fun h => absurd rfl h)]
+          have hsimp : ∀ l2 ∈ Finset.univ.erase l1,
+              (if (l1 = l1 ∧ k2 = l2) ∨ (l1 = l2 ∧ k2 = l1)
+                then (2 ^ D : ℝ) * (a l1 * a k2 * b l1 * b l2) else 0) =
+              if l2 = k2 then (2 ^ D : ℝ) * (a l1 * a k2 * b l1 * b l2) else 0 := by
+            intro l2 hl2_mem
+            have hne : l1 ≠ l2 := (Finset.ne_of_mem_erase hl2_mem).symm
+            by_cases h2 : l2 = k2
+            · subst h2; simp
+            · have hne' : k2 ≠ l2 := Ne.symm h2
+              simp [hne, hne', h2]
+          rw [Finset.sum_congr rfl hsimp, Finset.sum_ite_eq', ite_eq_left_iff.mpr (fun h => absurd hk2 h)]; ring
+        · by_cases h2 : l1 = k2
+          · subst h2
+            rw [ite_eq_right_iff.mpr (fun h => absurd h h1), ite_eq_left_iff.mpr (fun h => absurd rfl h)]
+            have hk1_mem : k1 ∈ Finset.univ.erase l1 := Finset.mem_erase.mpr ⟨Ne.symm h1, Finset.mem_univ _⟩
+            have hsimp : ∀ l2 ∈ Finset.univ.erase l1,
+                (if (k1 = l1 ∧ l1 = l2) ∨ (k1 = l2 ∧ l1 = l1)
+                  then (2 ^ D : ℝ) * (a k1 * a l1 * b l1 * b l2) else 0) =
+                if l2 = k1 then (2 ^ D : ℝ) * (a k1 * a l1 * b l1 * b l2) else 0 := by
+              intro l2 _
+              by_cases h3 : l2 = k1
+              · subst h3; simp
+              · have hne' : k1 ≠ l2 := Ne.symm h3
+                have h1' : k1 ≠ l1 := Ne.symm h1
+                simp [h1', hne', h3]
+            rw [Finset.sum_congr rfl hsimp, Finset.sum_ite_eq', ite_eq_left_iff.mpr (fun h => absurd hk1_mem h)]; ring
+          · simp only [h1, h2, ↓reduceIte]
+            refine Finset.sum_eq_zero (fun l2 _ => ?_)
+            have h1' : k1 ≠ l1 := Ne.symm h1
+            have h2' : k2 ≠ l1 := Ne.symm h2
+            simp [h1', h2']
+      simp_rw [hl1]
+      rw [← Finset.add_sum_erase _ _ (Finset.mem_univ k1),
+          ← Finset.add_sum_erase _ _ hk2]
+      have hrest : ∑ x ∈ (Finset.univ.erase k1).erase k2,
+          (if x = k1 then (2 ^ D : ℝ) * (a k1 * b k1 * (a k2 * b k2))
+           else if x = k2 then (2 ^ D : ℝ) * (a k1 * b k1 * (a k2 * b k2))
+           else 0) = 0 := by
+        refine Finset.sum_eq_zero (fun x hx => ?_)
+        have hx2 : x ≠ k2 := Finset.ne_of_mem_erase hx
+        have hx1 : x ≠ k1 := Finset.ne_of_mem_erase (Finset.mem_of_mem_erase hx)
+        simp [hx1, hx2]
+      simp only [↓reduceIte, Ne.symm hk, hrest, add_zero]; ring
+    simp_rw [hinner]
+    have hdiag_split :
+        ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1, (2 ^ D : ℝ) * (2 * (a k1 * b k1 * (a k2 * b k2))) =
+        (2 ^ D : ℝ) * (2 * ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1, a k1 * b k1 * (a k2 * b k2)) := by
+      simp_rw [← Finset.mul_sum]
+    rw [hdiag_split]
+    have hoff_eq :
+        ∑ k1 : Fin D, ∑ k2 ∈ Finset.univ.erase k1, a k1 * b k1 * (a k2 * b k2) =
+        (∑ k : Fin D, a k * b k) ^ 2 - ∑ k : Fin D, a k ^ 2 * b k ^ 2 := by
+      rw [sq, Finset.sum_mul]
+      have hrow : ∀ k1 : Fin D,
+          (a k1 * b k1) * (∑ k2 : Fin D, a k2 * b k2) =
+          a k1 ^ 2 * b k1 ^ 2 + ∑ k2 ∈ Finset.univ.erase k1, a k1 * b k1 * (a k2 * b k2) := by
+        intro k1
+        rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ (Finset.mem_univ k1)]
+        congr 1; ring
+      simp_rw [hrow, Finset.sum_add_distrib]; ring
+    rw [hoff_eq]; ring
+  have hprod_expand : ∀ σ : Fin D → Bool,
+      (∑ k : Fin D, a k * signVal (σ k)) ^ 2 * (∑ l : Fin D, b l * signVal (σ l)) ^ 2 =
+      A0 * B0 + A0 * B2 σ + B0 * A2 σ + A2 σ * B2 σ := by
+    intro σ
+    rw [hdecomp a σ, hdecomp b σ]
+    dsimp only [A0, B0, A2, B2]; ring
+  simp_rw [hprod_expand, Finset.sum_add_distrib, ← Finset.mul_sum, hA2_zero, hB2_zero, hA2B2]
+  simp only [Finset.sum_const, Finset.card_univ, Fintype.card_pi, Fintype.card_bool,
+             Finset.prod_const, Fintype.card_fin, nsmul_eq_mul, Nat.cast_pow, Nat.cast_ofNat,
+             mul_zero, add_zero]
+  dsimp only [A0, B0]; ring
+
+/-- **2-Stage RHT 2-Design Fourth-Moment & Block-Norm Variance Theorem**:
+Let `H ∈ ℝ^{D × D}` (`D > 0`) be any normalized Hadamard matrix (`H_{ik}² = 1/D` and orthogonal rows),
+and consider a worst-case 1-sparse unit outlier spike `e_j` (`j ∈ Fin D`) and any `m`-dimensional
+coordinate block `B ⊆ Fin D` (`B.card = m`):
+  1. **1-Stage RHT Failure (1-design only):** Under `y⁽¹⁾ = H Σ₁ e_j`, every coordinate has
+     `(y⁽¹⁾_i)² = 1/D` deterministically, so the block squared norm equals `m / D` with variance
+     identically `0` (destroying `χ_m` rank order statistics and overloading small-radix bins).
+  2. **2-Stage RHT Universal 4th Moments (approximate 2-design):** Under `y⁽²⁾ = H Σ₂ H Σ₁ e_j`:
+       - Exact diagonal 4th moment: `E[(y⁽²⁾_i)⁴] = (3 D - 2) / D³`,
+       - Exact off-diagonal 4th moment (`i ≠ i'`): `E[(y⁽²⁾_i)² (y⁽²⁾_{i'})²] = (D - 2) / D³`.
+  3. **Exact Block-Norm Variance & Haar Ratio:** The `m`-dimensional block squared norm
+     `S_B = ∑_{i ∈ B} (y⁽²⁾_i)²` has exact mean `m / D` and exact variance
+       `Var(S_B) = 2 m (D - m) / D³`,
+     matching dense `O(D²)` Haar `O(D)` (`Var_Haar = 2 m (D - m) / (D² (D + 2))`) to the exact
+     factor `1 + 2 / D` (`1.56%` at `D = 128`, `0.13%` at `D = 1536`). -/
+theorem two_stage_rht_spike_fourth_moment {D : ℕ} (hD : 0 < D)
+    (H : Matrix (Fin D) (Fin D) ℝ)
+    (hH_entry : ∀ i k : Fin D, (H i k) ^ 2 = 1 / (D : ℝ))
+    (hH_orth : ∀ i i' : Fin D, i ≠ i' → ∑ k : Fin D, H i k * H i' k = 0)
+    (j : Fin D) (B : Finset (Fin D)) :
+    let m : ℝ := (B.card : ℝ)
+    let y1 : (Fin D → Bool) → Fin D → ℝ := fun σ1 i => H i j * signVal (σ1 j)
+    let y2 : (Fin D → Bool) → Fin D → ℝ := fun σ2 i => ∑ k : Fin D, H i k * signVal (σ2 k) * H k j
+    let E : ((Fin D → Bool) → ℝ) → ℝ := fun f => (∑ σ : Fin D → Bool, f σ) / (2 ^ D : ℝ)
+    -- (1) 1-Stage RHT: deterministic flat block norm m/D (zero variance)
+    (∀ σ1 : Fin D → Bool, (∑ i ∈ B, (y1 σ1 i) ^ 2) = m / (D : ℝ)) ∧
+    -- (2) 2-Stage RHT: exact diagonal 4th moment (3D - 2) / D³
+    (∀ i : Fin D, E (fun σ2 => (y2 σ2 i) ^ 4) = (3 * (D : ℝ) - 2) / (D : ℝ) ^ 3) ∧
+    -- (3) 2-Stage RHT: exact off-diagonal 4th moment (D - 2) / D³
+    (∀ i i' : Fin D, i ≠ i' →
+      E (fun σ2 => (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2) = ((D : ℝ) - 2) / (D : ℝ) ^ 3) ∧
+    -- (4) 2-Stage RHT: exact block squared-norm mean m/D and variance 2 m (D - m) / D³
+    (E (fun σ2 => ∑ i ∈ B, (y2 σ2 i) ^ 2) = m / (D : ℝ)) ∧
+    (E (fun σ2 => ((∑ i ∈ B, (y2 σ2 i) ^ 2) - m / (D : ℝ)) ^ 2) =
+      2 * m * ((D : ℝ) - m) / (D : ℝ) ^ 3) ∧
+    -- (5) Exact ratio to dense Haar O(D) block-norm variance = 1 + 2/D
+    (2 * m * ((D : ℝ) - m) / (D : ℝ) ^ 3 =
+      (1 + 2 / (D : ℝ)) * (2 * m * ((D : ℝ) - m) / ((D : ℝ) ^ 2 * ((D : ℝ) + 2)))) := by
+  intro m y1 y2 E
+  have hD_pos : (0 : ℝ) < (D : ℝ) := by exact_mod_cast hD
+  have hD_ne : (D : ℝ) ≠ 0 := ne_of_gt hD_pos
+  have h2D_pos : (0 : ℝ) < (2 ^ D : ℝ) := by positivity
+  have h2D_ne : (2 ^ D : ℝ) ≠ 0 := ne_of_gt h2D_pos
+  have hsign_sq : ∀ b : Bool, (signVal b) ^ 2 = 1 := fun b => by cases b <;> simp [signVal]
+  -- Rewrite y2 σ2 i as ∑ k, (H i k * H k j) * signVal (σ2 k)
+  let a : Fin D → Fin D → ℝ := fun i k => H i k * H k j
+  have hy2_eq : ∀ σ2 i, y2 σ2 i = ∑ k : Fin D, a i k * signVal (σ2 k) := by
+    intro σ2 i; dsimp only [y2, a]; refine Finset.sum_congr rfl (fun k _ => by ring)
+  have ha_sq : ∀ i k, (a i k) ^ 2 = 1 / (D : ℝ) ^ 2 := by
+    intro i k; dsimp only [a]
+    rw [mul_pow, hH_entry i k, hH_entry k j]; field_simp
+  have hsum_a_sq : ∀ i, ∑ k : Fin D, (a i k) ^ 2 = 1 / (D : ℝ) := by
+    intro i; simp_rw [ha_sq, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+    field_simp
+  have hsum_a4 : ∀ i i', ∑ k : Fin D, (a i k) ^ 2 * (a i' k) ^ 2 = 1 / (D : ℝ) ^ 3 := by
+    intro i i'; simp_rw [ha_sq, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+    field_simp
+  have hsum_a_cross : ∀ i i', i ≠ i' → ∑ k : Fin D, a i k * a i' k = 0 := by
+    intro i i' hne
+    have ht : ∀ k : Fin D, a i k * a i' k = (1 / (D : ℝ)) * (H i k * H i' k) := by
+      intro k; dsimp only [a]
+      calc H i k * H k j * (H i' k * H k j) = (H k j) ^ 2 * (H i k * H i' k) := by ring
+        _ = (1 / (D : ℝ)) * (H i k * H i' k) := by rw [hH_entry k j]
+    simp_rw [ht, ← Finset.mul_sum, hH_orth i i' hne, mul_zero]
+  have hdiag4 : ∀ i : Fin D, E (fun σ2 => (y2 σ2 i) ^ 4) = (3 * (D : ℝ) - 2) / (D : ℝ) ^ 3 := by
+    intro i; dsimp only [E]
+    have h4 : ∀ σ2, (y2 σ2 i) ^ 4 = (y2 σ2 i) ^ 2 * (y2 σ2 i) ^ 2 := fun _ => by ring
+    simp_rw [h4, hy2_eq, rademacher_fourth_moment_identity (a i) (a i),
+             hsum_a_sq i, hsum_a4 i i]
+    have hself : ∑ k : Fin D, a i k * a i k = 1 / (D : ℝ) := by
+      simpa [sq] using hsum_a_sq i
+    rw [hself]; field_simp; ring
+  have hcross4 : ∀ i i' : Fin D, i ≠ i' →
+      E (fun σ2 => (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2) = ((D : ℝ) - 2) / (D : ℝ) ^ 3 := by
+    intro i i' hne; dsimp only [E]
+    simp_rw [hy2_eq, rademacher_fourth_moment_identity (a i) (a i'),
+             hsum_a_sq i, hsum_a_sq i', hsum_a_cross i i' hne, hsum_a4 i i']
+    field_simp; ring
+  have hmean_coord : ∀ i : Fin D, E (fun σ2 => (y2 σ2 i) ^ 2) = 1 / (D : ℝ) := by
+    intro i; dsimp only [E]
+    have hsq_exp : ∀ σ2, (y2 σ2 i) ^ 2 =
+        ∑ k1 : Fin D, ∑ k2 : Fin D, (a i k1 * a i k2) * (signVal (σ2 k1) * signVal (σ2 k2)) := by
+      intro σ2; rw [hy2_eq, sq, Finset.sum_mul]
+      refine Finset.sum_congr rfl (fun k1 _ => ?_)
+      rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun k2 _ => by ring)
+    simp_rw [hsq_exp]
+    rw [Finset.sum_comm]
+    have h1 : ∀ k1 : Fin D,
+        ∑ σ2 : Fin D → Bool, ∑ k2 : Fin D, (a i k1 * a i k2) * (signVal (σ2 k1) * signVal (σ2 k2)) =
+        (2 ^ D : ℝ) * (a i k1) ^ 2 := by
+      intro k1; rw [Finset.sum_comm]
+      have h2 : ∀ k2 : Fin D,
+          ∑ σ2 : Fin D → Bool, (a i k1 * a i k2) * (signVal (σ2 k1) * signVal (σ2 k2)) =
+          if k1 = k2 then (2 ^ D : ℝ) * (a i k1) ^ 2 else 0 := by
+        intro k2; rw [← Finset.mul_sum, sign_flip_second_moment_isotropy k1 k2]
+        split_ifs with h
+        · subst h; ring
+        · ring
+      simp_rw [h2]; simp
+    simp_rw [h1, ← Finset.mul_sum, hsum_a_sq i]
+    field_simp
+  have hmean_B : E (fun σ2 => ∑ i ∈ B, (y2 σ2 i) ^ 2) = m / (D : ℝ) := by
+    dsimp only [E]
+    rw [Finset.sum_comm, Finset.sum_div]
+    have ht : ∀ i ∈ B, (∑ σ2 : Fin D → Bool, (y2 σ2 i) ^ 2) / (2 ^ D : ℝ) = 1 / (D : ℝ) :=
+      fun i _ => hmean_coord i
+    rw [Finset.sum_congr rfl ht, Finset.sum_const, nsmul_eq_mul]
+    dsimp only [m]; field_simp
+  refine ⟨?_, hdiag4, hcross4, hmean_B, ?_, ?_⟩
+  · -- (1) 1-Stage RHT deterministic flat block norm
+    intro σ1
+    have ht : ∀ i ∈ B, (y1 σ1 i) ^ 2 = 1 / (D : ℝ) := by
+      intro i _; dsimp only [y1]; rw [mul_pow, hH_entry i j, hsign_sq, mul_one]
+    rw [Finset.sum_congr rfl ht, Finset.sum_const, nsmul_eq_mul]
+    dsimp only [m]; field_simp
+  · -- (4) Exact block squared-norm variance 2 m (D - m) / D³
+    have hE_S2 : E (fun σ2 => (∑ i ∈ B, (y2 σ2 i) ^ 2) ^ 2) =
+        m * ((3 * (D : ℝ) - 2) / (D : ℝ) ^ 3) + m * (m - 1) * (((D : ℝ) - 2) / (D : ℝ) ^ 3) := by
+      dsimp only [E]
+      have hsq_B : ∀ σ2, (∑ i ∈ B, (y2 σ2 i) ^ 2) ^ 2 =
+          (∑ i ∈ B, (y2 σ2 i) ^ 4) +
+          ∑ i ∈ B, ∑ i' ∈ B.erase i, (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2 := by
+        intro σ2; rw [sq, Finset.sum_mul]
+        have hrow : ∀ i ∈ B, (y2 σ2 i) ^ 2 * (∑ i' ∈ B, (y2 σ2 i') ^ 2) =
+            (y2 σ2 i) ^ 4 + ∑ i' ∈ B.erase i, (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2 := by
+          intro i hi
+          rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ hi]
+          congr 1; ring
+        rw [Finset.sum_congr rfl hrow, Finset.sum_add_distrib]
+      simp_rw [hsq_B, Finset.sum_add_distrib, add_div]
+      congr 1
+      · rw [Finset.sum_comm, Finset.sum_div]
+        have ht : ∀ i ∈ B, (∑ σ2 : Fin D → Bool, (y2 σ2 i) ^ 4) / (2 ^ D : ℝ) =
+            (3 * (D : ℝ) - 2) / (D : ℝ) ^ 3 := fun i _ => hdiag4 i
+        rw [Finset.sum_congr rfl ht, Finset.sum_const, nsmul_eq_mul]
+      · rw [Finset.sum_comm, Finset.sum_div]
+        have hrow : ∀ i ∈ B,
+            (∑ σ2 : Fin D → Bool, ∑ i' ∈ B.erase i, (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2) / (2 ^ D : ℝ) =
+            (m - 1) * (((D : ℝ) - 2) / (D : ℝ) ^ 3) := by
+          intro i hi
+          rw [Finset.sum_comm, Finset.sum_div]
+          have ht : ∀ i' ∈ B.erase i,
+              (∑ σ2 : Fin D → Bool, (y2 σ2 i) ^ 2 * (y2 σ2 i') ^ 2) / (2 ^ D : ℝ) =
+              ((D : ℝ) - 2) / (D : ℝ) ^ 3 := by
+            intro i' hi'
+            exact hcross4 i i' (Finset.ne_of_mem_erase hi').symm
+          rw [Finset.sum_congr rfl ht, Finset.sum_const, nsmul_eq_mul, Finset.card_erase_of_mem hi]
+          have hpos_card : 1 ≤ B.card := Finset.card_pos.mpr ⟨i, hi⟩
+          rw [Nat.cast_sub hpos_card]; simp [m]
+        rw [Finset.sum_congr rfl hrow, Finset.sum_const, nsmul_eq_mul]; dsimp only [m]; ring
+    have hvar_id : E (fun σ2 => ((∑ i ∈ B, (y2 σ2 i) ^ 2) - m / (D : ℝ)) ^ 2) =
+        E (fun σ2 => (∑ i ∈ B, (y2 σ2 i) ^ 2) ^ 2) - (m / (D : ℝ)) ^ 2 := by
+      have hexp : ∀ σ2, ((∑ i ∈ B, (y2 σ2 i) ^ 2) - m / (D : ℝ)) ^ 2 =
+          (∑ i ∈ B, (y2 σ2 i) ^ 2) ^ 2 - 2 * (m / (D : ℝ)) * (∑ i ∈ B, (y2 σ2 i) ^ 2) +
+          (m / (D : ℝ)) ^ 2 := fun _ => by ring
+      dsimp only [E] at hmean_B ⊢
+      simp_rw [hexp, Finset.sum_add_distrib, Finset.sum_sub_distrib, ← Finset.mul_sum]
+      simp only [Finset.sum_const, Finset.card_univ, Fintype.card_pi, Fintype.card_bool,
+                 Finset.prod_const, Fintype.card_fin, nsmul_eq_mul, Nat.cast_pow, Nat.cast_ofNat]
+      have hdiv_sub : ∀ x y z : ℝ, (x - y + z) / (2 ^ D : ℝ) =
+          x / (2 ^ D : ℝ) - y / (2 ^ D : ℝ) + z / (2 ^ D : ℝ) := fun x y z => by ring
+      rw [hdiv_sub, mul_div_assoc, hmean_B, mul_div_cancel_left₀ _ h2D_ne]; ring
+    rw [hvar_id, hE_S2]
+    field_simp; ring
+  · -- (5) Exact ratio to dense Haar O(D) block-norm variance
+    have hDp2_ne : (D : ℝ) + 2 ≠ 0 := by linarith
+    field_simp
+
 end OPQ.Pillar1_IsotropyProjection

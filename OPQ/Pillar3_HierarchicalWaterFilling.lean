@@ -32,6 +32,77 @@ private lemma prod_rpow_eq {ι : Type*} (s : Finset ι) (f : ι → ℝ) (p : �
 noncomputable def multiDistortion {M : ℕ} (γ b : Fin M → ℝ) : ℝ :=
   ∑ u : Fin M, γ u * (4 : ℝ) ^ (-b u)
 
+/-! ### 0. Master Spectral Metric Isotropy Inequality (`K_iso(A) = tr_w(A) / det_w(A) ≥ 1`)
+
+All metric-shaping and rate-allocation bounds in Pillars II & III (Conformal Obstruction in m ≥ 2,
+Axis-5 Fixed-Δ Duality, Axis-2 K/V split, Axis-6 per-layer water-filling, Two-Probe Flat Basin,
+and Mixed-Radix Snapping) are exact specializations of a single spectral operator inequality:
+for any positive-definite spectrum `lam : ι → ℝ` and probability weights `w : ι → ℝ` (`w i > 0`,
+`∑ w = 1`), the weighted trace dominates the weighted determinant (`K_iso ≥ 1`), with equality
+if and only if the pulled-back error metric is strictly isotropic (`∀ i, lam i = c`). -/
+
+/-- Weighted spectral trace `tr_w(A) = ∑ i, w_i λ_i`. -/
+noncomputable def weightedTrace {ι : Type*} [Fintype ι] (w lam : ι → ℝ) : ℝ :=
+  ∑ i : ι, w i * lam i
+
+/-- Weighted spectral determinant `det_w(A) = ∏ i, λ_i^{w_i}`. -/
+noncomputable def weightedDet {ι : Type*} [Fintype ι] (w lam : ι → ℝ) : ℝ :=
+  ∏ i : ι, (lam i) ^ (w i)
+
+/-- Spectral isotropy defect `K_iso(A) = tr_w(A) / det_w(A)`. -/
+noncomputable def isoDefect {ι : Type*} [Fintype ι] (w lam : ι → ℝ) : ℝ :=
+  weightedTrace w lam / weightedDet w lam
+
+theorem spectral_amgm_isotropy {ι : Type*} [Fintype ι] (w lam : ι → ℝ)
+    (hw : ∀ i, 0 < w i) (hw_sum : ∑ i : ι, w i = 1) (hlam : ∀ i, 0 < lam i) :
+    0 < weightedDet w lam ∧
+    weightedDet w lam ≤ weightedTrace w lam ∧
+    1 ≤ isoDefect w lam ∧
+    (weightedDet w lam = weightedTrace w lam ↔ ∀ i, lam i = weightedTrace w lam) := by
+  have hdet_pos : 0 < weightedDet w lam :=
+    Finset.prod_pos (fun i _ => Real.rpow_pos_of_pos (hlam i) (w i))
+  have hle : weightedDet w lam ≤ weightedTrace w lam :=
+    Real.geom_mean_le_arith_mean_weighted (s := Finset.univ) (w := w) (z := lam)
+      (fun i _ => le_of_lt (hw i)) hw_sum (fun i _ => le_of_lt (hlam i))
+  have hk_ge1 : 1 ≤ isoDefect w lam := (one_le_div hdet_pos).mpr hle
+  refine ⟨hdet_pos, hle, hk_ge1, ?_⟩
+  set A := weightedTrace w lam
+  have hA_pos : 0 < A := lt_of_lt_of_le hdet_pos hle
+  constructor
+  · intro heq
+    by_contra hnot
+    push Not at hnot
+    rcases hnot with ⟨i0, hi0⟩
+    have hdiv_pos : ∀ i, 0 < lam i / A := fun i => div_pos (hlam i) hA_pos
+    have hdiv_ne1 : lam i0 / A ≠ 1 := by
+      intro h1; exact hi0 ((div_eq_one_iff_eq (ne_of_gt hA_pos)).mp h1)
+    have hle_all : ∀ i ∈ (Finset.univ : Finset ι),
+        w i * Real.log (lam i / A) ≤ w i * (lam i / A - 1) := fun i _ =>
+      mul_le_mul_of_nonneg_left (Real.log_le_sub_one_of_pos (hdiv_pos i)) (le_of_lt (hw i))
+    have hlt_i0 : w i0 * Real.log (lam i0 / A) < w i0 * (lam i0 / A - 1) :=
+      mul_lt_mul_of_pos_left (Real.log_lt_sub_one_of_pos (hdiv_pos i0) hdiv_ne1) (hw i0)
+    have hsum_lt : (∑ i : ι, w i * Real.log (lam i / A)) < ∑ i : ι, w i * (lam i / A - 1) :=
+      Finset.sum_lt_sum hle_all ⟨i0, Finset.mem_univ i0, hlt_i0⟩
+    have hrhs_zero : ∑ i : ι, w i * (lam i / A - 1) = 0 := by
+      have ht : ∀ i : ι, w i * (lam i / A - 1) = (w i * lam i) / A - w i := fun i => by ring
+      simp_rw [ht, Finset.sum_sub_distrib, ← Finset.sum_div]
+      change A / A - ∑ i : ι, w i = 0
+      rw [div_self (ne_of_gt hA_pos), hw_sum, sub_self]
+    have hlhs_zero : ∑ i : ι, w i * Real.log (lam i / A) = 0 := by
+      have ht : ∀ i : ι, w i * Real.log (lam i / A) =
+          Real.log ((lam i) ^ (w i)) - w i * Real.log A := by
+        intro i
+        rw [Real.log_div (ne_of_gt (hlam i)) (ne_of_gt hA_pos), Real.log_rpow (hlam i)]; ring
+      simp_rw [ht, Finset.sum_sub_distrib, ← Finset.sum_mul, hw_sum, one_mul]
+      rw [← Real.log_prod (fun i _ => ne_of_gt (Real.rpow_pos_of_pos (hlam i) (w i)))]
+      change Real.log (weightedDet w lam) - Real.log A = 0
+      rw [heq, sub_self]
+    linarith
+  · intro hall
+    unfold weightedDet
+    have ht : ∀ i : ι, (lam i) ^ (w i) = A ^ (w i) := fun i => by rw [hall i]
+    simp_rw [ht, ← Real.rpow_sum_of_pos hA_pos, hw_sum, Real.rpow_one]
+
 /-! ### 5. Exact Decoupling of Axis 2 (Global K/V Split) & Axis 6 (Intra-Tensor Water-Filling) -/
 
 /-- **Exact Axis 2 + Axis 6 Water-Filling Factorization**:
@@ -239,10 +310,9 @@ theorem fixed_delta_waterfilling_duality {k : ℕ}
     simp_rw [hterm, ← Finset.sum_mul, hp_sum, one_mul]
   · -- Global optimality over all feasible rate allocations b via weighted AM-GM
     intro b hb_sum
-    have h_amgm := Real.geom_mean_le_arith_mean_weighted (s := Finset.univ)
-      (w := p) (z := fun t => (r t) ^ 2 * (4 : ℝ) ^ (-b t))
-      (fun t _ => le_of_lt (hp t)) hp_sum
-      (fun t _ => le_of_lt (mul_pos (sq_pos_of_pos (hr t)) (Real.rpow_pos_of_pos h4pos (-b t))))
+    have h_amgm := (spectral_amgm_isotropy p (fun t => (r t) ^ 2 * (4 : ℝ) ^ (-b t))
+      hp hp_sum (fun t => mul_pos (sq_pos_of_pos (hr t)) (Real.rpow_pos_of_pos h4pos (-b t)))).2.1
+    unfold weightedDet weightedTrace at h_amgm
     have hprod_eq : ∏ t : Fin k, ((r t) ^ 2 * (4 : ℝ) ^ (-b t)) ^ (p t) = Gr ^ 2 * (4 : ℝ) ^ (-b_bar) := by
       have hsplit : ∀ t : Fin k, ((r t) ^ 2 * (4 : ℝ) ^ (-b t)) ^ (p t)
           = ((r t) ^ (p t)) ^ 2 * (4 : ℝ) ^ (-(p t * b t)) := by
@@ -470,8 +540,9 @@ theorem hierarchical_waterfilling_master {L k : ℕ} (hL : 0 < L)
       intro ⟨c, l⟩; cases c <;> simp only [z, ↓reduceIte, Bool.false_eq_true]
       · exact mul_pos (hgV l) (Real.rpow_pos_of_pos h4pos _)
       · exact mul_pos (hgK l) (Real.rpow_pos_of_pos h4pos _)
-    have hamgm := Real.geom_mean_le_arith_mean_weighted (s := Finset.univ)
-      (w := fun _ => w2L) (z := z) (fun _ _ => le_of_lt hw_pos) hw_sum (fun x _ => le_of_lt (hz_pos x))
+    have hamgm := (spectral_amgm_isotropy (fun _ : Bool × Fin L => w2L) z
+      (fun _ => hw_pos) hw_sum hz_pos).2.1
+    unfold weightedDet weightedTrace at hamgm
     have harith : ∑ x : Bool × Fin L, w2L * z x =
         w2L * ((∑ l : Fin L, gK l * (4 : ℝ) ^ (-bK_bar l)) +
                (∑ l : Fin L, gV l * (4 : ℝ) ^ (-bV_bar l))) := by
