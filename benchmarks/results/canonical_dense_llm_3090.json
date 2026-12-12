@@ -1,0 +1,88 @@
+{
+  "timestamp": "2026-12-12T04:06:21.803433",
+  "models": {
+    "Qwen3-4B": {
+      "bf16_ppl": 10.3989,
+      "evals": {
+        "gauge_2rht_rankwf_3.10b": {
+          "ppl": 10.49,
+          "mean_kl": 0.050559,
+          "top1_agree": 0.90662,
+          "packed_bpe": 3.0977
+        },
+        "gauge_2rht_rankwf_3.56b": {
+          "ppl": 10.4257,
+          "mean_kl": 0.018019,
+          "top1_agree": 0.94189,
+          "packed_bpe": 3.5558
+        },
+        "gauge_2rht_rankwf_4.11b": {
+          "ppl": 10.4365,
+          "mean_kl": 0.010873,
+          "top1_agree": 0.95203,
+          "packed_bpe": 4.1074
+        },
+        "gauge_2rht_fisher_rankwf_3.12b": {
+          "ppl": 10.7603,
+          "mean_kl": 0.058759,
+          "top1_agree": 0.89075,
+          "packed_bpe": 3.1227
+        },
+        "gauge_2rht_fisher_rankwf_3.62b": {
+          "ppl": 10.5034,
+          "mean_kl": 0.0268,
+          "top1_agree": 0.93005,
+          "packed_bpe": 3.6236
+        },
+        "gauge_2rht_fisher_rankwf_4.12b": {
+          "ppl": 10.5286,
+          "mean_kl": 0.016122,
+          "top1_agree": 0.94458,
+          "packed_bpe": 4.1207
+        }
+      }
+    },
+    "Llama-3.1-8B": {
+      "bf16_ppl": 7.6683,
+      "evals": {
+        "gauge_rankwf_3.07b": {
+          "ppl": 7.9323,
+          "mean_kl": 0.035593,
+          "top1_agree": 0.92346,
+          "packed_bpe": 3.0701
+        },
+        "gauge_rankwf_3.61b": {
+          "ppl": 7.7922,
+          "mean_kl": 0.015326,
+          "top1_agree": 0.94348,
+          "packed_bpe": 3.6074
+        },
+        "gauge_rankwf_4.01b": {
+          "ppl": 7.7262,
+          "mean_kl": 0.008392,
+          "top1_agree": 0.95654,
+          "packed_bpe": 4.0096
+        },
+        "gauge_fisher_rankwf_3.12b": {
+          "ppl": 8.408,
+          "mean_kl": 0.084707,
+          "top1_agree": 0.87061,
+          "packed_bpe": 3.1227
+        },
+        "gauge_fisher_rankwf_3.62b": {
+          "ppl": 8.1137,
+          "mean_kl": 0.046601,
+          "top1_agree": 0.90686,
+          "packed_bpe": 3.6215
+        },
+        "gauge_fisher_rankwf_4.12b": {
+          "ppl": 7.8497,
+          "mean_kl": 0.018649,
+          "top1_agree": 0.94165,
+          "packed_bpe": 4.1226
+        }
+      }
+    }
+  },
+  "wall_s": 1060.1
+}
