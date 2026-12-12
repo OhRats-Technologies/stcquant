@@ -188,7 +188,7 @@ def make_fig2():
                             color=color, lw=1.35, connectionstyle=f"arc3,rad={rad}")
         ax.add_patch(a)
 
-    ax.text(50, 40.5, "OPQuant Single-Pass Hardware-Exact Pipeline (3.313 actual packed bpe)",
+    ax.text(50, 40.5, "OPQuant Single-Pass Attention Pipeline (3.313 packed bpe)",
             ha="center", va="center", fontsize=10.2, fontweight="bold", color="#0F172A")
 
     box(1.5, 25.5, 13.5, 11.0, "Input q, k", "Head dim D=256\nHeavy-tailed\noutlier channels", "#F8FAFC", "#64748B")
@@ -222,7 +222,7 @@ def make_fig2():
                            facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.9)
     ax.add_patch(strip)
     ax.text(50.0, 3.75,
-            "Machine-Checked in Lean 4 (61 Theorems/Lemmas, 0 sorry):   Model split bK* - bV* = 0.5 log2(gamma)   |   "
+            "Asymmetric split: bK* - bV* = 0.5 log2(gamma)   |   "
             "{-10,-3,+3,+10} excess MSE < 1.2e-7 (<0.00011%)   |   "
             "Optional QSA Indexer: Per-row Q8 (132 B/blk, 3.88x, -0.93 GiB @ 1M)",
             ha="center", va="center", fontsize=7.2, color="#1E293B", fontweight="normal")
