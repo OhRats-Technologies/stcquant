@@ -56,141 +56,180 @@ def load_json(name: str):
 
 
 # ==============================================================================
-# FIGURE 1: Geometric Intuition of OPQuant (3 clean mathematical panels)
-#   (a) Axis 3: Right-Triangle Projection Geometry (s_mse, s_norm, s_ip)
-#   (b) Axes 4 & 5: Dimensional Convergence of Zador-Gersho (1D -> D4 -> E8 -> inf)
-#   (c) Axes 2 & 6: Convex Iso-Distortion Tangent & Flat Basin Around gamma
+# FIGURE 1 (Section 3): Basis Incoherence (Axis 1) & Projection Geometry (Axis 3)
 # ==============================================================================
-def make_fig_geometry():
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(11.4, 3.65), gridspec_kw={"width_ratios": [1.08, 1.0, 1.05]})
+def make_fig_sec3():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.65), gridspec_kw={"width_ratios": [1.05, 1.05]})
 
-    # --- Panel (a): Axis 3 Right-Triangle Geometry ---
-    ax1.set_aspect("equal")
-    ax1.axis("off")
+    # --- Panel (a): Axis 1 — Orthogonal Incoherence mu(H) vs Dimension D ---
+    d_cont = np.geomspace(16, 2048, 300)
+    ax1.plot(d_cont, 1.0 / np.sqrt(d_cont), "-", color=C_GREEN, lw=1.8, label=r"Universal lower bound $1/\sqrt{D}$")
+    ax1.plot(d_cont, 2.0 / np.sqrt(3.0 * d_cont), "--", color=C_BLUE, lw=1.7, label=r"Kronecker $H_3 \otimes H_{2^k}$ ($2/\sqrt{3D}$)")
+    ax1.plot(d_cont, np.sqrt(2.0 / d_cont), ":", color=C_GRAY, lw=1.5, label=r"Orthogonal DCT ($\sqrt{2/D}$)")
+
+    # Exact points for D = 2^k (FWHT) and D = 3*2^k (Kronecker vs Tiled)
+    d_pow2 = np.array([32, 64, 128, 256, 512, 1024])
+    ax1.scatter(d_pow2, 1.0 / np.sqrt(d_pow2), s=36, color=C_GREEN, edgecolor="#064E3B", lw=0.7, zorder=5, label=r"FWHT ($D = 2^k$)")
+
+    d_3x2k = np.array([96, 192, 384, 768, 1536])
+    # Tiled power-of-2 uses largest power-of-2 block <= D/3: 32, 64, 128, 256, 256 (or D/3)
+    tiled_blocks = np.array([32, 64, 128, 256, 256])
+    ax1.scatter(d_3x2k, 1.0 / np.sqrt(tiled_blocks), marker="s", s=38, color=C_RED, edgecolor="#7F1D1D", lw=0.7, zorder=5, label=r"Tiled power-of-2 blocks")
+    ax1.scatter(d_3x2k, 2.0 / np.sqrt(3.0 * d_3x2k), marker="D", s=40, color=C_DARK, edgecolor="#001D30", lw=0.7, zorder=6)
+
+    # Vertical improvement arrows at D=96 and D=1536
+    for d_val, tb, lbl, dx in [(96, 32, "1.50x", 18), (1536, 256, "2.12x", -460)]:
+        y_top = 1.0 / math.sqrt(tb)
+        y_bot = 2.0 / math.sqrt(3.0 * d_val)
+        ax1.annotate("", xy=(d_val, y_bot * 1.06), xytext=(d_val, y_top * 0.94),
+                     arrowprops=dict(arrowstyle="-|>,head_length=0.45,head_width=0.28", color=C_DARK, lw=1.1))
+        ax1.text(d_val + dx, math.sqrt(y_top * y_bot), lbl, fontsize=7.4, fontweight="bold", color=C_DARK, va="center")
+
+    ax1.set_xscale("log", base=2)
+    ax1.set_yscale("log")
+    ax1.set_xlim(20, 2200)
+    ax1.set_ylim(0.016, 0.34)
+    ax1.set_xticks([32, 96, 256, 768, 1536])
+    ax1.get_xaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
+    ax1.set_xlabel("Vector Dimension $D$ (log scale)")
+    ax1.set_ylabel(r"Incoherence $\mu(H) = \max_{i,j}|H_{ij}|$ (log)")
+    ax1.set_title("(a) Axis 1: Zero-Storage Orthogonal Incoherence")
+    ax1.grid(alpha=0.24, ls="--")
+    ax1.legend(loc="lower left", frameon=True, framealpha=0.94, fontsize=6.9)
+
+    # --- Panel (b): Axis 3 — Right-Triangle Projection Geometry ---
+    ax2.set_aspect("equal")
+    ax2.axis("off")
     theta = math.radians(31.0)
-    y = np.array([math.cos(theta), math.sin(theta)]) * 1.0
-    # Ray along c = (1, 0)
+    y = np.array([math.cos(theta), math.sin(theta)])
     p_mse = np.array([math.cos(theta), 0.0])
     p_norm = np.array([1.0, 0.0])
     p_ip = np.array([1.0 / math.cos(theta), 0.0])
 
     # Unit circle arc (norm = ||y||)
-    t_arc = np.linspace(-0.08, 0.72, 100)
-    ax1.plot(np.cos(t_arc), np.sin(t_arc), ":", color="#94A3B8", lw=1.2)
+    t_arc = np.linspace(-0.08, 0.72, 120)
+    ax2.plot(np.cos(t_arc), np.sin(t_arc), ":", color="#94A3B8", lw=1.3)
 
     # Tangent hyperplane <y, x> = ||y||^2 passing through y and p_ip
     t_dir = np.array([-y[1], y[0]])
-    t_line = np.vstack([y + 0.25 * t_dir, p_ip - 0.14 * t_dir])
-    ax1.plot(t_line[:, 0], t_line[:, 1], "--", color=C_RED, lw=1.2, alpha=0.85)
-    ax1.text(1.23, -0.17, r"$\langle y, x\rangle = \|y\|^2$", fontsize=7.5, color=C_RED, ha="center")
+    t_line = np.vstack([y + 0.24 * t_dir, p_ip - 0.14 * t_dir])
+    ax2.plot(t_line[:, 0], t_line[:, 1], "--", color=C_RED, lw=1.25, alpha=0.88)
+    ax2.text(1.22, -0.17, r"$\langle y, x\rangle = \|y\|^2$", fontsize=7.8, color=C_RED, ha="center")
 
     # Ray along code direction c
-    ax1.plot([-0.03, 1.32], [0.0, 0.0], "-", color="#CBD5E1", lw=1.2, zorder=1)
+    ax2.plot([-0.03, 1.34], [0.0, 0.0], "-", color="#CBD5E1", lw=1.3, zorder=1)
     # Orthogonal drop y -> p_mse
-    ax1.plot([y[0], p_mse[0]], [y[1], p_mse[1]], "--", color=C_BLUE, lw=1.3)
-    # Right-angle markers at p_mse and at y
-    sq = 0.055
-    ax1.plot([p_mse[0] - sq, p_mse[0] - sq, p_mse[0]], [0, sq, sq], color=C_BLUE, lw=0.9)
-    # Right-angle at y between y and (p_ip - y)
+    ax2.plot([y[0], p_mse[0]], [y[1], p_mse[1]], "--", color=C_BLUE, lw=1.3)
+
+    # Right-angle markers at p_mse and y
+    sq = 0.052
+    ax2.plot([p_mse[0] - sq, p_mse[0] - sq, p_mse[0]], [0, sq, sq], color=C_BLUE, lw=0.95)
     u_y = -y / np.linalg.norm(y)
     u_t = (p_ip - y) / np.linalg.norm(p_ip - y)
     c1, c2, c3 = y + sq * u_y, y + sq * (u_y + u_t), y + sq * u_t
-    ax1.plot([c1[0], c2[0], c3[0]], [c1[1], c2[1], c3[1]], color=C_RED, lw=0.9)
+    ax2.plot([c1[0], c2[0], c3[0]], [c1[1], c2[1], c3[1]], color=C_RED, lw=0.95)
 
-    # Vector arrows
-    ax1.annotate("", xy=y, xytext=(0, 0), arrowprops=dict(arrowstyle="-|>,head_length=5,head_width=3", color="#0F172A", lw=2.0))
-    ax1.annotate("", xy=p_ip, xytext=(0, 0), arrowprops=dict(arrowstyle="-|>,head_length=5,head_width=3", color=C_RED, lw=1.5, alpha=0.85))
-    ax1.annotate("", xy=p_mse, xytext=(0, 0), arrowprops=dict(arrowstyle="-|>,head_length=5,head_width=3", color=C_BLUE, lw=2.0))
+    # Crisp FancyArrowPatch vectors (proportional arrowheads in PDF & PNG!)
+    for end_pt, col, lw_v, zo in [
+        (y, "#0F172A", 1.9, 5),
+        (p_ip, C_RED, 1.4, 3),
+        (p_mse, C_BLUE, 1.9, 4),
+    ]:
+        arr = FancyArrowPatch((0, 0), tuple(end_pt), arrowstyle="-|>", mutation_scale=11,
+                              color=col, lw=lw_v, shrinkA=0, shrinkB=2, zorder=zo)
+        ax2.add_patch(arr)
 
     # Points on ray
-    ax1.scatter([p_mse[0]], [0], s=42, color=C_BLUE, zorder=6)
-    ax1.scatter([p_norm[0]], [0], s=42, color=C_GREEN, zorder=6)
-    ax1.scatter([p_ip[0]], [0], s=42, color=C_RED, zorder=6)
-    ax1.scatter([y[0]], [y[1]], s=42, color="#0F172A", zorder=6)
+    ax2.scatter([p_mse[0]], [0], s=36, color=C_BLUE, zorder=6)
+    ax2.scatter([p_norm[0]], [0], s=36, color=C_GREEN, zorder=6)
+    ax2.scatter([p_ip[0]], [0], s=36, color=C_RED, zorder=6)
+    ax2.scatter([y[0]], [y[1]], s=36, color="#0F172A", zorder=6)
 
     # Angle arc
-    arc = Arc((0, 0), 0.42, 0.42, angle=0, theta1=0, theta2=math.degrees(theta), color="#334155", lw=1.1)
-    ax1.add_patch(arc)
-    ax1.text(0.24, 0.06, r"$\theta$", fontsize=8.8, color="#334155")
+    arc = Arc((0, 0), 0.40, 0.40, angle=0, theta1=0, theta2=math.degrees(theta), color="#334155", lw=1.1)
+    ax2.add_patch(arc)
+    ax2.text(0.23, 0.055, r"$\theta$", fontsize=9.0, color="#334155")
 
     # Clean labels
-    ax1.text(y[0] - 0.06, y[1] + 0.06, r"$y = Hx$", fontsize=8.6, fontweight="bold", color="#0F172A")
-    ax1.text(p_mse[0] - 0.04, -0.10, r"$s_{\mathrm{mse}} c$", fontsize=8.2, fontweight="bold", color=C_BLUE, ha="center")
-    ax1.text(p_norm[0] - 0.03, -0.23, r"$s_{\mathrm{norm}} c$", fontsize=8.0, fontweight="bold", color=C_GREEN, ha="center")
-    ax1.annotate("", xy=(p_norm[0], -0.025), xytext=(p_norm[0], -0.15), arrowprops=dict(arrowstyle="->", color=C_GREEN, lw=0.8))
-    ax1.text(p_ip[0] + 0.05, 0.07, r"$s_{\mathrm{ip}} c$", fontsize=8.4, fontweight="bold", color=C_RED)
-    ax1.text(p_mse[0] - 0.14, 0.25, r"$\sin\theta$", fontsize=8.0, color=C_BLUE)
-    ax1.text(1.06, 0.34, r"$\tan\theta$", fontsize=8.2, color=C_RED)
-    ax1.text(0.62, 0.72, r"$s_{\mathrm{mse}} s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$" + "\n" + r"$\mathrm{NMSE}(s_{\mathrm{ip}}) = \tan^2\theta$",
-             fontsize=7.6, color="#1E293B", bbox=dict(boxstyle="round,pad=0.3", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.8))
-    ax1.set_xlim(-0.08, 1.40)
-    ax1.set_ylim(-0.30, 0.90)
-    ax1.set_title("(a) Axis 3: Projection Triangle")
+    ax2.text(y[0] - 0.06, y[1] + 0.06, r"$y = Hx$", fontsize=8.8, fontweight="bold", color="#0F172A")
+    ax2.text(p_mse[0] - 0.03, -0.10, r"$s_{\mathrm{mse}} c$", fontsize=8.4, fontweight="bold", color=C_BLUE, ha="center")
+    ax2.text(p_norm[0] - 0.02, -0.23, r"$s_{\mathrm{norm}} c$", fontsize=8.2, fontweight="bold", color=C_GREEN, ha="center")
+    ax2.add_patch(FancyArrowPatch((p_norm[0], -0.155), (p_norm[0], -0.03), arrowstyle="->", mutation_scale=8, color=C_GREEN, lw=0.9))
+    ax2.text(p_ip[0] + 0.04, 0.07, r"$s_{\mathrm{ip}} c$", fontsize=8.6, fontweight="bold", color=C_RED)
+    ax2.text(p_mse[0] - 0.12, 0.25, r"$\sin\theta$", fontsize=8.3, color=C_BLUE)
+    ax2.text(1.06, 0.34, r"$\tan\theta$", fontsize=8.5, color=C_RED)
+    ax2.text(0.46, 0.72, r"$s_{\mathrm{mse}} s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$" + "\n" + r"$\mathrm{NMSE}(s_{\mathrm{ip}}) = \tan^2\theta$",
+             fontsize=7.9, color="#1E293B", bbox=dict(boxstyle="round,pad=0.32", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.8))
+    ax2.set_xlim(-0.08, 1.38)
+    ax2.set_ylim(-0.30, 0.88)
+    ax2.set_title("(b) Axis 3: Right-Triangle Projection Law")
 
-    # --- Panel (b): Axes 4 & 5 Dimensional Convergence (Zador-Gersho) ---
-    dims = ["1D\nScalar", "4D\n$D_4$", "8D\n$E_8$", "24D\nLeech", r"$\infty$D" + "\nShannon"]
+    fig.tight_layout(w_pad=1.8)
+    save_fig(fig, "fig_sec3_basis_scaling")
+
+
+# ==============================================================================
+# FIGURE 2 (Section 4): Lattice Dimensional Gain (Axes 4 & 5) & Rate Split (Axis 2)
+# ==============================================================================
+def make_fig_sec4():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.65), gridspec_kw={"width_ratios": [1.0, 1.08]})
+
+    # --- Panel (a): Axes 4 & 5 — Zador-Gersho Dimensional Convergence ---
+    dims = ["1D\nScalar ($\\mathbb{Z}$)", "4D\n($D_4$)", "8D\n($E_8$)", "24D\n(Leech)", r"$\infty$D" + "\n(Shannon)"]
     space_db = [10*math.log10(math.pi*math.e/6), 10*math.log10(0.076603*2*math.pi*math.e),
                 10*math.log10(0.071682*2*math.pi*math.e), 10*math.log10(0.065771*2*math.pi*math.e), 0.0]
     shape_db = [10*math.log10(((3.0)**1.5)/math.e), 10*math.log10(((1.5)**3.0)/math.e),
                 10*math.log10(((1.25)**5.0)/math.e), 10*math.log10(((26.0/24.0)**13.0)/math.e), 0.0]
     xb = np.arange(len(dims))
-    wb = 0.56
-    ax2.bar(xb, space_db, wb, color=C_BLUE, edgecolor=C_DARK, lw=0.7, label="Axis 4: Packing ($G_m 2\\pi e$)")
-    ax2.bar(xb, shape_db, wb, bottom=space_db, color=C_ORANGE, edgecolor="#8C3B00", lw=0.7, label="Axis 5: Shaping")
+    wb = 0.54
+    ax1.bar(xb, space_db, wb, color=C_BLUE, edgecolor=C_DARK, lw=0.7, label=r"Axis 4: Packing ($G(\Lambda)\cdot 2\pi e$)")
+    ax1.bar(xb, shape_db, wb, bottom=space_db, color=C_ORANGE, edgecolor="#8C3B00", lw=0.7, label="Axis 5: Spherical Shaping")
     totals = [a + b for a, b in zip(space_db, shape_db)]
     for xi, tot in zip(xb, totals):
         lbl = f"+{tot:.2f} dB" if tot > 0 else "0.00 dB"
-        col = C_DARK if xi == 2 else "#1E293B"
-        ax2.text(xi, tot + 0.12, lbl, ha="center", va="bottom", fontsize=7.3, fontweight="bold" if xi == 2 else "normal", color=col)
-    # Highlight E8 bar
-    ax2.annotate("Zero-LUT\nsweet spot", xy=(2, totals[2] + 0.45), xytext=(2.55, 3.15),
-                 fontsize=7.3, fontweight="bold", color=C_DARK,
-                 arrowprops=dict(arrowstyle="->", color=C_DARK, lw=0.9, connectionstyle="arc3,rad=0.15"))
-    ax2.set_xticks(xb)
-    ax2.set_xticklabels(dims, fontsize=7.6)
-    ax2.set_ylim(0, 5.15)
-    ax2.set_ylabel("Asymptotic Gap to Shannon Bound (dB)")
-    ax2.set_title("(b) Axes 4 & 5: Lattice Shaping Gain")
-    ax2.grid(axis="y", alpha=0.25, ls="--")
-    ax2.legend(loc="upper right", frameon=True, framealpha=0.92, fontsize=7.1)
+        ax1.text(xi, tot + 0.12, lbl, ha="center", va="bottom", fontsize=7.6, fontweight="bold", color="#1E293B")
+    ax1.set_xticks(xb)
+    ax1.set_xticklabels(dims, fontsize=7.8)
+    ax1.set_ylim(0, 5.15)
+    ax1.set_ylabel("Asymptotic Gap to Shannon Bound (dB)")
+    ax1.set_title("(a) Axes 4 & 5: Zador-Gersho Dimensional Gain")
+    ax1.grid(axis="y", alpha=0.24, ls="--")
+    ax1.legend(loc="upper right", frameon=True, framealpha=0.93, fontsize=7.3)
 
-    # --- Panel (c): Axis 2 Iso-Distortion Contours & Iso-Budget Tangent ---
+    # --- Panel (b): Axis 2 — Convex Iso-Distortion Contours & Iso-Budget Tangent ---
     bK = np.linspace(1.5, 6.2, 240)
     bV = np.linspace(0.8, 5.2, 240)
     BK, BV = np.meshgrid(bK, bV)
     gamma = 16.0
     E = gamma * (4.0 ** (-BK)) + (4.0 ** (-BV))
     levels = [0.008, 0.02, 0.05, 0.125, 0.30, 0.70]
-    cs = ax3.contour(BK, BV, E, levels=levels, colors="#64748B", linewidths=0.95, alpha=0.75)
-    ax3.contour(BK, BV, E, levels=[0.125], colors=[C_BLUE], linewidths=2.0)
+    ax2.contour(BK, BV, E, levels=levels, colors="#64748B", linewidths=0.95, alpha=0.75)
+    ax2.contour(BK, BV, E, levels=[0.125], colors=[C_BLUE], linewidths=2.0)
 
-    # Optimal ridge bK - bV = 0.5 log2(gamma) = 2
     r_v = np.linspace(0.9, 4.1, 100)
-    ax3.plot(r_v + 2.0, r_v, "-", color=C_RED, lw=2.1, label=r"Optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$")
-    # Iso-budget line bK + bV = 6
+    ax2.plot(r_v + 2.0, r_v, "-", color=C_RED, lw=2.1, label=r"Optimal ridge $b_K - b_V = \frac{1}{2}\log_2\gamma$")
     b_line = np.linspace(1.7, 5.0, 100)
-    ax3.plot(b_line, 6.0 - b_line, "--", color=C_GREEN, lw=1.6, label=r"Budget $b_K + b_V = B$")
+    ax2.plot(b_line, 6.0 - b_line, "--", color=C_GREEN, lw=1.6, label=r"Budget $b_K + b_V = B$")
 
-    # Tangent optimum (4, 2) and symmetric point (3, 3)
-    ax3.scatter([4.0], [2.0], s=65, color=C_RED, edgecolor="#7F1D1D", zorder=6)
-    ax3.scatter([3.0], [3.0], s=55, color="#475569", marker="s", zorder=6)
-    ax3.annotate(r"Optimum $(b_K^*, b_V^*)$", xy=(4.0, 2.0), xytext=(4.25, 1.15),
-                 fontsize=7.6, fontweight="bold", color=C_RED,
-                 arrowprops=dict(arrowstyle="->", color=C_RED, lw=0.9))
-    ax3.annotate(r"Symmetric" + "\n" + r"($\frac{\gamma+1}{2\sqrt{\gamma}}\times$)", xy=(3.0, 3.0), xytext=(1.65, 3.65),
-                 fontsize=7.3, color="#334155",
-                 arrowprops=dict(arrowstyle="->", color="#475569", lw=0.9))
+    ax2.scatter([4.0], [2.0], s=65, color=C_RED, edgecolor="#7F1D1D", zorder=6)
+    ax2.scatter([3.0], [3.0], s=55, color="#475569", marker="s", zorder=6)
+    ax2.annotate(r"Optimum $(b_K^*, b_V^*)$", xy=(4.0, 2.0), xytext=(4.25, 1.15),
+                 fontsize=7.8, fontweight="bold", color=C_RED,
+                 arrowprops=dict(arrowstyle="->", color=C_RED, lw=0.95))
+    ax2.annotate(r"Symmetric" + "\n" + r"($\frac{\gamma+1}{2\sqrt{\gamma}}\times$)", xy=(3.0, 3.0), xytext=(1.65, 3.65),
+                 fontsize=7.5, color="#334155",
+                 arrowprops=dict(arrowstyle="->", color="#475569", lw=0.95))
 
-    ax3.set_xlim(1.5, 6.0)
-    ax3.set_ylim(0.8, 5.0)
-    ax3.set_xlabel("Key Precision $b_K$ (bits)")
-    ax3.set_ylabel("Value Precision $b_V$ (bits)")
-    ax3.set_title(r"(c) Axis 2: Tangent Budget Split")
-    ax3.grid(alpha=0.22, ls="--")
-    ax3.legend(loc="upper right", frameon=True, framealpha=0.92, fontsize=6.9)
+    ax2.set_xlim(1.5, 6.0)
+    ax2.set_ylim(0.8, 5.0)
+    ax2.set_xlabel("Key Precision $b_K$ (bits)")
+    ax2.set_ylabel("Value Precision $b_V$ (bits)")
+    ax2.set_title("(b) Axis 2: Convex Iso-Distortion Tangent")
+    ax2.grid(alpha=0.22, ls="--")
+    ax2.legend(loc="upper right", frameon=True, framealpha=0.93, fontsize=7.1)
 
-    fig.tight_layout(w_pad=1.6)
-    save_fig(fig, "fig1_theory_geometry")
+    fig.tight_layout(w_pad=1.8)
+    save_fig(fig, "fig_sec4_packing_rate")
 
 
 # ==============================================================================
@@ -569,7 +608,8 @@ def make_fig_axis1_axis6():
 
 
 def main():
-    make_fig_geometry()
+    make_fig_sec3()
+    make_fig_sec4()
     make_fig_vector_search()
     make_fig_axis2_gamma()
     make_fig_llm_and_1m()
