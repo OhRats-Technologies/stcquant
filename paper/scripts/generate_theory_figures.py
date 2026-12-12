@@ -405,7 +405,7 @@ def make_fig_llm_and_1m():
 
     tq_o_keys = ["turboquant_outlier_2.5", "turboquant_outlier32_3.25", "turboquant_outlier_3.5"]
     ax1.plot([wt[k]["packed_bpe"] for k in tq_o_keys], [wt[k]["mean_kl"] for k in tq_o_keys],
-             ":s", color=C_ORANGE, lw=1.5, ms=5.5, zorder=3, label="TurboQuant (outlier split)")
+             ":s", color=C_ORANGE, lw=1.5, ms=5.5, zorder=3, label="TurboQuant (2.5b / 3.25b / 3.5b)")
     ax1.scatter([q3_kivi["config"]["packed_bpe_at_8k"]], [q3_kivi["wikitext_8k"]["mean_kl"]],
                 marker="D", s=54, color=C_PURPLE, zorder=5, label="KIVI-2b (g=32, R=128)")
     ax1.scatter([wt["uniform_fwht_q3"]["packed_bpe"]], [wt["uniform_fwht_q3"]["mean_kl"]],
@@ -542,7 +542,7 @@ def make_fig_axis1_axis6():
     x2 = np.arange(len(clusters))
     w2 = 0.25
     r1 = ax2.bar(x2 - w2, s_base, w2, color=C_ORANGE, edgecolor="#8C3B00", lw=0.7,
-                 label="1D OPQuant (3.12b) / TQ-Outlier (3.63b)")
+                 label="1D OPQuant (3.12b) / TurboQuant (3.5b)")
     r2 = ax2.bar(x2,      s_e8u,  w2, color="#56B4E9", edgecolor=C_BLUE, lw=0.7,
                  label=r"OPQuant $E_8$ mixed-radix (uniform layers)")
     r3 = ax2.bar(x2 + w2, s_dec,  w2, color=C_DARK, edgecolor="#00263D", lw=0.7,
