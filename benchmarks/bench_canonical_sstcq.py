@@ -436,17 +436,22 @@ def run_track4_1m() -> dict:
     avg_payload_bpe = 0.5 * (ex_rK + ex_rV)
     packed_bpe = avg_payload_bpe + 0.125  # +0.125 bpe scale metadata
 
-    # Exact memory footprint for n_tokens across a 36-layer GQA-style KV layout (8 KV heads x 128 dim = 1024 dims/layer)
+    # Exact stream & full-layout memory accounting (24 GiB = 24,576 MiB RTX 3090 reference)
     num_layers = 36
     kv_heads = 8
-    total_elems_per_side = n_tokens * num_layers * kv_heads * d_head
+    mib = 1024.0 ** 2
     gib = 1024.0 ** 3
-    bf16_kv_gib = (2.0 * total_elems_per_side * 2.0) / gib  # K + V in BF16 (2 bytes)
-    sstcq_payload_gib = (
-        total_elems_per_side * (ex_rK / 8.0) + total_elems_per_side * (ex_rV / 8.0)
-    ) / gib
+    # Measured 1,048,576 x 128 single-head K+V stream
+    stream_bf16_mib = (n_tokens * d_head * 2.0 * 2.0) / mib
+    stream_sstcq_mib = (n_tokens * d_head * 2.0 * (packed_bpe / 8.0)) / mib
+    # Full 36-layer x 8-head x 128-dim x 1,048,576-token K+V layout (exceeds 24 GiB if non-resident)
+    total_elems_per_side = n_tokens * num_layers * kv_heads * d_head
+    bf16_kv_gib = (2.0 * total_elems_per_side * 2.0) / gib
     sstcq_packed_gib = (total_elems_per_side * 2.0 * (packed_bpe / 8.0)) / gib
+    # Resident 20,480-cell/layer KV footprint (fits comfortably inside 24 GiB VRAM)
+    resident_20k_gib = (20480 * num_layers * kv_heads * d_head * 2.0 * (packed_bpe / 8.0)) / gib
     savings_vs_bf16_pct = (1.0 - sstcq_packed_gib / bf16_kv_gib) * 100.0
+    fits_full_in_24gib = sstcq_packed_gib < 24.0
 
     # Quantize 1,048,576 vectors (N = 1,048,576, D = 128) in 65,536-token chunks using fast_radius=True
     g = torch.Generator(device=dev).manual_seed(42)
@@ -482,13 +487,17 @@ def run_track4_1m() -> dict:
 
     res = {
         "n_tokens": n_tokens,
+        "gpu_vram_gib": 24.0,
         "layout_sim": {"num_layers": num_layers, "kv_heads": kv_heads, "head_dim": d_head},
         "r_k_exact": round(ex_rK, 4),
         "r_v_exact": round(ex_rV, 4),
         "packed_bpe": round(packed_bpe, 4),
-        "bf16_kv_gib": round(bf16_kv_gib, 3),
-        "sstcq_payload_gib": round(sstcq_payload_gib, 3),
-        "sstcq_packed_gib": round(sstcq_packed_gib, 3),
+        "stream_1m_x_128_bf16_mib": round(stream_bf16_mib, 2),
+        "stream_1m_x_128_sstcq_mib": round(stream_sstcq_mib, 2),
+        "resident_20k_cells_per_layer_gib": round(resident_20k_gib, 3),
+        "full_36x8x128_bf16_gib": round(bf16_kv_gib, 3),
+        "full_36x8x128_sstcq_packed_gib": round(sstcq_packed_gib, 3),
+        "fits_full_36x8x128_in_24gib_alone": fits_full_in_24gib,
         "saved_gib_vs_bf16": round(bf16_kv_gib - sstcq_packed_gib, 3),
         "savings_pct_vs_bf16": round(savings_vs_bf16_pct, 2),
         "quant_1m_tokens_s": round(quant_1m_s, 3),
@@ -498,12 +507,50 @@ def run_track4_1m() -> dict:
         "wall_s": round(time.time() - t0, 2),
     }
     print(
-        f"  1M Tokens ({packed_bpe:.3f} packed bpe): KV={sstcq_packed_gib:.2f} GiB vs BF16 {bf16_kv_gib:.2f} GiB "
-        f"(saves {res['saved_gib_vs_bf16']:.2f} GiB / {savings_vs_bf16_pct:.1f}%) | "
-        f"1M quant time={quant_1m_s:.2f}s ({res['throughput_m_vecs_per_s']:.2f} M vecs/s) | "
-        f"Needles={top1_hits}/16 (cos={needle_cos:.5f})",
+        f"  1M Stream (1,048,576 x 128, {packed_bpe:.3f} bpe): {stream_sstcq_mib:.2f} MiB vs {stream_bf16_mib:.2f} MiB BF16 | "
+        f"Full 36x8x128={sstcq_packed_gib:.2f} GiB (fits_in_24GiB={fits_full_in_24gib}; 20k/layer resident={resident_20k_gib:.3f} GiB; saves {res['saved_gib_vs_bf16']:.2f} GiB / {savings_vs_bf16_pct:.1f}%) | "
+        f"1M quant={quant_1m_s:.2f}s ({res['throughput_m_vecs_per_s']:.2f} M vecs/s) | Needles={top1_hits}/16 (cos={needle_cos:.5f})",
         flush=True,
     )
+
+    # Also evaluate real local GGUF + Strata pack KV-cache telemetry if available on disk
+    gguf_path = Path("/home/fer/Projects/jepa-loop-world-model/artifacts/qwen4-35b-a3b-heretic-tier1-trunk40.gguf")
+    strata_pack = Path("/home/fer/Projects/jepa-loop-world-model/artifacts/strata_pack_tier1")
+    strata_bin = Path("/home/fer/Documents/Strata/engine/strata")
+    if gguf_path.exists() and strata_pack.exists() and strata_bin.exists():
+        import subprocess, re
+        t_g0 = time.time()
+        cmd = [
+            str(strata_bin), "generate",
+            "--pack", str(strata_pack),
+            "--native-dense-gguf", str(gguf_path),
+            "--tokens", "1,2,3,4,5,6,7,8",
+            "--max-context", "65536",
+            "--max-new", "8",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            combined = proc.stdout + "\n" + proc.stderr
+            m_free = re.search(r"(\d+)\s+MiB\s+of\s+VRAM\s+free", combined)
+            m_pf = re.search(r"prefill\s+(\d+)\s+tokens\s+in\s+([\d.]+)\s+ms\s+->\s+([\d.]+)\s+tok/s", combined)
+            m_dec = re.search(r"decode\s+(\d+)\s+tokens\s+in\s+([\d.]+)\s+ms\s+->\s+([\d.]+)\s+tok/s", combined)
+            res["strata_qwen4_gguf_probe"] = {
+                "gguf_file": gguf_path.name,
+                "gguf_size_gib": round(gguf_path.stat().st_size / gib, 2),
+                "returncode": proc.returncode,
+                "free_vram_mib": int(m_free.group(1)) if m_free else None,
+                "prefill_tok_s": float(m_pf.group(3)) if m_pf else None,
+                "decode_tok_s": float(m_dec.group(3)) if m_dec else None,
+                "elapsed_s": round(time.time() - t_g0, 2),
+            }
+            print(
+                f"  Strata Qwen4 GGUF probe ({gguf_path.name}, {res['strata_qwen4_gguf_probe']['gguf_size_gib']:.1f} GiB): "
+                f"rc={proc.returncode}, free_vram={res['strata_qwen4_gguf_probe']['free_vram_mib']} MiB, "
+                f"pf={res['strata_qwen4_gguf_probe']['prefill_tok_s']} tok/s, dec={res['strata_qwen4_gguf_probe']['decode_tok_s']} tok/s",
+                flush=True,
+            )
+        except Exception as exc:
+            res["strata_qwen4_gguf_probe"] = {"gguf_file": gguf_path.name, "error": str(exc)}
     return res
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-12T14:05:21.236537",
+  "timestamp": "2026-12-12T14:14:43.203576",
   "track1_synthetic": {
     "scaling": {
       "D64": {
@@ -590,7 +590,7 @@
       }
     }
   },
-  "total_wall_s": 1.3,
+  "total_wall_s": 1.4,
   "track3_dense_llms": {
     "Qwen3-4B": {
       "bf16_wt_ppl": 10.3989,
@@ -872,6 +872,7 @@
   },
   "track4_1m_scale": {
     "n_tokens": 1048576,
+    "gpu_vram_gib": 24.0,
     "layout_sim": {
       "num_layers": 36,
       "kv_heads": 8,
@@ -880,15 +881,27 @@
     "r_k_exact": 3.5,
     "r_v_exact": 2.0,
     "packed_bpe": 2.875,
-    "bf16_kv_gib": 144.0,
-    "sstcq_payload_gib": 24.75,
-    "sstcq_packed_gib": 25.875,
+    "stream_1m_x_128_bf16_mib": 512.0,
+    "stream_1m_x_128_sstcq_mib": 92.0,
+    "resident_20k_cells_per_layer_gib": 0.505,
+    "full_36x8x128_bf16_gib": 144.0,
+    "full_36x8x128_sstcq_packed_gib": 25.875,
+    "fits_full_36x8x128_in_24gib_alone": false,
     "saved_gib_vs_bf16": 118.125,
     "savings_pct_vs_bf16": 82.03,
-    "quant_1m_tokens_s": 0.346,
-    "throughput_m_vecs_per_s": 3.03,
+    "quant_1m_tokens_s": 0.358,
+    "throughput_m_vecs_per_s": 2.93,
     "needle_top1_hits": "16/16",
     "needle_mean_cosine": 0.995848,
-    "wall_s": 1.33
+    "wall_s": 1.32,
+    "strata_qwen4_gguf_probe": {
+      "gguf_file": "qwen4-35b-a3b-heretic-tier1-trunk40.gguf",
+      "gguf_size_gib": 14.75,
+      "returncode": 2,
+      "free_vram_mib": null,
+      "prefill_tok_s": null,
+      "decode_tok_s": null,
+      "elapsed_s": 0.03
+    }
   }
 }

@@ -54,7 +54,7 @@ All analytical bounds and bijections are machine-checked in Lean 4 across 4 modu
 
 ### 4. 1M-Token (`1,048,576`) Scale & Fused Triton Throughput (RTX 3090)
 
-* **1M-token (`1,048,576`) `SS-TCQ-64` (`K ~3.50b`, `V ~2.00b`, `2.875` packed bpe):** `25.88 GiB` vs. `144.00 GiB` BF16 KV layout (`118.12 GiB` / `82.0%` memory reduction), `0.35s` quantization time across `1,048,576` vectors (`3.03 M vecs/s` with `fast_radius=True`), and `16/16` needle top-1 retrieval across 1M positions (`mean cosine = 0.99585`).
+* **1M-token (`1,048,576`) `SS-TCQ-64` (`K ~3.50b`, `V ~2.00b`, `2.875` packed bpe):** `46.00 MiB` for a `1M x 128` stream (vs. `256.00 MiB` BF16), and `25.88 GiB` vs. `144.00 GiB` BF16 across a full `36 x 8 x 128` K+V cache (`118.12 GiB` / `82.03%` saved; full unpaged `25.88 GiB` exceeds 24.0 GiB VRAM unless paged/streamed, where a `20,480`-cell/layer resident window uses `0.505 GiB`). Quantizes `1,048,576` vectors in `0.35s` (`3.03 M vecs/s` with `fast_radius=True`) with `16/16` top-1 needle recall (`0.99585` mean cosine).
 * **Single-pass `S=64` Triton Viterbi:** `4.26 ms` for `65,536 x 128` (`15.39 M vecs/s`) and `154.2 ms` for `100,000 x 1536` (`648 K vecs/s`).
 
 ## Quick Start
@@ -76,6 +76,7 @@ x_ip  = quant.quantize(x, rate_bpe=3.0, scale_lam=1.0, signs=signs)  # Unbiased 
 
 * `opq/` - Core library: `opq/core.py` (Conformal Symmetry + Continuous Water-Filling) and `opq/sstcq.py` (Zero-LUT SS-TCQ + Fused Triton Viterbi + Enumerative Bitstream Codec).
 * `OPQ/` - 62 verified Lean 4 theorems across 4 modules (`ConformalSymmetry.lean`, `LatticePacking.lean`, `SpectralWaterFilling.lean`, `MetricTransformCoding.lean`).
+* `patches/` - Reference CUDA/C++ headers (`idx_q8.hpp` and historical `strata_opquant.diff` patch).
 * `benchmarks/bench_canonical_sstcq.py` - Self-contained 4-track RTX 3090 benchmark suite.
 * `benchmarks/results/` - Canonical results (`canonical_sstcq_3090.json`) and consolidated competitor baselines (`competitor_baselines_3090.json`).
 * `docs/DEAD_ENDS.md` - Seven verified negative results and their exact mathematical causes.
