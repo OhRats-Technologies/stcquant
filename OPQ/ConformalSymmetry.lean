@@ -248,136 +248,187 @@ lemma normSq_nonneg {D : ℕ} (v : Fin D → ℝ) : 0 ≤ normSq v := by
   unfold normSq dotProduct
   exact Finset.sum_nonneg (fun d _ => mul_self_nonneg (v d))
 
-/-- **Exact Global Optimality of Projection MSE Scale (`λ = 0`)**:
-For any `y, c ∈ ℝ^D` with `‖c‖₂² > 0`, `s_mse = ⟨y, c⟩ / ‖c‖₂²` achieves exact residual
-orthogonality `⟨y - s_mse • c, c⟩ = 0`, exact squared error `‖y‖₂² - ⟨y, c⟩² / ‖c‖₂²`,
-and strictly/weakly beats every other scalar scale `s ∈ ℝ`. -/
-theorem scale_mse_global_optimum {D : ℕ} (y c : Fin D → ℝ) (hc : 0 < normSq c) :
-    let s_mse := dotProduct y c / normSq c
-    dotProduct (y - s_mse • c) c = 0 ∧
-    normSq (y - s_mse • c) = normSq y - (dotProduct y c) ^ 2 / normSq c ∧
-    ∀ s : ℝ, normSq (y - s_mse • c) ≤ normSq (y - s • c) := by
-  intro s_mse
-  have hne : normSq c ≠ 0 := ne_of_gt hc
-  have horth : dotProduct (y - s_mse • c) c = 0 := by
-    rw [sub_dotProduct, smul_dotProduct, smul_eq_mul]
-    change dotProduct y c - s_mse * normSq c = 0
-    dsimp only [s_mse]
-    field_simp
-    ring
-  have hexpand : ∀ t : ℝ, normSq (y - t • c) = normSq y - 2 * t * dotProduct y c + t ^ 2 * normSq c := by
-    intro t
-    unfold normSq
-    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub,
-        smul_dotProduct, dotProduct_smul, smul_dotProduct, dotProduct_smul,
-        smul_eq_mul, smul_eq_mul, smul_eq_mul, smul_eq_mul, dotProduct_comm c y]
-    ring
-  have hval : normSq (y - s_mse • c) = normSq y - (dotProduct y c) ^ 2 / normSq c := by
-    rw [hexpand s_mse]
-    dsimp only [s_mse]
-    field_simp
-    ring
-  refine ⟨horth, hval, ?_⟩
-  intro s
-  rw [hexpand s, hval]
-  have hdiff : normSq y - 2 * s * dotProduct y c + s ^ 2 * normSq c -
-      (normSq y - (dotProduct y c) ^ 2 / normSq c) =
-      normSq c * (s - dotProduct y c / normSq c) ^ 2 := by
-    field_simp
-    ring
-  have hnonneg : 0 ≤ normSq c * (s - dotProduct y c / normSq c) ^ 2 :=
-    mul_nonneg (le_of_lt hc) (sq_nonneg _)
-  linarith
+/-- Cosine-squared alignment `α(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`. -/
+noncomputable def cosSqAlign {D : ℕ} (y c : Fin D → ℝ) : ℝ :=
+  (dotProduct y c) ^ 2 / (normSq y * normSq c)
 
-/-- **Zero-Bit Unbiased Inner-Product Projection Scale (`λ = 1`)**:
-Setting `s_ip = ‖y‖₂² / ⟨y, c⟩` (for `⟨y, c⟩ > 0`) preserves the exact self-inner-product
-`⟨y, s_ip • c⟩ = ‖y‖₂²` deterministically (zero signal-direction error), and achieves exact
-squared reconstruction error `‖y‖₂² * (‖y‖₂² * ‖c‖₂² / ⟨y, c⟩² - 1) = ‖y‖₂² * tan² θ`. -/
-theorem scale_ip_exact_self_inner_product {D : ℕ} (y c : Fin D → ℝ)
-    (hdot : 0 < dotProduct y c) :
-    let s_ip := normSq y / dotProduct y c
-    dotProduct y (s_ip • c) = normSq y ∧
-    normSq (s_ip • c - y) = normSq y * (normSq y * normSq c / (dotProduct y c) ^ 2 - 1) := by
-  intro s_ip
-  have hne : dotProduct y c ≠ 0 := ne_of_gt hdot
-  constructor
-  · rw [dotProduct_smul, smul_eq_mul]
-    dsimp only [s_ip]
-    field_simp
-  · unfold normSq
-    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub,
-        smul_dotProduct, dotProduct_smul, smul_dotProduct, dotProduct_smul,
-        smul_eq_mul, smul_eq_mul, smul_eq_mul, smul_eq_mul, dotProduct_comm c y]
-    dsimp only [s_ip, normSq]
-    field_simp
-    ring
+/-- Normalized MSE of scaled reconstruction `s • c`: `‖s • c - y‖₂² / ‖y‖₂²`. -/
+noncomputable def normMSE {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
+  normSq (s • c - y) / normSq y
 
-/-- **Exact Norm-Preserving Scale (`λ = 1/2`)**:
-Setting `s_norm = √(‖y‖₂²) / √(‖c‖₂²)` preserves the Euclidean norm identically:
-`‖s_norm • c‖₂² = ‖y‖₂²`. -/
-theorem scale_norm_exact_preservation {D : ℕ} (y c : Fin D → ℝ) (hc : 0 < normSq c) :
-    let s_norm := Real.sqrt (normSq y) / Real.sqrt (normSq c)
-    normSq (s_norm • c) = normSq y := by
-  intro s_norm
-  unfold normSq
-  rw [smul_dotProduct, dotProduct_smul, smul_eq_mul, smul_eq_mul]
-  change s_norm * (s_norm * normSq c) = normSq y
-  dsimp only [s_norm]
-  have hy := normSq_nonneg y
-  have hsc : Real.sqrt (normSq c) ≠ 0 := ne_of_gt (Real.sqrt_pos.mpr hc)
-  have hsqc : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c := Real.mul_self_sqrt (le_of_lt hc)
-  have hsqy : Real.sqrt (normSq y) * Real.sqrt (normSq y) = normSq y := Real.mul_self_sqrt hy
-  field_simp
-  nlinarith
+/-- Relative self-inner-product bias: `(⟨y, s • c⟩ - ‖y‖₂²) / ‖y‖₂²`. -/
+noncomputable def relSelfBias {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
+  (dotProduct y (s • c) - normSq y) / normSq y
 
-/-- **Unified Scale Pareto Geometry**:
-The three decoupled invariant scales satisfy the exact geometric-mean identity
-`s_mse * s_ip = s_norm²` and exact ordering `0 < s_mse ≤ s_norm ≤ s_ip`
-(via Cauchy-Schwarz `⟨y, c⟩² ≤ ‖y‖₂² ‖c‖₂²`), so `s(λ) = s_mse^(1-λ) * s_ip^λ`
-interpolates continuously across MSE (`λ=0`), norm (`λ=1/2`), and unbiased IP (`λ=1`). -/
-theorem scale_pareto_geometric_mean_identity {D : ℕ} (y c : Fin D → ℝ)
+/-- **Conformal Test-Channel Manifold (`CO(D)` Ray Geometry)**:
+Unifies the entire 1-parameter continuous ray family `s(λ) = s_mse^(1-λ) s_ip^λ` (`λ ∈ ℝ`)
+for any nonzero `y, c ∈ ℝ^D` with `⟨y, c⟩ > 0`:
+  1. Exact Bias-MSE Pareto parabola for EVERY `s ∈ ℝ`:
+     `NMSE(s) = (1 - α) + (Bias(s) + (1 - α))² / α`.
+  2. Backward MMSE channel (`λ = 0`, `s_mse = ⟨y, c⟩ / ‖c‖₂²`):
+     orthogonal residual `⟨y - s_mse • c, c⟩ = 0`, unique global MSE minimum `1 - α`.
+  3. Norm-preserving sphere (`λ = 1/2`, `s_norm = ‖y‖₂ / ‖c‖₂`):
+     exact norm preservation `‖s_norm • c‖₂² = ‖y‖₂²`, exact geometric mean `s_mse * s_ip = s_norm²`,
+     and exact ordering `0 < s_mse ≤ s_norm ≤ s_ip`.
+  4. Forward unbiased channel (`λ = 1`, `s_ip = ‖y‖₂² / ⟨y, c⟩`):
+     unique zero-bias scale (`Bias(s) = 0 ↔ s = s_ip`), exact self-IP `⟨y, s_ip • c⟩ = ‖y‖₂²`,
+     and exact minimum unbiased NMSE `(1 - α) / α`.
+  5. Exact spherical inversion duality across `S_{‖y‖}^{D-1}`:
+     `‖s_mse • c‖₂ * ‖s_ip • c‖₂ = ‖y‖₂²`. -/
+theorem conformal_test_channel_manifold {D : ℕ} (y c : Fin D → ℝ)
     (hc : 0 < normSq c) (hdot : 0 < dotProduct y c) :
+    let α := cosSqAlign y c
     let s_mse := dotProduct y c / normSq c
     let s_norm := Real.sqrt (normSq y) / Real.sqrt (normSq c)
     let s_ip := normSq y / dotProduct y c
-    s_mse * s_ip = s_norm ^ 2 ∧
-    0 < s_mse ∧
-    s_mse ≤ s_norm ∧
-    s_norm ≤ s_ip := by
-  intro s_mse s_norm s_ip
+    -- (1) Universal Bias-MSE Pareto parabola for all s ∈ ℝ
+    (∀ s : ℝ, normMSE y c s = (1 - α) + (relSelfBias y c s + (1 - α)) ^ 2 / α) ∧
+    -- (2) Unique MSE optimum at s_mse (λ = 0)
+    (dotProduct (y - s_mse • c) c = 0 ∧
+     normMSE y c s_mse = 1 - α ∧
+     ∀ s : ℝ, normSq (y - s_mse • c) ≤ normSq (y - s • c)) ∧
+    -- (3) Exact norm preservation, geometric mean, and ordering (λ = 1/2)
+    (normSq (s_norm • c) = normSq y ∧
+     s_mse * s_ip = s_norm ^ 2 ∧
+     0 < s_mse ∧ s_mse ≤ s_norm ∧ s_norm ≤ s_ip) ∧
+    -- (4) Unique zero-bias optimum at s_ip (λ = 1)
+    (dotProduct y (s_ip • c) = normSq y ∧
+     normMSE y c s_ip = (1 - α) / α ∧
+     ∀ s : ℝ, relSelfBias y c s = 0 → s = s_ip) ∧
+    -- (5) Spherical inversion duality across S_{‖y‖}^{D-1}
+    (Real.sqrt (normSq (s_mse • c)) * Real.sqrt (normSq (s_ip • c)) = normSq y) := by
+  intro α s_mse s_norm s_ip
   have hy_nn : 0 ≤ normSq y := normSq_nonneg y
   have hcs : (dotProduct y c) ^ 2 ≤ normSq y * normSq c := by
     unfold normSq dotProduct
     simpa [pow_two] using Finset.sum_mul_sq_le_sq_mul_sq Finset.univ y c
-  have hy_pos : 0 < normSq y := by
+  have hy : 0 < normSq y := by
     have h1 : 0 < (dotProduct y c) ^ 2 := sq_pos_of_pos hdot
     nlinarith
+  have hy_ne : normSq y ≠ 0 := hy.ne'
+  have hc_ne : normSq c ≠ 0 := hc.ne'
+  have hd_ne : dotProduct y c ≠ 0 := hdot.ne'
+  have hα_pos : 0 < α := div_pos (sq_pos_of_pos hdot) (mul_pos hy hc)
   have hsc_pos : 0 < Real.sqrt (normSq c) := Real.sqrt_pos.mpr hc
-  have hsy_pos : 0 < Real.sqrt (normSq y) := Real.sqrt_pos.mpr hy_pos
-  have hgeom : s_mse * s_ip = s_norm ^ 2 := by
+  have hsy_pos : 0 < Real.sqrt (normSq y) := Real.sqrt_pos.mpr hy
+  have hexpand : ∀ t : ℝ, normSq (t • c - y) = t ^ 2 * normSq c - 2 * t * dotProduct y c + normSq y := by
+    intro t; unfold normSq
+    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub, smul_dotProduct, dotProduct_smul,
+        smul_dotProduct, dotProduct_smul, smul_eq_mul, smul_eq_mul, smul_eq_mul, smul_eq_mul,
+        dotProduct_comm c y]
+    ring
+  have hexpand_rev : ∀ t : ℝ, normSq (y - t • c) = normSq (t • c - y) := by
+    intro t; unfold normSq
+    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub,
+        sub_dotProduct, dotProduct_sub, dotProduct_sub, dotProduct_comm y (t • c)]
+    ring
+  have hpar : ∀ s : ℝ, normMSE y c s = (1 - α) + (relSelfBias y c s + (1 - α)) ^ 2 / α := by
+    intro s; unfold normMSE relSelfBias
+    have hds : dotProduct y (s • c) = s * dotProduct y c := by rw [dotProduct_smul, smul_eq_mul]
+    rw [hexpand s, hds]; dsimp only [α, cosSqAlign]
+    field_simp [hy_ne, hc_ne, hd_ne]; ring
+  have hsmse_pos : 0 < s_mse := div_pos hdot hc
+  have hsip_pos : 0 < s_ip := div_pos hy hdot
+  have hscale_norm : ∀ s : ℝ, normSq (s • c) = s ^ 2 * normSq c := by
+    intro s; unfold normSq
+    rw [smul_dotProduct, dotProduct_smul, smul_eq_mul, smul_eq_mul]; ring
+  refine ⟨hpar, ⟨?_, ?_, ?_⟩, ⟨?_, ?_, hsmse_pos, ?_, ?_⟩, ⟨?_, ?_, ?_⟩, ?_⟩
+  · -- (2a) residual orthogonality
+    rw [sub_dotProduct, smul_dotProduct, smul_eq_mul]
+    change dotProduct y c - s_mse * normSq c = 0
+    dsimp only [s_mse]; field_simp; ring
+  · -- (2b) NMSE(s_mse) = 1 - α
+    unfold normMSE; rw [hexpand s_mse]; dsimp only [s_mse, α, cosSqAlign]
+    field_simp [hy_ne, hc_ne]; ring
+  · -- (2c) global MSE minimum
+    intro s; rw [hexpand_rev s_mse, hexpand_rev s, hexpand s_mse, hexpand s]
+    have hdiff : (s ^ 2 * normSq c - 2 * s * dotProduct y c + normSq y) -
+        (s_mse ^ 2 * normSq c - 2 * s_mse * dotProduct y c + normSq y) =
+        normSq c * (s - s_mse) ^ 2 := by dsimp only [s_mse]; field_simp; ring
+    have hnn : 0 ≤ normSq c * (s - s_mse) ^ 2 := mul_nonneg hc.le (sq_nonneg _)
+    linarith
+  · -- (3a) normSq (s_norm • c) = normSq y
+    rw [hscale_norm s_norm]; dsimp only [s_norm]
+    rw [div_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt hc.le]; field_simp
+  · -- (3b) s_mse * s_ip = s_norm^2
     dsimp only [s_mse, s_ip, s_norm]
-    have hne_c : normSq c ≠ 0 := ne_of_gt hc
-    have hne_d : dotProduct y c ≠ 0 := ne_of_gt hdot
-    have hne_sc : Real.sqrt (normSq c) ≠ 0 := ne_of_gt hsc_pos
-    rw [div_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt (le_of_lt hc)]
-    field_simp
-  have hmse_pos : 0 < s_mse := div_pos hdot hc
-  have hcs_sqrt : dotProduct y c ≤ Real.sqrt (normSq y) * Real.sqrt (normSq c) := by
-    have h1 : (dotProduct y c) ^ 2 ≤ (Real.sqrt (normSq y) * Real.sqrt (normSq c)) ^ 2 := by
-      rw [mul_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt (le_of_lt hc)]
-      exact hcs
-    nlinarith [mul_pos hsy_pos hsc_pos]
-  have hle1 : s_mse ≤ s_norm := by
-    dsimp only [s_mse, s_norm]
-    rw [div_le_div_iff₀ hc hsc_pos]
-    have hsqc : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c := Real.mul_self_sqrt (le_of_lt hc)
+    rw [div_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt hc.le]; field_simp
+  · -- (3c) s_mse ≤ s_norm
+    have hcs_sqrt : dotProduct y c ≤ Real.sqrt (normSq y) * Real.sqrt (normSq c) := by
+      have h1 : (dotProduct y c) ^ 2 ≤ (Real.sqrt (normSq y) * Real.sqrt (normSq c)) ^ 2 := by
+        rw [mul_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt hc.le]; exact hcs
+      nlinarith [mul_pos hsy_pos hsc_pos]
+    dsimp only [s_mse, s_norm]; rw [div_le_div_iff₀ hc hsc_pos]
+    have hsqc : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c := Real.mul_self_sqrt hc.le
     nlinarith
-  have hle2 : s_norm ≤ s_ip := by
-    dsimp only [s_norm, s_ip]
-    rw [div_le_div_iff₀ hsc_pos hdot]
+  · -- (3d) s_norm ≤ s_ip
+    have hcs_sqrt : dotProduct y c ≤ Real.sqrt (normSq y) * Real.sqrt (normSq c) := by
+      have h1 : (dotProduct y c) ^ 2 ≤ (Real.sqrt (normSq y) * Real.sqrt (normSq c)) ^ 2 := by
+        rw [mul_pow, Real.sq_sqrt hy_nn, Real.sq_sqrt hc.le]; exact hcs
+      nlinarith [mul_pos hsy_pos hsc_pos]
+    dsimp only [s_norm, s_ip]; rw [div_le_div_iff₀ hsc_pos hdot]
     have hsqy : Real.sqrt (normSq y) * Real.sqrt (normSq y) = normSq y := Real.mul_self_sqrt hy_nn
     nlinarith
-  exact ⟨hgeom, hmse_pos, hle1, hle2⟩
+  · -- (4a) exact self-IP
+    rw [dotProduct_smul, smul_eq_mul]; dsimp only [s_ip]; field_simp
+  · -- (4b) NMSE(s_ip) = (1 - α) / α
+    have hz : relSelfBias y c s_ip = 0 := by
+      unfold relSelfBias; rw [dotProduct_smul, smul_eq_mul]; dsimp only [s_ip]
+      field_simp [hd_ne, hy_ne]; ring
+    rw [hpar s_ip, hz, zero_add]; field_simp [hα_pos.ne']; ring
+  · -- (4c) unique zero-bias scale
+    intro s hzero; unfold relSelfBias at hzero
+    rw [div_eq_zero_iff] at hzero
+    have hnum : dotProduct y (s • c) - normSq y = 0 := hzero.resolve_right hy_ne
+    rw [dotProduct_smul, smul_eq_mul] at hnum
+    have hmul : s * dotProduct y c = normSq y := by linarith
+    exact (eq_div_iff hd_ne).mpr hmul
+  · -- (5) spherical inversion duality
+    rw [hscale_norm s_mse, hscale_norm s_ip,
+        Real.sqrt_mul (sq_nonneg s_mse), Real.sqrt_mul (sq_nonneg s_ip),
+        Real.sqrt_sq hsmse_pos.le, Real.sqrt_sq hsip_pos.le]
+    have hsqc : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c := Real.mul_self_sqrt hc.le
+    calc s_mse * Real.sqrt (normSq c) * (s_ip * Real.sqrt (normSq c))
+        = (s_mse * s_ip) * (Real.sqrt (normSq c) * Real.sqrt (normSq c)) := by ring
+      _ = (s_mse * s_ip) * normSq c := by rw [hsqc]
+      _ = normSq y := by dsimp only [s_mse, s_ip]; field_simp
+
+/-- **Exact Finite-Rate Unbiased Inner-Product Shannon Wall (`NMSE_ip ≥ 1 / (4^R - 1)`)**:
+Combining Shannon's Gaussian MSE rate-distortion lower bound `1 - α ≥ 4^(-R)` (`R > 0`) with
+the exact conformal spherical-inversion penalty `NMSE(s_ip) = (1 - α) / α` yields the exact
+finite-rate unbiased lower bound `1 / (4^R - 1)` for ALL rates `R > 0`, strictly separating it
+from the asymptotic high-rate approximation `4^(-R)` at finite bit-widths. -/
+theorem finite_rate_unbiased_shannon_bound (R α : ℝ)
+    (hR : 0 < R) (hα_pos : 0 < α) (hshannon : (4 : ℝ) ^ (-R) ≤ 1 - α) :
+    1 / ((4 : ℝ) ^ R - 1) ≤ (1 - α) / α ∧
+    (4 : ℝ) ^ (-R) < 1 / ((4 : ℝ) ^ R - 1) ∧
+    (1 / ((4 : ℝ) ^ R - 1) = (1 - α) / α ↔ (4 : ℝ) ^ (-R) = 1 - α) := by
+  have h4R_gt1 : (1 : ℝ) < (4 : ℝ) ^ R := by
+    have := Real.rpow_lt_rpow_of_exponent_lt (by norm_num : (1 : ℝ) < 4) hR
+    simpa using this
+  have h4R_pos : (0 : ℝ) < (4 : ℝ) ^ R := by linarith
+  have hden_pos : (0 : ℝ) < (4 : ℝ) ^ R - 1 := by linarith
+  have h4neg : (4 : ℝ) ^ (-R) = 1 / (4 : ℝ) ^ R := by
+    rw [Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4), one_div]
+  have hα_le : α ≤ 1 - (4 : ℝ) ^ (-R) := by linarith
+  have h1m_eq : 1 - (4 : ℝ) ^ (-R) = ((4 : ℝ) ^ R - 1) / (4 : ℝ) ^ R := by
+    rw [h4neg]; field_simp
+  refine ⟨?_, ?_, ?_⟩
+  · rw [div_le_div_iff₀ hden_pos hα_pos]
+    have hmul : α * (4 : ℝ) ^ R ≤ (4 : ℝ) ^ R - 1 := by
+      have h1 : α ≤ ((4 : ℝ) ^ R - 1) / (4 : ℝ) ^ R := by linarith
+      exact (le_div_iff₀ h4R_pos).mp h1
+    nlinarith
+  · rw [h4neg, one_div_lt_one_div h4R_pos hden_pos]; linarith
+  · constructor
+    · intro heq
+      rw [div_eq_div_iff hden_pos.ne' hα_pos.ne'] at heq
+      have h1 : α * (4 : ℝ) ^ R = (4 : ℝ) ^ R - 1 := by linarith
+      have h2 : α = ((4 : ℝ) ^ R - 1) / (4 : ℝ) ^ R := (eq_div_iff h4R_pos.ne').mpr h1
+      linarith
+    · intro heq
+      have hα_eq : α = ((4 : ℝ) ^ R - 1) / (4 : ℝ) ^ R := by linarith
+      rw [← heq, h4neg, hα_eq]; field_simp [h4R_pos.ne', hden_pos.ne']
 
 /-! ### 2. Exact Algebraic Unbiasedness (Householder Antithetic Symmetry) & Isotropic `D_prod` Variance -/
 
@@ -452,7 +503,7 @@ theorem scale_ip_error_orthogonal_projection {D : ℕ}
   intro s_ip q_perp
   have hny : normSq y ≠ 0 := ne_of_gt hy
   have hnd : dotProduct y c ≠ 0 := ne_of_gt hdot
-  have hself : dotProduct y (s_ip • c) = normSq y := (scale_ip_exact_self_inner_product y c hdot).1
+  have hself : dotProduct y (s_ip • c) = normSq y := by rw [dotProduct_smul, smul_eq_mul]; dsimp only [s_ip]; field_simp
   constructor
   · unfold q_perp
     rw [sub_dotProduct, smul_dotProduct, smul_eq_mul]
@@ -490,77 +541,7 @@ theorem block_haar_fwht_exact_unbiased_ip {m B : ℕ}
   intro k _
   exact householder_reflection_unbiased_ip (G k) (hG k) (z k) (w k) (c k) (hz k) (hdot k)
 
-/-! ### 1. Universal Bias-MSE Pareto Parabola & Codebook Optimality Equivalence (Axis 3 Closure) -/
-
-/-- Cosine-squared alignment `α(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`. -/
-noncomputable def cosSqAlign {D : ℕ} (y c : Fin D → ℝ) : ℝ :=
-  (dotProduct y c) ^ 2 / (normSq y * normSq c)
-
-/-- Normalized MSE of scaled reconstruction `s • c`: `‖s • c - y‖₂² / ‖y‖₂²`. -/
-noncomputable def normMSE {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
-  normSq (s • c - y) / normSq y
-
-/-- Relative self-inner-product bias: `(⟨y, s • c⟩ - ‖y‖₂²) / ‖y‖₂²`. -/
-noncomputable def relSelfBias {D : ℕ} (y c : Fin D → ℝ) (s : ℝ) : ℝ :=
-  (dotProduct y (s • c) - normSq y) / normSq y
-
-/-- **Universal Bias-MSE Pareto Parabola (Exact Conservation Law for ALL Scalar-Rescaled Quantizers)**:
-For any nonzero vectors `y, c ∈ ℝᴰ` with `⟨y, c⟩ ≠ 0` and ANY scalar scale `s ∈ ℝ`,
-  `NMSE(s) = (1 - α) + (Bias(s) + (1 - α))² / α`,
-where `α = cos² θ(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`.
-Every scalar-rescaled quantizer (EDEN-biased, EDEN-unbiased, RaBitQ, TurboQuant_mse, OPQuant)
-lies identically on this exact parabola in `(Bias, NMSE)` space. -/
-theorem universal_bias_mse_pareto_parabola {D : ℕ} (y c : Fin D → ℝ) (s : ℝ)
-    (hy : 0 < normSq y) (hc : 0 < normSq c) (hdot : dotProduct y c ≠ 0) :
-    let α := cosSqAlign y c
-    normMSE y c s = (1 - α) + (relSelfBias y c s + (1 - α)) ^ 2 / α := by
-  intro α
-  unfold normMSE relSelfBias
-  have hy_ne : normSq y ≠ 0 := ne_of_gt hy
-  have hc_ne : normSq c ≠ 0 := ne_of_gt hc
-  have hα_pos : 0 < α := by
-    dsimp only [α, cosSqAlign]
-    exact div_pos (sq_pos_of_ne_zero hdot) (mul_pos hy hc)
-  have hexpand : normSq (s • c - y) = s ^ 2 * normSq c - 2 * s * dotProduct y c + normSq y := by
-    unfold normSq
-    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub, smul_dotProduct, dotProduct_smul,
-        smul_dotProduct, dotProduct_smul, smul_eq_mul, smul_eq_mul, smul_eq_mul, smul_eq_mul,
-        dotProduct_comm c y]
-    ring
-  have hdot_s : dotProduct y (s • c) = s * dotProduct y c := by
-    rw [dotProduct_smul, smul_eq_mul]
-  rw [hexpand, hdot_s]
-  dsimp only [α, cosSqAlign]
-  field_simp [hy_ne, hc_ne, hdot]
-  ring
-
-/-- **Unique Zero-Bias Optimality (`s_ip` Achieves the Exact Minimum Unbiased NMSE)**:
-Among all scalar multipliers `s ∈ ℝ` achieving zero self-inner-product bias (`relSelfBias y c s = 0`),
-`s = s_ip = ‖y‖₂² / ⟨y, c⟩` is unique and attains the exact minimum normalized MSE `(1 - α) / α = tan² θ`. -/
-theorem zero_bias_unique_nmse_minimum {D : ℕ} (y c : Fin D → ℝ) (s : ℝ)
-    (hy : 0 < normSq y) (hc : 0 < normSq c) (hdot : dotProduct y c ≠ 0)
-    (hzero : relSelfBias y c s = 0) :
-    s = normSq y / dotProduct y c ∧
-    normMSE y c s = (1 - cosSqAlign y c) / cosSqAlign y c := by
-  have hy_ne : normSq y ≠ 0 := ne_of_gt hy
-  have hα_ne : cosSqAlign y c ≠ 0 := by
-    unfold cosSqAlign
-    exact ne_of_gt (div_pos (sq_pos_of_ne_zero hdot) (mul_pos hy hc))
-  have hs : s = normSq y / dotProduct y c := by
-    unfold relSelfBias at hzero
-    rw [div_eq_zero_iff] at hzero
-    have hnum : dotProduct y (s • c) - normSq y = 0 := hzero.resolve_right hy_ne
-    rw [dotProduct_smul, smul_eq_mul] at hnum
-    have hmul : s * dotProduct y c = normSq y := by linarith
-    exact (eq_div_iff hdot).mpr hmul
-  constructor
-  · exact hs
-  · have hpar := universal_bias_mse_pareto_parabola y c s hy hc hdot
-    dsimp only at hpar
-    rw [hzero, zero_add] at hpar
-    rw [hpar]
-    field_simp [hα_ne]
-    ring
+/-! ### 1. Codebook Optimality Equivalence & Stochastic Rounding Dichotomy -/
 
 /-- **Exact Unbiased-to-MSE Inflation Ratio & Codebook Optimality Equivalence**:
 1. Moving from global MSE-optimal `s_mse` (`NMSE = 1 - α`) to zero-bias `s_ip` (`NMSE = (1 - α)/α`)
@@ -709,37 +690,6 @@ theorem sign_flip_second_moment_isotropy {D : ℕ} (i j : Fin D) :
 
 
 /-! ### 5. Conformal Group CO(D) = O(D) × R_{>0}: Spherical Inversion & 2-Stage RHT 2-Design Theorem -/
-
-/-- **Spherical Inversion Test-Channel Duality**:
-Along any quantized ray `c` with `⟨y, c⟩ > 0`, the MMSE backward test channel (`s_mse • c`) and
-the unbiased forward additive channel (`s_ip • c`) are exact spherical inverses across the sphere
-`S_{‖y‖}^{D-1}`: `‖s_mse • c‖₂ · ‖s_ip • c‖₂ = ‖y‖₂²`. -/
-theorem spherical_inversion_channel_duality {D : ℕ} (y c : Fin D → ℝ)
-    (hdot : 0 < ∑ i : Fin D, y i * c i) (hc : 0 < normSq c) :
-    let s_mse := (∑ i : Fin D, y i * c i) / normSq c
-    let s_ip  := normSq y / (∑ i : Fin D, y i * c i)
-    Real.sqrt (normSq (fun i => s_mse * c i)) * Real.sqrt (normSq (fun i => s_ip * c i)) =
-      normSq y := by
-  intro s_mse s_ip
-  have hy_nonneg : 0 ≤ normSq y := normSq_nonneg y
-  have hsmse_pos : 0 < s_mse := div_pos hdot hc
-  have hsip_nonneg : 0 ≤ s_ip := div_nonneg hy_nonneg (le_of_lt hdot)
-  have hscale_norm : ∀ (s : ℝ), normSq (fun i => s * c i) = s ^ 2 * normSq c := by
-    intro s; unfold normSq dotProduct
-    rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun i _ => by ring)
-  rw [hscale_norm s_mse, hscale_norm s_ip,
-      Real.sqrt_mul (sq_nonneg s_mse), Real.sqrt_mul (sq_nonneg s_ip),
-      Real.sqrt_sq (le_of_lt hsmse_pos), Real.sqrt_sq hsip_nonneg]
-  have hsq : Real.sqrt (normSq c) * Real.sqrt (normSq c) = normSq c :=
-    Real.mul_self_sqrt (le_of_lt hc)
-  calc s_mse * Real.sqrt (normSq c) * (s_ip * Real.sqrt (normSq c))
-      = (s_mse * s_ip) * (Real.sqrt (normSq c) * Real.sqrt (normSq c)) := by ring
-    _ = (s_mse * s_ip) * normSq c := by rw [hsq]
-    _ = normSq y := by
-        dsimp only [s_mse, s_ip]
-        have hdot_ne : (∑ i : Fin D, y i * c i) ≠ 0 := ne_of_gt hdot
-        have hc_ne : normSq c ≠ 0 := ne_of_gt hc
-        field_simp
 
 /-- Helper: 4-way Rademacher sign sum for distinct pairs `(k₁ ≠ k₂)` and `(l₁ ≠ l₂)`. -/
 private lemma sign_flip_distinct_pairs_sum {D : ℕ} (k1 k2 l1 l2 : Fin D)

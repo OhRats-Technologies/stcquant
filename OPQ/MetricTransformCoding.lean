@@ -21,27 +21,46 @@
        `M` in the KLT basis, `∏ (Uᵀ M U)ᵢᵢ / det M ≥ 1`.
 -/
 import Mathlib
+import OPQ.SpectralWaterFilling
 
 namespace OPQ.MetricTransformCoding
 
 open Matrix Finset Real
+open OPQ.SpectralWaterFilling
 
 variable {n : Type*} [Fintype n] [DecidableEq n]
 
 omit [DecidableEq n] in
-/-- AM-GM in product form: `∏ zᵢ ≤ (Σ zᵢ / n)^n` for nonnegative `z`. -/
-lemma prod_le_mean_pow (z : n → ℝ) (hz : ∀ i, 0 ≤ z i) :
+/-- Product AM-GM derived directly from `OPQ.SpectralWaterFilling.spectral_amgm_isotropy`
+(uniform weights `w_i = 1 / n`), eliminating duplicated AM-GM proofs across modules. -/
+private lemma prod_le_mean_pow (z : n → ℝ) (hz : ∀ i, 0 < z i) :
     ∏ i, z i ≤ ((∑ i, z i) / Fintype.card n) ^ Fintype.card n := by
   rcases Nat.eq_zero_or_pos (Fintype.card n) with h0 | hpos
   · have : IsEmpty n := Fintype.card_eq_zero_iff.mp h0
     simp
   · have hk : (0 : ℝ) < Fintype.card n := by exact_mod_cast hpos
-    have h := Real.geom_mean_le_arith_mean (Finset.univ) (fun _ => (1 : ℝ)) z
-      (fun _ _ => zero_le_one) (by simpa using hk) (fun i _ => hz i)
-    simp only [Real.rpow_one, one_mul, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
-      mul_one] at h
-    have hP : 0 ≤ ∏ i, z i := Finset.prod_nonneg (fun i _ => hz i)
-    have h2 := pow_le_pow_left₀ (Real.rpow_nonneg hP _) h (Fintype.card n)
+    let w : n → ℝ := fun _ => (Fintype.card n : ℝ)⁻¹
+    have hw : ∀ i, 0 < w i := fun _ => inv_pos.mpr hk
+    have hw_sum : ∑ i : n, w i = 1 := by
+      simp [w, Finset.sum_const, Finset.card_univ, nsmul_eq_mul, mul_inv_cancel₀ hk.ne']
+    have hspec := (spectral_amgm_isotropy w z hw hw_sum hz).2.1
+    unfold weightedDet weightedTrace at hspec
+    have hdet_eq : ∏ i : n, z i ^ w i = (∏ i : n, z i) ^ ((Fintype.card n : ℝ)⁻¹) := by
+      dsimp only [w]
+      have hpr : ∀ s : Finset n, (∏ i ∈ s, z i) ^ ((Fintype.card n : ℝ)⁻¹) =
+          ∏ i ∈ s, (z i) ^ ((Fintype.card n : ℝ)⁻¹) := by
+        intro s; classical
+        induction s using Finset.induction_on with
+        | empty => simp [Real.one_rpow]
+        | @insert a s ha ih =>
+          rw [Finset.prod_insert ha, Finset.prod_insert ha,
+              Real.mul_rpow (hz a).le (Finset.prod_nonneg (fun i _ => (hz i).le)), ih]
+      exact (hpr Finset.univ).symm
+    have htr_eq : ∑ i : n, w i * z i = (∑ i : n, z i) / Fintype.card n := by
+      dsimp only [w]; rw [← Finset.mul_sum, inv_mul_eq_div]
+    rw [hdet_eq, htr_eq] at hspec
+    have hP : 0 ≤ ∏ i, z i := Finset.prod_nonneg (fun i _ => (hz i).le)
+    have h2 := pow_le_pow_left₀ (Real.rpow_nonneg hP _) hspec (Fintype.card n)
     rwa [Real.rpow_inv_natCast_pow hP hpos.ne'] at h2
 
 /-- **Hadamard's inequality**: for a positive definite real matrix, `det P ≤ ∏ Pᵢᵢ`. -/
@@ -76,7 +95,7 @@ theorem hadamard_det_le_prod_diag {P : Matrix n n ℝ} (hP : P.PosDef) :
   have hH := hQpd.1
   have hdet : Q.det = ∏ i, hH.eigenvalues i := by simpa using hH.det_eq_prod_eigenvalues
   have htr : Q.trace = ∑ i, hH.eigenvalues i := by simpa using hH.trace_eq_sum_eigenvalues
-  have hev : ∀ i, 0 ≤ hH.eigenvalues i := fun i => (hQpd.eigenvalues_pos i).le
+  have hev : ∀ i, 0 < hH.eigenvalues i := fun i => hQpd.eigenvalues_pos i
   have hamgm := prod_le_mean_pow _ hev
   rw [← hdet, ← htr, htrQ] at hamgm
   have h1 : Q.det ≤ 1 := by
@@ -235,12 +254,12 @@ theorem isotropy_factor_ge_one {P : Matrix n n ℝ} (hP : P.PosDef) (hn : 0 < Fi
   have hk : (0 : ℝ) < Fintype.card n := by exact_mod_cast hn
   have hdet : P.det = ∏ i, hH.eigenvalues i := by simpa using hH.det_eq_prod_eigenvalues
   have htr : P.trace = ∑ i, hH.eigenvalues i := by simpa using hH.trace_eq_sum_eigenvalues
-  have hev : ∀ i, 0 ≤ hH.eigenvalues i := fun i => (hP.eigenvalues_pos i).le
+  have hev : ∀ i, 0 < hH.eigenvalues i := fun i => hP.eigenvalues_pos i
   have hamgm := prod_le_mean_pow _ hev
   rw [← hdet, ← htr] at hamgm
   have hdpos : 0 < P.det := hP.det_pos
   have hmean : 0 ≤ P.trace / Fintype.card n := by
-    rw [htr]; exact div_nonneg (Finset.sum_nonneg (fun i _ => hev i)) hk.le
+    rw [htr]; exact div_nonneg (Finset.sum_nonneg (fun i _ => (hev i).le)) hk.le
   have hroot : P.det ^ ((Fintype.card n : ℝ)⁻¹) ≤ P.trace / Fintype.card n := by
     have := Real.rpow_le_rpow hdpos.le hamgm (inv_nonneg.mpr hk.le)
     rwa [Real.pow_rpow_inv_natCast hmean hn.ne'] at this
@@ -305,5 +324,309 @@ theorem metric_blind_penalty {Sig M U : Matrix n n ℝ} (lam : n → ℝ) (hS : 
   refine ⟨?_, ?_, hhad⟩
   · rw [Finset.prod_mul_distrib, hlam]; ring
   · exact mul_le_mul_of_nonneg_left hhad hS.det_pos.le
+
+
+
+/-! ### Band-Isotropic Metric Water-Filling & Second-Order Softmax Attention KL Metric -/
+
+private lemma prod_rpow_eq {ι : Type*} (s : Finset ι) (f : ι → ℝ) (p : ℝ)
+    (hf : ∀ i ∈ s, 0 ≤ f i) :
+    (∏ i ∈ s, f i) ^ p = ∏ i ∈ s, (f i) ^ p := by
+  classical
+  induction s using Finset.induction_on with
+  | empty => simp [Real.one_rpow]
+  | @insert a s ha ih =>
+    have ha0 := hf a (Finset.mem_insert_self a s)
+    have hs0 : ∀ i ∈ s, 0 ≤ f i := fun i hi => hf i (Finset.mem_insert_of_mem hi)
+    rw [Finset.prod_insert ha, Finset.prod_insert ha, Real.mul_rpow ha0 (Finset.prod_nonneg hs0), ih hs0]
+
+/-- **Between-Band × Within-Band Spectral Isotropy Factorization & Optimal Band Allocation**:
+Partition `B * m` positive eigenvalues `lam : Fin B → Fin m → ℝ` into `B > 0` bands of width
+`m > 0`. Let:
+  - `μ_b = (∑_j lam b j) / m` (within-band arithmetic mean, equalized by intra-band RHT),
+  - `G_b = (∏_j lam b j)^{1/m}` (within-band geometric mean),
+  - `μ_all = (∑_b μ_b) / B` (global arithmetic mean, flat full-head RHT),
+  - `G_all = (∏_b G_b)^{1/B}` (global geometric mean, unconstrained KLT/whitening limit),
+  - `G_band = (∏_b μ_b)^{1/B}` (between-band geometric mean).
+Then:
+  1. Exact factorization: `μ_all / G_all = (μ_all / G_band) * ∏_b (μ_b / G_b)^{1/B}`.
+  2. Both factors are `≥ 1`: `1 ≤ μ_all / G_band` (`K_between`) and `1 ≤ ∏_b (μ_b / G_b)^{1/B}` (`K_within`).
+  3. Optimal band-isotropic rate allocation `R_b* = R + (1/2) log₂(μ_b / G_band)` satisfies the
+     global rate budget `∑_b R_b* = B * R`, attains distortion `(B * m) * G_band * 4^{-R}`,
+     strictly dominates full-head flat RHT by `K_between`, and is globally minimal over all
+     band-uniform rate allocations `{R_b}` with `∑_b R_b = B * R`. -/
+theorem band_isotropic_factorization {B m : ℕ} (hB : 0 < B) (hm : 0 < m)
+    (lam : Fin B → Fin m → ℝ) (hlam : ∀ b j, 0 < lam b j) (R : ℝ) :
+    let μ_b : Fin B → ℝ := fun b => (∑ j : Fin m, lam b j) / (m : ℝ)
+    let G_b : Fin B → ℝ := fun b => (∏ j : Fin m, lam b j) ^ ((m : ℝ)⁻¹)
+    let μ_all : ℝ := (∑ b : Fin B, μ_b b) / (B : ℝ)
+    let G_all : ℝ := (∏ b : Fin B, G_b b) ^ ((B : ℝ)⁻¹)
+    let G_band : ℝ := (∏ b : Fin B, μ_b b) ^ ((B : ℝ)⁻¹)
+    let R_star : Fin B → ℝ := fun b => R + (1 / 2 : ℝ) * Real.logb 2 (μ_b b / G_band)
+    -- (1) Exact factorization K_total = K_between * K_within
+    (μ_all / G_all = (μ_all / G_band) * (∏ b : Fin B, (μ_b b / G_b b) ^ ((B : ℝ)⁻¹))) ∧
+    -- (2) Both K_between ≥ 1 and K_within ≥ 1
+    (1 ≤ μ_all / G_band) ∧
+    (1 ≤ ∏ b : Fin B, (μ_b b / G_b b) ^ ((B : ℝ)⁻¹)) ∧
+    -- (3) Rate conservation & attained band-isotropic distortion
+    (∑ b : Fin B, R_star b = (B : ℝ) * R) ∧
+    ((∑ b : Fin B, (m : ℝ) * μ_b b * (4 : ℝ) ^ (-R_star b)) = (B : ℝ) * (m : ℝ) * G_band * (4 : ℝ) ^ (-R)) ∧
+    -- (4) Global optimality over all feasible band-uniform rate allocations
+    (∀ R_b : Fin B → ℝ, (∑ b : Fin B, R_b b = (B : ℝ) * R) →
+      (B : ℝ) * (m : ℝ) * G_band * (4 : ℝ) ^ (-R) ≤ ∑ b : Fin B, (m : ℝ) * μ_b b * (4 : ℝ) ^ (-R_b b)) := by
+  intro μ_b G_b μ_all G_all G_band R_star
+  have hB_pos : (0 : ℝ) < (B : ℝ) := by exact_mod_cast hB
+  have hm_pos : (0 : ℝ) < (m : ℝ) := by exact_mod_cast hm
+  have h2pos : (0 : ℝ) < 2 := by norm_num
+  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
+  have h4pos : (0 : ℝ) < 4 := by norm_num
+  have hμb_pos : ∀ b, 0 < μ_b b := fun b =>
+    div_pos (Finset.sum_pos (fun j _ => hlam b j) (Finset.univ_nonempty_iff.mpr ⟨⟨0, hm⟩⟩)) hm_pos
+  have hGb_pos : ∀ b, 0 < G_b b := fun b =>
+    Real.rpow_pos_of_pos (Finset.prod_pos (fun j _ => hlam b j)) _
+  have hμall_pos : 0 < μ_all :=
+    div_pos (Finset.sum_pos (fun b _ => hμb_pos b) (Finset.univ_nonempty_iff.mpr ⟨⟨0, hB⟩⟩)) hB_pos
+  have hGall_pos : 0 < G_all :=
+    Real.rpow_pos_of_pos (Finset.prod_pos (fun b _ => hGb_pos b)) _
+  have hGband_pos : 0 < G_band :=
+    Real.rpow_pos_of_pos (Finset.prod_pos (fun b _ => hμb_pos b)) _
+
+  have hwithin_ge : ∀ b : Fin B, G_b b ≤ μ_b b := by
+    intro b
+    have ham := prod_le_mean_pow (lam b) (fun j => hlam b j)
+    simp only [Fintype.card_fin] at ham
+    have hprod_pos : 0 < ∏ j : Fin m, lam b j := Finset.prod_pos (fun j _ => hlam b j)
+    have hpow := Real.rpow_le_rpow hprod_pos.le ham (inv_nonneg.mpr hm_pos.le)
+    rwa [Real.pow_rpow_inv_natCast (hμb_pos b).le hm.ne'] at hpow
+  have hbetween_ge : G_band ≤ μ_all := by
+    have ham := prod_le_mean_pow μ_b (fun b => hμb_pos b)
+    simp only [Fintype.card_fin] at ham
+    have hprod_pos : 0 < ∏ b : Fin B, μ_b b := Finset.prod_pos (fun b _ => hμb_pos b)
+    have hpow := Real.rpow_le_rpow hprod_pos.le ham (inv_nonneg.mpr hB_pos.le)
+    rwa [Real.pow_rpow_inv_natCast hμall_pos.le hB.ne'] at hpow
+  have hKwithin_eq : ∏ b : Fin B, (μ_b b / G_b b) ^ ((B : ℝ)⁻¹) = G_band / G_all := by
+    have hstep1 : (∏ b : Fin B, (μ_b b / G_b b)) ^ ((B : ℝ)⁻¹) =
+        ∏ b : Fin B, (μ_b b / G_b b) ^ ((B : ℝ)⁻¹) :=
+      prod_rpow_eq Finset.univ (fun b => μ_b b / G_b b) ((B : ℝ)⁻¹)
+        (fun b _ => (div_pos (hμb_pos b) (hGb_pos b)).le)
+    rw [← hstep1, Finset.prod_div_distrib]
+    dsimp only [G_band, G_all]
+    exact Real.div_rpow (Finset.prod_nonneg (fun b _ => (hμb_pos b).le))
+                        (Finset.prod_nonneg (fun b _ => (hGb_pos b).le)) _
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · -- (1) Exact factorization
+    rw [hKwithin_eq]
+    have hGband_ne : G_band ≠ 0 := hGband_pos.ne'
+    have hGall_ne : G_all ≠ 0 := hGall_pos.ne'
+    field_simp
+  · -- (2a) K_between ≥ 1
+    exact (one_le_div hGband_pos).mpr hbetween_ge
+  · -- (2b) K_within ≥ 1
+    rw [hKwithin_eq]
+    have hprod_le : ∏ b : Fin B, G_b b ≤ ∏ b : Fin B, μ_b b := by
+      have hgen : ∀ s : Finset (Fin B), ∏ b ∈ s, G_b b ≤ ∏ b ∈ s, μ_b b := by
+        intro s; classical
+        induction s using Finset.induction_on with
+        | empty => simp
+        | @insert a s ha ih =>
+          rw [Finset.prod_insert ha, Finset.prod_insert ha]
+          exact mul_le_mul (hwithin_ge a) ih (Finset.prod_nonneg (fun b _ => (hGb_pos b).le)) (hμb_pos a).le
+      exact hgen Finset.univ
+    have hG_le : G_all ≤ G_band :=
+      Real.rpow_le_rpow (Finset.prod_nonneg (fun b _ => (hGb_pos b).le)) hprod_le (inv_nonneg.mpr hB_pos.le)
+    exact (one_le_div hGall_pos).mpr hG_le
+  · -- (3a) Rate conservation
+    have hsum_log : ∑ b : Fin B, Real.logb 2 (μ_b b / G_band) = 0 := by
+      have h1 : Real.logb 2 (∏ b : Fin B, (μ_b b / G_band)) = ∑ b : Fin B, Real.logb 2 (μ_b b / G_band) := by
+        unfold Real.logb
+        rw [Real.log_prod (fun b _ => (div_pos (hμb_pos b) hGband_pos).ne'), Finset.sum_div]
+      rw [← h1]
+      have hprod1 : ∏ b : Fin B, (μ_b b / G_band) = 1 := by
+        rw [Finset.prod_div_distrib, Finset.prod_const, Finset.card_univ, Fintype.card_fin]
+        have hGB_pow : G_band ^ B = ∏ b : Fin B, μ_b b := by
+          dsimp only [G_band]
+          exact Real.rpow_inv_natCast_pow (Finset.prod_nonneg (fun b _ => (hμb_pos b).le)) hB.ne'
+        rw [hGB_pow, div_self (Finset.prod_pos (fun b _ => hμb_pos b)).ne']
+      rw [hprod1, Real.logb_one]
+    dsimp only [R_star]
+    rw [Finset.sum_add_distrib, ← Finset.mul_sum, hsum_log, mul_zero, add_zero,
+        Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+  · -- (3b) Attained band-isotropic distortion
+    have hterm : ∀ b : Fin B, (m : ℝ) * μ_b b * (4 : ℝ) ^ (-R_star b) = (m : ℝ) * G_band * (4 : ℝ) ^ (-R) := by
+      intro b; dsimp only [R_star]
+      have hexp : -(R + (1 / 2 : ℝ) * Real.logb 2 (μ_b b / G_band)) =
+          -R + -((1 / 2 : ℝ) * Real.logb 2 (μ_b b / G_band)) := by ring
+      have h4log : (4 : ℝ) ^ (-((1 / 2 : ℝ) * Real.logb 2 (μ_b b / G_band))) = G_band / μ_b b := by
+        have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
+        rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+        have he : (2 : ℝ) * -((1 / 2 : ℝ) * Real.logb 2 (μ_b b / G_band)) =
+            -Real.logb 2 (μ_b b / G_band) := by ring
+        rw [he, Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 2),
+            Real.rpow_logb h2pos h2ne1 (div_pos (hμb_pos b) hGband_pos), inv_div]
+      rw [hexp, Real.rpow_add h4pos, h4log]
+      have hμ_ne : μ_b b ≠ 0 := (hμb_pos b).ne'
+      field_simp
+    simp_rw [hterm, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]; ring
+  · -- (4) Global optimality over all feasible band-uniform allocations
+    intro R_b hsum
+    have hlb := allocation_lower_bound μ_b hμb_pos R_b R (by simpa [Fintype.card_fin] using hsum) (by simpa [Fintype.card_fin] using hB)
+    simp only [Fintype.card_fin] at hlb
+    have hmul := mul_le_mul_of_nonneg_left hlb hm_pos.le
+    have hlhs : (m : ℝ) * ((B : ℝ) * G_band * (4 : ℝ) ^ (-R)) = (B : ℝ) * (m : ℝ) * G_band * (4 : ℝ) ^ (-R) := by ring
+    have hrhs : (m : ℝ) * ∑ b : Fin B, μ_b b * (4 : ℝ) ^ (-R_b b) =
+        ∑ b : Fin B, (m : ℝ) * μ_b b * (4 : ℝ) ^ (-R_b b) := by
+      rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun b _ => by ring)
+    linarith
+
+/-- **Intra-Band Orthogonal Metric & Trace Invariance**:
+Inside a whitened band where the task metric is `I_m` and the covariance is `S`, applying any
+orthogonal intra-band rotation `Q` (`Qᵀ * Q = 1` and `Q * Qᵀ = 1`, e.g. 2-stage RHT inside a
+band of width `m = 32` or `64`):
+  1. Preserves the whitened task metric identically (`Q * 1 * Qᵀ = 1`), injecting zero metric distortion.
+  2. Preserves the total band spectral energy identically (`tr(Q S Qᵀ) = tr S`). -/
+theorem intra_band_orthogonal_metric_invariance {m : ℕ}
+    (Q S : Matrix (Fin m) (Fin m) ℝ) (hQ : Q * Qᵀ = 1) (hQt : Qᵀ * Q = 1) :
+    Q * (1 : Matrix (Fin m) (Fin m) ℝ) * Qᵀ = 1 ∧
+    (Q * S * Qᵀ).trace = S.trace := by
+  constructor
+  · rw [Matrix.mul_one, hQ]
+  · rw [Matrix.trace_mul_cycle, hQt, Matrix.one_mul]
+
+/-- **Exact Second-Order Softmax Attention KL Quadratic Form & Token-Weighted Fisher Identity**:
+For any attention probability distribution `p : Fin T → ℝ` (`p s ≥ 0`, `∑ s, p s = 1`) and any
+Key score perturbation `δ : Fin T → ℝ` (with `δ s = ⟨q, e_s⟩ / √d`), let
+  `f(t) = log (∑ s, p s * exp (t * δ s)) - t * (∑ s, p s * δ s)`
+be the exact KL divergence `KL(p ‖ softmax(z + t δ))`. Then:
+  1. **Exact Shift Invariance:** For every constant `c`, `f_{δ + c}(t) = f_δ(t)` (softmax gauge symmetry).
+  2. **Zero-Value & Stationary Point:** `f(0) = 0` and `f'(0) = 0`.
+  3. **Exact Second Derivative (Attention Variance):** `f''(0) = ∑ s, p s * δ s ^ 2 - (∑ s, p s * δ s) ^ 2`.
+  4. **Exact Token-Decoupled Fisher Form & Sink Exemption:** The variance splits identically into
+     diagonal attention-weight terms `∑ s, p s * (1 - p s) * δ s ^ 2` minus off-diagonal cross
+     terms `∑ s, ∑ r ∈ univ.erase s, p s * p r * δ s * δ r`, and the sum of token weights across
+     all keys equals the query collision weight `∑ s, p s * (1 - p s) = 1 - ∑ s, p s ^ 2`.
+     Zeroing `δ s` on any exempt subset `S ⊆ Fin T` removes `∑ s ∈ S, p s * (1 - p s) * δ s ^ 2`
+     from the diagonal quadratic form identically. -/
+theorem softmax_kl_second_order_fisher {T : ℕ}
+    (p δ : Fin T → ℝ) (hp : ∀ s, 0 ≤ p s) (hp_sum : ∑ s : Fin T, p s = 1) :
+    let Z : ℝ → ℝ := fun t => ∑ s : Fin T, p s * Real.exp (t * δ s)
+    let f : ℝ → ℝ := fun t => Real.log (Z t) - t * (∑ s : Fin T, p s * δ s)
+    let f' : ℝ → ℝ := fun t =>
+      (∑ s : Fin T, p s * δ s * Real.exp (t * δ s)) / Z t - (∑ s : Fin T, p s * δ s)
+    let varP : ℝ := (∑ s : Fin T, p s * δ s ^ 2) - (∑ s : Fin T, p s * δ s) ^ 2
+    -- (1) Exact shift invariance for every constant c and t
+    (∀ c t : ℝ,
+      Real.log (∑ s : Fin T, p s * Real.exp (t * (δ s + c))) - t * (∑ s : Fin T, p s * (δ s + c)) = f t) ∧
+    -- (2) f(0) = 0, HasDerivAt f (f' t) t everywhere, f'(0) = 0, and HasDerivAt f' varP 0
+    (f 0 = 0) ∧
+    (∀ t : ℝ, HasDerivAt f (f' t) t) ∧
+    (f' 0 = 0) ∧
+    (HasDerivAt f' varP 0) ∧
+    -- (3) Exact token-weighted Fisher diagonal + cross-term decomposition & query collision weight
+    (varP = (∑ s : Fin T, p s * (1 - p s) * δ s ^ 2) -
+            (∑ s : Fin T, ∑ r ∈ Finset.univ.erase s, p s * p r * δ s * δ r)) ∧
+    ((∑ s : Fin T, p s * (1 - p s)) = 1 - ∑ s : Fin T, p s ^ 2) ∧
+    -- (4) Exact saving from exempting any subset S of tokens (e.g. attention sinks)
+    (∀ S : Finset (Fin T),
+      (∑ s : Fin T, p s * (1 - p s) * (if s ∈ S then (0 : ℝ) else δ s) ^ 2) =
+      (∑ s : Fin T, p s * (1 - p s) * δ s ^ 2) - (∑ s ∈ S, p s * (1 - p s) * δ s ^ 2)) := by
+  intro Z f f' varP
+  have hZ_pos : ∀ t : ℝ, 0 < Z t := by
+    intro t; dsimp only [Z]
+    have hmin_pos : 0 < ∑ s : Fin T, p s := by linarith
+    obtain ⟨s0, -, hs0⟩ : ∃ s0 ∈ (Finset.univ : Finset (Fin T)), 0 < p s0 := by
+      by_contra hall
+      push Not at hall
+      have hle0 : ∑ s : Fin T, p s ≤ 0 := Finset.sum_nonpos (fun s _ => hall s (Finset.mem_univ s))
+      linarith
+    exact Finset.sum_pos' (fun s _ => mul_nonneg (hp s) (Real.exp_pos _).le)
+      ⟨s0, Finset.mem_univ s0, mul_pos hs0 (Real.exp_pos _)⟩
+  have hZ0 : Z 0 = 1 := by
+    dsimp only [Z]; simp [hp_sum]
+  have hZ_deriv : ∀ t : ℝ, HasDerivAt Z (∑ s : Fin T, p s * δ s * Real.exp (t * δ s)) t := by
+    intro t
+    have hterm : ∀ s ∈ (Finset.univ : Finset (Fin T)),
+        HasDerivAt (fun x => p s * Real.exp (x * δ s)) (p s * δ s * Real.exp (t * δ s)) t := by
+      intro s _
+      have h1 : HasDerivAt (fun x => x * δ s) (δ s) t := by
+        simpa using (hasDerivAt_id t).mul_const (δ s)
+      have h2 : HasDerivAt (fun x => Real.exp (x * δ s)) (Real.exp (t * δ s) * δ s) t := h1.exp
+      have h3 := h2.const_mul (p s)
+      convert h3 using 1; ring
+    exact HasDerivAt.fun_sum hterm
+  have hZ1_deriv : HasDerivAt (fun t => ∑ s : Fin T, p s * δ s * Real.exp (t * δ s))
+      (∑ s : Fin T, p s * δ s ^ 2) 0 := by
+    have hterm : ∀ s ∈ (Finset.univ : Finset (Fin T)),
+        HasDerivAt (fun x => p s * δ s * Real.exp (x * δ s)) (p s * δ s ^ 2) 0 := by
+      intro s _
+      have h1 : HasDerivAt (fun x => x * δ s) (δ s) 0 := by
+        simpa using (hasDerivAt_id (0 : ℝ)).mul_const (δ s)
+      have h2 : HasDerivAt (fun x => Real.exp (x * δ s)) (Real.exp (0 * δ s) * δ s) 0 := h1.exp
+      have h3 := h2.const_mul (p s * δ s)
+      convert h3 using 1; simp; ring
+    exact HasDerivAt.fun_sum hterm
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · -- (1) Shift invariance
+    intro c t; dsimp only [f, Z]
+    have h1 : ∑ s : Fin T, p s * Real.exp (t * (δ s + c)) =
+        Real.exp (t * c) * ∑ s : Fin T, p s * Real.exp (t * δ s) := by
+      rw [Finset.mul_sum]; refine Finset.sum_congr rfl (fun s _ => ?_)
+      rw [mul_add, Real.exp_add]; ring
+    have h2 : ∑ s : Fin T, p s * (δ s + c) = (∑ s : Fin T, p s * δ s) + c := by
+      have ht : ∀ s : Fin T, p s * (δ s + c) = p s * δ s + p s * c := fun s => by ring
+      simp_rw [ht, Finset.sum_add_distrib, ← Finset.sum_mul, hp_sum, one_mul]
+    rw [h1, h2, Real.log_mul (Real.exp_pos _).ne' (hZ_pos t).ne', Real.log_exp]; ring
+  · -- (2a) f(0) = 0
+    dsimp only [f]; rw [hZ0, Real.log_one, zero_mul, sub_zero]
+  · -- (2b) HasDerivAt f (f' t) t
+    intro t
+    have hlog : HasDerivAt (fun x => Real.log (Z x))
+        ((∑ s : Fin T, p s * δ s * Real.exp (t * δ s)) / Z t) t :=
+      (hZ_deriv t).log (hZ_pos t).ne'
+    have hlin : HasDerivAt (fun x => x * ∑ s : Fin T, p s * δ s) (∑ s : Fin T, p s * δ s) t := by
+      simpa using (hasDerivAt_id t).mul_const (∑ s : Fin T, p s * δ s)
+    exact hlog.sub hlin
+  · -- (2c) f'(0) = 0
+    dsimp only [f']; rw [hZ0]; simp
+  · -- (2d) HasDerivAt f' varP 0
+    have hq := hZ1_deriv.div (hZ_deriv 0) (by rw [hZ0]; exact one_ne_zero)
+    have hsub := hq.sub_const (∑ s : Fin T, p s * δ s)
+    convert hsub using 1
+    dsimp only [varP]; rw [hZ0]; simp; ring
+  · -- (3a) Diagonal + off-diagonal Fisher decomposition
+    dsimp only [varP]
+    have hsq : (∑ s : Fin T, p s * δ s) ^ 2 =
+        (∑ s : Fin T, p s ^ 2 * δ s ^ 2) +
+        (∑ s : Fin T, ∑ r ∈ Finset.univ.erase s, p s * p r * δ s * δ r) := by
+      rw [sq, Finset.sum_mul]
+      have hrow : ∀ s : Fin T, (p s * δ s) * (∑ r : Fin T, p r * δ r) =
+          p s ^ 2 * δ s ^ 2 + ∑ r ∈ Finset.univ.erase s, p s * p r * δ s * δ r := by
+        intro s
+        rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ (Finset.mem_univ s)]
+        congr 1
+        · ring
+        · refine Finset.sum_congr rfl (fun r _ => by ring)
+      simp_rw [hrow, Finset.sum_add_distrib]
+    have hdiag : (∑ s : Fin T, p s * (1 - p s) * δ s ^ 2) =
+        (∑ s : Fin T, p s * δ s ^ 2) - (∑ s : Fin T, p s ^ 2 * δ s ^ 2) := by
+      rw [← Finset.sum_sub_distrib]; refine Finset.sum_congr rfl (fun s _ => by ring)
+    rw [hsq, hdiag]; ring
+  · -- (3b) Query collision weight ∑ p_s (1 - p_s) = 1 - ∑ p_s^2
+    have ht : ∀ s : Fin T, p s * (1 - p s) = p s - p s ^ 2 := fun s => by ring
+    simp_rw [ht, Finset.sum_sub_distrib, hp_sum]
+  · -- (4) Exact exempt-set (sink) reduction
+    intro S
+    have hsplit := Finset.sum_sdiff (Finset.subset_univ S)
+      (f := fun s : Fin T => p s * (1 - p s) * δ s ^ 2)
+    have hlhs : (∑ s : Fin T, p s * (1 - p s) * (if s ∈ S then (0 : ℝ) else δ s) ^ 2) =
+        ∑ s ∈ Finset.univ \ S, p s * (1 - p s) * δ s ^ 2 := by
+      rw [← Finset.sum_sdiff (Finset.subset_univ S)
+            (f := fun s : Fin T => p s * (1 - p s) * (if s ∈ S then (0 : ℝ) else δ s) ^ 2)]
+      have hzero : ∑ s ∈ S, p s * (1 - p s) * (if s ∈ S then (0 : ℝ) else δ s) ^ 2 = 0 :=
+        Finset.sum_eq_zero (fun s hs => by simp [hs])
+      have hkeep : ∑ s ∈ Finset.univ \ S, p s * (1 - p s) * (if s ∈ S then (0 : ℝ) else δ s) ^ 2 =
+          ∑ s ∈ Finset.univ \ S, p s * (1 - p s) * δ s ^ 2 :=
+        Finset.sum_congr rfl (fun s hs => by simp [(Finset.mem_sdiff.mp hs).2])
+      rw [hzero, add_zero, hkeep]
+    rw [hlhs]; linarith
 
 end OPQ.MetricTransformCoding

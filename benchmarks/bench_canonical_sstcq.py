@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""
+Self-Contained Canonical RTX 3090 Benchmark Suite for Platonic OPQuant (SS-TCQ)
+===============================================================================
+Zero dependencies on legacy benchmark scripts. Uses only `opq` + PyTorch/Transformers.
+
+  Track 1: Synthetic N(0, I_D) Shannon-gap scaling across D in {64, 128, 256, 1536},
+           S in {16, 64, 256}, R in {1, 2, 3, 4, 5}, plus Triton throughput.
+  Track 2: Real OpenAI3-1536 (100K train / 1K query): 10-seed Haar-1536 + 3-seed
+           zero-matrix 2-stage Kronecker H_3 x H_512 for SS-TCQ-16 and SS-TCQ-64 + s_ip.
+  Track 3: Paired 0-exact-sink Dense LLMs (Qwen3-4B & Llama-3.1-8B, 8K WikiText-103 +
+           4K GSM8K): SS-TCQ-16 and SS-TCQ-64 (uniform & continuous-rate 1/128-bit
+           Layer Fisher water-filling) at matched budgets.
+"""
+import gc
+import glob
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
+
+import numpy as np
+import pyarrow.parquet as pq
+import torch
+import torch.nn.functional as F
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.cache_utils import DynamicCache, DynamicLayer
+
+OPQ_DIR = Path(__file__).resolve().parent.parent
+RES_DIR = OPQ_DIR / "benchmarks" / "results"
+sys.path.insert(0, str(OPQ_DIR))
+
+from opq import (
+    SSTCQQuantizer,
+    apply_inverse_transform,
+    apply_transform,
+    center_keys_prefix,
+    find_kmax_for_rate,
+    make_rht_signs,
+    solve_waterfilling_rates,
+)
+
+dev = torch.device("cuda:0")
+
+QWEN3_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+LLAMA31_MODEL_ID = "unsloth/Meta-Llama-3.1-8B-Instruct"
+WIKITEXT_PARQUET = "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/b08601e04326c79dfdd32d685c3/wikitext-103-raw-v1/test-00000-of-00001.parquet"
+GSM8K_PARQUET = "/home/fer/.cache/huggingface/hub/datasets--openai--gsm8k/snapshots/740312add88f781978c0658806c59bc2815b9866/main/test-00000-of-00001.parquet"
+
+
+# ==============================================================================
+# Self-Contained Evaluation Helpers
+# ==============================================================================
+
+def load_wikitext_tokens(tok, split_offset: int, length: int) -> list[int]:
+    wt_rows = pq.read_table(WIKITEXT_PARQUET).to_pylist()
+    wt_text = "\n\n".join(r["text"] for r in wt_rows if r["text"].strip())
+    ids = tok.encode(wt_text, add_special_tokens=False)
+    return ids[split_offset : split_offset + length + 1]
+
+
+@torch.no_grad()
+def get_ref_lp(model, input_ids: torch.Tensor, chunk: int = 512):
+    T = input_ids.shape[1] - 1
+    cache = DynamicCache()
+    nll, ref = 0.0, []
+    for st in range(0, T, chunk):
+        en = min(st + chunk, T)
+        out = model(input_ids=input_ids[:, st:en], past_key_values=cache, use_cache=True)
+        lp = F.log_softmax(out.logits.float(), dim=-1)
+        nll += F.nll_loss(lp.reshape(-1, lp.shape[-1]), input_ids[:, st + 1 : en + 1].reshape(-1), reduction="sum").item()
+        ref.append(lp.squeeze(0).half().cpu())
+        del out, lp
+    del cache
+    torch.cuda.empty_cache()
+    return round(math.exp(nll / T), 4), ref
+
+
+@torch.no_grad()
+def eval_wt_kl(model, input_ids: torch.Tensor, ref_lp, cache_fn, chunk: int = 512) -> dict:
+    T = input_ids.shape[1] - 1
+    cache = cache_fn()
+    nll, ks, ag = 0.0, 0.0, 0
+    for idx, st in enumerate(range(0, T, chunk)):
+        en = min(st + chunk, T)
+        out = model(input_ids=input_ids[:, st:en], past_key_values=cache, use_cache=True)
+        lp = F.log_softmax(out.logits.float(), dim=-1)
+        nll += F.nll_loss(lp.reshape(-1, lp.shape[-1]), input_ids[:, st + 1 : en + 1].reshape(-1), reduction="sum").item()
+        lr = ref_lp[idx].to(input_ids.device, torch.float32)
+        ks += (lr.exp() * (lr - lp.squeeze(0))).sum(dim=-1).sum().item()
+        ag += (lr.argmax(dim=-1) == lp.squeeze(0).argmax(dim=-1)).sum().item()
+        del out, lp, lr
+    del cache
+    torch.cuda.empty_cache()
+    return {"ppl": round(math.exp(nll / T), 4), "mean_kl": round(ks / T, 6), "top1_agree": round(ag / T, 5)}
+
+
+def compute_single_pass_fisher_gamma(model, val_ids: torch.Tensor, num_layers: int):
+    t0 = time.time()
+    model.eval()
+    for p in model.parameters():
+        p.requires_grad_(False)
+    k_caps, v_caps, hooks = {}, {}, []
+    for li, layer in enumerate(model.model.layers):
+        def mk_hook(store, idx):
+            def fn(_mod, _inp, out):
+                out.requires_grad_(True)
+                out.retain_grad()
+                store[idx] = out
+                return out
+            return fn
+        hooks.append(layer.self_attn.k_proj.register_forward_hook(mk_hook(k_caps, li)))
+        hooks.append(layer.self_attn.v_proj.register_forward_hook(mk_hook(v_caps, li)))
+    gK = np.zeros(num_layers, dtype=np.float64)
+    gV = np.zeros(num_layers, dtype=np.float64)
+    T = val_ids.shape[1] - 1
+    try:
+        for st in range(0, T, 512):
+            en = min(st + 512, T)
+            k_caps.clear()
+            v_caps.clear()
+            out = model(input_ids=val_ids[:, st:en], use_cache=False)
+            logits = out.logits.float()
+            with torch.no_grad():
+                probs = F.softmax(logits, dim=-1)
+                y_samp = torch.multinomial(probs.reshape(-1, probs.shape[-1]), 1).reshape(logits.shape[0], logits.shape[1])
+            loss = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), y_samp.reshape(-1))
+            loss.backward()
+            for li in range(num_layers):
+                kd, kg = k_caps[li].detach().float(), k_caps[li].grad.detach().float()
+                vd, vg = v_caps[li].detach().float(), v_caps[li].grad.detach().float()
+                gK[li] += ((kd ** 2).mean(dim=-1) * (kg ** 2).sum(dim=-1)).sum().item()
+                gV[li] += ((vd ** 2).mean(dim=-1) * (vg ** 2).sum(dim=-1)).sum().item()
+            del out, logits, probs, y_samp, loss
+            k_caps.clear()
+            v_caps.clear()
+            torch.cuda.empty_cache()
+    finally:
+        for h in hooks:
+            h.remove()
+    return gK, gV, round(time.time() - t0, 2)
+
+
+# ==============================================================================
+# TRACK 1: Synthetic N(0, I_D) Shannon Gap & Triton Throughput
+# ==============================================================================
+@torch.no_grad()
+def run_track1() -> dict:
+    print("=== [TRACK 1] Synthetic N(0, I_D): SS-TCQ Gap to Shannon + Triton Speed ===", flush=True)
+    out = {}
+    q16 = SSTCQQuantizer(nu=4, device=dev)
+    q64 = SSTCQQuantizer(nu=6, device=dev)
+    q256 = SSTCQQuantizer(nu=8, device=dev)
+
+    scaling = {}
+    for D in [64, 128, 256, 1536]:
+        n_vecs = 4096 if D <= 256 else 1024
+        g = torch.Generator(device=dev).manual_seed(999)
+        X = torch.randn(n_vecs, D, generator=g, device=dev)
+        X = X / torch.sqrt((X ** 2).mean(dim=-1, keepdim=True))
+        d_res = {}
+        engines = [("S16", q16), ("S64", q64)] + ([("S256", q256)] if D == 128 else [])
+        rates = [1.0, 2.0, 3.0, 4.0, 5.0] if D <= 256 else [1.0, 2.0, 3.0, 4.0]
+        for sname, eng in engines:
+            s_res = {}
+            for R in rates:
+                K_max, ex_R = find_kmax_for_rate(D, R)
+                rec = eng.quantize_rotated(X, K_max=K_max, scale_lam=0.0, chunk=4096)
+                torch.cuda.synchronize()
+                t0 = time.time()
+                rec = eng.quantize_rotated(X, K_max=K_max, scale_lam=0.0, chunk=4096)
+                torch.cuda.synchronize()
+                dt_ms = (time.time() - t0) * 1000.0
+                mse = ((X - rec) ** 2).mean().item()
+                C = mse * (4.0 ** ex_R)
+                gap_db = 10.0 * math.log10(C)
+                rec_ip = eng.quantize_rotated(X, K_max=K_max, scale_lam=1.0, chunk=4096)
+                mse_ip = ((X - rec_ip) ** 2).mean().item()
+                shan_ip = 1.0 / (4.0 ** ex_R - 1.0)
+                gap_ip_db = 10.0 * math.log10(mse_ip / shan_ip)
+                s_res[f"R{int(R)}"] = {
+                    "K_max": K_max,
+                    "exact_R": round(ex_R, 5),
+                    "mse": round(mse, 6),
+                    "C_mse": round(C, 4),
+                    "gap_db": round(gap_db, 3),
+                    "gap_ip_db": round(gap_ip_db, 3),
+                    "ms": round(dt_ms, 2),
+                }
+            d_res[sname] = s_res
+        scaling[f"D{D}"] = d_res
+
+    tp = {}
+    for label, N, D, R in [("LLM_8K_Layer_65536x128_R3", 65536, 128, 3.0), ("OpenAI3_100Kx1536_R3", 100000, 1536, 3.0)]:
+        X_tp = torch.randn(N, D, device=dev)
+        K_max, _ = find_kmax_for_rate(D, R)
+        tp[label] = {}
+        for sname, eng in [("S16", q16), ("S64", q64)]:
+            for mode_name, fast_flag in [("exact", False), ("fast_radius", True)]:
+                _ = eng.quantize_rotated(X_tp, K_max=K_max, scale_lam=0.0, chunk=65536, fast_radius=fast_flag)
+                torch.cuda.synchronize()
+                reps = 5 if N == 65536 else 3
+                t0 = time.time()
+                for _ in range(reps):
+                    _ = eng.quantize_rotated(X_tp, K_max=K_max, scale_lam=0.0, chunk=65536, fast_radius=fast_flag)
+                torch.cuda.synchronize()
+                ms = (time.time() - t0) * 1000.0 / reps
+                tp[label][f"{sname}_{mode_name}"] = {"ms": round(ms, 2), "M_vecs_per_s": round(N / (ms / 1000.0) / 1e6, 2)}
+        del X_tp
+    torch.cuda.empty_cache()
+    out["scaling"] = scaling
+    out["throughput"] = tp
+    return out
+
+
+# ==============================================================================
+# TRACK 2: OpenAI3-1536 (10-Seed Haar-1536 + 3-Seed Kronecker H3 x H512)
+# ==============================================================================
+@torch.no_grad()
+def run_track2() -> dict:
+    t0 = time.time()
+    print("\n=== [TRACK 2] OpenAI3-1536 (10-Seed Haar-1536 + 3-Seed H3xH512): SS-TCQ-16 & SS-TCQ-64 ===", flush=True)
+    shard_paths = sorted(glob.glob("/home/fer/.cache/huggingface/hub/datasets--Qdrant--dbpedia-entities-openai3-text-embedding-3-large-1536-1M/snapshots/*/data/*.parquet"))
+    vecs = []
+    for sp in shard_paths:
+        tbl = pq.read_table(sp, columns=["text-embedding-3-large-1536-embedding"])
+        vecs.append(np.asarray(tbl.column(0).to_pylist(), dtype=np.float32))
+        if sum(v.shape[0] for v in vecs) >= 101000:
+            break
+    all_v = np.concatenate(vecs, axis=0)[:101000]
+    all_v = all_v / np.linalg.norm(all_v, axis=1, keepdims=True)
+    X = torch.tensor(all_v[:100000], dtype=torch.float32, device=dev)
+    Q = torch.tensor(all_v[100000:101000], dtype=torch.float32, device=dev)
+    gt_ip = Q @ X.T
+    gt_top1 = gt_ip.argmax(dim=-1)
+    hi_mask = gt_ip > 0.15
+
+    q16 = SSTCQQuantizer(nu=4, device=dev)
+    q64 = SSTCQQuantizer(nu=6, device=dev)
+    kmax_map = {R: find_kmax_for_rate(1536, float(R)) for R in [1, 2, 3, 4]}
+
+    def eval_ip(QR, XH):
+        ip_hat = QR @ XH.T
+        dprod = ((ip_hat - gt_ip) ** 2).mean().item()
+        r1 = (ip_hat.argmax(dim=-1) == gt_top1).float().mean().item()
+        r10 = (ip_hat.topk(10, dim=-1).indices == gt_top1.unsqueeze(-1)).any(dim=-1).float().mean().item()
+        bias = (ip_hat[hi_mask] - gt_ip[hi_mask]).mean().item()
+        return dprod, r1, r10, bias
+
+    methods = [f"sstcq{S}_{R}b" for S in [16, 64] for R in [1, 2, 3, 4]]
+    haar_raw = {m: {"dprod": [], "r1": [], "r10": [], "bias": []} for m in methods}
+
+    for seed in range(101, 111):
+        gen = torch.Generator(device=dev).manual_seed(seed)
+        R_haar, _ = torch.linalg.qr(torch.randn(1536, 1536, generator=gen, device=dev))
+        XR, QR = X @ R_haar, Q @ R_haar
+        for S, eng in [(16, q16), (64, q64)]:
+            for R in [1, 2, 3, 4]:
+                K_max, _ = kmax_map[R]
+                XH = eng.quantize_rotated(XR, K_max=K_max, scale_lam=1.0, chunk=50000)
+                dp, r1, r10, bi = eval_ip(QR, XH)
+                m = f"sstcq{S}_{R}b"
+                haar_raw[m]["dprod"].append(dp); haar_raw[m]["r1"].append(r1); haar_raw[m]["r10"].append(r10); haar_raw[m]["bias"].append(bi)
+
+    haar_summary = {}
+    for m in methods:
+        R = int(m.split("_")[1][0])
+        K_max, ex_R = kmax_map[R]
+        d = haar_raw[m]
+        haar_summary[m] = {
+            "K_max": K_max, "exact_R": round(ex_R, 5),
+            "dprod_mean": float(np.mean(d["dprod"])), "dprod_std": float(np.std(d["dprod"], ddof=1)),
+            "r1_mean": float(np.mean(d["r1"])), "r1_std": float(np.std(d["r1"], ddof=1)),
+            "r10_mean": float(np.mean(d["r10"])), "bias_mean": float(np.mean(d["bias"])),
+        }
+
+    kron_summary = {}
+    for S, eng in [(16, q16), (64, q64)]:
+        for R in [1, 2, 3, 4]:
+            m = f"sstcq{S}_{R}b"
+            K_max, ex_R = kmax_map[R]
+            dps, r1s, r10s, bis = [], [], [], []
+            for kseed in [101, 102, 103]:
+                signs = make_rht_signs(1536, stages=2, seed=kseed * 17, device=dev)
+                XK, QK = apply_transform(X, signs=signs), apply_transform(Q, signs=signs)
+                XH = eng.quantize_rotated(XK, K_max=K_max, scale_lam=1.0, chunk=50000)
+                dp, r1, r10, bi = eval_ip(QK, XH)
+                dps.append(dp); r1s.append(r1); r10s.append(r10); bis.append(bi)
+            kron_summary[m] = {
+                "K_max": K_max, "exact_R": round(ex_R, 5),
+                "dprod_mean": float(np.mean(dps)), "r1_mean": float(np.mean(r1s)),
+                "r10_mean": float(np.mean(r10s)), "bias_mean": float(np.mean(bis)),
+            }
+
+    del X, Q, gt_ip
+    gc.collect()
+    torch.cuda.empty_cache()
+    return {"wall_s": round(time.time() - t0, 1), "haar_10seed": haar_summary, "kronecker_h3_h512_3seed": kron_summary}
+
+
+# ==============================================================================
+# TRACK 3: Paired 0-Exact-Sink Dense LLMs (Qwen3-4B & Llama-3.1-8B)
+# ==============================================================================
+class SSTCQKVLayer(DynamicLayer):
+    def __init__(self, kmax_k: int, kmax_v: int, eng: SSTCQQuantizer, signs):
+        super().__init__()
+        self.kmax_k, self.kmax_v = kmax_k, kmax_v
+        self.eng, self.signs = eng, signs
+        self.c_k = None
+        self.q_k = None
+        self.q_v = None
+
+    def get_seq_length(self, *a, **kw):
+        return 0 if self.q_k is None else self.q_k.shape[-2]
+
+    def update(self, key_states, value_states, *a, **kw):
+        kf, vf = key_states.float(), value_states.float()
+        if self.c_k is None:
+            kc, self.c_k = center_keys_prefix(kf)
+        else:
+            kc = kf - self.c_k
+        kq = self.eng.quantize(kc, K_max=self.kmax_k, scale_lam=0.0, signs=self.signs, chunk=65536).to(key_states.dtype)
+        vq = self.eng.quantize(vf, K_max=self.kmax_v, scale_lam=0.0, signs=self.signs, chunk=65536).to(value_states.dtype)
+        if not self.is_initialized:
+            self.lazy_initialization(kq, vq)
+            self.keys = None
+            self.values = None
+            self.q_k, self.q_v = kq, vq
+        else:
+            self.q_k = torch.cat([self.q_k, kq], dim=-2)
+            self.q_v = torch.cat([self.q_v, vq], dim=-2)
+        return self.q_k, self.q_v
+
+
+class SSTCQKVCache(DynamicCache):
+    def __init__(self, layers):
+        super().__init__()
+        self.layers = layers
+
+
+@torch.no_grad()
+def run_track3() -> dict:
+    t0 = time.time()
+    print("\n=== [TRACK 3] Paired 0-Exact-Sink Dense LLMs (Qwen3-4B & Llama-3.1-8B) ===", flush=True)
+    q16 = SSTCQQuantizer(nu=4, device=dev)
+    q64 = SSTCQQuantizer(nu=6, device=dev)
+
+    specs = [
+        ("Qwen3-4B", QWEN3_MODEL_ID, True, [(3.98, 1.96, "3.10b"), (4.24, 2.62, "3.56b"), (5.00, 2.96, "4.11b")]),
+        ("Llama-3.1-8B", LLAMA31_MODEL_ID, False, [(3.74, 2.15, "3.07b"), (3.98, 2.96, "3.61b"), (4.56, 3.21, "4.01b")]),
+    ]
+
+    out = {}
+    for mname, mid, use_2rht, rate_pairs in specs:
+        tok = AutoTokenizer.from_pretrained(mid, local_files_only=True)
+        model = AutoModelForCausalLM.from_pretrained(mid, dtype=torch.bfloat16, device_map="cuda:0", local_files_only=True).eval()
+        nl = model.config.num_hidden_layers
+        wt_ids = torch.tensor([load_wikitext_tokens(tok, 0, 8192)], dtype=torch.long, device=dev)
+        gsm = pq.read_table(GSM8K_PARQUET).to_pylist()
+        gsm_ids = torch.tensor([tok.encode("\n\n".join(r["question"] + "\n" + r["answer"] for r in gsm), add_special_tokens=False)[:4097]], dtype=torch.long, device=dev)
+        bf16_wt, ref_wt = get_ref_lp(model, wt_ids)
+        bf16_gsm, ref_gsm = get_ref_lp(model, gsm_ids)
+        signs_per_layer = [make_rht_signs(128, stages=2, seed=2026 + i, device=dev) if use_2rht else None for i in range(nl)]
+
+        val_ids = torch.tensor([load_wikitext_tokens(tok, 16384, 1025)], dtype=torch.long, device=dev)
+        torch.manual_seed(2026)
+        with torch.enable_grad():
+            gK, gV, _ = compute_single_pass_fisher_gamma(model, val_ids, nl)
+        del val_ids
+        torch.cuda.empty_cache()
+
+        m_evals = {}
+        for rK, rV, tag in rate_pairs:
+            KK, exK = find_kmax_for_rate(128, rK)
+            KV, exV = find_kmax_for_rate(128, rV)
+            bpe_u = 0.5 * (exK + exV) + 0.125
+            for sname, eng in [("sstcq16_unif", q16), ("sstcq64_unif", q64)]:
+                def mk_c(KK=KK, KV=KV, eng=eng):
+                    return SSTCQKVCache([SSTCQKVLayer(KK, KV, eng, signs_per_layer[i]) for i in range(nl)])
+                rw = eval_wt_kl(model, wt_ids, ref_wt, mk_c)
+                rg = eval_wt_kl(model, gsm_ids, ref_gsm, mk_c)
+                m_evals[f"{sname}_{tag}"] = {
+                    "packed_bpe": round(bpe_u, 4), "R_K_raw": round(exK, 4), "R_V_raw": round(exV, 4),
+                    "wt8k_kl": rw["mean_kl"], "wt8k_ppl": rw["ppl"], "wt8k_top1": rw["top1_agree"],
+                    "gsm4k_kl": rg["mean_kl"], "gsm4k_ppl": rg["ppl"], "gsm4k_top1": rg["top1_agree"],
+                }
+            # Continuous-rate layer Fisher water-filling (zero snapping loss)
+            gamma_kv = 4.0 ** (rK - rV)
+            rK_list, rV_list = solve_waterfilling_rates(0.5 * (rK + rV), gamma_global=gamma_kv, key_sensitivities=gK, value_sensitivities=gV)
+            kK_f = [find_kmax_for_rate(128, r)[0] for r in rK_list]
+            kV_f = [find_kmax_for_rate(128, r)[0] for r in rV_list]
+            avgK_f = float(np.mean([find_kmax_for_rate(128, r)[1] for r in rK_list]))
+            avgV_f = float(np.mean([find_kmax_for_rate(128, r)[1] for r in rV_list]))
+            def mk_f(kK_f=kK_f, kV_f=kV_f):
+                return SSTCQKVCache([SSTCQKVLayer(kK_f[i], kV_f[i], q64, signs_per_layer[i]) for i in range(nl)])
+            rw = eval_wt_kl(model, wt_ids, ref_wt, mk_f)
+            rg = eval_wt_kl(model, gsm_ids, ref_gsm, mk_f)
+            m_evals[f"sstcq64_fisher_{tag}"] = {
+                "packed_bpe": round(0.5 * (avgK_f + avgV_f) + 0.125, 4),
+                "R_K_raw": round(avgK_f, 4), "R_V_raw": round(avgV_f, 4),
+                "wt8k_kl": rw["mean_kl"], "wt8k_ppl": rw["ppl"], "wt8k_top1": rw["top1_agree"],
+                "gsm4k_kl": rg["mean_kl"], "gsm4k_ppl": rg["ppl"], "gsm4k_top1": rg["top1_agree"],
+            }
+        out[mname] = {"bf16_wt_ppl": bf16_wt, "bf16_gsm_ppl": bf16_gsm, "evals": m_evals}
+        del model, wt_ids, gsm_ids, ref_wt, ref_gsm
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    out["wall_s"] = round(time.time() - t0, 1)
+    return out
+
+
+if __name__ == "__main__":
+    t_all = time.time()
+    mode = sys.argv[1] if len(sys.argv) > 1 else "all"
+    res_path = RES_DIR / "canonical_sstcq_3090.json"
+    data = json.loads(res_path.read_text()) if res_path.exists() else {}
+    data["timestamp"] = datetime.now().isoformat()
+    if mode in ("1", "12", "all"):
+        data["track1_synthetic"] = run_track1()
+        res_path.write_text(json.dumps(data, indent=2))
+    if mode in ("2", "12", "all"):
+        data["track2_openai3_1536"] = run_track2()
+        res_path.write_text(json.dumps(data, indent=2))
+    if mode in ("3", "all"):
+        data["track3_dense_llms"] = run_track3()
+        res_path.write_text(json.dumps(data, indent=2))
+    data["total_wall_s"] = round(time.time() - t_all, 1)
+    res_path.write_text(json.dumps(data, indent=2))
+    print(f"Saved canonical results to {res_path} (wall={data['total_wall_s']}s)", flush=True)

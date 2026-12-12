@@ -718,166 +718,125 @@ theorem two_probe_gamma_exact_recovery (AK AV bK bV : ℝ) (_hAV : 0 < AV) :
     _ = (AK / AV) * ((4 : ℝ) ^ (-bV) / (4 : ℝ) ^ (-bV)) := by rw [hpow]
     _ = AK / AV := by rw [div_self h4bV_ne, mul_one]
 
-/-- **Flat-Basin Robustness Law of Asymmetric Allocation (`γ_hat = ρ * γ`)**:
-If a practitioner estimates `γ_hat = ρ * γ` (`ρ > 0`, multiplicative error factor `ρ`) and
-allocates bits along the estimated ridge `bK_hat = B/2 + (1/4) log₂(ρ γ)`, `bV_hat = B/2 - (1/4) log₂(ρ γ)`,
-the resulting distortion penalty over the exact oracle optimum `2 √γ 4^(-B/2)` is identically:
-  `E(γ, bK_hat, bV_hat) / E*(γ, B) = (√ρ + 1/√ρ) / 2`.
-In particular:
-  * A `2×` error in estimating `γ` (`ρ ∈ [1/2, 2]`) costs at most `1.061×` (`+6.1%`, `< 0.26 dB`).
-  * A `4×` error in estimating `γ` (`ρ ∈ [1/4, 4]`) costs at most `5/4 = 1.25×` (`+25%`, `0.97 dB`). -/
-theorem gamma_estimation_robustness_law (γ ρ B : ℝ) (hγ : 0 < γ) (hρ : 0 < ρ) :
-    let bK_hat := B / 2 + (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)
-    let bV_hat := B / 2 - (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)
-    (γ * (4 : ℝ) ^ (-bK_hat) + (4 : ℝ) ^ (-bV_hat)) /
-      (2 * Real.sqrt γ * (4 : ℝ) ^ (-(B / 2))) =
-    (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 := by
-  intro bK_hat bV_hat
-  have h4pos : (0 : ℝ) < 4 := by norm_num
-  have h2pos : (0 : ℝ) < 2 := by norm_num
-  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
-  have hργ : 0 < ρ * γ := mul_pos hρ hγ
-  have h4half_pos : 0 < (4 : ℝ) ^ (-(B / 2)) := Real.rpow_pos_of_pos h4pos (-(B / 2))
-  have h4half_ne : (4 : ℝ) ^ (-(B / 2)) ≠ 0 := ne_of_gt h4half_pos
-  have hsqrtγ_pos : 0 < Real.sqrt γ := Real.sqrt_pos.mpr hγ
-  have hsqrtγ_ne : Real.sqrt γ ≠ 0 := ne_of_gt hsqrtγ_pos
-  have hsqrtρ_pos : 0 < Real.sqrt ρ := Real.sqrt_pos.mpr hρ
-  have hsqrtρ_ne : Real.sqrt ρ ≠ 0 := ne_of_gt hsqrtρ_pos
-  -- Compute 4 ^ ((1/4) logb 2 (ρ * γ)) = √(ρ * γ)
-  have hpow_pos : (4 : ℝ) ^ ((1 / 4 : ℝ) * Real.logb 2 (ρ * γ)) = Real.sqrt (ρ * γ) := by
-    let e : ℝ := (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)
-    change (4 : ℝ) ^ e = Real.sqrt (ρ * γ)
-    have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
-    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
-    have hexp : (2 : ℝ) * e = Real.logb 2 (ρ * γ) * (1 / 2 : ℝ) := by
-      dsimp only [e]; ring
-    rw [hexp, Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2),
-        Real.rpow_logb h2pos h2ne1 hργ, Real.sqrt_eq_rpow]
-  have hpow_neg : (4 : ℝ) ^ (-((1 / 4 : ℝ) * Real.logb 2 (ρ * γ))) = 1 / Real.sqrt (ρ * γ) := by
-    rw [Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4), hpow_pos, one_div]
-  have hbK : (4 : ℝ) ^ (-bK_hat) = (4 : ℝ) ^ (-(B / 2)) * (1 / Real.sqrt (ρ * γ)) := by
-    dsimp only [bK_hat]
-    have : -(B / 2 + (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)) = -(B / 2) + -((1 / 4 : ℝ) * Real.logb 2 (ρ * γ)) := by ring
-    rw [this, Real.rpow_add h4pos, hpow_neg]
-  have hbV : (4 : ℝ) ^ (-bV_hat) = (4 : ℝ) ^ (-(B / 2)) * Real.sqrt (ρ * γ) := by
-    dsimp only [bV_hat]
-    have : -(B / 2 - (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)) = -(B / 2) + (1 / 4 : ℝ) * Real.logb 2 (ρ * γ) := by ring
-    rw [this, Real.rpow_add h4pos, hpow_pos]
-  rw [hbK, hbV, Real.sqrt_mul (le_of_lt hρ)]
-  have hγ_sq : Real.sqrt γ ^ 2 = γ := Real.sq_sqrt (le_of_lt hγ)
-  field_simp [h4half_ne, hsqrtγ_ne, hsqrtρ_ne]
-  nlinarith [hγ_sq]
-
-/-- **Concrete Flat-Basin Certificate (`2×` Error ≤ 1.061, `4×` Error ≤ 1.25)**:
-Any multiplicative error `ρ ∈ [1/2, 2]` incurs `< 6.1%` distortion overhead; `ρ ∈ [1/4, 4]`
-incurs at most `25%` (`5/4`). -/
-theorem gamma_estimation_concrete_bounds (ρ : ℝ) :
-    ((1 / 2 : ℝ) ≤ ρ ∧ ρ ≤ 2 → (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 < (1061 / 1000 : ℝ)) ∧
-    ((1 / 4 : ℝ) ≤ ρ ∧ ρ ≤ 4 → (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 ≤ (5 / 4 : ℝ)) := by
-  constructor
-  · rintro ⟨hlo, hhi⟩
-    have hρ : 0 < ρ := by linarith
-    have hs_pos : 0 < Real.sqrt ρ := Real.sqrt_pos.mpr hρ
-    have hs_sq : Real.sqrt ρ ^ 2 = ρ := Real.sq_sqrt (le_of_lt hρ)
-    have hsum_le : ρ + 1 / ρ ≤ (5 / 2 : ℝ) := by
-      have h1 : 0 ≤ (ρ - 1 / 2) * (2 - ρ) := mul_nonneg (by linarith) (by linarith)
-      have hρ_ne : ρ ≠ 0 := ne_of_gt hρ
-      have hdiff : (5 / 2 : ℝ) - (ρ + 1 / ρ) = (ρ - 1 / 2) * (2 - ρ) / ρ := by
-        field_simp [hρ_ne]; ring
-      have hnn : 0 ≤ (5 / 2 : ℝ) - (ρ + 1 / ρ) := by
-        rw [hdiff]; exact div_nonneg h1 (le_of_lt hρ)
-      linarith
-    have hsq_lt : ((Real.sqrt ρ + 1 / Real.sqrt ρ) / 2) ^ 2 < (1061 / 1000 : ℝ) ^ 2 := by
-      have hs_ne : Real.sqrt ρ ≠ 0 := ne_of_gt hs_pos
-      have hexp : ((Real.sqrt ρ + 1 / Real.sqrt ρ) / 2) ^ 2 = (ρ + 1 / ρ + 2) / 4 := by
-        have h1 : (1 / Real.sqrt ρ) ^ 2 = 1 / ρ := by rw [div_pow, one_pow, hs_sq]
-        calc ((Real.sqrt ρ + 1 / Real.sqrt ρ) / 2) ^ 2
-            = (Real.sqrt ρ ^ 2 + 2 * (Real.sqrt ρ * (1 / Real.sqrt ρ)) + (1 / Real.sqrt ρ) ^ 2) / 4 := by ring
-          _ = (ρ + 2 * 1 + 1 / ρ) / 4 := by rw [hs_sq, mul_one_div_cancel hs_ne, h1]
-          _ = (ρ + 1 / ρ + 2) / 4 := by ring
-      rw [hexp]
-      linarith
-    nlinarith [sq_nonneg ((Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 - 1061 / 1000)]
-  · rintro ⟨hlo, hhi⟩
-    have hρ : 0 < ρ := by linarith
-    have hs_pos : 0 < Real.sqrt ρ := Real.sqrt_pos.mpr hρ
-    have h1 : 0 ≤ (Real.sqrt ρ - 1 / 2) * (2 - Real.sqrt ρ) := by
-      have hs_lo : (1 / 2 : ℝ) ≤ Real.sqrt ρ := by
-        have : (1 / 2 : ℝ) = Real.sqrt (1 / 4) := by
-          rw [show (1 / 4 : ℝ) = (1 / 2 : ℝ) ^ 2 by norm_num, Real.sqrt_sq (by norm_num)]
-        rw [this]
-        exact Real.sqrt_le_sqrt hlo
-      have hs_hi : Real.sqrt ρ ≤ 2 := by
-        have : (2 : ℝ) = Real.sqrt 4 := by
-          rw [show (4 : ℝ) = (2 : ℝ) ^ 2 by norm_num, Real.sqrt_sq (by norm_num)]
-        rw [this]
-        exact Real.sqrt_le_sqrt hhi
-      exact mul_nonneg (by linarith) (by linarith)
-    have hs_ne : Real.sqrt ρ ≠ 0 := ne_of_gt hs_pos
-    have hdiff : (5 / 4 : ℝ) - (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 =
-        (Real.sqrt ρ - 1 / 2) * (2 - Real.sqrt ρ) / (2 * Real.sqrt ρ) := by
-      field_simp [hs_ne]; ring
-    have hnn : 0 ≤ (5 / 4 : ℝ) - (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 := by
-      rw [hdiff]; exact div_nonneg h1 (by linarith)
+/-- **Unified Hyperbolic-Cosine Perturbation & Mixed-Radix Snapping Law**:
+Collapses both `γ`-estimation robustness (`ρ = γ̂/γ`) and mixed-radix snapping (`|η| ≤ (1/2) log₂ r`)
+into ONE exact two-point spectral AM-GM law `u ↦ (u + 1/u) / 2`:
+  1. **Exact Flat-Basin Penalty:** Estimating `γ̂ = ρ γ` (`ρ > 0`) multiplies optimal K/V distortion
+     by `(√ρ + 1/√ρ) / 2` (symmetric in `ρ` and `1/ρ`, strictly `< 1.061x` for a `2x` error `ρ ∈ [1/2, 2]`).
+  2. **Exact Snapping Bound:** Shifting off the continuous rate ridge by `|η| ≤ (1/2) log₂ r` (`r ≥ 1`)
+     multiplies distortion by at most `(r + 1/r) / 2` (exact `13/12 < 1.084x` for adjacent radix ratio
+     `r = 3/2`, vs. `5/4 = 1.25x` for integer bit-widths `r = 2`). -/
+theorem cosh_perturbation_and_snapping_law :
+    -- (1) Universal cosh bound: u ∈ [1/r, r] → (u + 1/u) / 2 ≤ (r + 1/r) / 2
+    (∀ {r u : ℝ}, 1 ≤ r → 1 / r ≤ u → u ≤ r → (u + 1 / u) / 2 ≤ (r + 1 / r) / 2) ∧
+    -- (2) Exact γ-estimation flat-basin identity
+    (∀ {γ ρ B : ℝ}, 0 < γ → 0 < ρ →
+      let bK_star := B / 2 + (1 / 4 : ℝ) * Real.logb 2 γ
+      let bV_star := B / 2 - (1 / 4 : ℝ) * Real.logb 2 γ
+      let bK_hat  := B / 2 + (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)
+      let bV_hat  := B / 2 - (1 / 4 : ℝ) * Real.logb 2 (ρ * γ)
+      (γ * (4 : ℝ) ^ (-bK_hat) + (4 : ℝ) ^ (-bV_hat)) =
+        (γ * (4 : ℝ) ^ (-bK_star) + (4 : ℝ) ^ (-bV_star)) * ((Real.sqrt ρ + 1 / Real.sqrt ρ) / 2)) ∧
+    -- (3) Exact mixed-radix snapping bound: |η| ≤ (1/2) log₂ r → (4^(-η) + 4^η)/2 ≤ (r + 1/r)/2
+    (∀ {r η : ℝ}, 1 ≤ r → -(1 / 2 : ℝ) * Real.logb 2 r ≤ η → η ≤ (1 / 2 : ℝ) * Real.logb 2 r →
+      ((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2 ≤ (r + 1 / r) / 2) ∧
+    -- (4) Concrete certificates: 2x γ-error < 1.061x; radix ratio 3/2 = 13/12 < 1.084x; r = 2 = 5/4
+    ((∀ ρ : ℝ, 1 / 2 ≤ ρ → ρ ≤ 2 → (Real.sqrt ρ + 1 / Real.sqrt ρ) / 2 < (1061 / 1000 : ℝ)) ∧
+     (((3 / 2 : ℝ) + 1 / (3 / 2 : ℝ)) / 2 = 13 / 12 ∧ (13 / 12 : ℝ) < 1084 / 1000) ∧
+     (((2 : ℝ) + 1 / (2 : ℝ)) / 2 = 5 / 4)) := by
+  have hcosh : ∀ {r u : ℝ}, 1 ≤ r → 1 / r ≤ u → u ≤ r → (u + 1 / u) / 2 ≤ (r + 1 / r) / 2 := by
+    intro r u hr hlo hhi
+    have hr_pos : 0 < r := by linarith
+    have hu_pos : 0 < u := lt_of_lt_of_le (div_pos one_pos hr_pos) hlo
+    have hprod : 0 ≤ (r - u) * (u - 1 / r) := mul_nonneg (by linarith) (by linarith)
+    have hdiff : (r + 1 / r) / 2 - (u + 1 / u) / 2 = (r - u) * (u - 1 / r) / (2 * u) := by
+      field_simp [hr_pos.ne', hu_pos.ne']; ring
+    have hnn : 0 ≤ (r - u) * (u - 1 / r) / (2 * u) := div_nonneg hprod (by linarith)
     linarith
-
-
-/-! ### 2. Axis 2: Smooth Mixed-Radix Rate-Rounding Bound -/
-
-/-- **Mixed-Radix Rate-Rounding Bound**:
-If adjacent available radices have ratio `r = q2 / q1` (bit levels `log2 r` apart, so the
-half-step is `|eta| <= (1/2) log2(r)`),
-snapping any continuous optimal rate `b*` to the closer level multiplies distortion by at most
-`(r + 1/r) / 2`. -/
-theorem mixed_radix_rounding_penalty_bound {r η : ℝ} (hr : 1 ≤ r)
-    (hη : |η| ≤ (1 / 2 : ℝ) * Real.logb 2 r) :
-    ((4 : ℝ) ^ (-η) + (4 : ℝ) ^ η) / 2 ≤ (r + 1 / r) / 2 := by
-  have hr_pos : 0 < r := by linarith
-  have h4pos : (0 : ℝ) < 4 := by norm_num
-  have h2pos : (0 : ℝ) < 2 := by norm_num
-  have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
-  have hlo : -((1 / 2 : ℝ) * Real.logb 2 r) ≤ η := (abs_le.mp hη).1
-  have hhi : η ≤ (1 / 2 : ℝ) * Real.logb 2 r := (abs_le.mp hη).2
-  have h4log : (4 : ℝ) ^ ((1 / 2 : ℝ) * Real.logb 2 r) = r := by
+  refine ⟨hcosh, ?_, ?_, ⟨?_, ⟨by norm_num, by norm_num⟩, by norm_num⟩⟩
+  · -- (2) Flat-basin γ-estimation identity
+    intro γ ρ B hγ hρ bK_star bV_star bK_hat bV_hat
+    have h2pos : (0 : ℝ) < 2 := by norm_num
+    have h2ne1 : (2 : ℝ) ≠ 1 := by norm_num
+    have h4pos : (0 : ℝ) < 4 := by norm_num
+    have hlog_mul : Real.logb 2 (ρ * γ) = Real.logb 2 ρ + Real.logb 2 γ :=
+      Real.logb_mul hρ.ne' hγ.ne'
+    have h4pow : ∀ x : ℝ, 0 < x → (4 : ℝ) ^ ((1 / 4 : ℝ) * Real.logb 2 x) = Real.sqrt x := by
+      intro x hx
+      have h4eq : (4 : ℝ) ^ ((1 / 4 : ℝ) * Real.logb 2 x) =
+          ((2 : ℝ) ^ (2 : ℝ)) ^ ((1 / 4 : ℝ) * Real.logb 2 x) := by norm_num
+      rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+      have he : (2 : ℝ) * ((1 / 4 : ℝ) * Real.logb 2 x) = Real.logb 2 x * (1 / 2 : ℝ) := by ring
+      rw [he, Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2), Real.rpow_logb h2pos h2ne1 hx, Real.sqrt_eq_rpow]
+    have h4neg : ∀ x : ℝ, 0 < x → (4 : ℝ) ^ (-(1 / 4 : ℝ) * Real.logb 2 x) = 1 / Real.sqrt x := by
+      intro x hx
+      have he : -(1 / 4 : ℝ) * Real.logb 2 x = -((1 / 4 : ℝ) * Real.logb 2 x) := by ring
+      rw [he, Real.rpow_neg h4pos.le, h4pow x hx, one_div]
+    have hsqg : Real.sqrt γ * Real.sqrt γ = γ := Real.mul_self_sqrt hγ.le
+    have hsg_pos : 0 < Real.sqrt γ := Real.sqrt_pos.mpr hγ
+    have hsr_pos : 0 < Real.sqrt ρ := Real.sqrt_pos.mpr hρ
+    have hbKs : (4 : ℝ) ^ (-bK_star) = (4 : ℝ) ^ (-B / 2) * (1 / Real.sqrt γ) := by
+      dsimp only [bK_star]
+      rw [show -(B / 2 + 1 / 4 * Real.logb 2 γ) = -B / 2 + (-(1 / 4 : ℝ) * Real.logb 2 γ) by ring,
+          Real.rpow_add h4pos, h4neg γ hγ]
+    have hbVs : (4 : ℝ) ^ (-bV_star) = (4 : ℝ) ^ (-B / 2) * Real.sqrt γ := by
+      dsimp only [bV_star]
+      rw [show -(B / 2 - 1 / 4 * Real.logb 2 γ) = -B / 2 + (1 / 4 : ℝ) * Real.logb 2 γ by ring,
+          Real.rpow_add h4pos, h4pow γ hγ]
+    have hbKh : (4 : ℝ) ^ (-bK_hat) = (4 : ℝ) ^ (-B / 2) * (1 / Real.sqrt ρ) * (1 / Real.sqrt γ) := by
+      dsimp only [bK_hat]; rw [hlog_mul]
+      rw [show -(B / 2 + 1 / 4 * (Real.logb 2 ρ + Real.logb 2 γ)) =
+            (-B / 2 + (-(1 / 4 : ℝ) * Real.logb 2 ρ)) + (-(1 / 4 : ℝ) * Real.logb 2 γ) by ring,
+          Real.rpow_add h4pos, Real.rpow_add h4pos, h4neg ρ hρ, h4neg γ hγ]
+    have hbVh : (4 : ℝ) ^ (-bV_hat) = (4 : ℝ) ^ (-B / 2) * Real.sqrt ρ * Real.sqrt γ := by
+      dsimp only [bV_hat]; rw [hlog_mul]
+      rw [show -(B / 2 - 1 / 4 * (Real.logb 2 ρ + Real.logb 2 γ)) =
+            (-B / 2 + (1 / 4 : ℝ) * Real.logb 2 ρ) + (1 / 4 : ℝ) * Real.logb 2 γ by ring,
+          Real.rpow_add h4pos, Real.rpow_add h4pos, h4pow ρ hρ, h4pow γ hγ]
+    rw [hbKs, hbVs, hbKh, hbVh]
+    field_simp [hsg_pos.ne', hsr_pos.ne']
+    nlinarith [hsqg]
+  · -- (3) Mixed-radix snapping bound via `hcosh`
+    intro r η hr hlo hhi
+    have hr_pos : 0 < r := by linarith
+    have h4pos : (0 : ℝ) < 4 := by norm_num
     have h4eq : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
-    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
-    have hexp : (2 : ℝ) * ((1 / 2 : ℝ) * Real.logb 2 r) = Real.logb 2 r := by ring
-    rw [hexp, Real.rpow_logb h2pos h2ne1 hr_pos]
-  have ht_pos : 0 < (4 : ℝ) ^ η := Real.rpow_pos_of_pos h4pos η
-  have ht_le : (4 : ℝ) ^ η ≤ r := by
-    calc (4 : ℝ) ^ η ≤ (4 : ℝ) ^ ((1 / 2 : ℝ) * Real.logb 2 r) :=
-          Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) hhi
-      _ = r := h4log
-  have ht_ge : 1 / r ≤ (4 : ℝ) ^ η := by
-    have hneg : (4 : ℝ) ^ (-((1 / 2 : ℝ) * Real.logb 2 r)) = 1 / r := by
-      rw [Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4), h4log, one_div]
-    calc 1 / r = (4 : ℝ) ^ (-((1 / 2 : ℝ) * Real.logb 2 r)) := hneg.symm
-      _ ≤ (4 : ℝ) ^ η :=
-          Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) hlo
-  have hinv : (4 : ℝ) ^ (-η) = ((4 : ℝ) ^ η)⁻¹ := Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4) η
-  rw [hinv]
-  have hquad : 0 ≤ (r - (4 : ℝ) ^ η) * ((4 : ℝ) ^ η - 1 / r) :=
-    mul_nonneg (by linarith) (by linarith)
-  have hmul : 1 + (4 : ℝ) ^ η * (4 : ℝ) ^ η ≤ (r + 1 / r) * (4 : ℝ) ^ η := by
-    have : r * (1 / r) = 1 := by field_simp
-    nlinarith
-  have hne : (4 : ℝ) ^ η ≠ 0 := ne_of_gt ht_pos
-  have hdiv : (1 + (4 : ℝ) ^ η * (4 : ℝ) ^ η) / (2 * (4 : ℝ) ^ η) ≤
-      ((r + 1 / r) * (4 : ℝ) ^ η) / (2 * (4 : ℝ) ^ η) :=
-    div_le_div_of_nonneg_right hmul (by positivity)
-  have hlhs : ((4 : ℝ) ^ η)⁻¹ / 2 + (4 : ℝ) ^ η / 2 =
-      (1 + (4 : ℝ) ^ η * (4 : ℝ) ^ η) / (2 * (4 : ℝ) ^ η) := by
-    field_simp
-  have hrhs : ((r + 1 / r) * (4 : ℝ) ^ η) / (2 * (4 : ℝ) ^ η) = (r + 1 / r) / 2 := by
-    field_simp
-  linarith
-
-/-- Concrete mixed-radix bound: at adjacent radix ratio `r = q2 / q1 = 3/2`,
-worst-case snapping distortion is exactly `13/12` (`< 1.084x`, `0.35 dB`), vs. `5/4 = 1.25x`
-(`0.97 dB`) for integer bit-widths (`r = 2`). -/
-theorem mixed_radix_step_3_2_concrete :
-    ((3 / 2 : ℝ) + 1 / (3 / 2 : ℝ)) / 2 = 13 / 12 ∧ (13 / 12 : ℝ) < 1084 / 1000 := by
-  constructor <;> norm_num
+    have h4hi : (4 : ℝ) ^ η ≤ r := by
+      have h1 := Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) hhi
+      have h2 : (4 : ℝ) ^ ((1 / 2 : ℝ) * Real.logb 2 r) = r := by
+        rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+        have he : (2 : ℝ) * ((1 / 2 : ℝ) * Real.logb 2 r) = Real.logb 2 r := by ring
+        rw [he, Real.rpow_logb (by norm_num) (by norm_num) hr_pos]
+      linarith
+    have h4lo : 1 / r ≤ (4 : ℝ) ^ η := by
+      have h1 := Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) hlo
+      have h2 : (4 : ℝ) ^ (-(1 / 2 : ℝ) * Real.logb 2 r) = 1 / r := by
+        rw [show -(1 / 2 : ℝ) * Real.logb 2 r = -((1 / 2 : ℝ) * Real.logb 2 r) by ring,
+            Real.rpow_neg h4pos.le, h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+        have he : (2 : ℝ) * ((1 / 2 : ℝ) * Real.logb 2 r) = Real.logb 2 r := by ring
+        rw [he, Real.rpow_logb (by norm_num) (by norm_num) hr_pos, one_div]
+      linarith
+    have hinv : (4 : ℝ) ^ (-η) = 1 / (4 : ℝ) ^ η := by rw [Real.rpow_neg h4pos.le, one_div]
+    rw [hinv, add_comm]
+    exact hcosh hr h4lo h4hi
+  · -- (4a) Concrete 2x γ-error bound < 1.061x via `hcosh` with r = √2
+    intro ρ hlo hhi
+    have hsq2_pos : 0 < Real.sqrt 2 := Real.sqrt_pos.mpr (by norm_num)
+    have hsq2_sq : Real.sqrt 2 ^ 2 = 2 := Real.sq_sqrt (by norm_num)
+    have hsq2_ge1 : 1 ≤ Real.sqrt 2 := by nlinarith
+    have hsq2_gt : (14142 / 10000 : ℝ) < Real.sqrt 2 := by nlinarith
+    have hsq2_lt : Real.sqrt 2 < (14143 / 10000 : ℝ) := by nlinarith
+    have hsr_hi : Real.sqrt ρ ≤ Real.sqrt 2 := Real.sqrt_le_sqrt hhi
+    have hsr_lo : 1 / Real.sqrt 2 ≤ Real.sqrt ρ := by
+      have h1 := Real.sqrt_le_sqrt hlo
+      have h2 : Real.sqrt (1 / 2 : ℝ) = 1 / Real.sqrt 2 := by rw [Real.sqrt_div (by norm_num), Real.sqrt_one]
+      linarith
+    have hle := hcosh hsq2_ge1 hsr_lo hsr_hi
+    have hbound : (Real.sqrt 2 + 1 / Real.sqrt 2) / 2 < (1061 / 1000 : ℝ) := by
+      have hinv_lt : 1 / Real.sqrt 2 < (7072 / 10000 : ℝ) := by
+        rw [div_lt_iff₀ hsq2_pos]; nlinarith
+      linarith
+    linarith
 
 
 /-! ### 1. Key Softmax Perturbation Bounds & Extreme-Value Bit-Width Lower Bound -/
@@ -1230,6 +1189,169 @@ theorem akvq_1m_memory_certificate :
   unfold qsaBytes1M
   norm_num
 
+
+
+
+
+/-! ### 7. Exact All-Rate Reverse Water-Filling Pareto Manifold `θ ↦ (R(θ), D(θ))` -/
+
+/-- **Exact All-Rate Reverse Water-Filling Pareto Surface (Zero High-Rate Approximation)**:
+For ANY positive spectrum `lam : Fin M → ℝ` (`lam i > 0`) and ANY continuous water level `θ > 0`,
+define the exact Shannon Gaussian reverse water-filling allocation:
+  `d*(θ)_i = min(lam i, θ)`  (exact error covariance eigenvalue — isotropic `θ` on active support),
+  `r*(θ)_i = (1/2) log₂(lam i / d*(θ)_i)`  (exact rate in bits, zero on pruned modes `lam i ≤ θ`).
+Then:
+  1. **Feasibility & Active/Pruned Dichotomy:** `0 < d*(θ)_i ≤ lam i`, `0 ≤ r*(θ)_i`;
+     `lam i ≤ θ → d*(θ)_i = lam i ∧ r*(θ)_i = 0`; `θ < lam i → d*(θ)_i = θ ∧ 0 < r*(θ)_i`.
+  2. **Global Optimality Across ALL Rates:** For EVERY feasible distortion vector `d : Fin M → ℝ`
+     with `0 < d i ≤ lam i` satisfying the rate budget `∑ i, (1/2) log₂(lam i / d i) ≤ ∑ i, r*(θ)_i`,
+       `∑ i, d*(θ)_i ≤ ∑ i, d i`,
+     with equality if and only if `∀ i, d i = d*(θ)_i`.
+  3. **Continuous Pareto Wall Monotonicity:** As the water level increases (`0 < θ₁ ≤ θ₂`),
+     total distortion increases (`D(θ₁) ≤ D(θ₂)`) while total rate decreases (`R(θ₂) ≤ R(θ₁)`). -/
+theorem exact_all_rate_reverse_waterfilling {M : ℕ}
+    (lam : Fin M → ℝ) (hlam : ∀ i, 0 < lam i) (θ : ℝ) (hθ : 0 < θ) :
+    let dStar : ℝ → Fin M → ℝ := fun t i => min (lam i) t
+    let rStar : ℝ → Fin M → ℝ := fun t i => (1 / 2 : ℝ) * Real.logb 2 (lam i / dStar t i)
+    -- (1) Feasibility & mode dichotomy
+    (∀ i, 0 < dStar θ i ∧ dStar θ i ≤ lam i ∧ 0 ≤ rStar θ i) ∧
+    (∀ i, lam i ≤ θ → dStar θ i = lam i ∧ rStar θ i = 0) ∧
+    (∀ i, θ < lam i → dStar θ i = θ ∧ 0 < rStar θ i) ∧
+    -- (2) Exact global optimality & uniqueness across ALL rates (zero high-rate assumption)
+    (∀ d : Fin M → ℝ,
+      (∀ i, 0 < d i ∧ d i ≤ lam i) →
+      (∑ i : Fin M, (1 / 2 : ℝ) * Real.logb 2 (lam i / d i)) ≤ ∑ i : Fin M, rStar θ i →
+      (∑ i : Fin M, dStar θ i) ≤ ∑ i : Fin M, d i ∧
+      ((∑ i : Fin M, dStar θ i) = ∑ i : Fin M, d i ↔ ∀ i, d i = dStar θ i)) ∧
+    -- (3) Monotonicity along the continuous Pareto surface θ ↦ (R(θ), D(θ))
+    (∀ θ₁ θ₂ : ℝ, 0 < θ₁ → θ₁ ≤ θ₂ →
+      (∑ i : Fin M, dStar θ₁ i) ≤ (∑ i : Fin M, dStar θ₂ i) ∧
+      (∑ i : Fin M, rStar θ₂ i) ≤ (∑ i : Fin M, rStar θ₁ i)) := by
+  intro dStar rStar
+  have hlog2_pos : 0 < Real.log 2 := Real.log_pos (by norm_num)
+  have hd_pos : ∀ t : ℝ, 0 < t → ∀ i, 0 < dStar t i := fun t ht i => lt_min (hlam i) ht
+  have hd_le : ∀ t : ℝ, ∀ i, dStar t i ≤ lam i := fun t i => min_le_left (lam i) t
+  have hr_nonneg : ∀ t : ℝ, 0 < t → ∀ i, 0 ≤ rStar t i := by
+    intro t ht i
+    dsimp only [rStar, Real.logb]
+    have hge1 : 1 ≤ lam i / dStar t i := (one_le_div (hd_pos t ht i)).mpr (hd_le t i)
+    exact mul_nonneg (by norm_num) (div_nonneg (Real.log_nonneg hge1) hlog2_pos.le)
+  -- Key pointwise Lagrangian inequality: θ * log(d i / dStar θ i) ≤ d i - dStar θ i
+  -- with equality iff d i = dStar θ i.
+  have hpt : ∀ (d : Fin M → ℝ), (∀ i, 0 < d i ∧ d i ≤ lam i) → ∀ i,
+      θ * Real.log (d i / dStar θ i) ≤ d i - dStar θ i ∧
+      (θ * Real.log (d i / dStar θ i) = d i - dStar θ i ↔ d i = dStar θ i) := by
+    intro d hd i
+    have hdi_pos : 0 < d i := (hd i).1
+    have hdi_le : d i ≤ lam i := (hd i).2
+    have hds_pos : 0 < dStar θ i := hd_pos θ hθ i
+    have hrat_pos : 0 < d i / dStar θ i := div_pos hdi_pos hds_pos
+    have hlog_le : Real.log (d i / dStar θ i) ≤ d i / dStar θ i - 1 :=
+      Real.log_le_sub_one_of_pos hrat_pos
+    by_cases hcase : lam i ≤ θ
+    · have hds_eq : dStar θ i = lam i := min_eq_left hcase
+      have hrat_le1 : d i / dStar θ i ≤ 1 := by
+        rw [hds_eq]; exact (div_le_one (hlam i)).mpr hdi_le
+      have hsub_nonpos : d i / dStar θ i - 1 ≤ 0 := by linarith
+      have hstep1 : θ * Real.log (d i / dStar θ i) ≤ θ * (d i / dStar θ i - 1) :=
+        mul_le_mul_of_nonneg_left hlog_le hθ.le
+      have hstep2 : θ * (d i / dStar θ i - 1) ≤ dStar θ i * (d i / dStar θ i - 1) := by
+        have hle_ds : dStar θ i ≤ θ := by rw [hds_eq]; exact hcase
+        nlinarith
+      have hstep3 : dStar θ i * (d i / dStar θ i - 1) = d i - dStar θ i := by
+        field_simp [hds_pos.ne']
+      refine ⟨by linarith, ?_⟩
+      constructor
+      · intro heq
+        have hlog_eq : Real.log (d i / dStar θ i) = d i / dStar θ i - 1 := by
+          have : θ * Real.log (d i / dStar θ i) = θ * (d i / dStar θ i - 1) := by linarith
+          exact mul_left_cancel₀ hθ.ne' this
+        have hrat1 : d i / dStar θ i = 1 := by
+          by_contra hne
+          have hstrict := Real.log_lt_sub_one_of_pos hrat_pos hne
+          linarith
+        exact (div_eq_one_iff_eq hds_pos.ne').mp hrat1
+      · intro heq; rw [heq, div_self hds_pos.ne', Real.log_one, mul_zero, sub_self]
+    · push Not at hcase
+      have hds_eq : dStar θ i = θ := min_eq_right hcase.le
+      have hstep : θ * Real.log (d i / dStar θ i) ≤ θ * (d i / dStar θ i - 1) :=
+        mul_le_mul_of_nonneg_left hlog_le hθ.le
+      have hstep3 : θ * (d i / dStar θ i - 1) = d i - dStar θ i := by
+        rw [hds_eq]; field_simp [hθ.ne']
+      refine ⟨by linarith, ?_⟩
+      constructor
+      · intro heq
+        have hlog_eq : Real.log (d i / dStar θ i) = d i / dStar θ i - 1 := by
+          have : θ * Real.log (d i / dStar θ i) = θ * (d i / dStar θ i - 1) := by linarith
+          exact mul_left_cancel₀ hθ.ne' this
+        have hrat1 : d i / dStar θ i = 1 := by
+          by_contra hne
+          have hstrict := Real.log_lt_sub_one_of_pos hrat_pos hne
+          linarith
+        exact (div_eq_one_iff_eq hds_pos.ne').mp hrat1
+      · intro heq; rw [heq, div_self hds_pos.ne', Real.log_one, mul_zero, sub_self]
+  refine ⟨fun i => ⟨hd_pos θ hθ i, hd_le θ i, hr_nonneg θ hθ i⟩, ?_, ?_, ?_, ?_⟩
+  · -- (1a) Pruned mode
+    intro i hle
+    have hds : dStar θ i = lam i := min_eq_left hle
+    refine ⟨hds, ?_⟩
+    dsimp only [rStar]; rw [hds, div_self (hlam i).ne', Real.logb_one, mul_zero]
+  · -- (1b) Active mode
+    intro i hlt
+    have hds : dStar θ i = θ := min_eq_right hlt.le
+    refine ⟨hds, ?_⟩
+    dsimp only [rStar, Real.logb]; rw [hds]
+    have hgt1 : 1 < lam i / θ := (one_lt_div hθ).mpr hlt
+    exact mul_pos (by norm_num) (div_pos (Real.log_pos hgt1) hlog2_pos)
+  · -- (2) Global optimality & uniqueness
+    intro d hd hrate
+    have hlog_nonneg : 0 ≤ ∑ i : Fin M, Real.log (d i / dStar θ i) := by
+      have hdiff_rate :
+          (∑ i : Fin M, rStar θ i) - (∑ i : Fin M, (1 / 2 : ℝ) * Real.logb 2 (lam i / d i)) =
+          (∑ i : Fin M, Real.log (d i / dStar θ i)) / (2 * Real.log 2) := by
+        rw [← Finset.sum_sub_distrib, Finset.sum_div]
+        refine Finset.sum_congr rfl (fun i _ => ?_)
+        dsimp only [rStar, Real.logb]
+        have hdi_pos : 0 < d i := (hd i).1
+        have hds_pos : 0 < dStar θ i := hd_pos θ hθ i
+        rw [Real.log_div (hlam i).ne' hds_pos.ne', Real.log_div (hlam i).ne' hdi_pos.ne',
+            Real.log_div hdi_pos.ne' hds_pos.ne']
+        field_simp [hlog2_pos.ne']; ring
+      have hnn : 0 ≤ (∑ i : Fin M, Real.log (d i / dStar θ i)) / (2 * Real.log 2) := by linarith
+      exact (div_nonneg_iff.mp hnn).elim (fun h => h.1) (fun h => by linarith)
+    have hsum_le : ∑ i : Fin M, θ * Real.log (d i / dStar θ i) ≤ ∑ i : Fin M, (d i - dStar θ i) :=
+      Finset.sum_le_sum (fun i _ => (hpt d hd i).1)
+    have hmul_nn : 0 ≤ ∑ i : Fin M, θ * Real.log (d i / dStar θ i) := by
+      rw [← Finset.mul_sum]; exact mul_nonneg hθ.le hlog_nonneg
+    rw [Finset.sum_sub_distrib] at hsum_le
+    refine ⟨by linarith, ?_⟩
+    constructor
+    · intro heq
+      have hsum_eq : ∑ i : Fin M, (d i - dStar θ i - θ * Real.log (d i / dStar θ i)) = 0 := by
+        rw [Finset.sum_sub_distrib, Finset.sum_sub_distrib]
+        linarith
+      have hnonneg_each : ∀ i ∈ (Finset.univ : Finset (Fin M)),
+          0 ≤ d i - dStar θ i - θ * Real.log (d i / dStar θ i) := fun i _ => by linarith [(hpt d hd i).1]
+      have hzero_each := (Finset.sum_eq_zero_iff_of_nonneg hnonneg_each).mp hsum_eq
+      intro i
+      have hi := hzero_each i (Finset.mem_univ i)
+      exact (hpt d hd i).2.mp (by linarith)
+    · intro hall; exact Finset.sum_congr rfl (fun i _ => (hall i).symm)
+  · -- (3) Monotonicity in θ
+    intro θ₁ θ₂ hθ₁ h12
+    have hθ₂ : 0 < θ₂ := lt_of_lt_of_le hθ₁ h12
+    constructor
+    · exact Finset.sum_le_sum (fun i _ => min_le_min_left (lam i) h12)
+    · refine Finset.sum_le_sum (fun i _ => ?_)
+      dsimp only [rStar, Real.logb]
+      have hd1_pos : 0 < dStar θ₁ i := hd_pos θ₁ hθ₁ i
+      have hd2_pos : 0 < dStar θ₂ i := hd_pos θ₂ hθ₂ i
+      have hd_le12 : dStar θ₁ i ≤ dStar θ₂ i := min_le_min_left (lam i) h12
+      have hdiv_le : lam i / dStar θ₂ i ≤ lam i / dStar θ₁ i :=
+        div_le_div_of_nonneg_left (hlam i).le hd1_pos hd_le12
+      have hlog_le : Real.log (lam i / dStar θ₂ i) ≤ Real.log (lam i / dStar θ₁ i) :=
+        Real.log_le_log (div_pos (hlam i) hd2_pos) hdiv_le
+      exact mul_le_mul_of_nonneg_left (div_le_div_of_nonneg_right hlog_le hlog2_pos.le) (by norm_num)
 
 
 end OPQ.SpectralWaterFilling
