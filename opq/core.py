@@ -1,21 +1,27 @@
 """
-OPQuant Unified Library: Six-Axis Decoupled Online Quantization
-===============================================================
-Implements the parameterized operator Q_OPQ(transform, radix, group_size, lam, lattice_dim):
+OPQuant Unified Library: Three Orthogonal Pillars Covering All Six Quantization Axes
+====================================================================================
+Implements the unified operator Q_OPQ governed by three mathematical mechanisms:
 
-  - Axis 1 (Basis): Zero-storage O(D log D) global orthonormal transforms:
-      * D = 2^k:     Fast Walsh-Hadamard Transform (FWHT), max|H_ij| = 1 / sqrt(D).
-      * D = 3 * 2^k: Kronecker-Householder H_3 (x) FWHT_{D/3}, max|H_ij| = 2 / sqrt(3D).
-      * Optional k-stage RHT (random +/-1 sign flips) for unbiased inner products.
-  - Axis 2 & 6 (Rate Allocation & Water-Filling):
-      * Smooth mixed-radix grid q in {2, 3, 4, 5, 6, 8, 12, 16, 32} (rounding loss < 1.021x).
-      * Exact decoupled Axis-2 (global gamma) + Axis-6 (intra-K / intra-V Fisher) KKT solver.
-  - Axis 3 (Rescaling):
-      * Continuous scale invariant s(lam) = s_mse^(1 - lam) * s_ip^lam for lam in [0, 1].
-  - Axes 4 & 5 (Packing & Shaping):
-      * lattice_dim = 1: Gaussian Lloyd-Max (computed analytically; integer-ratio snap at b=2).
-      * lattice_dim = 8: Bijective Conway-Sloane nested Voronoi lattice E_8 / q E_8 with
-        power-law radial companding (zero lookup tables, exact q^8 codewords, O(1) access).
+  Pillar I — Isotropy & Projection Geometry (Axes 1 & 3):
+    * Zero-storage O(D log D) global orthonormal transforms:
+        - D = 2^k:     Fast Walsh-Hadamard Transform (FWHT), max|H_ij| = 1 / sqrt(D).
+        - D = 3 * 2^k: Kronecker-Householder H_3 (x) FWHT_{D/3}, max|H_ij| = 2 / sqrt(3D).
+        - 2-stage RHT (H Sigma_2 H Sigma_1): guarantees universal chi_8 block-norm
+          concentration even on single-channel spike layers (zero data calibration).
+    * Continuous ray-scaling invariant s(lam) = s_mse^(1 - lam) * s_ip^lam for lam in [0, 1].
+
+  Pillar II — Conformal Lattice Packing (Axis 4 + Conformal Obstruction):
+    * Pure conformal Conway-Sloane nested Voronoi codes E_8 / q E_8 (zero LUT, zero radial
+      cell squashing, exact q^8 bijection for any integer radix q >= 2) plus Shell-1 at q = 2.
+    * Scalar m = 1 Gaussian Lloyd-Max fallback (with exact integer-ratio snap at b = 2).
+
+  Pillar III — Hierarchical Water-Filling (Axes 2, 5 & 6 Unified):
+    * Micro-scale (Axis 5): Rank-Partitioned Water-Filled E_8 (fixed-Delta variable-radix
+      across M = D / 8 blocks per head/vector; 100% fixed-rate, zero zstd, 1x E_8 decode
+      per block, calibrated once on synthetic N(0, I_D)).
+    * Meso + Macro scale (Axes 2 & 6): Decoupled global K/V split (two-probe gamma) +
+      zero-sum per-layer Fisher water-filling under the same weighted AM-GM / KKT law.
 """
 from __future__ import annotations
 
@@ -29,117 +35,7 @@ import torch
 
 
 # ==============================================================================
-# 1. Mathematical Generators (E8 Basis, Voronoi Tie-Breaker, 1D Lloyd-Max)
-# ==============================================================================
-
-def build_e8_basis() -> tuple[np.ndarray, np.ndarray]:
-    """
-    Construct Conway & Sloane's standard unimodular generator matrix B for E_8 (det B = 1)
-    and its exact inverse B^{-1}:
-      - Row 0:     (2, 0, ..., 0)
-      - Rows 1..6: e_i - e_{i-1}   (together with Row 0, these span the D_8 sublattice)
-      - Row 7:     (1/2, ..., 1/2) (adds the shifted half-integer coset D_8 + 1/2)
-    Any unimodular transform U B (U in GL_8(Z)) generates the exact same E_8 lattice.
-    """
-    basis = np.eye(8, dtype=np.float64)
-    basis[0, 0] = 2.0
-    for row in range(1, 7):
-        basis[row, row - 1] = -1.0
-    basis[7, :] = 0.5
-    return basis, np.linalg.inv(basis)
-
-
-def build_voronoi_tie_breaker(scale: float = 1e-3) -> np.ndarray:
-    """
-    Construct a deterministic, irrationally proportioned offset vector epsilon in R^8
-    used to break ties on the boundary of the coarse Voronoi cell q * V(E_8).
-
-    Why this is needed:
-      Points on opposite boundary faces of q * V(E_8) belong to the same coset mod q*E_8.
-      Without a tie-breaker, floating-point rounding in decode_e8(x / q) can map two
-      distinct indices onto the same face. Shifting the cell by `scale / sqrt(p_i)` over
-      the first 8 primes ensures no lattice point of E_8 (which lies in 0.5 * Z^8) can
-      satisfy a boundary hyperplane equation, guaranteeing an exact q^8 bijection while
-      staying far below half the minimum lattice spacing (1 / sqrt(2) ~ 0.707) and well
-      above FP32 rounding noise (~1e-6).
-    """
-    first_eight_primes = np.array([2, 3, 5, 7, 11, 13, 17, 19], dtype=np.float64)
-    return scale / np.sqrt(first_eight_primes)
-
-
-@lru_cache(maxsize=16)
-def compute_gaussian_lloyd_max(
-    num_bits: int,
-    integer_ratio_2bit: bool = True,
-    max_iters: int = 200,
-    tol: float = 1e-10,
-) -> np.ndarray:
-    """
-    Compute the unique optimal 2^num_bits Gaussian Lloyd-Max centroids for N(0, 1) via
-    exact closed-form truncated Gaussian expectations:
-        c_k = (phi(t_{k-1}) - phi(t_k)) / (Phi(t_k) - Phi(t_{k-1})),  t_k = (c_k + c_{k+1}) / 2.
-
-    When `integer_ratio_2bit=True` and `num_bits == 2`, returns OPQuant's register-constant
-    integer-ratio centroids {-10, -3, +3, +10} * 0.15104176 (<0.00011% excess MSE).
-    """
-    if num_bits == 2 and integer_ratio_2bit:
-        return np.array([-10.0, -3.0, 3.0, 10.0], dtype=np.float64) * 0.15104176
-
-    num_levels = 1 << num_bits
-    # Symmetric uniform initialization spanning roughly +/- (1.5 + 0.5 * num_bits)
-    span = 1.5 + 0.5 * num_bits
-    centroids = np.linspace(-span, span, num_levels, dtype=np.float64)
-    inv_sqrt_2pi = 1.0 / math.sqrt(2.0 * math.pi)
-    inv_sqrt_2 = 1.0 / math.sqrt(2.0)
-
-    def normal_pdf(x: np.ndarray) -> np.ndarray:
-        return inv_sqrt_2pi * np.exp(-0.5 * x * x)
-
-    def normal_cdf(x: np.ndarray) -> np.ndarray:
-        return 0.5 * (1.0 + np.vectorize(math.erf)(x * inv_sqrt_2))
-
-    for _ in range(max_iters):
-        midpoints = 0.5 * (centroids[:-1] + centroids[1:])
-        cdf_mid = normal_cdf(midpoints)
-        pdf_mid = normal_pdf(midpoints)
-
-        cdf_lo = np.concatenate(([0.0], cdf_mid))
-        cdf_hi = np.concatenate((cdf_mid, [1.0]))
-        pdf_lo = np.concatenate(([0.0], pdf_mid))
-        pdf_hi = np.concatenate((pdf_mid, [0.0]))
-
-        mass = np.maximum(cdf_hi - cdf_lo, 1e-15)
-        updated = (pdf_lo - pdf_hi) / mass
-        if np.max(np.abs(updated - centroids)) < tol:
-            centroids = updated
-            break
-        centroids = updated
-    return centroids
-
-
-# Cached Gaussian-calibrated radial compander parameters for E_8 / q E_8:
-#   radix q -> (mode, scale_beta, radial_power, use_deep_hole)
-# Note: `use_deep_hole=True` shifts E_8 by the deep hole a = (1, 0, ..., 0) to center
-# even-q shells away from the origin (where 8D Gaussian radial density vanishes as r^7).
-# Any radix not in this cache can be calibrated on demand via `calibrate_e8_radix(q)`.
-DEFAULT_E8_RADIX_PARAMS: dict[int, tuple[str, float, float, bool]] = {
-    2:  ("shell1",  1.00, 1.00, False),  # 1.000 b/dim (240 roots <= 256)
-    3:  ("voronoi", 0.71, 1.00, True),   # 1.585 b/dim
-    4:  ("voronoi", 1.06, 0.90, True),   # 2.000 b/dim
-    5:  ("voronoi", 1.47, 0.80, True),   # 2.322 b/dim
-    6:  ("voronoi", 1.76, 0.80, True),   # 2.585 b/dim
-    8:  ("voronoi", 2.55, 0.72, True),   # 3.000 b/dim
-    12: ("voronoi", 3.60, 0.70, True),   # 3.585 b/dim
-    16: ("voronoi", 4.71, 0.68, False),  # 4.000 b/dim
-    32: ("voronoi", 9.20, 0.62, False),  # 5.000 b/dim
-}
-
-E8_BASIS_NP, E8_BASIS_INV_NP = build_e8_basis()
-VORONOI_TIE_BREAKER_NP = build_voronoi_tie_breaker()
-
-
-# ==============================================================================
-# 2. Axis 1: Zero-Storage Global Orthonormal Transforms
+# PILLAR I: Isotropy & Projection Geometry (Axes 1 & 3)
 # ==============================================================================
 
 def _is_power_of_two(n: int) -> bool:
@@ -150,62 +46,118 @@ def fwht_power_of_two(x: torch.Tensor) -> torch.Tensor:
     """Orthonormal Fast Walsh-Hadamard Transform along the last dimension (D = 2^k)."""
     dim = x.shape[-1]
     transformed = x
-    butterfly_stride = 1
-    while butterfly_stride < dim:
-        transformed = transformed.reshape(*x.shape[:-1], -1, 2, butterfly_stride)
+    stride = 1
+    while stride < dim:
+        transformed = transformed.reshape(*x.shape[:-1], -1, 2, stride)
         left, right = transformed[..., 0, :], transformed[..., 1, :]
         transformed = torch.cat([left + right, left - right], dim=-1)
-        butterfly_stride *= 2
+        stride *= 2
     return transformed.reshape_as(x) / math.sqrt(dim)
+
+
+def make_rht_signs(
+    dim: int,
+    stages: int = 2,
+    seed: int = 2026,
+    device: torch.device | str = "cpu",
+) -> list[torch.Tensor]:
+    """Generate deterministic Rademacher +/-1 sign vectors for a k-stage RHT (default k=2)."""
+    gen = torch.Generator(device=device).manual_seed(seed)
+    return [
+        torch.where(torch.rand(dim, generator=gen, device=device) < 0.5, -1.0, 1.0)
+        for _ in range(stages)
+    ]
+
+
+def _apply_base_transform(tensor: torch.Tensor) -> torch.Tensor:
+    dim = tensor.shape[-1]
+    if _is_power_of_two(dim):
+        return fwht_power_of_two(tensor)
+    if dim % 3 == 0 and _is_power_of_two(dim // 3):
+        *batch_shape, _ = tensor.shape
+        blocks = fwht_power_of_two(tensor.reshape(*batch_shape, 3, dim // 3))
+        blocks = blocks - blocks.sum(dim=-2, keepdim=True) * (2.0 / 3.0)
+        return blocks.reshape(*batch_shape, dim)
+    raise ValueError(f"Unsupported dimension D={dim}; expected 2^k or 3 * 2^k.")
 
 
 def apply_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None) -> torch.Tensor:
     """
-    Axis 1 unified O(D log D) global orthonormal transform (zero matrix storage):
-      - D = 2^k:     exact FWHT_D (max|H_ij| = 1 / sqrt(D)).
-      - D = 3 * 2^k: exact Kronecker-Householder H_3 (x) FWHT_{D/3}, where
-                     H_3 = I_3 - (2/3) 1 1^T saturates the O(3) minimax bound 2/3.
-    Both are symmetric and involutive (H^T = H, H^2 = I). If `signs` is provided,
-    applies a k-stage randomized Hadamard transform H Sigma_k ... H Sigma_1.
+    Forward Axis-1 global orthonormal transform (zero matrix storage):
+      - signs=None: symmetric involutive FWHT (D=2^k) or H_3 (x) FWHT (D=3*2^k).
+      - signs=[s_1, ..., s_k]: k-stage RHT  H Sigma_k ... H Sigma_1 (2-stage default
+        ensures universal chi_8 block norms even on single-channel spike outliers).
     """
-    dim = x.shape[-1]
-
-    def _apply_base(tensor: torch.Tensor) -> torch.Tensor:
-        if _is_power_of_two(dim):
-            return fwht_power_of_two(tensor)
-        if dim % 3 == 0 and _is_power_of_two(dim // 3):
-            *batch_shape, _ = tensor.shape
-            # Stage 1: FWHT along each of the 3 blocks of size D / 3
-            block_transformed = fwht_power_of_two(tensor.reshape(*batch_shape, 3, dim // 3))
-            # Stage 2: Exact symmetric reflector H_3 = I_3 - (2/3) 1 1^T across the 3 blocks
-            block_transformed = block_transformed - block_transformed.sum(dim=-2, keepdim=True) * (2.0 / 3.0)
-            return block_transformed.reshape(*batch_shape, dim)
-        raise ValueError(f"Unsupported dimension D={dim}; expected 2^k or 3 * 2^k.")
-
     if not signs:
-        return _apply_base(x)
-    current = x
-    for sign_vec in signs:
-        current = _apply_base(current * sign_vec)
-    return current
+        return _apply_base_transform(x)
+    cur = x
+    for s in signs:
+        cur = _apply_base_transform(cur * s.to(cur.device, cur.dtype))
+    return cur
+
+
+def apply_inverse_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None) -> torch.Tensor:
+    """Exact inverse of `apply_transform`: Sigma_1 H ... Sigma_k H."""
+    if not signs:
+        return _apply_base_transform(x)
+    cur = x
+    for s in reversed(signs):
+        cur = _apply_base_transform(cur) * s.to(cur.device, cur.dtype)
+    return cur
+
+
+def apply_scale_invariant(target: torch.Tensor, code: torch.Tensor, lam: float = 0.0) -> torch.Tensor:
+    """Axis 3 continuous ray-scaling invariant s(lam) = s_mse^(1 - lam) * s_ip^lam."""
+    inner_prod = (target * code).sum(dim=-1, keepdim=True)
+    code_norm_sq = (code ** 2).sum(dim=-1, keepdim=True).clamp(min=1e-12)
+    if lam == 0.0:
+        scale = inner_prod / code_norm_sq
+    elif lam == 1.0:
+        target_norm_sq = (target ** 2).sum(dim=-1, keepdim=True)
+        scale = target_norm_sq / inner_prod.clamp(min=1e-12)
+    else:
+        target_norm_sq = (target ** 2).sum(dim=-1, keepdim=True)
+        s_mse = (inner_prod / code_norm_sq).clamp(min=1e-12)
+        s_ip = (target_norm_sq / inner_prod.clamp(min=1e-12)).clamp(min=1e-12)
+        scale = (s_mse ** (1.0 - lam)) * (s_ip ** lam)
+    return scale * code
 
 
 # ==============================================================================
-# 3. Axes 4 & 5: Conway-Sloane E_8 Lattice Decoders (Zero LUT)
+# PILLAR II: Conformal Lattice Packing (Axis 4 + Conformal Obstruction)
 # ==============================================================================
+
+def build_e8_basis() -> tuple[np.ndarray, np.ndarray]:
+    """Unimodular generator matrix B for E_8 (det B = 1) and its exact inverse B^{-1}."""
+    basis = np.eye(8, dtype=np.float64)
+    basis[0, 0] = 2.0
+    for row in range(1, 7):
+        basis[row, row - 1] = -1.0
+    basis[7, :] = 0.5
+    return basis, np.linalg.inv(basis)
+
+
+def build_voronoi_tie_breaker(scale: float = 1e-3) -> np.ndarray:
+    """Irrationally proportioned tie-breaker ensuring exact q^8 bijection on q * V(E_8)."""
+    primes = np.array([2, 3, 5, 7, 11, 13, 17, 19], dtype=np.float64)
+    return scale / np.sqrt(primes)
+
+
+E8_BASIS_NP, E8_BASIS_INV_NP = build_e8_basis()
+VORONOI_TIE_BREAKER_NP = build_voronoi_tie_breaker()
+
 
 def decode_d8(x: torch.Tensor) -> torch.Tensor:
     """Exact Conway-Sloane nearest point in D_8 = {z in Z^8 : sum(z) is even}."""
     rounded = torch.round(x)
-    has_odd_sum = (rounded.sum(dim=-1).long() & 1).bool()
-    if has_odd_sum.any():
+    odd = (rounded.sum(dim=-1).long() & 1).bool()
+    if odd.any():
         residual = x - rounded
-        worst_coord = residual.abs().argmax(dim=-1)
-        # Flip the coordinate with the largest rounding residual to restore even parity
-        worst_residual = residual.gather(-1, worst_coord.unsqueeze(-1)).squeeze(-1)
-        parity_step = torch.where(worst_residual >= 0, 1.0, -1.0)
+        worst = residual.abs().argmax(dim=-1)
+        worst_res = residual.gather(-1, worst.unsqueeze(-1)).squeeze(-1)
+        step = torch.where(worst_res >= 0, 1.0, -1.0)
         rounded = rounded.clone()
-        rounded[has_odd_sum, worst_coord[has_odd_sum]] += parity_step[has_odd_sum]
+        rounded[odd, worst[odd]] += step[odd]
     return rounded
 
 
@@ -219,128 +171,188 @@ def decode_e8(x: torch.Tensor) -> torch.Tensor:
 
 
 def decode_e8_shell1(y: torch.Tensor) -> torch.Tensor:
-    """
-    Exact nearest root on E_8 Shell-1 (240 roots of norm^2 = 2, fitting in 1 byte/8 dims = 1.0 b/dim):
-      - Type A (112 roots): +/-1 on the two largest-magnitude coordinates, 0 elsewhere.
-      - Type B (128 roots): +/-0.5 on all 8 coordinates with an even number of minus signs.
-    """
+    """Exact nearest root on E_8 Shell-1 (240 roots of norm^2 = 2, 1.0 b/dim)."""
     _, top2_idx = y.abs().topk(2, dim=-1)
-    cand_type_a = torch.zeros_like(y)
-    cand_type_a.scatter_(-1, top2_idx, torch.sign(y.gather(-1, top2_idx)))
-    dot_a = (y * cand_type_a).sum(dim=-1)
+    cand_a = torch.zeros_like(y)
+    cand_a.scatter_(-1, top2_idx, torch.sign(y.gather(-1, top2_idx)))
+    dot_a = (y * cand_a).sum(dim=-1)
 
-    cand_type_b = torch.where(y >= 0, 0.5, -0.5)
-    has_odd_neg = ((cand_type_b < 0).sum(dim=-1) & 1).bool()
-    if has_odd_neg.any():
-        smallest_coord = y.abs().argmin(dim=-1)
-        cand_type_b = cand_type_b.clone()
-        cand_type_b[has_odd_neg, smallest_coord[has_odd_neg]] *= -1.0
-    dot_b = (y * cand_type_b).sum(dim=-1)
+    cand_b = torch.where(y >= 0, 0.5, -0.5)
+    odd_neg = ((cand_b < 0).sum(dim=-1) & 1).bool()
+    if odd_neg.any():
+        smallest = y.abs().argmin(dim=-1)
+        cand_b = cand_b.clone()
+        cand_b[odd_neg, smallest[odd_neg]] *= -1.0
+    dot_b = (y * cand_b).sum(dim=-1)
+    return torch.where((dot_a >= dot_b).unsqueeze(-1), cand_a, cand_b)
 
-    return torch.where((dot_a >= dot_b).unsqueeze(-1), cand_type_a, cand_type_b)
+
+@lru_cache(maxsize=16)
+def compute_gaussian_lloyd_max(
+    num_bits: int,
+    integer_ratio_2bit: bool = True,
+    max_iters: int = 200,
+    tol: float = 1e-10,
+) -> np.ndarray:
+    """Optimal 2^num_bits 1D Gaussian Lloyd-Max centroids (integer-ratio snap at b=2)."""
+    if num_bits == 2 and integer_ratio_2bit:
+        return np.array([-10.0, -3.0, 3.0, 10.0], dtype=np.float64) * 0.15104176
+    num_levels = 1 << num_bits
+    centroids = np.linspace(-(1.5 + 0.5 * num_bits), 1.5 + 0.5 * num_bits, num_levels, dtype=np.float64)
+    inv_sqrt_2pi = 1.0 / math.sqrt(2.0 * math.pi)
+    inv_sqrt_2 = 1.0 / math.sqrt(2.0)
+    for _ in range(max_iters):
+        mid = 0.5 * (centroids[:-1] + centroids[1:])
+        cdf_m = 0.5 * (1.0 + np.vectorize(math.erf)(mid * inv_sqrt_2))
+        pdf_m = inv_sqrt_2pi * np.exp(-0.5 * mid * mid)
+        mass = np.maximum(np.concatenate((cdf_m, [1.0])) - np.concatenate(([0.0], cdf_m)), 1e-15)
+        updated = (np.concatenate(([0.0], pdf_m)) - np.concatenate((pdf_m, [0.0]))) / mass
+        if np.max(np.abs(updated - centroids)) < tol:
+            return updated
+        centroids = updated
+    return centroids
 
 
 # ==============================================================================
-# 4. Unified OPQuant Operator Q_OPQ(transform, radix, group_size, lam, lattice_dim)
+# PILLAR III: Hierarchical Water-Filling (Axes 2, 5 & 6 Unified)
 # ==============================================================================
 
 @dataclass(frozen=True)
+class RankPartitionSpec:
+    """
+    Micro-scale (Axis 5) fixed-rate Rank-Partitioned Water-Filled E_8 specification:
+      - `counts`: fixed number of 8D blocks in each norm-rank shell (sum == D // 8)
+      - `radices`: increasing integer radices q_1 <= ... <= q_k (water-filled to block norm)
+      - `deltas`: conformal lattice step per shell (near-constant by Theorem 4 duality),
+                  calibrated strictly on synthetic N(0, I_D) with zero data peeking.
+    """
+    counts: tuple[int, ...]
+    radices: tuple[int, ...]
+    deltas: tuple[float, ...]
+
+    def exact_bpe(self, include_fp16_row_scale: bool = False) -> float:
+        nb = sum(self.counts)
+        dim = 8 * nb
+        lat_bits = sum(c * math.log2(q) for c, q in zip(self.counts, self.radices)) / nb
+        log2_multinom = math.lgamma(nb + 1) / math.log(2) - sum(
+            math.lgamma(c + 1) / math.log(2) for c in self.counts
+        )
+        comb_bits = math.ceil(log2_multinom) / dim
+        return lat_bits + comb_bits + ((16.0 / dim) if include_fp16_row_scale else 0.0)
+
+
+# Pre-calibrated zero-data synthetic N(0, I_128) Rank-WF E_8 presets for D=128 LLM heads
+DEFAULT_RANK_WF_128: dict[str, RankPartitionSpec] = {
+    "r20": RankPartitionSpec((10, 6),      (3, 5),          (1.07282, 0.98716)),
+    "r22": RankPartitionSpec((6, 6, 4),    (3, 4, 5),       (0.97987, 0.96303, 1.00842)),
+    "r26": RankPartitionSpec((6, 6, 4),    (4, 6, 8),       (0.73490, 0.64202, 0.63026)),
+    "r29": RankPartitionSpec((5, 6, 4, 1), (5, 7, 9, 12),   (0.59366, 0.54896, 0.52691, 0.46698)),
+    "r32": RankPartitionSpec((5, 6, 4, 1), (6, 8, 10, 14),  (0.47410, 0.46112, 0.47422, 0.41767)),
+    "r35": RankPartitionSpec((5, 6, 4, 1), (8, 10, 12, 16), (0.37104, 0.36890, 0.39518, 0.36546)),
+    "r38": RankPartitionSpec((5, 6, 4, 1), (9, 12, 16, 22), (0.32981, 0.32022, 0.29639, 0.26579)),
+    "r40": RankPartitionSpec((5, 6, 4, 1), (10, 14, 18, 24),(0.29683, 0.27448, 0.26345, 0.25379)),
+    "r42": RankPartitionSpec((4, 6, 5, 1), (12, 16, 20, 26),(0.23892, 0.23086, 0.23533, 0.23427)),
+    "r46": RankPartitionSpec((5, 6, 4, 1), (15, 21, 28, 36),(0.20613, 0.18299, 0.17642, 0.16920)),
+    "r50": RankPartitionSpec((5, 6, 4, 1), (20, 28, 36, 48),(0.15460, 0.14273, 0.13722, 0.13197)),
+}
+
+
+@dataclass(frozen=True)
 class OPQConfig:
-    radix: int = 4          # Alphabet size q (rate log2(q) bits/coord)
-    lattice_dim: int = 8    # 8 for E_8 / q E_8 nested lattice; 1 for 1D Gaussian Lloyd-Max
-    group_size: int = 0     # 0 => full vector/head; otherwise block size g (e.g., 32, 64, 128)
-    lam: float = 0.0        # Axis 3 scale invariant: 0=s_mse, 0.5=s_norm, 1=s_ip
+    """Unified 3-pillar quantization configuration."""
+    radix: int = 8
+    lattice_dim: int = 8                             # 8 for conformal E_8; 1 for scalar Lloyd-Max
+    group_size: int = 0                              # 0 => full vector/head; else block size g
+    lam: float = 0.0                                 # Pillar I Axis-3 scale: 0=s_mse, 0.5=s_norm, 1=s_ip
+    rank_partition: RankPartitionSpec | None = None  # Pillar III micro-scale Rank-WF E_8
 
 
 class OPQuantizer:
-    """Single smooth parameterized OPQuant operator across all six axes."""
+    """Unified OPQuant operator combining all three orthogonal pillars."""
 
     def __init__(self, device: torch.device | str = "cpu"):
         self.device = torch.device(device)
         self.basis = torch.tensor(E8_BASIS_NP, dtype=torch.float32, device=self.device)
         self.basis_inv = torch.tensor(E8_BASIS_INV_NP, dtype=torch.float32, device=self.device)
-        self.deep_hole_shift = torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=torch.float32, device=self.device)
+        self.deep_hole = torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=torch.float32, device=self.device)
         self.zero_shift = torch.zeros(8, dtype=torch.float32, device=self.device)
-        self.voronoi_tie_breaker = torch.tensor(VORONOI_TIE_BREAKER_NP, dtype=torch.float32, device=self.device)
+        self.tie_breaker = torch.tensor(VORONOI_TIE_BREAKER_NP, dtype=torch.float32, device=self.device)
 
-    def _apply_scale_invariant(self, target: torch.Tensor, code: torch.Tensor, lam: float) -> torch.Tensor:
-        """Axis 3 continuous scale invariant s(lam) = s_mse^(1 - lam) * s_ip^lam."""
-        inner_prod = (target * code).sum(dim=-1, keepdim=True)
-        code_norm_sq = (code ** 2).sum(dim=-1, keepdim=True).clamp(min=1e-12)
-        if lam == 0.0:
-            scale = inner_prod / code_norm_sq
-        elif lam == 1.0:
-            target_norm_sq = (target ** 2).sum(dim=-1, keepdim=True)
-            scale = target_norm_sq / inner_prod.clamp(min=1e-12)
-        else:
-            target_norm_sq = (target ** 2).sum(dim=-1, keepdim=True)
-            s_mse = (inner_prod / code_norm_sq).clamp(min=1e-12)
-            s_ip = (target_norm_sq / inner_prod.clamp(min=1e-12)).clamp(min=1e-12)
-            scale = (s_mse ** (1.0 - lam)) * (s_ip ** lam)
-        return scale * code
+    def voronoi_e8_conformal(self, u: torch.Tensor, radix: int) -> torch.Tensor:
+        """
+        Pillar II: Pure conformal Conway-Sloane nested Voronoi quantizer E_8 / q E_8.
+        Zero radial cell squashing, zero LUT, exact mod-q integer bijection.
+        """
+        if radix == 2:
+            return decode_e8_shell1(u)
+        dev = u.device
+        shift = (self.deep_hole if (radix % 2 == 0) else self.zero_shift).to(dev)
+        tie = self.tie_breaker.to(dev)
+        B = self.basis.to(dev)
+        B_inv = self.basis_inv.to(dev)
 
-    def _quantize_e8_blocks(
+        snapped = decode_e8(u + shift) - shift
+        is_ov = decode_e8((snapped - tie) / radix).abs().sum(dim=-1) > 1e-5
+        if is_ov.any():
+            uo = u[is_ov]
+            lo = torch.zeros(uo.shape[0], 1, device=dev)
+            hi = torch.ones(uo.shape[0], 1, device=dev)
+            best = decode_e8(shift.unsqueeze(0)).expand_as(uo) - shift
+            for _ in range(7):
+                mid = 0.5 * (lo + hi)
+                cand = decode_e8(uo * mid + shift) - shift
+                ok = decode_e8((cand - tie) / radix).abs().sum(dim=-1) < 1e-5
+                best = torch.where(ok.unsqueeze(-1), cand, best)
+                lo = torch.where(ok.unsqueeze(-1), mid, lo)
+                hi = torch.where(ok.unsqueeze(-1), hi, mid)
+            snapped = snapped.clone()
+            snapped[is_ov] = best
+
+        coset = torch.remainder(torch.round((snapped + shift) @ B_inv).long(), radix)
+        unfolded = coset.float() @ B - shift
+        return unfolded - radix * decode_e8((unfolded - tie) / radix)
+
+    def quantize_rank_wf_e8(
         self,
-        unit_blocks: torch.Tensor,
-        radix: int,
-        mode: str,
-        scale_beta: float,
-        radial_power: float,
-        use_deep_hole: bool,
+        rotated_tensor: torch.Tensor,
+        spec: RankPartitionSpec,
+        lam: float = 0.0,
     ) -> torch.Tensor:
         """
-        Quantize N x 8 unit-variance Gaussian blocks through a strictly bijective E_8 / q E_8
-        codebook (passing through integer indices k in {0..q-1}^8 on every call).
+        Pillars II + III: Conformal E_8 + Micro-Scale Rank-Partitioned Water-Filling.
+        Sorts the M = D/8 blocks by 8D norm, quantizes each block ONCE on its conformal
+        lattice step delta_t with radix q_t, and applies Pillar I scale s(lam).
         """
-        if mode == "shell1":
-            return decode_e8_shell1(unit_blocks)
+        orig_shape = rotated_tensor.shape
+        dim = orig_shape[-1]
+        nb = dim // 8
+        if sum(spec.counts) != nb:
+            raise ValueError(f"RankPartitionSpec counts sum ({sum(spec.counts)}) != D/8 ({nb}).")
 
-        shift = (self.deep_hole_shift if use_deep_hole else self.zero_shift).to(unit_blocks.device)
-        tie_breaker = self.voronoi_tie_breaker.to(unit_blocks.device)
-        basis = self.basis.to(unit_blocks.device)
-        basis_inv = self.basis_inv.to(unit_blocks.device)
+        y = rotated_tensor.float().reshape(-1, dim)
+        n = y.shape[0]
+        rms = torch.sqrt((y ** 2).mean(dim=-1, keepdim=True).clamp(min=1e-12))
+        yb = (y / rms).reshape(n, nb, 8)
+        _, sort_idx = torch.sort(torch.linalg.norm(yb, dim=-1), dim=-1)
+        ys = torch.gather(yb, 1, sort_idx.unsqueeze(-1).expand(-1, -1, 8))
 
-        # Forward radial power-law companding: r -> beta * r^radial_power
-        radius = torch.linalg.norm(unit_blocks, dim=-1, keepdim=True).clamp(min=1e-8)
-        companded = (scale_beta * (radius ** (radial_power - 1.0))) * unit_blocks
+        cs = torch.empty_like(ys)
+        pos = 0
+        for cnt, q, delta in zip(spec.counts, spec.radices, spec.deltas):
+            sub = ys[:, pos : pos + cnt, :].reshape(-1, 8)
+            cs[:, pos : pos + cnt, :] = (delta * self.voronoi_e8_conformal(sub / delta, q)).reshape(n, cnt, 8)
+            pos += cnt
 
-        # Snap to shifted lattice (E_8 - shift)
-        snapped = decode_e8(companded + shift) - shift
-
-        # Boundary overload check: a point lies inside the origin's coarse cell q * V(E_8) + tie_breaker
-        # iff decode_e8((snapped - tie_breaker) / radix) == 0. Pull any overload points radially inward.
-        is_overload = decode_e8((snapped - tie_breaker) / radix).abs().sum(dim=-1) > 1e-5
-        if is_overload.any():
-            overload_vecs = companded[is_overload]
-            lo_factor = torch.zeros(overload_vecs.shape[0], 1, device=unit_blocks.device)
-            hi_factor = torch.ones(overload_vecs.shape[0], 1, device=unit_blocks.device)
-            # Safe interior fallback (nearest shifted lattice point to the origin)
-            best_interior = decode_e8(shift.unsqueeze(0)).expand_as(overload_vecs) - shift
-            for _ in range(7):
-                mid_factor = 0.5 * (lo_factor + hi_factor)
-                candidate = decode_e8(overload_vecs * mid_factor + shift) - shift
-                inside_cell = decode_e8((candidate - tie_breaker) / radix).abs().sum(dim=-1) < 1e-5
-                best_interior = torch.where(inside_cell.unsqueeze(-1), candidate, best_interior)
-                lo_factor = torch.where(inside_cell.unsqueeze(-1), mid_factor, lo_factor)
-                hi_factor = torch.where(inside_cell.unsqueeze(-1), hi_factor, mid_factor)
-            snapped = snapped.clone()
-            snapped[is_overload] = best_interior
-
-        # Encode to exact mod-q coset indices k in {0..q-1}^8 and decode via Conway-Sloane folding
-        coset_indices = torch.remainder(torch.round((snapped + shift) @ basis_inv).long(), radix)
-        unfolded = coset_indices.float() @ basis - shift
-        decoded_lattice = unfolded - radix * decode_e8((unfolded - tie_breaker) / radix)
-
-        # Inverse radial power-law companding
-        decoded_radius = torch.linalg.norm(decoded_lattice, dim=-1, keepdim=True)
-        return torch.where(
-            decoded_radius > 1e-8,
-            (decoded_radius.clamp(min=1e-8) ** (1.0 / radial_power - 1.0)) * decoded_lattice,
-            torch.zeros_like(decoded_lattice),
-        )
+        c_blk = torch.empty_like(cs)
+        c_blk.scatter_(1, sort_idx.unsqueeze(-1).expand(-1, -1, 8), cs)
+        code = c_blk.reshape(n, dim)
+        return apply_scale_invariant(y, code, lam).reshape(orig_shape).to(rotated_tensor.dtype)
 
     def quantize_rotated(self, rotated_tensor: torch.Tensor, cfg: OPQConfig) -> torch.Tensor:
-        """Quantize an already-rotated tensor (..., D) and apply the Axis 3 scale invariant."""
+        """Quantize an already-rotated tensor (..., D) across all three pillars."""
+        if cfg.rank_partition is not None:
+            return self.quantize_rank_wf_e8(rotated_tensor, cfg.rank_partition, lam=cfg.lam)
+
         orig_shape = rotated_tensor.shape
         dim = orig_shape[-1]
         group_size = dim if cfg.group_size <= 0 else cfg.group_size
@@ -353,150 +365,143 @@ class OPQuantizer:
 
         if cfg.lattice_dim == 1:
             num_bits = int(round(math.log2(cfg.radix)))
-            centroids_np = compute_gaussian_lloyd_max(num_bits, integer_ratio_2bit=(num_bits == 2))
-            centroids = torch.tensor(centroids_np, dtype=torch.float32, device=rotated_tensor.device)
+            centroids = torch.tensor(
+                compute_gaussian_lloyd_max(num_bits, integer_ratio_2bit=(num_bits == 2)),
+                dtype=torch.float32,
+                device=rotated_tensor.device,
+            )
             midpoints = 0.5 * (centroids[:-1] + centroids[1:])
             code = centroids[torch.bucketize(normalized, midpoints)]
         elif cfg.lattice_dim == 8:
             if group_size % 8 != 0:
-                raise ValueError(f"group_size={group_size} must be divisible by 8 for E_8 lattices.")
-            params = DEFAULT_E8_RADIX_PARAMS.get(cfg.radix)
-            if params is None:
-                params = calibrate_e8_radix(cfg.radix, device=rotated_tensor.device)
-            mode, scale_beta, radial_power, use_deep_hole = params
-            code_blocks = self._quantize_e8_blocks(
-                normalized.reshape(-1, 8), cfg.radix, mode, scale_beta, radial_power, use_deep_hole
-            )
-            code = code_blocks.reshape(-1, group_size)
+                raise ValueError(f"group_size={group_size} must be divisible by 8 for E_8.")
+            # Single-shell conformal E_8 fallback (e.g., q=2 Shell-1 or uniform conformal q)
+            delta = 1.0 if cfg.radix == 2 else (4.4 / (0.84 * cfg.radix))
+            code = (delta * self.voronoi_e8_conformal(normalized.reshape(-1, 8) / delta, cfg.radix)).reshape(-1, group_size)
         else:
             raise ValueError(f"Unsupported lattice_dim={cfg.lattice_dim}; use 1 or 8.")
 
-        reconstructed = self._apply_scale_invariant(groups, code, cfg.lam)
-        return reconstructed.reshape(orig_shape).to(rotated_tensor.dtype)
+        return apply_scale_invariant(groups, code, cfg.lam).reshape(orig_shape).to(rotated_tensor.dtype)
 
 
 @torch.no_grad()
-def calibrate_e8_radix(
-    radix: int,
-    num_samples: int = 32_768,
+def calibrate_rank_wf_e8(
+    dim: int,
+    counts: tuple[int, ...],
+    radices: tuple[int, ...],
+    num_vectors: int = 16_000,
     device: torch.device | str = "cpu",
-    seed: int = 0,
-) -> tuple[str, float, float, bool]:
+    seed: int = 2026,
+) -> RankPartitionSpec:
     """
-    Calibrate optimal E_8 / q E_8 radial compander parameters (mode, scale_beta, radial_power,
-    use_deep_hole) on synthetic N(0, I_8) draws for any integer radix q >= 2.
+    Zero-data synthetic N(0, I_D) calibration of conformal steps `deltas` for any
+    Rank-Partitioned Water-Filled E_8 configuration (counts, radices).
     """
-    if radix == 2:
-        return ("shell1", 1.0, 1.0, False)
-
+    nb = dim // 8
+    if sum(counts) != nb:
+        raise ValueError(f"sum(counts)={sum(counts)} must equal D/8={nb}.")
     dev = torch.device(device)
     quant = OPQuantizer(dev)
     gen = torch.Generator(device=dev).manual_seed(seed)
-    samples = torch.randn(num_samples, 8, generator=gen, device=dev)
-    energy = (samples ** 2).sum()
+    x = torch.randn(num_vectors, dim, generator=gen, device=dev)
+    x = x / torch.sqrt((x ** 2).mean(dim=-1, keepdim=True))
+    xb = x.reshape(num_vectors, nb, 8)
+    _, sidx = torch.sort(torch.linalg.norm(xb, dim=-1), dim=-1)
+    xs = torch.gather(xb, 1, sidx.unsqueeze(-1).expand(-1, -1, 8))
 
-    best_nmse = math.inf
-    best_params = ("voronoi", 0.34 * radix, 0.80, True)
-    for use_deep_hole in (True, False):
-        for radial_power in (0.60, 0.68, 0.72, 0.80, 0.90, 1.00):
-            base_beta = (0.34 * radix) / (math.sqrt(8.0) ** (radial_power - 1.0))
-            for mult in (0.75, 0.90, 1.05, 1.25):
-                beta = float(base_beta * mult)
-                rec = quant._quantize_e8_blocks(samples, radix, "voronoi", beta, radial_power, use_deep_hole)
-                global_scale = (samples * rec).sum() / (rec ** 2).sum().clamp(min=1e-12)
-                nmse = (((samples - global_scale * rec) ** 2).sum() / energy).item()
-                if nmse < best_nmse:
-                    best_nmse = nmse
-                    best_params = ("voronoi", round(beta, 3), radial_power, use_deep_hole)
-    return best_params
+    deltas: list[float] = []
+    pos = 0
+    for cnt, q in zip(counts, radices):
+        sub = xs[:, pos : pos + cnt, :].reshape(-1, 8)
+        r_ref = torch.quantile(torch.linalg.norm(sub, dim=-1), 0.992).item()
+        d0 = r_ref / (0.84 * q)
+        best_e, best_d = math.inf, d0
+        for mult in np.linspace(0.76, 1.16, 11):
+            dv = float(d0 * mult)
+            rec = dv * quant.voronoi_e8_conformal(sub / dv, q)
+            err = ((sub - rec) ** 2).mean().item()
+            if err < best_e:
+                best_e, best_d = err, dv
+        deltas.append(round(best_d, 5))
+        pos += cnt
+    return RankPartitionSpec(tuple(counts), tuple(radices), tuple(deltas))
 
 
-# ==============================================================================
-# 5. Axes 2 & 6: Decoupled KKT Mixed-Radix Rate Allocation
-# ==============================================================================
-
-def solve_decoupled_kkt(
+def solve_hierarchical_waterfilling(
     gamma_global: float,
     key_sensitivities: Sequence[float],
     value_sensitivities: Sequence[float],
     target_avg_payload_bits: float,
     fisher_power: float = 0.5,
+    allowed_rates: Sequence[float] | None = None,
     allowed_radices: Iterable[int] = (2, 3, 4, 5, 6, 8, 12, 16, 32),
 ) -> tuple[list[int], list[int], float]:
     """
-    Decoupled Axis-2 + Axis-6 KKT Rate Allocator (`decoupled_axis2_axis6_factorization`):
-      1. Normalizes intra-Key and intra-Value per-layer sensitivities by their geometric means
-         so the global K-vs-V ratio stays anchored to the nonlinear two-probe estimate `gamma_global`:
-             gamma_tilde_{K, l} = gamma_global * (gK_l / GM(gK))^fisher_power
-             gamma_tilde_{V, l} =                (gV_l / GM(gV))^fisher_power
-      2. Computes the continuous water-filling optimum b_u* = b_bar + 0.5 * log2(gamma_u / GM(gamma)).
-      3. Snaps to `allowed_radices` and greedily adjusts one tensor at a time by exact marginal
-         distortion-per-bit until no single step can move closer to the target total bit budget.
+    Pillar III Meso + Macro Water-Filling Allocator (`hierarchical_waterfilling_master`):
+      Decouples global K/V sensitivity `gamma_global` (Axis 2) from zero-sum per-layer
+      offsets (Axis 6) and snaps onto either discrete bit rates `allowed_rates` (returning
+      level indices) or discrete radices `allowed_radices` (returning radix values).
     """
     num_layers = len(key_sensitivities)
     if len(value_sensitivities) != num_layers or num_layers == 0:
         raise ValueError("key_sensitivities and value_sensitivities must be non-empty and equal length.")
 
-    key_gamma = np.maximum(np.asarray(key_sensitivities, dtype=np.float64), 1e-30)
-    val_gamma = np.maximum(np.asarray(value_sensitivities, dtype=np.float64), 1e-30)
-    key_geom_mean = math.exp(float(np.mean(np.log(key_gamma))))
-    val_geom_mean = math.exp(float(np.mean(np.log(val_gamma))))
+    key_g = np.maximum(np.asarray(key_sensitivities, dtype=np.float64), 1e-30)
+    val_g = np.maximum(np.asarray(value_sensitivities, dtype=np.float64), 1e-30)
+    key_gm = math.exp(float(np.mean(np.log(key_g))))
+    val_gm = math.exp(float(np.mean(np.log(val_g))))
 
-    combined_gamma = np.concatenate([
-        gamma_global * ((key_gamma / key_geom_mean) ** fisher_power),
-        (val_gamma / val_geom_mean) ** fisher_power,
+    combined_g = np.concatenate([
+        gamma_global * ((key_g / key_gm) ** fisher_power),
+        (val_g / val_gm) ** fisher_power,
     ])
+    global_gm = math.exp(float(np.mean(np.log(combined_g))))
+    cont_bits = target_avg_payload_bits + 0.5 * np.log2(combined_g / global_gm)
 
+    if allowed_rates is not None:
+        bit_levels = sorted(float(b) for b in allowed_rates)
+        labels = list(range(len(bit_levels)))
+    else:
+        radices = sorted(allowed_radices)
+        bit_levels = [math.log2(q) for q in radices]
+        labels = radices
+
+    idx = np.array([int(np.argmin([abs(b - lvl) for lvl in bit_levels])) for b in cont_bits], dtype=int)
     num_tensors = 2 * num_layers
-    radices = sorted(allowed_radices)
-    bit_levels = [math.log2(q) for q in radices]
+    target_total = num_tensors * target_avg_payload_bits
 
-    # Continuous KKT solution followed by nearest mixed-radix rounding
-    global_geom_mean = math.exp(float(np.mean(np.log(combined_gamma))))
-    continuous_bits = target_avg_payload_bits + 0.5 * np.log2(combined_gamma / global_geom_mean)
-    level_indices = np.array(
-        [int(np.argmin([abs(b_star - b_lvl) for b_lvl in bit_levels])) for b_star in continuous_bits],
-        dtype=int,
-    )
-    target_total_bits = target_avg_payload_bits * num_tensors
-
-    # Parameter-free greedy budget matching: stop when no single step strictly reduces budget error
-    for _ in range(num_tensors * len(radices)):
-        current_total_bits = sum(bit_levels[i] for i in level_indices)
-        current_error = abs(current_total_bits - target_total_bits)
-        if current_total_bits > target_total_bits:
-            # Step down the tensor with minimum distortion increase per bit saved
-            best_unit, best_cost_per_bit = -1, math.inf
-            for unit in range(num_tensors):
-                lvl = level_indices[unit]
-                if lvl > 0:
-                    bits_saved = bit_levels[lvl] - bit_levels[lvl - 1]
-                    if abs((current_total_bits - bits_saved) - target_total_bits) < current_error:
-                        delta_dist = combined_gamma[unit] * (4.0 ** (-bit_levels[lvl - 1]) - 4.0 ** (-bit_levels[lvl]))
-                        cost_per_bit = delta_dist / bits_saved
-                        if cost_per_bit < best_cost_per_bit:
-                            best_cost_per_bit, best_unit = cost_per_bit, unit
-            if best_unit < 0:
-                break
-            level_indices[best_unit] -= 1
-        elif current_total_bits < target_total_bits:
-            # Step up the tensor with maximum distortion reduction per bit spent
-            best_unit, best_gain_per_bit = -1, -math.inf
-            for unit in range(num_tensors):
-                lvl = level_indices[unit]
-                if lvl < len(radices) - 1:
-                    bits_added = bit_levels[lvl + 1] - bit_levels[lvl]
-                    if abs((current_total_bits + bits_added) - target_total_bits) < current_error:
-                        delta_dist = combined_gamma[unit] * (4.0 ** (-bit_levels[lvl]) - 4.0 ** (-bit_levels[lvl + 1]))
-                        gain_per_bit = delta_dist / bits_added
-                        if gain_per_bit > best_gain_per_bit:
-                            best_gain_per_bit, best_unit = gain_per_bit, unit
-            if best_unit < 0:
-                break
-            level_indices[best_unit] += 1
-        else:
+    for _ in range(4 * num_tensors):
+        cur_total = sum(bit_levels[i] for i in idx)
+        if abs(cur_total - target_total) < 0.05:
             break
+        if cur_total > target_total:
+            best = None
+            for u in range(num_tensors):
+                if idx[u] > 0:
+                    db = bit_levels[idx[u]] - bit_levels[idx[u] - 1]
+                    dd = combined_g[u] * (4.0 ** (-bit_levels[idx[u] - 1]) - 4.0 ** (-bit_levels[idx[u]]))
+                    score = dd / max(db, 1e-9)
+                    if best is None or score < best[0]:
+                        best = (score, u)
+            if best is None:
+                break
+            idx[best[1]] -= 1
+        else:
+            best = None
+            for u in range(num_tensors):
+                if idx[u] + 1 < len(bit_levels):
+                    db = bit_levels[idx[u] + 1] - bit_levels[idx[u]]
+                    dd = combined_g[u] * (4.0 ** (-bit_levels[idx[u]]) - 4.0 ** (-bit_levels[idx[u] + 1]))
+                    score = dd / max(db, 1e-9)
+                    if best is None or score > best[0]:
+                        best = (score, u)
+            if best is None:
+                break
+            idx[best[1]] += 1
 
-    chosen_radices = [radices[i] for i in level_indices]
-    achieved_avg_bits = sum(bit_levels[i] for i in level_indices) / num_tensors
-    return chosen_radices[:num_layers], chosen_radices[num_layers:], round(achieved_avg_bits, 4)
+    avg_b = float(sum(bit_levels[i] for i in idx) / num_tensors)
+    return [labels[i] for i in idx[:num_layers]], [labels[i] for i in idx[num_layers:]], avg_b
+
+
+# Backwards-compatible alias
+solve_decoupled_kkt = solve_hierarchical_waterfilling

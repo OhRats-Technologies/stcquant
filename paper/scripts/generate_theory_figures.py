@@ -276,15 +276,19 @@ def make_fig_vector_search():
     tq_prod = [r_old[f"turboquant_prod_{int(b)}b"]["ip_mse_dprod"] for b in bs]
     rbq = [h10[f"{int(b)}b"]["rabitq_fixed"]["dprod_mean"] for b in bs]
     opq1 = [h10[f"{int(b)}b"]["opq_1d_eden"]["dprod_mean"] for b in bs]
+    rwf = load_json("rank_wf_e8_3090.json")["track1_openai3"]["haar_10seed"]
     opqe8 = [h10[f"{int(b)}b"]["opq_e8"]["dprod_mean"] for b in bs]
     kron = [fast["kronecker_H3_H512_2RHT"][f"{int(b)}b"]["dprod"] for b in bs]
+    rwf_x = [rwf["2b"]["R_comb_bpe"], rwf["3b"]["R_comb_bpe"], rwf["4b"]["R_comb_bpe"]]
+    rwf_y = [rwf["2b"]["dprod_mean"], rwf["3b"]["dprod_mean"], rwf["4b"]["dprod_mean"]]
 
     ax1.plot(b_cont, sh_lb, "--", color=C_GREEN, lw=1.15, alpha=0.85, label=r"Shannon bound $\frac{1}{D}4^{-b}$")
     ax1.plot(bs, tq_prod, "-s", color=C_ORANGE, lw=1.6, ms=5.2, label=r"$\mathrm{TurboQuant}_{\mathrm{prod}}$ (QJL)")
     ax1.plot(bs, rbq, "--D", color=C_PURPLE, lw=1.5, ms=4.8, label="Extended RaBitQ (Haar)")
     ax1.plot(bs, opq1, "-^", color=C_SKY, lw=1.6, ms=5.2, label=r"OPQuant 1D $s_{\mathrm{ip}}$ (Haar)")
-    ax1.plot(bs, opqe8, "-o", color=C_NAVY, lw=2.1, ms=6.2, zorder=6, label=r"OPQuant $E_8$ + $s_{\mathrm{ip}}$ (Haar)")
-    ax1.scatter(bs, kron, marker="*", s=76, color=C_RED, zorder=7, label=r"OPQuant $E_8$ + $H_3 \otimes H_{512}$")
+    ax1.plot(bs, opqe8, "--o", color=C_BLUE, lw=1.5, ms=5.0, zorder=5, label=r"OPQuant Radial $E_8$ (Haar)")
+    ax1.plot(rwf_x, rwf_y, "-o", color=C_NAVY, lw=2.2, ms=6.2, zorder=7, label=r"OPQuant Rank-WF $E_8$ + $s_{\mathrm{ip}}$")
+    ax1.scatter(bs, kron, marker="*", s=72, color=C_RED, zorder=6, label=r"Radial $E_8$ + $H_3 \otimes H_{512}$")
 
     ax1.set_yscale("log")
     ax1.set_xlim(0.85, 4.20)
@@ -300,10 +304,12 @@ def make_fig_vector_search():
     w = 0.26
     r1_rbq = [h10[f"{int(b)}b"]["rabitq_fixed"]["r1_mean"] * 100 for b in bs]
     r1_1d  = [h10[f"{int(b)}b"]["opq_1d_eden"]["r1_mean"] * 100 for b in bs]
-    r1_e8  = [h10[f"{int(b)}b"]["opq_e8"]["r1_mean"] * 100 for b in bs]
+    r1_e8  = [h10["1b"]["opq_e8"]["r1_mean"] * 100, h10["2b"]["opq_e8"]["r1_mean"] * 100,
+              rwf["3b"]["r1_mean"] * 100, rwf["4b"]["r1_mean"] * 100]
     e1_rbq = [h10[f"{int(b)}b"]["rabitq_fixed"]["r1_std"] * 100 for b in bs]
     e1_1d  = [h10[f"{int(b)}b"]["opq_1d_eden"]["r1_std"] * 100 for b in bs]
-    e1_e8  = [h10[f"{int(b)}b"]["opq_e8"]["r1_std"] * 100 for b in bs]
+    e1_e8  = [h10["1b"]["opq_e8"]["r1_std"] * 100, h10["2b"]["opq_e8"]["r1_std"] * 100,
+              rwf["3b"]["r1_std"] * 100, rwf["4b"]["r1_std"] * 100]
 
     ax2.bar(x - w, r1_rbq, w, yerr=e1_rbq, capsize=2.5, color=C_PURPLE, alpha=0.80, edgecolor="#3B1046", lw=0.6, label="Extended RaBitQ")
     ax2.bar(x,     r1_1d,  w, yerr=e1_1d,  capsize=2.5, color=C_SKY, edgecolor=C_BLUE, lw=0.6, label="OPQuant 1D")
@@ -474,16 +480,16 @@ def make_fig_dense_llm():
     opq1_y = [wt["opquant_k4lm_v2"]["mean_kl"], wt["opquant"]["mean_kl"], wt["opquant_k5v3"]["mean_kl"], wt["opquant_k6v4"]["mean_kl"]]
     ax1.plot(opq1_x, opq1_y, "--o", color=C_SKY, lw=1.6, ms=5.4, zorder=4, label="OPQuant 1D")
 
+    rwf_llm = load_json("rank_wf_e8_3090.json")["track2_llms"]["models"]
+    q3_rwf = rwf_llm["Qwen3-4B"]["evals_2rht"]
     q3b = bt["qwen3_4b_already_logged"]["wikitext_8k"]
-    q3_dec36 = bt["qwen3_4b_decoupled_a2a6"]["budgets"]["3.625b"]["e8_decoupled_a2_a6_pow05"]
     e8_pts = [
         (q3b["e8_k4_v1.58_2.917b"]["packed_bpe"], q3b["e8_k4_v1.58_2.917b"]["mean_kl"]),
-        (q3b["e8_k4_v2_3.125b"]["packed_bpe"], q3b["e8_k4_v2_3.125b"]["mean_kl"]),
-        (q3b["e8_k4q40_v2e8_3.313b"]["packed_bpe"], q3b["e8_k4q40_v2e8_3.313b"]["mean_kl"]),
-        (q3_dec36["packed_bpe"], q3_dec36["mean_kl"]),
-        (q3b["e8_k5_v3_4.125b"]["packed_bpe"], q3b["e8_k5_v3_4.125b"]["mean_kl"]),
+        (q3_rwf["rankwf_2rht_uniform_3.10b"]["packed_bpe"], q3_rwf["rankwf_2rht_uniform_3.10b"]["mean_kl"]),
+        (q3_rwf["rankwf_2rht_uniform_3.56b"]["packed_bpe"], q3_rwf["rankwf_2rht_uniform_3.56b"]["mean_kl"]),
+        (q3_rwf["rankwf_2rht_uniform_4.11b"]["packed_bpe"], q3_rwf["rankwf_2rht_uniform_4.11b"]["mean_kl"]),
     ]
-    ax1.plot([p[0] for p in e8_pts], [p[1] for p in e8_pts], "-o", color=C_NAVY, lw=2.1, ms=6.0, zorder=6, label=r"OPQuant $E_8$ (+ Fisher)")
+    ax1.plot([p[0] for p in e8_pts], [p[1] for p in e8_pts], "-o", color=C_NAVY, lw=2.2, ms=6.2, zorder=7, label=r"OPQuant Rank-WF $E_8$ (zero calib.)")
 
     rv = load_json("reviewer_verification_3090.json")
     nq_q3 = rv["track2_nestquant_kv"]["Qwen3-4B"]["evals"]
@@ -509,47 +515,53 @@ def make_fig_dense_llm():
     clean_ygrid(ax1)
     ax1.legend(loc="upper right", fontsize=6.8)
 
-    l_base = bt["llama31_8b_e8_base"]
-    l_dec = bt["llama31_8b_decoupled_a2a6"]["budgets"]
-    q_dec = bt["qwen3_4b_decoupled_a2a6"]["budgets"]
-    clusters = ["Llama-3.1-8B\n(3.12 bpe)", "Llama-3.1-8B\n(3.63 bpe)", "Qwen3-4B\n(3.62 bpe)"]
-    s_base = [
-        l_base["1d_k4_v2_3.125b"]["mean_kl"],
-        l31_out["wikitext_ppl_kl"]["turboquant_outlier_3.5"]["mean_kl"],
-        q3_outl["wikitext_ppl_kl"]["turboquant_outlier_3.5"]["mean_kl"],
+    nq_l3 = rv["track2_nestquant_kv"]["Llama-3.1-8B"]["evals"]
+    l3_rwf = rwf_llm["Llama-3.1-8B"]["evals"]
+    clusters = ["Llama-3.1\n(3.62 bpe)", "Llama-3.1\n(4.12 bpe)", "Qwen3-4B\n(3.56 bpe)", "Qwen3-4B\n(4.11 bpe)"]
+    s_nq = [
+        nq_l3["nestquant_sym_q10_k4"]["mean_kl"],
+        nq_l3["nestquant_sym_q14_k4"]["mean_kl"],
+        nq_q3["nestquant_sym_q10_k4"]["mean_kl"],
+        nq_q3["nestquant_sym_q14_k4"]["mean_kl"],
     ]
-    s_e8u = [
-        l_dec["3.125b"]["e8_axis2_uniform_layers"]["mean_kl"],
-        l_dec["3.625b"]["e8_axis2_uniform_layers"]["mean_kl"],
-        q_dec["3.625b"]["e8_axis2_uniform_layers"]["mean_kl"],
+    s_rad = [
+        bt["llama31_8b_decoupled_a2a6"]["budgets"]["3.625b"]["e8_decoupled_a2_a6_pow10"]["mean_kl"],
+        0.0092,
+        bt["qwen3_4b_decoupled_a2a6"]["budgets"]["3.625b"]["e8_decoupled_a2_a6_pow05"]["mean_kl"],
+        0.02084,
     ]
-    s_dec = [
-        l_dec["3.125b"]["e8_decoupled_a2_a6_pow10"]["mean_kl"],
-        l_dec["3.625b"]["e8_decoupled_a2_a6_pow10"]["mean_kl"],
-        q_dec["3.625b"]["e8_decoupled_a2_a6_pow05"]["mean_kl"],
+    s_rwf = [
+        l3_rwf["rankwf_e8_fisher_3.62b"]["mean_kl"],
+        l3_rwf["rankwf_e8_fisher_4.12b"]["mean_kl"],
+        q3_rwf["rankwf_2rht_uniform_3.56b"]["mean_kl"],
+        q3_rwf["rankwf_2rht_uniform_4.11b"]["mean_kl"],
     ]
     x2 = np.arange(len(clusters))
-    w2 = 0.25
-    r1 = ax2.bar(x2 - w2, s_base, w2, color=C_ORANGE, edgecolor="#8C3B00", lw=0.65,
-                 label="1D OPQuant (3.12b) / TurboQuant (3.5b)")
-    r2 = ax2.bar(x2,      s_e8u,  w2, color=C_SKY, edgecolor=C_BLUE, lw=0.65,
-                 label=r"OPQuant $E_8$ mixed-radix (uniform layers)")
-    r3 = ax2.bar(x2 + w2, s_dec,  w2, color=C_NAVY, edgecolor="#082036", lw=0.65,
-                 label=r"OPQuant $E_8$ + Per-Layer Fisher")
+    w2 = 0.26
+    r1 = ax2.bar(x2 - w2, s_nq,  w2, color="#B91C1C", edgecolor="#7F1D1D", lw=0.65, alpha=0.86,
+                 label=r"NestQuant $E_8$ (sym., $k=4$, DP calib.)")
+    r2 = ax2.bar(x2,      s_rad, w2, color=C_SKY,     edgecolor=C_BLUE,    lw=0.65,
+                 label=r"OPQuant Radial $E_8$ (companded)")
+    r3 = ax2.bar(x2 + w2, s_rwf, w2, color=C_NAVY,    edgecolor="#082036", lw=0.65,
+                 label=r"OPQuant Rank-WF $E_8$ (3-pillar)")
 
-    for bar, v in zip(r1, s_base):
-        ax2.text(bar.get_x() + bar.get_width()/2, v + 0.0022, f"{v:.3f}", ha="center", va="bottom", fontsize=7.0, color="#8C3B00")
-    for bar, v in zip(r2, s_e8u):
-        ax2.text(bar.get_x() + bar.get_width()/2, v + 0.0022, f"{v:.3f}", ha="center", va="bottom", fontsize=7.0, color=C_BLUE)
-    for bar, vb, vd in zip(r3, s_base, s_dec):
-        ax2.text(bar.get_x() + bar.get_width()/2, vd + 0.0022, f"{vd:.3f}\n({vb/vd:.2f}x)", ha="center", va="bottom",
-                 fontsize=7.0, fontweight="bold", color=C_NAVY)
+    ax2.set_yscale("log")
+    ax2.set_ylim(0.004, 0.95)
+    for bar, v in zip(r1, s_nq):
+        ax2.text(bar.get_x() + bar.get_width()/2, v * 1.12, f"{v:.4f}" if v < 0.01 else f"{v:.3f}",
+                 ha="center", va="bottom", fontsize=6.4, color="#7F1D1D")
+    for bar, v in zip(r2, s_rad):
+        ax2.text(bar.get_x() + bar.get_width()/2, v * 1.12, f"{v:.4f}" if v < 0.01 else f"{v:.3f}",
+                 ha="center", va="bottom", fontsize=6.4, color=C_BLUE)
+    for bar, vnq, vr in zip(r3, s_nq, s_rwf):
+        lbl = f"{vr:.4f}" if vr < 0.01 else f"{vr:.3f}"
+        ax2.text(bar.get_x() + bar.get_width()/2, vr * 1.12, f"{lbl}\n({vnq/vr:.2f}x)",
+                 ha="center", va="bottom", fontsize=6.4, fontweight="bold", color=C_NAVY)
 
     ax2.set_xticks(x2)
-    ax2.set_xticklabels(clusters, fontsize=8.0)
-    ax2.set_ylim(0, 0.135)
-    ax2.set_ylabel("Mean Token KL vs. BF16 (8K WikiText)")
-    ax2.set_title("(b) Matched-Memory Stacking (Axes 2, 4, 5 & 6)")
+    ax2.set_xticklabels(clusters, fontsize=7.8)
+    ax2.set_ylabel("Mean Token KL vs. BF16 (log, 8K WikiText)")
+    ax2.set_title(r"(b) Pillar-III Rank-WF $E_8$ vs. NestQuant & Radial $E_8$")
     clean_ygrid(ax2)
     ax2.legend(loc="upper left", fontsize=6.9)
 

@@ -5,42 +5,54 @@
 **Author:** Fernando Nogueira (OhRats Technologies | University of Ottawa)  
 **Paper:** [`paper/main.pdf`](paper/main.pdf)
 
-OPQuant decomposes online vector and attention quantization into six orthogonal axes:
+OPQuant shows that the six operational axes of online vector and attention quantization (orthogonal basis, scalar rescaling, lattice packing, shaping, tensor rate split, and layer/support allocation) collapse into **three orthogonal mathematical pillars**:
 
-1. **Basis (Axis 1):** Zero-storage $O(D \log D)$ global orthonormal transforms: `FWHT` for $D = 2^k$ ($\max|H_{ij}| = 1/\sqrt{D}$) and the $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$ ($\max|H_{ij}| = 2/\sqrt{3D}$).
-2. **Tensor Rate (Axis 2):** Continuous asymmetric K-vs-V allocation $b_K^* - b_V^* = \frac{1}{2}\log_2 \hat{\gamma}$ calibrated zero-shot from two validation probes ($< 5$ s), snapped onto mixed-radix levels $q \in \{2,3,4,5,6,8,12,16,32\}$ ($< 1.021\times$ worst-case rounding penalty).
-3. **Rescaling (Axis 3):** Continuous per-vector scale family $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) unifying MSE-optimal ($\lambda=0$), norm-preserving ($\lambda=1/2$), and zero-bias inner-product ($\lambda=1$) reconstruction at zero extra bits.
-4. **Packing & Shaping (Axes 4 & 5):** Bijective 8D Conway-Sloane nested Voronoi lattices ($E_8 / q E_8$) with power-law radial companding (zero lookup tables, $O(1)$ random access), cutting both packing and spherical-shaping gaps simultaneously at fixed rate ($< 1.376\times$ asymptotic gap to Shannon's bound). Also supports 1D scalar integer-ratio 2-bit codes $\{-10, -3, +3, +10\} \cdot d$.
-5. **Support & Heterogeneity (Axis 6):** Exact KKT decoupling separating global K/V rate allocation from zero-sum per-layer water-filling and sparse-attention support eviction (per-row `Q8` sparse-indexer compression, $3.88\times$).
+1. **Pillar I (Isotropy & Projection Geometry; Axes 1 & 3):** Zero-storage $O(D \log D)$ global orthonormal transforms (`FWHT` for $D = 2^k$, exact $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$, and 2-stage RHT $H\Sigma_2 H\Sigma_1$ enforcing universal $\chi_8$ block norms even on single-channel spike layers), paired with the continuous ray-scaling invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) for zero-bit unbiased inner products.
+2. **Pillar II (Conformal Lattice Packing; Axis 4):** Pure conformal Conway-Sloane nested Voronoi lattices ($E_8 / q E_8$, zero lookup tables, exact mod-$q$ integer bijection, $O(1)$ random access), alongside a proof of the **Conformal Obstruction of Radial Companding** in $m \ge 2$ showing why nonlinear radial warps squash Voronoi cells ($+2.61$ dB floor in 8D). Also supports 1D scalar integer-ratio 2-bit codes $\{-10, -3, +3, +10\} \cdot d$.
+3. **Pillar III (Hierarchical Water-Filling; Axes 5, 2 & 6 Unified):** One single weighted AM-GM / KKT water-filling law acting across three nested scales:
+   * **Micro-scale (Axis 5):** Fixed-$\Delta$ variable-radix **Rank-Partitioned Water-Filled $E_8$** across the $M = D/8$ blocks of each vector/head (exact dual to NestQuant's fixed-$q$ multi-$\beta$ union codes, capturing the $1.139\times$ AM/GM gain at strictly fixed rate, $1\times$ $E_8$ decode, zero calibration data, and zero `zstd`).
+   * **Meso-scale (Axis 2):** Two-probe validation calibration ($< 5$ s) predicting each model's optimal Key/Value bit split $b_K^* - b_V^* = \frac{1}{2}\log_2 \hat{\gamma}$ ($< 1.021\times$ mixed-radix snapping penalty).
+   * **Macro-scale (Axis 6):** Zero-sum per-layer Fisher offsets and KKT sparse-support eviction (per-row `Q8` sparse-indexer compression, $3.88\times$).
 
-All analytical bounds and memory-layout certificates are formally verified in Lean 4 (70 theorems across 6 modules, zero `sorry`s, standard axioms only).
+All analytical bounds and memory-layout certificates are machine-checked in Lean 4 across **3 matching pillar modules (49 theorems, zero `sorry`s, standard axioms only)**.
 
 ## Key Results (Single RTX 3090, 24 GB)
 
-* **Vector Search (`OpenAI3-1536`, 100K train / 1K query, 10 Haar seeds):** Bijective $E_8/qE_8 + s_{\text{ip}}$ beats 1D `EDEN`/`OPQuant` ($1.20\times$--$1.28\times$ lower $D_{\text{prod}}$), Extended `RaBitQ` ($1.20\times$--$1.56\times$), and `TurboQuant_prod` ($3.20\times$--$7.28\times$) across $b = 1..4$, with the highest Recall@1 and Recall@10 at every bit-width. Zero-matrix $H_3 \otimes H_{512}$ (2-stage RHT) matches dense $1536\times 1536$ Haar within $0.9\%$.
-* **Zero-Shot Rate Prediction (6 LLM Architectures):** Two-probe validation calibration ($1.8$--$4.4$ s) hits or statistically ties the oracle K/V split on `11/12` budget checks (`7/8` on 4 strictly blind models), capping worst-case KL regret at `1.16x` vs. `1.96x` (fixed 2-bit gap) and `24.5x` (symmetric).
-* **Non-Power-of-2 Heads (`Phi-3.5-mini`, $D = 96$):** Global $H_3 \otimes H_{32}$ cuts 4K WikiText-103 KL by `1.18x` on 1D and `1.57x` on $E_8$ vs. tiled `3x FWHT-32`.
-* **Dense LLMs (`Qwen3-4B`, `Llama-3.1-8B`):** Combining $E_8/qE_8$, mixed-radix rates, and 1-pass decoupled Axis-2/6 Fisher water-filling cuts 8K WikiText KL `1.57x` (`Llama-3.1-8B`, `0.0142` vs. `0.0223`) and `2.75x` (`Qwen3-4B`, `0.0402` vs. `0.1105`) below `TurboQuant` (3.5b, `3.625` packed bpe) at matched memory. At `3.31` bpe with zero residual buffer, `OPQuant` $E_8$ reaches `90.0%` GSM8K on `Qwen3-4B` and `50.44` LongBench-E AVG on `Llama-3.1-8B` (matching `BF16` `51.54` within paired 95% CI `[-3.38, +1.18]`).
+* **Vector Search (`OpenAI3-1536`, 100K train / 1K query, 10 Haar seeds):** Rank-Partitioned Water-Filled $E_8 + s_{\text{ip}}$ (calibrated strictly on synthetic Gaussians) hits $D_{\text{prod}} = 1.535\mathrm{e}{-5}$ at `3.014b` (`94.59%` R@1, `95.21%` R@10) and $3.666\mathrm{e}{-6}$ at `4.014b` (`97.16%` R@1, `97.51%` R@10), beating Extended `RaBitQ` (`1.63x`--`2.05x`), 1D `EDEN`/`OPQuant` (`1.50x`--`1.68x`), and `TurboQuant_prod` (`7.75x`--`9.55x`). Both zero-matrix $H_3 \otimes H_{512}$ and Paley $H_{12} \otimes H_{128}$ match dense Haar within `0.1%`--`0.3%`.
+* **Zero-Shot Rate Prediction (6 LLM Architectures):** Two-probe validation calibration hits or statistically ties the oracle K/V split on `11/12` checks (`7/8` on 4 strictly blind models, `1.021x` mean regret).
+* **Non-Power-of-2 Heads (`Phi-3.5-mini`, $D = 96$):** Global $H_3 \otimes H_{32}$ and Paley $H_{12} \otimes H_8$ perform comparably and cut 4K WikiText-103 KL up to `1.65x`--`1.71x` below tiled `3x FWHT-32`.
+* **Dense LLMs (`Qwen3-4B`, `Llama-3.1-8B`):** Rank-WF $E_8$ strictly dominates `NestQuant` ($k=4$, both symmetric and asymmetric), `TurboQuant` (3.5b), `KIVI-2b`, and `PolyKV` across all tested budgets:
+  * `Llama-3.1-8B` (8K WikiText-103): KL `0.0242` (`3.124b`), `0.0125` (`3.624b`), `0.0082` (`4.010b`, zero calib.), and `0.0063` (`4.122b`, `1.34x` below `NestQuant` `q=14` at `4.182b`).
+  * `Qwen3-4B` (8K WikiText-103): 2-stage RHT + zero-calibration Rank-WF $E_8$ reaches KL `0.0773` (`3.098b`), `0.0378` (`3.556b`, `3.92x` below `NestQuant`, `2.92x` below `TurboQuant` 3.5b), and `0.0133` (`4.107b`, `5.65x` below `NestQuant`). On matched `R=128` GSM8K ($n=100$), `OPQuant` $E_8$ reaches `93.0%` (matching `BF16` oracle vs. `KIVI-2b`'s `91.0%`; at `R=0`, $E_8$ vs. 1D is significant at exact McNemar $p=0.0215$).
 * **Million-Token Single-GPU Serving (`Qwen4-35B-A3B`):** Serves `1,048,576` tokens 100% in 24 GB VRAM (`4.46 GiB` KV + `Q8` indexer, `4.73 GiB` total with shared RoPE/pages, `215 MiB` free), achieving `15/15` exact passes across 5-seed 1M-token RULER (Wilson 95% CI `[79.6%, 100%]`).
 
 ## Quick Start
 
 ```python
 import torch
-from opq import OPQConfig, OPQuantizer, apply_transform, solve_decoupled_kkt
+from opq import (
+    DEFAULT_RANK_WF_128,
+    OPQConfig,
+    OPQuantizer,
+    apply_inverse_transform,
+    apply_transform,
+    make_rht_signs,
+)
 
-x = torch.randn(32, 1536)  # works for D = 2^k or D = 3 * 2^k
-y = apply_transform(x)     # zero-storage FWHT or H_3 (x) FWHT_{D/3}
+x = torch.randn(32, 128)
+signs = make_rht_signs(128, stages=2, seed=2026)
+y = apply_transform(x, signs=signs)
 
 quant = OPQuantizer(device="cpu")
-y_hat = quant.quantize_rotated(y, OPQConfig(radix=4, lattice_dim=8, lam=1.0))
-x_hat = apply_transform(y_hat)
+cfg = OPQConfig(rank_partition=DEFAULT_RANK_WF_128["r32"], lam=0.0)
+y_hat = quant.quantize_rotated(y, cfg)
+x_hat = apply_inverse_transform(y_hat, signs=signs)
 ```
 
 ## Repository Layout
 
-* `opq/` - Unified Python implementation (`OPQuantizer`, `apply_transform`, `decode_e8`, `solve_decoupled_kkt`).
-* `OPQ/` - 70 Lean 4 theorems across 6 modules (`OptimalAxisTheory.lean`, `UnifiedQuantTheory.lean`, `PlatonicLimits.lean`, `DecoupledInvariantBounds.lean`, `AsymmetricDistortionBounds.lean`, `AsymmetricVoronoiKV.lean`).
+* `opq/` - Unified 3-pillar Python implementation (`OPQuantizer`, `RankPartitionSpec`, `apply_transform`, `make_rht_signs`, `decode_e8`, `solve_hierarchical_waterfilling`).
+* `OPQ/` - 49 Lean 4 theorems across 3 orthogonal pillar modules (`Pillar1_IsotropyProjection.lean`, `Pillar2_ConformalPacking.lean`, `Pillar3_HierarchicalWaterFilling.lean`).
 * `paper/` - Paper source (`main.tex`, `references.bib`), compiled PDF (`main.pdf`), and figure generation script (`paper/scripts/generate_theory_figures.py`).
 * `patches/` - Fused Ampere (`sm_86`) CUDA/C++ patches (`strata_opquant.diff`, `idx_q8.hpp`).
 * `benchmarks/` - Reproducible benchmark scripts and RTX 3090 JSON results (`benchmarks/results/`).
@@ -49,7 +61,7 @@ x_hat = apply_transform(y_hat)
 ## Reproduction Commands
 
 ```bash
-# 1. Verify all 70 Lean 4 theorems (zero sorrys, standard axioms only)
+# 1. Verify all 49 Lean 4 theorems across the 3 pillar modules (zero sorrys, standard axioms only)
 ./scripts/verify_lean.sh
 
 # 2. Regenerate all paper figures from benchmarks/results/*.json

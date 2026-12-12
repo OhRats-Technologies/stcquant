@@ -1,6 +1,3 @@
-import OPQ.AsymmetricVoronoiKV
-import OPQ.AsymmetricDistortionBounds
-import OPQ.DecoupledInvariantBounds
-import OPQ.PlatonicLimits
-import OPQ.UnifiedQuantTheory
-import OPQ.OptimalAxisTheory
+import OPQ.Pillar1_IsotropyProjection
+import OPQ.Pillar2_ConformalPacking
+import OPQ.Pillar3_HierarchicalWaterFilling
