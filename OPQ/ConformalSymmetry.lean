@@ -1151,4 +1151,67 @@ theorem two_stage_rht_spike_fourth_moment {D : ℕ} (hD : 0 < D)
     have hDp2_ne : (D : ℝ) + 2 ≠ 0 := by linarith
     field_simp
 
+
+
+/-! ### 6. Affine Conformal Gauge Symmetry of Softmax Attention (`Sim(D) = R^D ⋊ (O(D) × R_{>0})`)
+
+For any query `q`, Key `k`, constant gauge offset `c` (independent of token position), and
+positive inverse temperature `β > 0`, adding a constant logit shift `-(β * ⟨q, c⟩)` across all
+tokens leaves `softmax` attention weights invariant (`softmax_shift_invariance` in
+`SpectralWaterFilling`), while translating Keys by `-c` before quantization never requires
+re-adding `c` at decode time. Moreover, among all constant offsets `u : Fin D → ℝ`, the
+mean-centered gauge `u = μ` uniquely minimizes expected squared error `E[‖k - u‖₂²]` by
+the Pythagorean decomposition around the mean `μ`:
+  `∑ t, ‖k t - u‖₂² = (∑ t, ‖k t - μ‖₂²) + (N : ℝ) * ‖μ - u‖₂²`. -/
+
+/-- **Affine Conformal Key Gauge Symmetry & Pythagorean Variance Minimum**:
+Let `k : Fin N → Fin D → ℝ` be `N` Key vectors in `ℝ^D` with sample mean `μ d = (∑ t, k t d) / N`
+(for `N > 0`), and let `q : Fin D → ℝ` and `c : Fin D → ℝ` be arbitrary vectors:
+  1. **Exact Logit Gauge Invariance:** Translating every Key by `-c` shifts every raw score
+     `⟨q, k t - c⟩` by the exact same token-independent constant `-⟨q, c⟩`, so any constant
+     vector `c` cancels identically across all tokens without adding `c` back at decode time.
+  2. **Pythagorean Mean-Gauge Optimality:** For every offset `u : Fin D → ℝ`, the total squared
+     Key deviation decomposes orthogonally into centered residual energy plus mean-gauge error:
+       `∑ t, normSq (k t - u) = (∑ t, normSq (k t - μ)) + (N : ℝ) * normSq (μ - u)`.
+     In particular, centering at `u = μ` strictly minimizes expected squared Key error. -/
+theorem affine_conformal_key_gauge_symmetry {N D : ℕ} (hN : 0 < N)
+    (k : Fin N → Fin D → ℝ) (q c u : Fin D → ℝ) :
+    let μ : Fin D → ℝ := fun d => (∑ t : Fin N, k t d) / (N : ℝ)
+    let shiftQ : ℝ := ∑ d : Fin D, q d * c d
+    (∀ t : Fin N, (∑ d : Fin D, q d * (k t d - c d)) = (∑ d : Fin D, q d * k t d) - shiftQ) ∧
+    ((∑ t : Fin N, normSq (fun d => k t d - u d)) =
+      (∑ t : Fin N, normSq (fun d => k t d - μ d)) + (N : ℝ) * normSq (fun d => μ d - u d)) := by
+  intro μ shiftQ
+  have hN_pos : (0 : ℝ) < (N : ℝ) := by exact_mod_cast hN
+  have hN_ne : (N : ℝ) ≠ 0 := ne_of_gt hN_pos
+  refine ⟨?_, ?_⟩
+  · intro t; dsimp only [shiftQ]
+    have ht : ∀ d : Fin D, q d * (k t d - c d) = q d * k t d - q d * c d := fun d => by ring
+    simp_rw [ht, Finset.sum_sub_distrib]
+  · have hcoord : ∀ d : Fin D,
+        (∑ t : Fin N, (k t d - u d) ^ 2) =
+        (∑ t : Fin N, (k t d - μ d) ^ 2) + (N : ℝ) * (μ d - u d) ^ 2 := by
+      intro d
+      have hcross_sum : ∑ t : Fin N, (k t d - μ d) = 0 := by
+        dsimp only [μ]
+        rw [Finset.sum_sub_distrib, Finset.sum_const, Finset.card_univ, Fintype.card_fin,
+            nsmul_eq_mul, mul_div_cancel₀ _ hN_ne, sub_self]
+      have halg : ∀ t : Fin N,
+          (k t d - u d) ^ 2 = (k t d - μ d) ^ 2 + 2 * (μ d - u d) * (k t d - μ d) + (μ d - u d) ^ 2 := by
+        intro t; ring
+      simp_rw [halg, Finset.sum_add_distrib, ← Finset.mul_sum, hcross_sum, mul_zero, add_zero,
+               Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+    unfold normSq dotProduct
+    have hsq : ∀ (v : Fin D → ℝ), (∑ i : Fin D, v i * v i) = ∑ i : Fin D, (v i) ^ 2 :=
+      fun v => Finset.sum_congr rfl (fun i _ => (sq (v i)).symm)
+    simp_rw [hsq]
+    rw [Finset.sum_comm]
+    have hsum_eq : (∑ d : Fin D, ∑ t : Fin N, (k t d - u d) ^ 2) =
+        ∑ d : Fin D, ((∑ t : Fin N, (k t d - μ d) ^ 2) + (N : ℝ) * (μ d - u d) ^ 2) :=
+      Finset.sum_congr rfl (fun d _ => hcoord d)
+    rw [hsum_eq, Finset.sum_add_distrib]
+    congr 1
+    · exact Finset.sum_comm
+    · rw [← Finset.mul_sum]
+
 end OPQ.ConformalSymmetry
