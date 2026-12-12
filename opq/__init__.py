@@ -14,7 +14,6 @@ from .core import (
     decode_e8_shell1,
     fwht_power_of_two,
     make_rht_signs,
-    solve_decoupled_kkt,
     solve_hierarchical_waterfilling,
 )
 
@@ -34,6 +33,5 @@ __all__ = [
     "decode_e8_shell1",
     "fwht_power_of_two",
     "make_rht_signs",
-    "solve_decoupled_kkt",
     "solve_hierarchical_waterfilling",
 ]

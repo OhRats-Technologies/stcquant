@@ -502,6 +502,3 @@ def solve_hierarchical_waterfilling(
     avg_b = float(sum(bit_levels[i] for i in idx) / num_tensors)
     return [labels[i] for i in idx[:num_layers]], [labels[i] for i in idx[num_layers:]], avg_b
 
-
-# Backwards-compatible alias
-solve_decoupled_kkt = solve_hierarchical_waterfilling
