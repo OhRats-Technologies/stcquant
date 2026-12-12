@@ -113,41 +113,27 @@ Softmax attention, Modern Hopfield associative memory \citep{ramsauer2021hopfiel
 \begin{equation}
   F_\beta(q; K, V) \;=\; \sum_{i=1}^N w_i(q)\, v_i, \qquad w_i(q) \;=\; \frac{\exp(\beta \langle q, k_i\rangle)}{\sum_{j=1}^N \exp(\beta \langle q, k_j\rangle)}.
 \end{equation}
-As context length $N$ or database size grows, memory bandwidth and capacity become the bottleneck. Quantizing vectors online (as tokens arrive, without offline training) requires answering six distinct questions at once: how to rotate coordinates before quantization, how many bits to assign to Keys versus Values, how to rescale quantized vectors for MSE or unbiased inner products, whether to quantize coordinates one at a time or in blocks, whether variable-rate entropy coding is needed, and how to allocate bits across layers or prune irrelevant blocks.
+As context length $N$ or database size grows, memory bandwidth and capacity become the primary bottleneck. Quantizing vectors online (as tokens arrive, without offline training) requires making six distinct design decisions:
+\begin{enumerate}
+  \item \textbf{Orthogonal basis:} how to rotate coordinates before quantization so outlier energy is spread evenly without storing dense $O(D^2)$ matrices.
+  \item \textbf{Tensor rate allocation:} how to divide a total bit budget across tensors of different sensitivity, such as attention Keys versus Values.
+  \item \textbf{Scalar rescaling:} how to scale a quantized direction to minimize reconstruction error, preserve vector norms, or eliminate inner-product bias.
+  \item \textbf{Lattice packing:} whether to quantize coordinates independently (1D scalar grids) or jointly in higher-dimensional blocks ($m$-dimensional lattices).
+  \item \textbf{Shaping and entropy:} how to match the codebook's boundary shape to the source distribution while preserving fixed-rate $O(1)$ random access.
+  \item \textbf{Spatial-temporal support:} how to allocate precision heterogeneously across layers or prune low-importance token blocks.
+\end{enumerate}
 
-Most existing methods couple these choices into a single hardcoded recipe. Our central premise is that these six questions are mathematically separable. Table~\ref{tab:six_axes} states the six orthogonal axes and the exact problem each solves.
+Most existing methods couple these choices into a single hardcoded recipe. Our central premise is that these six axes are mathematically separable, and that solving each axis in generality yields a single smooth family of quantizers.
 
 \paragraph{Problem Definition.}
-Given a stream of vectors $x \in \mathbb{R}^D$ (or Key-Value pairs $(k_i, v_i) \in \mathbb{R}^D \times \mathbb{R}^D$ across $L$ layers) and an average memory budget of $B$ bits per coordinate, we seek an online, $O(1)$-random-access quantizer $\mathcal{Q}$ that minimizes reconstruction error (vector MSE or attention output KL divergence) or inner-product estimation variance $\mathbb{E}[(\langle q, \hat{x}\rangle - \langle q, x\rangle)^2]$ subject to unbiasedness $\mathbb{E}[\langle q, \hat{x}\rangle] = \langle q, x\rangle$, without storing $O(D^2)$ rotation matrices or floating-point centroid lookup tables.
-
-\begin{table}[!htbp]
-  \centering
-  \small
-  \setlength{\tabcolsep}{5pt}
-  \caption{\textbf{The six orthogonal axes of online vector and attention quantization.} Solving each axis independently yields a smooth, general family of quantizers rather than a single hardcoded bit configuration.}
-  \label{tab:six_axes}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{@{}llll@{}}
-    \toprule
-    \textbf{Axis} & \textbf{Core Question} & \textbf{Optimal Structure (Sections~\ref{sec:basis_scaling}--\ref{sec:packing_rate})} & \textbf{Theoretical Guarantee} \\
-    \midrule
-    1. Basis & How to spread outliers at $O(D\log D)$? & \textsc{FWHT} ($2^k$); $H_3 \otimes H_{2^k}$ ($3\cdot 2^k$) & Exact $1/\sqrt{D}$ and $O(3)$-minimax $2/\sqrt{3D}$ \\
-    2. Tensor Rate & How to split budget $B$ across K and V? & $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma$, mixed-radix $q$ & Global AM-GM min; $<1.021\times$ snapping \\
-    3. Rescaling & What scalar $s$ minimizes error vs. bias? & $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ & Exact parabola; beats random rounding \\
-    4. Packing & Scalar ($m=1$) or lattice ($m>1$)? & Nested $E_8/qE_8$ Voronoi lattice ($m=8$) & Zero-LUT bijection; $+0.88$~dB packing \\
-    5. Shaping & Fixed-rate shaping or entropy coding? & Radial-companded $E_8$ shell shaping & Cuts shaping gap $+2.81 \to +0.50$~dB \\
-    6. Support & How to allocate across layers/tokens? & Decoupled KKT $b_u^* = \max(0, \frac{1}{2}\log_2(\gamma_u/\mu))$ & Exact Axis-2/6 split + sparse eviction \\
-    \bottomrule
-  \end{tabular}
-  }
-\end{table}
+Given a stream of vectors $x \in \mathbb{R}^D$ (or Key-Value pairs $(k_i, v_i) \in \mathbb{R}^D \times \mathbb{R}^D$ across $L$ layers) and an average memory budget of $B$ bits per coordinate, we seek an online, $O(1)$-random-access quantizer $\mathcal{Q}$ that minimizes reconstruction error (vector MSE or attention output KL divergence) or inner-product estimation variance $\mathbb{E}[(\langle q, \hat{x}\rangle - \langle q, x\rangle)^2]$ subject to unbiasedness $\mathbb{E}[\langle q, \hat{x}\rangle] = \langle q, x\rangle$, without storing $O(D^2)$ rotation matrices or floating-point centroid lookup tables (LUTs).
 
 \clearpage
 % ==============================================================================
 \section{Prior Work}
 \label{sec:prior}
 
-Existing quantization methods occupy specific corners of Table~\ref{tab:six_axes}, divided largely between rotated vector search and LLM KV-cache compression (Table~\ref{tab:prior_art}).
+Existing quantization methods occupy specific corners of this six-axis design space, divided largely between rotated vector search and LLM KV-cache compression (Table~\ref{tab:prior_art}).
 
 \paragraph{Rotated Vector Quantization.}
 \textsc{EDEN} \citep{vargaftik2022eden} introduced rotated Gaussian Lloyd-Max quantization with both MSE-optimal scaling and unbiased inner-product scaling $s_{\text{ip}} = \|x\|_2^2/\langle Rx, Q(Rx)\rangle$. \citet{benbasat2026turboquant} later showed that \textsc{EDEN}-unbiased dominates $\textsc{TurboQuant}_{\text{prod}}$ \citep{zandieh2025turboquant}, which spends one bit on a separate Johnson-Lindenstrauss sign sketch \citep{zandieh2024qjl}. Independently, \textsc{RaBitQ} \citep{gao2024rabitq} and Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} paired projection rescaling with uniform integer grids and an $O(D\log D)$ rescaling search. \textsc{PolarQuant} \citep{han2025polarquant} uses recursive polar transforms. To replace dense $O(D^2)$ Haar rotations with $O(D\log D)$ fast transforms, \textsc{DASHQuant} \citep{feng2026dashquant}, \citet{benbasat2026rht}, and \textsc{TORQUE} \citep{benbasat2026torque} analyzed single- and multi-stage randomized Hadamard transforms (RHTs), additive dithering, and outlier handling. All of these operate on scalar ($m=1$) coordinates and symmetric bit budgets.
@@ -166,14 +152,14 @@ Existing quantization methods occupy specific corners of Table~\ref{tab:six_axes
     \toprule
     \textbf{Method} & \textbf{Axis 1 (Basis)} & \textbf{Axis 2 (Rate)} & \textbf{Axis 3 (Scale)} & \textbf{Axes 4--5 (Pack/Shape)} & \textbf{Axis 6 (Support)} \\
     \midrule
-    \textsc{KIVI} \citep{liu2024kivi} & None & Symmetric (2b) & Biased affine & 1D uniform & Recent \texttt{BF16} buffer \\
-    \textsc{KVQuant} \citep{hooper2024kvquant} & Pre-RoPE & Symmetric & Biased LUT & 1D non-uniform & Sparse outliers \\
-    \textsc{PolyKV} \citep{patel2026polykv} & \textsc{FWHT} (V only) & Fixed K8/V3 & Biased & 1D Lloyd-Max & Uniform \\
+    \textsc{KIVI} \citep{liu2024kivi} & None & Symmetric (2-bit) & Biased affine & 1D uniform & Recent \texttt{BF16} buffer \\
+    \textsc{KVQuant} \citep{hooper2024kvquant} & Pre-RoPE & Symmetric & Biased (LUT) & 1D non-uniform & Sparse outliers \\
+    \textsc{PolyKV} \citep{patel2026polykv} & \textsc{FWHT} (V only) & Fixed (8b K, 3b V) & Biased & 1D Lloyd-Max & Uniform \\
     \textsc{EDEN} \citep{vargaftik2022eden,benbasat2026turboquant} & Haar / RHT & Symmetric & $s_{\text{mse}}$ / $s_{\text{ip}}$ & 1D Lloyd-Max & Uniform \\
-    \textsc{RaBitQ-Ext} \citep{gao2025extendedrabitq,gao2026revisiting} & Haar / FHT & Symmetric & $s_{\text{ip}}$ & 1D uniform grid & Uniform \\
-    \textsc{DASHQuant} \citep{feng2026dashquant} & 1-RHT & Symmetric & Dithered & 1D uniform & Uniform \\
+    Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} & Haar / Hadamard & Symmetric & $s_{\text{ip}}$ & 1D uniform grid & Uniform \\
+    \textsc{DASHQuant} \citep{feng2026dashquant} & 1-stage RHT & Symmetric & Dithered & 1D uniform & Uniform \\
     \textsc{TurboQuant}$_{\text{prod}}$ \citep{zandieh2025turboquant} & Dense Haar & Symmetric & $(b{-}1)$ + QJL & 1D Lloyd-Max & Uniform \\
-    \textbf{OPQuant (Ours)} & \textbf{\textsc{FWHT} / $H_3 \otimes H_{2^k}$} & \textbf{Predictive $\hat{\gamma}$, mixed-radix} & \textbf{Continuous $s(\lambda)$} & \textbf{Bijective $E_8/qE_8$ ($m{=}8$)} & \textbf{Decoupled KKT + Q8 idx} \\
+    \textbf{OPQuant (Ours)} & \textbf{\textsc{FWHT} / $H_3 \otimes H_{2^k}$} & \textbf{Predictive, mixed-radix} & \textbf{Continuous $s(\lambda)$} & \textbf{8D $E_8/qE_8$ (zero LUT)} & \textbf{Per-layer KKT + sparse routing} \\
     \bottomrule
   \end{tabular}
   }
@@ -274,7 +260,7 @@ Theorem~\ref{thm:bias_mse}(4) tells us that better codebooks (higher $\alpha$, l
 Figure~\ref{fig:geometry}(b) reveals a striking geometric fact:
 \begin{itemize}
   \item At $m=1$ (1D scalar, $G_1 = \frac{1}{12}$), $C_1 = \frac{\sqrt{3}\pi}{2} \approx 2.721\times$ ($+4.35$~dB), split between $+1.53$~dB of packing loss ($\frac{\pi e}{6}$) and $+2.81$~dB of shaping loss ($\frac{3\sqrt{3}}{e}$). Trying to close the shaping gap via variable-rate entropy coding breaks $O(1)$ random access and yields only $0.09$~bits/coord at $b=2$ (since $H(p) \le 2$ bits for 4 symmetric levels).
-  \item At $m=8$ using the Gosset lattice $E_8 = D_8 \cup (D_8 + \tfrac{1}{2}\mathbf{1})$ ($G(E_8) \approx 0.07168$), **both gaps drop at once without any entropy coder**: packing drops from $+1.53$~dB to $+0.88$~dB ($<1.225\times$), and 8D radial concentration collapses the shaping gap from $+2.81$~dB down to $+0.50$~dB ($<1.124\times$), cutting the total asymptotic gap to $C_8 < 1.376\times$ ($+1.38$~dB), nearly $2\times$ tighter than 1D Lloyd-Max while remaining strictly fixed-rate.
+  \item At $m=8$ using the Gosset lattice $E_8 = D_8 \cup (D_8 + \tfrac{1}{2}\mathbf{1})$ ($G(E_8) \approx 0.07168$), \textbf{both gaps drop at once without any entropy coder}: packing drops from $+1.53$~dB to $+0.88$~dB ($<1.225\times$), and 8D radial concentration collapses the shaping gap from $+2.81$~dB down to $+0.50$~dB ($<1.124\times$), cutting the total asymptotic gap to $C_8 < 1.376\times$ ($+1.38$~dB), nearly $2\times$ tighter than 1D Lloyd-Max while remaining strictly fixed-rate.
 \end{itemize}
 
 \subsection{How do we index $q^8$ lattice points with zero lookup tables?}
@@ -339,14 +325,14 @@ Combining the six decoupled solutions yields a single parameterized operator $\m
   \item \textbf{Transform $\mathcal{T}$ (Axis 1):} Applies exact zero-storage \textsc{FWHT} for $D = 2^k$ or Kronecker-Householder $H_3 \otimes H_{2^k}$ for $D = 3\cdot 2^k$, optionally composed with random $\pm 1$ sign flips ($k$-stage RHT) when unbiased inner-product estimation is required. Because $H^\top = H$, Values remain rotated in cache and $H$ executes only once on the aggregated attention output $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$.
   \item \textbf{Lattice \& Packing $(m, q)$ (Axes 4 \& 5):} Quantizes blocks of $m=8$ coordinates using the bijective Conway-Sloane $E_8/qE_8$ nested Voronoi code with radial companding (or $m=1$ scalar integer-ratio / Lloyd-Max when scalar register unpacking is preferred) at any radix $q \in \{2, 3, 4, 5, 6, 8, 12, 16, 32\}$.
   \item \textbf{Scale Granularity \& Invariant $(g, \lambda)$ (Axis 3):} Stores one FP16 scale per group of $g$ coordinates ($g \in \{32, 64, 128, D\}$) using $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$: $\lambda = 0$ for MSE-optimal KV caching, $\lambda = 1$ for unbiased vector search, and $\lambda = 1/2$ for exact norm preservation.
-  \item \textbf{Automatic Rate Calibration (Axes 2 \& 6):} Given a target LLM and memory budget $B$, two validation probes ($<5$~s) estimate $\hat{\gamma}$ via Theorem~\ref{thm:rate_law}(2) and automatically select the optimal $(q_K, q_V)$ pair along $b_K^* - b_V^* = \frac{1}{2}\log_2\hat{\gamma}$. On sparse-attention architectures with pooled routing keys, per-row \texttt{Q8} indexer compression shrinks each 512~B routing block to 132~B ($3.88\times$) orthogonally to the KV quantizer.
+  \item \textbf{Automatic Rate Calibration (Axes 2 \& 6):} Given a target LLM and memory budget $B$, two validation probes ($<5$~s) estimate $\hat{\gamma}$ via Theorem~\ref{thm:rate_law}(2) and automatically select the optimal $(q_K, q_V)$ pair along $b_K^* - b_V^* = \frac{1}{2}\log_2\hat{\gamma}$. On sparse-attention architectures with pooled routing keys, per-row 8-bit integer (\texttt{Q8}) compression of the sparse routing indexer shrinks each 512~B routing block to 132~B ($3.88\times$) orthogonally to the KV quantizer.
 \end{enumerate}
 
 % ==============================================================================
 \section{Experiments}
 \label{sec:experiments}
 
-We empirically test each axis's theoretical prediction across vector search, six diverse LLM architectures, dense long-context reasoning, and million-token single-GPU serving. All GPU experiments run on a single NVIDIA RTX~3090 (24~GB) and report \emph{actual packed bits/element} including all scales and metadata.
+We empirically test each axis's theoretical prediction across vector search, six diverse LLM architectures, dense long-context reasoning, and million-token single-GPU serving. All GPU experiments run on a single NVIDIA RTX~3090 (24~GB) and report \emph{actual packed bits per element (bpe)}, including all scales and metadata.
 
 \subsection{Axes 1, 3, 4 \& 5: Vector Search on \texttt{OpenAI3-1536}}
 \label{sec:exp_vec}
@@ -364,39 +350,39 @@ We evaluate 100,000 unit-normalized 1,536-dim \texttt{OpenAI3} DBpedia embedding
   \centering
   \small
   \setlength{\tabcolsep}{5pt}
-  \caption{\textbf{10-seed matched Haar-1536 and zero-matrix Kronecker $H_3 \otimes H_{512}$ results on \texttt{OpenAI3-1536} (100K train / 1K query).} $E_8/qE_8$ strictly dominates both 1D \textsc{EDEN}/\textsc{OPQuant} and Extended \textsc{RaBitQ} on $D_{\text{prod}}$, Recall@1, Recall@10, and high-IP bias across every bit-width $b=1..4$.}
+  \caption{\textbf{10-seed matched Haar-1536 and zero-matrix Kronecker $H_3 \otimes H_{512}$ results on \texttt{OpenAI3-1536} (100K train / 1K query).} $E_8/qE_8$ strictly dominates both 1D \textsc{EDEN}/\textsc{OPQuant} and Extended \textsc{RaBitQ} on $D_{\text{prod}}$, Recall@1, Recall@10, and high-IP bias (mean signed error on pairs with true inner product $> 0.15$) across every bit-width $b=1..4$.}
   \label{tab:vec_e8}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}clccccc@{}}
     \toprule
-    \textbf{Bits} & \textbf{Method} & \textbf{$D_{\text{prod}}$ (mean $\pm$ std)} & \textbf{Recall@1 (mean $\pm$ std)} & \textbf{Recall@10} & \textbf{Bias ($>0.15$)} & \textbf{Gain vs. RaBitQ / 1D} \\
+    \textbf{Bits} & \textbf{Method} & \textbf{$D_{\text{prod}}$ (mean $\pm$ std)} & \textbf{Recall@1 (mean $\pm$ std)} & \textbf{Recall@10} & \textbf{High-IP Bias} & \textbf{Gain vs. RaBitQ / 1D} \\
     \midrule
     \multirow{4}{*}{1}
       & $\textsc{TurboQuant}_{\text{prod}}$ (Haar+QJL) & $9.77\mathrm{e}{-4}$ & 0.695 & -- & -- & -- \\
       & Extended \textsc{RaBitQ} / 1D \textsc{OPQuant} & $3.675\mathrm{e}{-4} \pm 2.7\mathrm{e}{-7}$ & $0.7717 \pm 0.0094$ & 0.8013 & $-8.1\mathrm{e}{-5}$ & $1.00\times$ / $1.00\times$ \\
       & \textbf{\textsc{OPQuant}-$E_8$ (Shell-1, Haar)} & $\mathbf{3.053\mathrm{e}{-4} \pm 1.4\mathrm{e}{-7}}$ & $\mathbf{0.7822 \pm 0.0102}$ & \textbf{0.8180} & $+3.3\mathrm{e}{-5}$ & \textbf{$1.20\times$ / $1.20\times$} \\
-      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-RHT) & $3.056\mathrm{e}{-4}$ & 0.770 & -- & $-2.7\mathrm{e}{-4}$ & $1.20\times$ (zero matrix) \\
+      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-stage RHT) & $3.056\mathrm{e}{-4}$ & 0.770 & -- & $-2.7\mathrm{e}{-4}$ & $1.20\times$ (zero matrix) \\
     \midrule
     \multirow{4}{*}{2}
       & $\textsc{TurboQuant}_{\text{prod}}$ (Haar+QJL) & $3.64\mathrm{e}{-4}$ & 0.776 & -- & -- & -- \\
       & Extended \textsc{RaBitQ} (Haar) & $8.678\mathrm{e}{-5} \pm 1.1\mathrm{e}{-7}$ & $0.8800 \pm 0.0083$ & 0.8958 & $-4.3\mathrm{e}{-5}$ & $1.00\times$ \\
-      & \textsc{OPQuant}-1D int-ratio (Haar) & $8.566\mathrm{e}{-5} \pm 1.1\mathrm{e}{-7}$ & $0.8814 \pm 0.0093$ & 0.8957 & $-4.2\mathrm{e}{-5}$ & $1.01\times$ / $1.00\times$ \\
+      & \textsc{OPQuant}-1D integer-ratio (Haar) & $8.566\mathrm{e}{-5} \pm 1.1\mathrm{e}{-7}$ & $0.8814 \pm 0.0093$ & 0.8957 & $-4.2\mathrm{e}{-5}$ & $1.01\times$ / $1.00\times$ \\
       & \textbf{\textsc{OPQuant}-$E_8$ ($q{=}4$, Haar)} & $\mathbf{7.109\mathrm{e}{-5} \pm 1.2\mathrm{e}{-7}}$ & $\mathbf{0.8838 \pm 0.0085}$ & \textbf{0.9050} & $+2.7\mathrm{e}{-6}$ & \textbf{$1.22\times$ / $1.21\times$} \\
-      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-RHT) & $7.142\mathrm{e}{-5}$ & 0.879 & -- & $-1.5\mathrm{e}{-4}$ & $1.22\times$ (zero matrix) \\
+      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-stage RHT) & $7.142\mathrm{e}{-5}$ & 0.879 & -- & $-1.5\mathrm{e}{-4}$ & $1.22\times$ (zero matrix) \\
     \midrule
     \multirow{4}{*}{3}
       & $\textsc{TurboQuant}_{\text{prod}}$ (Haar+QJL) & $1.19\mathrm{e}{-4}$ & 0.863 & -- & -- & -- \\
       & Extended \textsc{RaBitQ} (Haar) & $2.500\mathrm{e}{-5} \pm 5.0\mathrm{e}{-8}$ & $0.9314 \pm 0.0044$ & 0.9405 & $-1.9\mathrm{e}{-5}$ & $1.00\times$ \\
       & \textsc{OPQuant}-1D (Haar) & $2.300\mathrm{e}{-5} \pm 4.4\mathrm{e}{-8}$ & $0.9342 \pm 0.0047$ & 0.9427 & $-1.5\mathrm{e}{-5}$ & $1.09\times$ / $1.00\times$ \\
       & \textbf{\textsc{OPQuant}-$E_8$ ($q{=}8$, Haar)} & $\mathbf{1.830\mathrm{e}{-5} \pm 3.7\mathrm{e}{-8}}$ & $\mathbf{0.9446 \pm 0.0087}$ & \textbf{0.9480} & $+6.7\mathrm{e}{-6}$ & \textbf{$1.37\times$ / $1.26\times$} \\
-      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-RHT) & $1.846\mathrm{e}{-5}$ & 0.928 & -- & $-8.4\mathrm{e}{-5}$ & $1.35\times$ (zero matrix) \\
+      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-stage RHT) & $1.846\mathrm{e}{-5}$ & 0.928 & -- & $-8.4\mathrm{e}{-5}$ & $1.35\times$ (zero matrix) \\
     \midrule
     \multirow{4}{*}{4}
       & $\textsc{TurboQuant}_{\text{prod}}$ (Haar+QJL) & $3.50\mathrm{e}{-5}$ & 0.917 & -- & -- & -- \\
       & Extended \textsc{RaBitQ} (Haar) & $7.502\mathrm{e}{-6} \pm 1.7\mathrm{e}{-8}$ & $0.9614 \pm 0.0044$ & 0.9647 & $-7.9\mathrm{e}{-6}$ & $1.00\times$ \\
       & \textsc{OPQuant}-1D (Haar) & $6.161\mathrm{e}{-6} \pm 1.3\mathrm{e}{-8}$ & $0.9647 \pm 0.0060$ & 0.9678 & $-5.6\mathrm{e}{-6}$ & $1.22\times$ / $1.00\times$ \\
       & \textbf{\textsc{OPQuant}-$E_8$ ($q{=}16$, Haar)} & $\mathbf{4.807\mathrm{e}{-6} \pm 5.2\mathrm{e}{-9}}$ & $\mathbf{0.9699 \pm 0.0054}$ & \textbf{0.9714} & $+2.6\mathrm{e}{-6}$ & \textbf{$1.56\times$ / $1.28\times$} \\
-      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-RHT) & $4.835\mathrm{e}{-6}$ & 0.963 & -- & $-2.0\mathrm{e}{-5}$ & $1.55\times$ (zero matrix) \\
+      & \textsc{OPQuant}-$E_8$ + $H_3 \otimes H_{512}$ (2-stage RHT) & $4.835\mathrm{e}{-6}$ & 0.963 & -- & $-2.0\mathrm{e}{-5}$ & $1.55\times$ (zero matrix) \\
     \bottomrule
   \end{tabular}
   }
@@ -432,7 +418,7 @@ We then test Theorem~\ref{thm:rate_law}(2)'s zero-shot two-probe rule across six
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lccccccccc@{}}
     \toprule
-    \textbf{Model} & \textbf{Transform ($D$)} & \textbf{Cal.} & $\hat{\gamma}$ ($\Delta b^*$) & \textbf{$B{=}6$ Pred / Emp} & \textbf{$B{=}6$ Reg.} & \textbf{$B{=}8$ Pred / Emp} & \textbf{$B{=}8$ Reg.} & \textbf{Fixed-2b} & \textbf{Sym.} \\
+    \textbf{Model} & \textbf{Transform ($D$)} & \textbf{Calib.} & $\hat{\gamma}$ ($\Delta b^*$) & \textbf{$B{=}6$ Pred. / Oracle} & \textbf{$B{=}6$ Regret} & \textbf{$B{=}8$ Pred. / Oracle} & \textbf{$B{=}8$ Regret} & \textbf{Fixed 2b} & \textbf{Symmetric} \\
     \midrule
     \texttt{Qwen2.5-3B}$^*$ & \textsc{FWHT-128} & 4.0s & 339.1 ($+4.20$) & \texttt{K4/V2} / \texttt{K4/V2} & 1.000$\times$ & \texttt{K6/V2} / \texttt{K6/V2} & 1.000$\times$ & 1.956$\times$ & 24.46$\times$ \\
     \texttt{Qwen3-4B-Inst.} & \textsc{FWHT-128} & 4.4s & 17.8 ($+2.08$) & \texttt{K4/V2} / \texttt{K4/V2} & 1.000$\times$ & \texttt{K5/V3} / \texttt{K5/V3} & 1.000$\times$ & 1.000$\times$ & 5.13$\times$ \\
@@ -473,7 +459,7 @@ Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main
   \centering
   \footnotesize
   \setlength{\tabcolsep}{4.5pt}
-  \caption{\textbf{Cross-model LLM evaluation (single RTX~3090, 24~GB).} Packed bpe includes all scales and metadata. \textbf{Top:} Dense GQA models on 8K WikiText-103 KL, GSM8K ($n=100$, greedy), Clean RULER 32K (6 queries/method), and LongBench-E ($n=312$, 13 tasks). \textbf{Bottom:} Million-token serving on \texttt{Qwen4-35B-A3B} (all 10,240 experts + MTP; 1M RULER $= 5$ randomized seeds $\times$ 3 tasks $= 15$ queries with Wilson 95\% CI).}
+  \caption{\textbf{Cross-model LLM evaluation (single RTX~3090, 24~GB).} Packed bpe includes all scales and metadata. \textbf{Top:} Dense GQA models on 8K WikiText-103 KL, GSM8K ($n=100$, greedy), Clean RULER 32K (6 queries/method), and LongBench-E ($n=312$, 13 tasks). \textbf{Bottom:} Million-token serving on \texttt{Qwen4-35B-A3B} (all 10,240 experts resident in VRAM; 1M RULER $= 5$ randomized seeds $\times$ 3 tasks $= 15$ queries with Wilson 95\% CI).}
   \label{tab:llm_main}
   \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lccccccc@{}}
@@ -487,14 +473,14 @@ Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main
     \textsc{PolyKV} (\texttt{K8/V3}) & 5.500 & 0.0113 & 89.0\% & 100.0\% & 0.0083 & 86.0\% & -- \\
     \textbf{\textsc{OPQuant} $E_8$ (\texttt{K5/V3})} & \textbf{4.125} & \textbf{0.0208} & -- & -- & \textbf{0.0092} & -- & -- \\
     \textbf{\textsc{OPQuant} 1D (\texttt{K5/V3})} & \textbf{4.125} & 0.0317 & \textbf{89.0\%} & \textbf{100.0\%} & 0.0131 & 82.0\% & 49.46 \\
-    \textbf{\textsc{OPQuant} $E_8$ + Axis-2/6 Fisher} & \textbf{3.625} & \textbf{0.0402} & -- & -- & \textbf{0.0142} & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ + Per-Layer Fisher} & \textbf{3.625} & \textbf{0.0402} & -- & -- & \textbf{0.0142} & -- & -- \\
     \textbf{\textsc{OPQuant} $E_8$ (\texttt{K4/V3}, uniform layers)} & \textbf{3.625} & -- & -- & -- & 0.0156 & -- & -- \\
     \textsc{TurboQuant} (3.5b, official) & 3.625 & 0.1105 & 75.0\% & 91.7\% & 0.0223 & 82.0\% & 49.21 \\
-    Uniform \textsc{FWHT} \texttt{K3/V3} (blk32) & 3.500 & 0.3325 & 58.0\% & 58.3\% & -- & -- & -- \\
-    \textbf{\textsc{OPQuant} $E_8$ (blk32 K4 / $E_8$ V2)} & \textbf{3.313} & \textbf{0.0616} & \textbf{90.0\%} & -- & -- & -- & -- \\
-    \textbf{\textsc{OPQuant} 1D (blk32 K4 / int V2)} & \textbf{3.313} & 0.0701 & 82.0\% & \textbf{100.0\%} & 0.0469 & \textbf{86.0\%} & \textbf{50.44} \\
+    Uniform \textsc{FWHT} \texttt{K3/V3} (block-32) & 3.500 & 0.3325 & 58.0\% & 58.3\% & -- & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ (block-32 K4 / $E_8$ V2)} & \textbf{3.313} & \textbf{0.0616} & \textbf{90.0\%} & -- & -- & -- & -- \\
+    \textbf{\textsc{OPQuant} 1D (block-32 K4 / 1D V2)} & \textbf{3.313} & 0.0701 & 82.0\% & \textbf{100.0\%} & 0.0469 & \textbf{86.0\%} & \textbf{50.44} \\
     \textsc{KIVI} 2-bit ($g{=}32, R{=}128$) & 3.219 & 0.1277 & 91.0\% & 84.7\% & 0.1856 & 85.0\% & 48.22 \\
-    \textbf{\textsc{OPQuant} $E_8$ + Axis-2/6 Fisher} & \textbf{3.122} & -- & -- & -- & \textbf{0.0278} & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ + Per-Layer Fisher} & \textbf{3.122} & -- & -- & -- & \textbf{0.0278} & -- & -- \\
     \textbf{\textsc{OPQuant} $E_8$ (per-head \texttt{K4/V2})} & \textbf{3.125} & \textbf{0.1019} & -- & -- & 0.0395 & -- & -- \\
     \textbf{\textsc{OPQuant} 1D (per-head \texttt{K4/V2})} & \textbf{3.125} & 0.1277 & 83.0\% & 95.8\% & 0.0507 & -- & -- \\
     Symmetric \texttt{K3/V3} (per-head) & 3.125 & 0.5422 & -- & -- & -- & -- & -- \\
@@ -502,12 +488,12 @@ Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main
     \textbf{\textsc{OPQuant} $E_8$ mixed-radix ($q_V{=}3$)} & \textbf{2.917} & \textbf{0.1607} & -- & -- & -- & -- & -- \\
     \textsc{TurboQuant} (2.5b, official) & 2.625 & 2.1673 & 11.0\% & -- & 0.1213 & 80.0\% & 46.65 \\
     \midrule
-    \multicolumn{8}{c}{\textbf{Million-Token Consumer-GPU Serving (\texttt{Qwen4-35B-A3B}, RTX~3090 24~GB, 100\% VRAM + MTP)}} \\
+    \multicolumn{8}{c}{\textbf{Million-Token Consumer-GPU Serving (\texttt{Qwen4-35B-A3B}, RTX~3090 24~GB, 100\% VRAM)}} \\
     \midrule
-    \textbf{Configuration} & \textbf{KV + Idx (1M)} & \textbf{Free VRAM} & \textbf{NIAH / Math / Conv} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M} & \textbf{Prefill (1M)} \\
+    \textbf{Configuration} & \textbf{1M KV + Indexer} & \textbf{Free VRAM} & \textbf{Passkey / Math / Conv.} & \textbf{RULER 128K} & \textbf{RULER 512K} & \textbf{RULER 1M} & \textbf{Prefill (1M)} \\
     \midrule
-    \texttt{q4\_0} (\texttt{K4/V4} + FP32 idx) & 6.88 GiB (7.14 tot) & OOM (1M) & 3/3 / PASS / 5/5 (640K) & 100.0\% (3/3) & 100.0\% (3/3) & OOM & OOM \\
-    \textbf{\textsc{OPQuant} (K4/V2 + Q8 idx)} & \textbf{4.46 GiB (4.73 tot)} & \textbf{215 MiB (1M)} & \textbf{3/3 / PASS / 5/5 (1M)} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{15/15 [79.6, 100]\%} & \textbf{1,174 tok/s} \\
+    \texttt{q4\_0} (\texttt{K4/V4} + FP32 indexer) & 6.88 GiB (7.14 total) & OOM (1M) & 3/3 / PASS / 5/5 (640K) & 100.0\% (3/3) & 100.0\% (3/3) & OOM & OOM \\
+    \textbf{\textsc{OPQuant} (K4/V2 + 8-bit indexer)} & \textbf{4.46 GiB (4.73 total)} & \textbf{215 MiB (1M)} & \textbf{3/3 / PASS / 5/5 (1M)} & \textbf{100.0\% (3/3)} & \textbf{100.0\% (3/3)} & \textbf{15/15 [79.6, 100]\%} & \textbf{1,174 tok/s} \\
     \bottomrule
   \end{tabular}
   }
@@ -522,9 +508,9 @@ Figure~\ref{fig:axis16}, Figure~\ref{fig:llm_1m}(a), and Table~\ref{tab:llm_main
 \subsection{Axis 6: Sparse Support and Million-Token Serving on One 24~GB GPU}
 \label{sec:exp_1m}
 
-As a full-scale systems instantiation of the six-axis framework, we deploy fused Ampere (\texttt{sm\_86}) CUDA kernels for \textsc{OPQuant} inside a C++/CUDA inference engine serving \texttt{Qwen4-35B-A3B} (10 sparse QSA layers, 2 KV heads/layer, $D=256$, all 10,240 experts + MTP resident in VRAM) on a single 24~GB RTX~3090 (Table~\ref{tab:llm_main} bottom and Figure~\ref{fig:llm_1m}b--c).
+As a full-scale systems instantiation of the six-axis framework, we deploy fused Ampere (\texttt{sm\_86}) CUDA kernels for \textsc{OPQuant} inside a C++/CUDA inference engine serving \texttt{Qwen4-35B-A3B} (10 query-sparse attention layers, 2 KV heads/layer, $D=256$, all 10,240 MoE experts and multi-token prediction heads resident in VRAM) on a single 24~GB RTX~3090 (Table~\ref{tab:llm_main} bottom and Figure~\ref{fig:llm_1m}b--c).
 
-At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routing indexers requires 6.88~GiB (7.14~GiB with 0.266~GiB shared RoPE and page tables) and OOMs past 655K tokens. Combining asymmetric KV compression (4.141~GiB) with Axis~6 per-row \texttt{Q8} sparse-indexer compression ($1.250 \to 0.322$~GiB, exact $3.88\times$) shrinks the total 1M-token attention footprint to \textbf{4.463~GiB} (4.729~GiB with shared RoPE/pages), fitting completely inside 24~GB VRAM with 215~MiB free. The engine sustains 1,174~tok/s prefill and 118.9~tok/s MTP decode, passes 3/3 passkeys, buried math (\$549), and 5/5 conversation recall at 1,040,000 tokens, ties \texttt{q4\_0} on AA-LCR v1.1 ($2/17$ vs. $2/17$ exact match), and achieves \textbf{15/15 exact passes} across 5 randomized seeds $\times$ 3 RULER tasks at 1M context ($\approx 951\text{K}$ prefix; Wilson 95\% CI $[79.6\%, 100\%]$).
+At $N = 1{,}048{,}576$ tokens, baseline \texttt{q4\_0} KV plus FP32 sparse-routing indexers requires 6.88~GiB (7.14~GiB with 0.266~GiB shared RoPE and page tables) and OOMs past 655K tokens. Combining asymmetric KV compression (4.141~GiB) with Axis~6 per-row \texttt{Q8} sparse-indexer compression ($1.250 \to 0.322$~GiB, exact $3.88\times$) shrinks the total 1M-token attention footprint to \textbf{4.463~GiB} (4.729~GiB with shared RoPE/pages), fitting completely inside 24~GB VRAM with 215~MiB free. The engine sustains 1,174~tok/s prefill and 118.9~tok/s multi-token decode, passes 3/3 passkeys, buried math (\$549), and 5/5 conversation recall at 1,040,000 tokens, ties \texttt{q4\_0} on the AA-LCR long-context reasoning benchmark ($2/17$ vs. $2/17$ exact match), and achieves \textbf{15/15 exact passes} across 5 randomized seeds $\times$ 3 RULER tasks at 1M context ($\approx 951\text{K}$ prefix; Wilson 95\% CI $[79.6\%, 100\%]$).
 
 % ==============================================================================
 \section{Conclusion}
@@ -559,7 +545,7 @@ Running \texttt{scripts/verify\_lean.sh} on Lean \texttt{v4.36.0} with Mathlib b
     \toprule
     \textbf{Module / Theorems} & \textbf{Verified Statement} \\
     \midrule
-    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/OptimalAxisTheory.lean} (9) : Minimax, Mixed-Radix, $E_8$, and Axis-2/6 Decoupling}} \\
+    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/OptimalAxisTheory.lean} (9): Minimax, Mixed-Radix, $E_8$, and Axis-2/6 Decoupling}} \\
     \quad \texttt{ortho\_pair\_r3\_minimax}, \texttt{o3\_minimax\_\allowbreak incoherence}, \texttt{householder3\_\allowbreak orthogonal\_and\_minimax} & Exact $O(3)$ minimax $\max|Q_{ij}| \ge 2/3$ saturated by $H_3 = I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top$ \\
     \quad \texttt{kronecker\_orthogonal\_and\_incoherence} & $A\otimes B$ orthogonality and global $\mu(H_3\otimes H_{2^k}) = 2/\sqrt{3D}$ \\
     \quad \texttt{mixed\_radix\_rounding\_penalty\_bound}, \texttt{mixed\_radix\_step\_3\_2\_concrete} & Snapping penalty $\le (r+1/r)/2$; $<1.021\times$ ($<0.09$~dB) for ratio $3/2$ \\
@@ -567,13 +553,13 @@ Running \texttt{scripts/verify\_lean.sh} on Lean \texttt{v4.36.0} with Mathlib b
     \quad \texttt{nested\_voronoi\_coset\_bijection} & Exact algebraic injectivity of Conway-Sloane $\Lambda / q\Lambda$ on $\{0,\dots,q-1\}^m$ \\
     \quad \texttt{decoupled\_axis2\_axis6\_factorization} & Exact $2L$-tensor KKT split into Axis-2 global $\gamma$ + zero-sum Axis-6 offsets \\
     \midrule
-    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/UnifiedQuantTheory.lean} (11) : Parabola, Stochastic Rounding, and Flat Basin}} \\
+    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/UnifiedQuantTheory.lean} (11): Parabola, Stochastic Rounding, and Flat Basin}} \\
     \quad \texttt{universal\_bias\_mse\_\allowbreak pareto\_parabola}, \texttt{zero\_bias\_unique\_\allowbreak nmse\_minimum}, \texttt{unbiased\_inflation\_and\_\allowbreak codebook\_equivalence} & Exact right-triangle parabola $\mathrm{NMSE}(s) = (1-\alpha) + (\mathrm{Bias}+1-\alpha)^2/\alpha$ and codebook equivalence \\
     \quad \texttt{stochastic\_rounding\_\allowbreak unbiased\_and\_variance}, \texttt{\_ge\_deterministic}, \texttt{\_avg\_variance\_double}, \texttt{projection\_beats\_\allowbreak stochastic\_dithering\_regime} & $2\times$ non-subtractive rounding floor ($\Delta^2/6$ vs. $\Delta^2/12$) vs. $1/\alpha < 2$ ($\alpha > 1/2$) \\
     \quad \texttt{two\_probe\_gamma\_\allowbreak exact\_recovery}, \texttt{gamma\_estimation\_\allowbreak robustness\_law}, \texttt{\_concrete\_bounds} & Two-probe $\gamma$ recovery and $(\sqrt{\rho}+1/\sqrt{\rho})/2 < 1.061$ ($2\times$ error) \\
     \quad \texttt{sign\_flip\_second\_moment\_isotropy} & Exact off-diagonal cancellation $\sum_\sigma \sigma_i\sigma_j = 2^D\delta_{ij}$ \\
     \midrule
-    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/PlatonicLimits.lean} (9) : Information-Theoretic Bounds}} \\
+    \multicolumn{2}{@{}l}{\textbf{\texttt{OPQ/PlatonicLimits.lean} (9): Information-Theoretic Bounds}} \\
     \quad \texttt{orthogonal\_incoherence\_lower\_bound}, \texttt{\_exists}, \texttt{integer\_ridge\_rounding\_penalty\_bound} & Unitary $\mu(H) \ge 1/\sqrt{D}$ saturation and $5/4$ integer bit rounding bound \\
     \quad \texttt{panter\_dite\_factorization\_and\_bounds}, \texttt{sym4\_shannon\_entropy\_le\_two} & 1D $\frac{\sqrt{3}\pi}{2} = \frac{\pi e}{6}\cdot\frac{3\sqrt{3}}{e}$ factorization and $H(p) \le 2$ ceiling \\
     \quad \texttt{multidim\_waterfilling\_\allowbreak lower\_bound}, \texttt{\_attains\_minimum}, \texttt{\_gm\_am\_ratio}, \texttt{kkt\_nonneg\_\allowbreak waterfilling\_optimal} & $M$-unit KKT water-filling $\mathrm{GM}/\mathrm{AM}$ gain and sparse eviction boundary \\
