@@ -68,6 +68,27 @@
   \end{tcolorbox}%
 }
 
+\newcounter{propcnt}
+\newenvironment{propbox}[2]{%
+  \refstepcounter{propcnt}%
+  \label{#2}%
+  \begin{tcolorbox}[
+    colback=lemmabg,
+    colframe=opqdark,
+    coltitle=white,
+    fonttitle=\bfseries\footnotesize,
+    title={Proposition~\thepropcnt: #1},
+    boxrule=0.75pt,
+    arc=2pt,
+    left=6pt,right=6pt,top=4pt,bottom=4pt,
+    toptitle=2.5pt,bottomtitle=2.5pt,
+    before skip=6pt,after skip=6pt
+  ]%
+  \footnotesize
+}{%
+  \end{tcolorbox}%
+}
+
 \newenvironment{theorembox}[2]{%
   \refstepcounter{thmcnt}%
   \label{#2}%
@@ -142,7 +163,7 @@
     \noindent\textbf{Abstract.}\;
     Online vector quantization compresses high-dimensional embeddings and Transformer key-value (KV) caches on the fly, without offline training. Existing methods typically choose a rotation, a scalar quantizer, and a precision split in isolation, leaving a sizable gap to information-theoretic limits. We present \textsc{OPQuant}, a unified quantization framework built by decomposing online compression into six independent axes: orthogonal basis design, asymmetric rate allocation, scalar rescaling, lattice packing, shaping, and sparse support.
 
-    Solving each axis from first principles yields simple, lookup-table-free algorithms that close the main bottlenecks of scalar methods. We establish minimax zero-storage Kronecker rotations for factored dimensions, exact scalar rescaling that achieves unbiased inner products without a separate residual sketch, and bijective $m$-dimensional nested Voronoi lattices ($\Lambda/q\Lambda$) that simultaneously reduce packing and shaping losses at fixed rate. For attention, a two-probe calibration rule predicts each model's optimal key-to-value precision split in seconds and decouples cleanly from per-layer and sparse-support allocation. All analytical bounds are formally verified in Lean~4. Instantiated with Hadamard/Householder transforms and $E_8$ lattices, \textsc{OPQuant} consistently improves over scalar baselines in accuracy and memory across nearest-neighbor search, six LLM architectures, and million-token inference on a single 24~GB GPU.
+    Solving each axis from first principles yields simple, lookup-table-free algorithms that close the main bottlenecks of scalar methods. We establish zero-storage Kronecker rotations for factored dimensions (including an exact $O(3)$ minimax Householder factor), exact scalar rescaling that achieves unbiased inner products without a separate residual sketch, and radial-companded $m$-dimensional nested Voronoi lattices ($\Lambda/q\Lambda$) that reduce packing and shaping losses at fixed rate with zero per-block scale overhead. For attention, a two-probe calibration rule predicts each model's optimal key-to-value precision split in seconds and decouples cleanly from per-layer and sparse-support allocation. All analytical bounds are formally verified in Lean~4. In preregistered tests across six LLM architectures, two-probe calibration matches or ties the empirical oracle on 11/12 checks ($1.021\times$ mean regret). Instantiated with Hadamard/Householder transforms and $E_8$ lattices, \textsc{OPQuant} consistently outperforms prior scalar and nested-lattice baselines across nearest-neighbor search, dense LLM benchmarks (\texttt{Phi-3.5-mini}, \texttt{Qwen3-4B}, \texttt{Llama-3.1-8B}), and million-token single-GPU serving (\texttt{Qwen4-35B-A3B} on one 24~GB RTX~3090).
   \end{quote}
   \vspace{8pt}
 }]
@@ -178,7 +199,7 @@ Given a stream of vectors $x \in \mathbb{R}^D$ (or Key-Value pairs $(k_i, v_i) \
 Existing quantization methods occupy specific corners of this six-axis design space, divided largely between rotated vector search and LLM KV-cache compression (Table~\ref{tab:prior_art}).
 
 \paragraph{Rotated Vector Quantization and Stochastic Rounding.}
-\textsc{QSGD} \citep{alistarh2017qsgd} removes quantization bias through coordinate-wise non-subtractive randomized rounding. \textsc{EDEN} \citep{vargaftik2022eden} introduced rotated Gaussian Lloyd-Max quantization with both MSE-optimal scaling and unbiased inner-product projection scaling $s_{\text{ip}} = \|x\|_2^2/\langle Rx, Q(Rx)\rangle$. \citet{benbasat2026turboquant} later showed that \textsc{EDEN}-unbiased dominates $\textsc{TurboQuant}_{\text{prod}}$ \citep{zandieh2025turboquant} (their unbiased inner-product variant, distinct from $\textsc{TurboQuant}_{\text{mse}}$), which spends one bit on a separate Johnson-Lindenstrauss sign sketch \citep{zandieh2024qjl}. Independently, \textsc{RaBitQ} \citep{gao2024rabitq} and Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} paired projection rescaling with uniform integer grids and an $O(D\log D)$ rescaling search, while \textsc{PolarQuant} \citep{han2025polarquant} uses recursive polar transforms. To replace dense $O(D^2)$ Haar rotations with $O(D\log D)$ fast transforms, \textsc{DASHQuant} \citep{feng2026dashquant}, \citet{benbasat2026rht}, and \textsc{TORQUE} \citep{benbasat2026torque} analyzed single- and multi-stage randomized Hadamard transforms (RHTs), additive dithering, and outlier handling. All of these operate on scalar ($m=1$) coordinates and symmetric bit budgets.
+\textsc{QSGD} \citep{alistarh2017qsgd} removes quantization bias through coordinate-wise non-subtractive randomized rounding. \textsc{EDEN} \citep{vargaftik2022eden} introduced rotated Gaussian Lloyd-Max quantization with both MSE-optimal scaling and unbiased inner-product projection scaling $s_{\text{ip}} = \|x\|_2^2/\langle Rx, Q(Rx)\rangle$. \citet{benbasat2026turboquant} later showed that \textsc{EDEN}-unbiased dominates $\textsc{TurboQuant}_{\text{prod}}$ \citep{zandieh2025turboquant} (their unbiased inner-product variant, distinct from $\textsc{TurboQuant}_{\text{mse}}$), which spends one bit on a separate Johnson-Lindenstrauss sign sketch \citep{zandieh2024qjl}. Independently, \textsc{RaBitQ} \citep{gao2024rabitq} and Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} paired projection rescaling with uniform integer grids and an $O(D\log D)$ rescaling search, while \textsc{PolarQuant} \citep{han2025polarquant} uses recursive polar transforms. To replace dense $O(D^2)$ Haar rotations with $O(D\log D)$ fast transforms, \textsc{DASHQuant} \citep{feng2026dashquant}, \citet{benbasat2026rht}, and \textsc{TORQUE} \citep{benbasat2026torque} analyzed single- and multi-stage randomized Hadamard transforms (RHTs), additive dithering, and outlier handling. For LLM weights and activations, \textsc{QuIP\#} \citep{tseng2024quipsharp} and \textsc{QuaRot} \citep{ashkboos2024quarot} handle non-power-of-two dimensions via Kronecker products with known Hadamard matrices (such as Paley $H_{12}$). Most closely related on Axes~4--5, \textsc{NestQuant} \citep{savkin2025nestquant} applies Conway-Sloane nested $E_8$ Voronoi lattices ($E_8 \cap q\mathcal{V}_{E_8}$) to LLM weights, activations, and KV caches, avoiding 8D overload via a union of $k$ differently scaled Voronoi codes $\bigcup_{t=1}^k \beta_t (E_8 \cap q\mathcal{V}_{E_8})$ whose scale sets $\{\beta_t\}$ are fitted per layer via dynamic programming on calibration data. Unlike \textsc{OPQuant}, \textsc{NestQuant} applies symmetric KV bit-rates and does not pair nested lattices with zero-bit unbiased inner-product scaling $s_{\text{ip}}$ or predictive asymmetric allocation.
 
 \paragraph{KV-Cache Compression.}
 \textsc{KIVI} \citep{liu2024kivi} quantizes unrotated Keys per channel and Values per token to 2 bits while retaining recent tokens in a \texttt{BF16} residual buffer. \textsc{KVQuant} \citep{hooper2024kvquant} adds pre-RoPE per-channel Key quantization, non-uniform datatypes, and sparse outlier extraction. \textsc{AsymKV} \citep{tao2025asymkv} varies Key and Value bit-widths across layers without rotation, and \textsc{PolyKV} \citep{patel2026polykv} pairs unrotated 8-bit Keys with rotated 3-bit Values. Across both literatures, rotation, rate allocation, rescaling, and packing are typically selected as coupled heuristics rather than decoupled axes.
@@ -202,7 +223,8 @@ Existing quantization methods occupy specific corners of this six-axis design sp
     Extended \textsc{RaBitQ} \citep{gao2025extendedrabitq,gao2026revisiting} & Haar / Hadamard & Symmetric & $s_{\text{ip}}$ & 1D uniform grid & Uniform \\
     \textsc{DASHQuant} \citep{feng2026dashquant} & 1-stage RHT & Symmetric & Dithered & 1D uniform & Uniform \\
     \textsc{TurboQuant}$_{\text{prod}}$ \citep{zandieh2025turboquant} & Dense Haar & Symmetric & $(b{-}1)$ + QJL & 1D Lloyd-Max & Uniform \\
-    \textbf{OPQuant (Ours)} & \textbf{Kronecker} & \textbf{Asymmetric} & \textbf{Continuous $s(\lambda)$} & \textbf{$m$D $\Lambda/q\Lambda$} & \textbf{KKT / sparse} \\
+    \textsc{NestQuant} \citep{savkin2025nestquant} & Hadamard & Symmetric & MSE & $m$D $\Lambda/q\Lambda$ (union-$k$) & Uniform \\
+    \textbf{OPQuant (Ours)} & \textbf{Kronecker} & \textbf{Asymmetric} & \textbf{Continuous $s(\lambda)$} & \textbf{$m$D $\Lambda/q\Lambda$ (companded)} & \textbf{KKT / sparse} \\
     \bottomrule
   \end{tabular}
   }
@@ -236,7 +258,7 @@ For the smallest non-trivial odd factor $r = 3$, no $3\times 3$ orthogonal matri
 Every orthogonal matrix $Q \in O(3)$ satisfies $\max_{i,j}|Q_{ij}| \ge \frac{2}{3}$. Moreover, the symmetric Householder reflector $H_3 := I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top$ is orthogonal, involutive ($H_3^2 = I_3$), and uniquely attains this lower bound with $\mu(H_3) = \frac{2}{3}$. \prooflink{l2}{app:proof_o3}
 \end{lemmabox}
 
-Combining Lemmas~\ref{lem:kronecker} and~\ref{lem:o3_minimax} gives $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions for every $D = 3\cdot 2^k$ (Figure~\ref{fig:axis1_incoh}). Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$.
+Combining Lemmas~\ref{lem:kronecker} and~\ref{lem:o3_minimax} gives $\mu(H_3 \otimes H_{2^k}) = \frac{2}{\sqrt{3D}}$ in $O(D\log D)$ additions with zero stored matrix and involutive symmetry ($H_D^\top = H_D$) for every $D = 3\cdot 2^k$ (Figure~\ref{fig:axis1_incoh}). Whenever $4 \mid D$ (including $D=96=12\cdot 8$ and $D=1536=12\cdot 128$), Kronecker products with known Hadamard matrices such as Paley $H_{12} \otimes H_{2^k}$ \citep{tseng2024quipsharp,ashkboos2024quarot} attain the universal lower bound $1/\sqrt{D}$ ($13.4\%$ lower incoherence than $H_3 \otimes H_{2^k}$) at the cost of storing a non-symmetric $12\times 12$ sign matrix; we benchmark both directly in Section~\ref{sec:experiments}. Multiplying by uniform random $\pm 1$ signs $\Sigma$ cancels all off-diagonal second moments ($\sum_\sigma \sigma_i\sigma_j = 2^D \delta_{ij}$), turning any $H_D$ into a zero-matrix $k$-stage randomized transform $H_D \Sigma_k \cdots H_D \Sigma_1$.
 
 \begin{figure}[t]
   \centering
@@ -300,15 +322,15 @@ Figure~\ref{fig:axes45_zador} shows the exact role of dimension $m$: at $m=1$ ($
 
 A general $m$-dimensional vector quantizer requires an exponentially large centroid table. Any lattice $\Lambda = B\mathbb{Z}^m$ equipped with an algebraic nearest-point decoder $Q_\Lambda$ avoids tables completely: to turn infinite $\Lambda$ into a finite fixed-rate codebook of exact size $q^m$ (rate $b = \log_2 q$ bits/coordinate for any integer radix $q \ge 2$), we fold $\Lambda$ modulo its coarse sublattice $q\Lambda$ via a shifted nested Voronoi code $(\Lambda - a) / q\Lambda$ \citep{conway1982fast}.
 
-\begin{theorembox}{Nested Voronoi Coset Bijection}{thm:voronoi_bijection}
+\begin{propbox}{Conway-Sloane Nested Voronoi Bijection \citep{conway1982fast}}{prop:voronoi_bijection}
 Let $B \in \mathbb{R}^{m\times m}$ be invertible ($B^{-1} B = I_m$), $q \ge 1$ an integer radix, $a \in \mathbb{R}^m$ any shift vector, and $u : \{0, \dots, q-1\}^m \to \mathbb{Z}^m$ any integer quotient map (in particular, the integer coordinates of $Q_\Lambda((Bk - a)/q)$). Then the codeword map
 \begin{equation}
   c(k) \;=\; (Bk - a) - q B u(k), \qquad k \in \{0, \dots, q-1\}^m,
 \end{equation}
 is strictly injective with exact algebraic inverse $k = \big(B^{-1}(c(k) + a)\big) \bmod q$. \prooflink{t2}{app:proof_voronoi}
-\end{theorembox}
+\end{propbox}
 
-Composing this exact $q^m$-codeword nested lattice with a closed-form power-law radial compander $r \mapsto \beta r^{\gamma_{\text{rad}}}$ yields a smooth, zero-LUT fixed-rate codebook family at any radix $q \ge 2$. At the $m=1$ scalar endpoint, snapping 2-bit Gaussian Lloyd-Max centroids onto exact integer ratios $\{-10, -3, +3, +10\}\cdot d$ ($d = 0.15104176\,\mathrm{RMS}$) incurs excess MSE bounded by $\delta^2 < 1.2\times 10^{-7}$ ($<0.00011\%$ relative) by the Pythagorean Lloyd-cell decomposition $\sum(x_i - \tilde{c}_j)^2 \le \sum(x_i - c_j^*)^2 + n\delta^2$.
+In finite dimension $m$, Gaussian norms do not concentrate tightly enough for a single linear Voronoi scale $\beta$. \textsc{NestQuant} \citep{savkin2025nestquant} addresses overload by taking a union of $k$ scaled Voronoi codes $\bigcup_{t=1}^k \beta_t (\Lambda \cap q\mathcal{V}_\Lambda)$ (spending $\frac{1}{m}\log_2 k$ extra bits per coordinate on per-block scale indices calibrated by dynamic programming). \textsc{OPQuant} instead composes Proposition~\ref{prop:voronoi_bijection} with a closed-form power-law radial compander $r \mapsto \beta r^{\gamma_{\text{rad}}}$ calibrated once on synthetic $\mathcal{N}(0, I_m)$, requiring zero calibration data and zero per-block scale overhead at any radix $q \ge 2$. At the $m=1$ scalar endpoint, snapping 2-bit Gaussian Lloyd-Max centroids onto exact integer ratios $\{-10, -3, +3, +10\}\cdot d$ ($d = 0.15104176\,\mathrm{RMS}$) incurs excess MSE bounded by $\delta^2 < 1.2\times 10^{-7}$ ($<0.00011\%$ relative) by the Pythagorean Lloyd-cell decomposition $\sum(x_i - \tilde{c}_j)^2 \le \sum(x_i - c_j^*)^2 + n\delta^2$.
 
 \subsection{Asymmetric Rate Allocation Across Tensors and Layers}
 
@@ -344,7 +366,7 @@ All analytical results in Sections~\ref{sec:basis_scaling} and~\ref{sec:packing_
 Combining the six decoupled solutions yields a single hardware-agnostic parameterized operator $\mathcal{Q}_{\text{OPQ}}(\mathcal{T}, q, g, \lambda, \Lambda)$:
 \begin{enumerate}
   \item \textbf{Orthogonal Transform $\mathcal{T}$ (Axis 1):} Applies a zero-storage orthogonal transform built from Kronecker composition (Lemma~\ref{lem:kronecker}), optionally composed with random $\pm 1$ sign flips ($k$-stage RHT) when unbiased inner-product estimation is required. Whenever $\mathcal{T}$ is symmetric and involutive ($\mathcal{T}^\top = \mathcal{T}$, $\mathcal{T}^2 = I$), Values remain rotated in cache and $\mathcal{T}$ executes only once on the aggregated attention output $o_{\text{rot}} = \sum_i w_i \hat{v}_{\text{rot},i}$.
-  \item \textbf{Nested Lattice Quantizer $(\Lambda, q)$ (Axes 4 \& 5):} Partitions rotated coordinates into $m$-dimensional blocks and maps each block through a radial-companded, shifted nested Voronoi code $(\Lambda - a)/q\Lambda$ at integer radix $q \ge 2$ (Theorem~\ref{thm:voronoi_bijection}), recovering exact integer indices $k \in \{0, \dots, q-1\}^m$ with zero lookup tables and $O(1)$ random access. Setting $m = 1$ ($\Lambda = \mathbb{Z}$) recovers scalar quantization as a special case.
+  \item \textbf{Nested Lattice Quantizer $(\Lambda, q)$ (Axes 4 \& 5):} Partitions rotated coordinates into $m$-dimensional blocks and maps each block through a radial-companded, shifted nested Voronoi code $(\Lambda - a)/q\Lambda$ at integer radix $q \ge 2$ (Proposition~\ref{prop:voronoi_bijection}), recovering exact integer indices $k \in \{0, \dots, q-1\}^m$ with zero lookup tables and $O(1)$ random access. Setting $m = 1$ ($\Lambda = \mathbb{Z}$) recovers scalar quantization as a special case.
   \item \textbf{Scale Granularity \& Invariant $(g, \lambda)$ (Axis 3):} Associates a single scalar multiplier with each group of $g$ coordinates using the continuous invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ (Theorem~\ref{thm:bias_mse}): $\lambda = 0$ minimizes reconstruction MSE, $\lambda = 1/2$ preserves exact Euclidean norms, and $\lambda = 1$ eliminates inner-product bias at zero extra bits.
   \item \textbf{Predictive Rate \& Support Allocation (Axes 2 \& 6):} Given a target model and memory budget $B$, two single-tensor validation probes estimate $\hat{\gamma}$ via Lemma~\ref{lem:flat_basin} and select mixed-radix levels $(q_K, q_V)$ along $b_K^* - b_V^* = \frac{1}{2}\log_2\hat{\gamma}$. When per-layer heterogeneity is active, one-pass gradient sensitivities provide zero-sum intra-Key and intra-Value offsets decoupled from $\hat{\gamma}$ via Theorem~\ref{thm:rate_law}, and sparse-attention routing metadata can be quantized orthogonally to the KV cache.
 \end{enumerate}
@@ -418,7 +440,7 @@ Three clean theoretical confirmations emerge:
 \begin{itemize}
   \item \textbf{Axis 3 ($s_{\text{ip}}$ vs. QJL):} Projection scaling cuts $D_{\text{prod}}$ $2.66\times$--$5.68\times$ below $\textsc{TurboQuant}_{\text{prod}}$ even with 1D codebooks, and $3.20\times$--$7.28\times$ when paired with $E_8$.
   \item \textbf{Axes 4 \& 5 (8D $E_8$ packing + shaping):} Bijective $E_8/qE_8$ lowers $D_{\text{prod}}$ by $16.9\%$--$22.0\%$ below 1D \textsc{EDEN}/\textsc{OPQuant} and $16.9\%$--$35.9\%$ below Extended \textsc{RaBitQ} across $b=1..4$, improving 10-seed Recall@1 by $+0.38$ to $+1.32$ percentage points and Recall@10 across every bit-width.
-  \item \textbf{Axis 1 (Global $H_3 \otimes H_{512}$ vs. dense Haar and tiled FWHT):} Two-stage RHT using zero-matrix $H_3 \otimes H_{512}$ matches dense $1536\times 1536$ Haar matrices to within $0.1\%$--$0.9\%$ in $D_{\text{prod}}$ across $b=1..4$, while cutting distortion $15\%$--$23\%$ and high-IP bias $15\times$ below tiled $6\times\textsc{FWHT-256}$. On RTX~3090 GPU quantization of 100K vectors, fast Hadamard transforms run $2.94\times$--$7.18\times$ faster than \textsc{TurboQuant}'s dense rotation (a speedup shared with other fast-Hadamard methods such as \textsc{RaBitQ}-FHT and \textsc{DASHQuant}).
+  \item \textbf{Axis 1 (Global $H_3 \otimes H_{512}$ vs. Paley $H_{12} \otimes H_{128}$, dense Haar, and tiled FWHT):} Across 10 independent RHT seeds, both zero-matrix $H_3 \otimes H_{512}$ and Paley $H_{12} \otimes H_{128}$ (\textsc{QuIP\#}/\textsc{QuaRot}) match dense $1536\times 1536$ Haar to within $0.1\%$--$0.3\%$ in $D_{\text{prod}}$ across $b=1..4$ (e.g., at $b=4$: $4.816\mathrm{e}{-6}$ vs. $4.810\mathrm{e}{-6}$ vs. $4.807\mathrm{e}{-6}$; Recall@1 $96.94\%$ vs. $97.06\%$ vs. $96.99\%$), while cutting distortion $15\%$--$23\%$ and high-IP bias $15\times$ below tiled $6\times\textsc{FWHT-256}$. Thus the $13.4\%$ theoretical incoherence advantage of $H_{12} \otimes H_{128}$ yields a $<0.2\%$ empirical difference in $D_{\text{prod}}$ once randomized sign flips are applied.
 \end{itemize}
 
 \subsection{Axis 2: Zero-Shot Rate Prediction Across Six LLMs}
@@ -470,7 +492,7 @@ We evaluate non-power-of-2 global mixing ($H_3 \otimes H_{32}$) on \texttt{Phi-3
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_phi35_kronecker.pdf}
-  \caption{\textbf{Axis~1 global $H_3 \otimes H_{32}$ on \texttt{Phi-3.5-mini} ($D=96$, 4K WikiText-103).} Zero-storage global mixing cuts KL by $1.18\times$ on 1D and $1.57\times$ on $E_8$ relative to tiled $3\times\textsc{FWHT-32}$.}
+  \caption{\textbf{Axis~1 global Kronecker transforms on \texttt{Phi-3.5-mini} ($D=96$, 4K WikiText-103).} Both zero-storage $H_3 \otimes H_{32}$ and Paley $H_{12} \otimes H_8$ match closely and cut KL up to $1.65\times$--$1.71\times$ below tiled $3\times\textsc{FWHT-32}$.}
   \label{fig:phi35}
 \end{figure}
 
@@ -497,18 +519,25 @@ We evaluate non-power-of-2 global mixing ($H_3 \otimes H_{32}$) on \texttt{Phi-3
     \texttt{BF16} (Oracle) & 16.000 & 0.0000 & 93.0\% & 100.0\% & 0.0000 & 85.0\% & 51.54 \\
     \textbf{\textsc{OPQuant} 1D (\texttt{K6/V4})} & \textbf{5.125} & \textbf{0.0084} & \textbf{89.0\%} & \textbf{100.0\%} & \textbf{0.0039} & \textbf{86.0\%} & -- \\
     \textsc{PolyKV} (\texttt{K8/V3}) & 5.500 & 0.0113 & 89.0\% & 100.0\% & 0.0083 & 86.0\% & -- \\
-    \textbf{\textsc{OPQuant} $E_8$ (\texttt{K5/V3})} & \textbf{4.125} & \textbf{0.0208} & -- & -- & \textbf{0.0092} & -- & -- \\
+    \textsc{NestQuant} $E_8$ (sym. $q{=}14, k{=}4$) & 4.182 & 0.0753 & -- & -- & 0.0084 & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ (\texttt{K5/V3})} & \textbf{4.125} & \textbf{0.0208} & -- & -- & 0.0092 & -- & -- \\
     \textbf{\textsc{OPQuant} 1D (\texttt{K5/V3})} & \textbf{4.125} & 0.0317 & \textbf{89.0\%} & \textbf{100.0\%} & 0.0131 & 82.0\% & 49.46 \\
-    \textbf{\textsc{OPQuant} $E_8$ + Per-Layer Fisher} & \textbf{3.625} & \textbf{0.0402} & -- & -- & \textbf{0.0142} & -- & -- \\
-    \textbf{\textsc{OPQuant} $E_8$ (\texttt{K4/V3}, uniform layers)} & \textbf{3.625} & -- & -- & -- & 0.0156 & -- & -- \\
+    \textsc{NestQuant} $E_8$ (sym. $q{=}10, k{=}4$) & 3.697 & 0.1482 & -- & -- & 0.0153 & -- & -- \\
+    \textsc{NestQuant} + Axis~2 ($q_K{=}16, q_V{=}6, k{=}4$) & 3.667 & 0.0606 & -- & -- & \textbf{0.0129} & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ + Per-Layer Fisher} & \textbf{3.625} & \textbf{0.0402} & -- & -- & 0.0142 & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ (\texttt{K4/V3}, uniform layers)} & \textbf{3.625} & 0.0731 & -- & -- & 0.0156 & -- & -- \\
     \textsc{TurboQuant} (3.5b, official) & 3.625 & 0.1105 & 75.0\% & 91.7\% & 0.0223 & 82.0\% & 49.21 \\
     Uniform \textsc{FWHT} \texttt{K3/V3} (block-32) & 3.500 & 0.3325 & 58.0\% & 58.3\% & -- & -- & -- \\
-    \textbf{\textsc{OPQuant} $E_8$ (block-32 K4 / $E_8$ V2)} & \textbf{3.313} & \textbf{0.0616} & \textbf{90.0\%} & -- & -- & -- & -- \\
-    \textbf{\textsc{OPQuant} 1D (block-32 K4 / 1D V2)} & \textbf{3.313} & 0.0701 & 82.0\% & \textbf{100.0\%} & 0.0469 & \textbf{86.0\%} & \textbf{50.44} \\
-    \textsc{KIVI} 2-bit ($g{=}32, R{=}128$) & 3.219 & 0.1277 & 91.0\% & 84.7\% & 0.1856 & 85.0\% & 48.22 \\
+    \textsc{NestQuant} $E_8$ (sym. $q{=}8, k{=}4$) & 3.375 & 0.3756 & -- & -- & 0.0270 & -- & -- \\
+    \textsc{NestQuant} + Axis~2 ($q_K{=}16, q_V{=}4, k{=}4$) & 3.375 & 0.0777 & -- & -- & 0.0253 & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ (blk32 K4 / $E_8$ V2, $R{=}128$)} & \textbf{3.511} & -- & \textbf{93.0\%} & -- & -- & -- & -- \\
+    \textbf{\textsc{OPQuant} 1D (blk32 K4 / 1D V2, $R{=}128$)} & \textbf{3.511} & -- & 90.0\% & -- & -- & -- & -- \\
+    \textbf{\textsc{OPQuant} $E_8$ (block-32 K4 / $E_8$ V2, $R{=}0$)} & \textbf{3.313} & \textbf{0.0616} & \textbf{90.0\%} & -- & -- & -- & -- \\
+    \textbf{\textsc{OPQuant} 1D (block-32 K4 / 1D V2, $R{=}0$)} & \textbf{3.313} & 0.0701 & 82.0\% & \textbf{100.0\%} & 0.0469 & \textbf{86.0\%} & \textbf{50.44} \\
+    \textsc{KIVI} 2-bit ($g{=}32, R{=}128$) & 3.219 & 0.12774 & 91.0\% & 84.7\% & 0.1856 & 85.0\% & 48.22 \\
     \textbf{\textsc{OPQuant} $E_8$ + Per-Layer Fisher} & \textbf{3.122} & -- & -- & -- & \textbf{0.0278} & -- & -- \\
     \textbf{\textsc{OPQuant} $E_8$ (per-head \texttt{K4/V2})} & \textbf{3.125} & \textbf{0.1019} & -- & -- & 0.0395 & -- & -- \\
-    \textbf{\textsc{OPQuant} 1D (per-head \texttt{K4/V2})} & \textbf{3.125} & 0.1277 & 83.0\% & 95.8\% & 0.0507 & -- & -- \\
+    \textbf{\textsc{OPQuant} 1D (per-head \texttt{K4/V2})} & \textbf{3.125} & 0.12765 & 83.0\% & 95.8\% & 0.0507 & -- & -- \\
     Symmetric \texttt{K3/V3} (per-head) & 3.125 & 0.5422 & -- & -- & -- & -- & -- \\
     \textsc{TurboQuant}-MSE (3.0b) & 3.125 & 0.4001 & 54.0\% & 0.0\% & -- & -- & -- \\
     \textbf{\textsc{OPQuant} $E_8$ mixed-radix ($q_V{=}3$)} & \textbf{2.917} & \textbf{0.1607} & -- & -- & -- & -- & -- \\
@@ -519,9 +548,10 @@ We evaluate non-power-of-2 global mixing ($H_3 \otimes H_{32}$) on \texttt{Phi-3
 \end{table*}
 
 \begin{itemize}
-  \item \textbf{Axis 1 on non-power-of-2 heads (\texttt{Phi-3.5-mini}, $D=96$):} Replacing tiled $3\times\textsc{FWHT-32}$ with zero-storage global $H_3 \otimes H_{32}$ cuts 4K WikiText KL by $1.18\times$ on 1D \texttt{K3/V3} ($0.0866 \to 0.0736$) and $1.57\times$ on $E_8$ \texttt{K3/V3} ($0.1204 \to 0.0766$, $+3.06\%$ Top-1), confirming Lemmas~\ref{lem:kronecker} and~\ref{lem:o3_minimax} inside live attention heads (Figure~\ref{fig:phi35}).
-  \item \textbf{Axes 2, 4, 5 \& 6 progressive stack on \texttt{Llama-3.1-8B}:} At matched 3.12~bpe, switching on each theoretical axis produces strictly monotonic KL drops: 1D integer \texttt{K4/V2} ($0.0507$) $\to$ $E_8$ integer \texttt{K4/V2} ($0.0395$) $\to$ $E_8$ mixed-radix following $\hat{\gamma}=4.89$ ($0.0310$) $\to$ decoupled Axis-2/6 1-pass Fisher water-filling ($0.0278$, $1.82\times$ below 1D in less memory, calibrated in $1.05$~s). At matched 3.63~bpe, \textsc{OPQuant} $E_8$ reaches KL $0.0156$ (uniform layers) and $0.0142$ (decoupled Axis-2/6), beating \textsc{TurboQuant} 3.5b ($0.0223$, official KV configuration totaling 3.625 packed bpe with FP16 norms) by $1.57\times$ at the exact same memory. On stratified LongBench-E ($n=312$, 13 tasks), \textsc{OPQuant} ($3.313$ bpe) scores \textbf{50.44}, matching \texttt{BF16} ($51.54$, 95\% CI $[-3.38, +1.18]$), \textsc{TurboQuant} 3.5b ($49.21$, CI $[-2.11, +4.90]$), and official \textsc{KIVI-2b} ($48.22$, CI $[-3.78, +7.92]$) while running $1.79\times$ faster than \textsc{TurboQuant} ($27.0$ vs. $48.2$~min).
-  \item \textbf{Asymmetric ridge, $E_8$, and decoupled Axis-2/6 on \texttt{Qwen3-4B}:} At matched per-head 3.125~bpe, 1D \textsc{OPQuant} cuts KL $4.25\times$ below symmetric \texttt{K3/V3} ($0.128$ vs. $0.542$) and $3.13\times$ below \textsc{TurboQuant}-MSE 3.0b ($0.400$), while $E_8/qE_8$ cuts KL further to $0.1019$ (and $1.52\times$ at 4.125~bpe: $0.0317 \to 0.0208$). At 3.624~bpe, decoupled Axis-2/6 Fisher ($0.78$~s) + $E_8$ reaches \textbf{KL $0.0402$} ($1.92\times$ below uniform-layer $E_8$ and $2.75\times$ below \textsc{TurboQuant} 3.5b at $0.1105$). Pairing block-32 Keys with $E_8/4E_8$ Values ($3.313$ bpe, zero residual buffer) reaches \textbf{KL $0.0616$ and $90.0\%$ GSM8K}, matching \textsc{KIVI-2b}'s short-context GSM8K ($91\%$, aided by its 128-token \texttt{BF16} residual buffer) with $2.07\times$ lower 8K WikiText KL and $100\%$ RULER 32K.
+  \item \textbf{Axis 1 on non-power-of-2 heads (\texttt{Phi-3.5-mini}, $D=96$):} Replacing tiled $3\times\textsc{FWHT-32}$ with zero-storage $H_3 \otimes H_{32}$ cuts 4K WikiText KL from $0.0840 \to 0.0751$ on 1D \texttt{K3/V3} and $0.1255 \to 0.0762$ ($1.65\times$) on $E_8$ \texttt{K3/V3}. Paley $H_{12} \otimes H_8$ (\textsc{QuIP\#}/\textsc{QuaRot}) performs comparably ($0.0751$ on 1D \texttt{K3/V3}, $0.0735$ on $E_8$ \texttt{K3/V3}, and $0.0889$ vs. $0.0843$ on $E_8$ \texttt{K4/V2}; Figure~\ref{fig:phi35}), confirming that both Kronecker lifts capture essentially the same global mixing gain while $H_3$ remains symmetric and parameter-free.
+  \item \textbf{Head-to-head vs. \textsc{NestQuant} ($E_8$ union-of-4):} Calibrating \textsc{NestQuant}'s 4-scale sets $\{\beta_t\}$ on 2K disjoint validation tokens (uncompressed packed bpe without \texttt{zstd}), symmetric \textsc{NestQuant} suffers large KL under asymmetric attention on \texttt{Qwen3-4B} ($1.298$ at $2.960$~bpe, $0.3756$ at $3.375$~bpe, $0.1482$ at $3.697$~bpe, $0.0753$ at $4.182$~bpe), where \textsc{OPQuant} $E_8$ cuts KL by $3.6\times$--$8.1\times$ in less memory ($0.1607$ at $2.917$~bpe, $0.0616$ at $3.313$~bpe, $0.0402$ at $3.625$~bpe, $0.0208$ at $4.125$~bpe). Crucially, plugging \textsc{OPQuant}'s Axis~2 asymmetric split directly into \textsc{NestQuant}'s union-of-4 codebook cuts \textsc{NestQuant}'s KL $4.84\times$ on \texttt{Qwen3-4B} ($0.3756 \to 0.0777$ at $3.375$~bpe) and reaches $0.0129$ on \texttt{Llama-3.1-8B} ($3.667$~bpe), validating the orthogonality of Axis~2 and Axis~5.
+  \item \textbf{Axes 2, 4, 5 \& 6 stack on \texttt{Llama-3.1-8B}:} At matched 3.12~bpe, switching on each axis produces monotonic KL drops: 1D \texttt{K4/V2} ($0.0507$) $\to$ $E_8$ \texttt{K4/V2} ($0.0395$) $\to$ $E_8$ mixed-radix ($0.0310$) $\to$ decoupled Axis-2/6 Fisher ($0.0278$, $1.82\times$ below 1D, calibrated in $1.05$~s). At matched 3.63~bpe, \textsc{OPQuant} $E_8$ reaches KL $0.0156$ (uniform layers) and $0.0142$ (decoupled Axis-2/6), beating \textsc{TurboQuant} 3.5b ($0.0223$, 3.625 packed bpe) by $1.57\times$. On stratified LongBench-E ($n=312$, 13 tasks), \textsc{OPQuant} ($3.313$~bpe) scores \textbf{50.44}, matching \texttt{BF16} ($51.54$, 95\% CI $[-3.38, +1.18]$), \textsc{TurboQuant} 3.5b ($49.21$, CI $[-2.11, +4.90]$), and official \textsc{KIVI-2b} ($48.22$, CI $[-3.78, +7.92]$) while running $1.79\times$ faster than \textsc{TurboQuant} ($27.0$ vs. $48.2$~min).
+  \item \textbf{Matched residual-window GSM8K ($n=100$) on \texttt{Qwen3-4B}:} At $R=0$, pairing block-32 Keys with $E_8/4E_8$ Values ($3.313$~bpe) cuts KL to $0.0616$ ($2.07\times$ below \textsc{KIVI-2b}'s $0.12774$) and raises GSM8K from $82\%$ (1D) to $90\%$ (discordant pairs $9$ vs. $1$, exact two-sided McNemar $p=0.0215$). Matching \textsc{KIVI}'s 128-token \texttt{BF16} residual window ($R=128$) lifts 1D \textsc{OPQuant} to $90\%$ ($8$ vs. $0$, $p=0.0078$) and $E_8$ \textsc{OPQuant} to \textbf{93.0\%}, matching the \texttt{BF16} oracle ($93.0\%$) and edging \textsc{KIVI-2b} ($91.0\%$, discordant $4$ vs. $2$, $p=0.6875$).
 \end{itemize}
 
 \subsection{Axis 6: Sparse Support and Million-Token Serving}
@@ -614,7 +644,7 @@ Meanwhile, $\mathrm{Bias}(s) + (1 - \alpha) = \frac{s\langle y, c\rangle}{\|y\|_
 Let $y \in [a, b]$ with $\Delta = b - a > 0$ and $p = (y-a)/\Delta \in [0, 1]$. The randomized rounding estimator $\tilde{y}$ takes value $b$ with probability $p$ and $a$ with probability $1-p$, so $\mathbb{E}[\tilde{y}] = p b + (1-p)a = y$ and $\mathrm{Var}(\tilde{y}) = p(1-p)\Delta^2 = (y-a)(b-y) \ge \min((y-a)^2, (b-y)^2)$. Averaging over uniform $y \in [a, b]$ gives $\frac{1}{\Delta}\int_0^\Delta u(\Delta - u)\,du = \frac{\Delta^2}{6} = 2\cdot\frac{\Delta^2}{12}$, exactly $2\times$ the deterministic cell variance $\Delta^2/12$. Since multiplicative projection $s_{\text{ip}}$ inflates MSE by $1/\alpha$ (Theorem~\ref{thm:bias_mse}), it strictly beats the $2\times$ floor whenever $1/\alpha < 2 \iff \alpha > 1/2$.
 \end{proof}
 
-\subsection{Proof of Theorem~\ref{thm:voronoi_bijection} (Conway-Sloane Nested Voronoi Bijection)}
+\subsection{Proof of Proposition~\ref{prop:voronoi_bijection} (Conway-Sloane Nested Voronoi Bijection)}
 \label{app:proof_voronoi}
 \begin{proof}[\proofback{t2}{Sec.~4.2} Proof]
 Suppose $c(k_1) = c(k_2)$ for $k_1, k_2 \in \{0, \dots, q-1\}^m$. Adding $a$ to both sides and multiplying on the left by $B^{-1}$ gives
@@ -665,7 +695,7 @@ All 70 machine-checked theorems and lemmas build cleanly on Lean \texttt{v4.36.0
     \quad \texttt{kronecker\_orthogonal\_and\_incoherence} & $A\otimes B$ orthogonality and global $\mu(A\otimes B) = \mu(A)\mu(B)$ (\hyperref[lem:kronecker]{Lem.~\ref{lem:kronecker}}) \\
     \quad \texttt{mixed\_radix\_rounding\_penalty\_bound}, \texttt{mixed\_radix\_step\_3\_2\_concrete} & Snapping penalty $\le (r+1/r)/2$; $<1.021\times$ ($<0.09$~dB) for ratio $3/2$ (\hyperref[lem:flat_basin]{Lem.~\ref{lem:flat_basin}}) \\
     \quad \texttt{zador\_gersho\_e8\_bounds} & Exact 8D factorization $C_8 < 1.376\times$ (packing $<1.225\times$, shaping $<1.124\times$) \\
-    \quad \texttt{nested\_voronoi\_coset\_bijection} & Exact algebraic injectivity of Conway-Sloane $\Lambda / q\Lambda$ on $\{0,\dots,q-1\}^m$ (\hyperref[thm:voronoi_bijection]{Thm.~\ref{thm:voronoi_bijection}}) \\
+    \quad \texttt{nested\_voronoi\_coset\_bijection} & Exact algebraic injectivity of Conway-Sloane $\Lambda / q\Lambda$ on $\{0,\dots,q-1\}^m$ (\hyperref[prop:voronoi_bijection]{Prop.~\ref{prop:voronoi_bijection}}) \\
     \quad \texttt{decoupled\_axis2\_axis6\_factorization} & Exact $2L$-tensor KKT split into Axis-2 global $\gamma$ + zero-sum Axis-6 offsets (\hyperref[thm:rate_law]{Thm.~\ref{thm:rate_law}}) \\
     \midrule
     \multicolumn{2}{@{}l}{\textbf{\texttt{UnifiedQuantTheory.lean} (11): Parabola, Stochastic Rounding, and Flat Basin}} \\

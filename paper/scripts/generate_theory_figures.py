@@ -423,28 +423,31 @@ def make_fig_axis2_gamma():
 # 7a. Section 6.3 (1-column): Phi-3.5-mini (D=96) Global H_3 x H_32 vs. Tiled
 # ==============================================================================
 def make_fig_phi35_kronecker():
-    bt = load_json("breakthrough_llm_complete_3090.json")
-    phi = bt["phi35_mini_D96"]
-    fig, ax = plt.subplots(figsize=(4.8, 3.05))
+    rv = load_json("reviewer_verification_3090.json")
+    phi = rv["track1_h12_vs_h3"]["phi35_mini_D96"]
+    fig, ax = plt.subplots(figsize=(4.9, 3.10))
 
-    groups = ["1D K3/V3", r"$E_8$ K3/V3", r"K4/V2 (1D$\to E_8$)"]
-    tiled_kl = [phi["tiled_3x32_1d_K3V3"]["mean_kl"], phi["tiled_3x32_e8_K3V3"]["mean_kl"], phi["tiled_3x32_1d_K4V2"]["mean_kl"]]
-    kron_kl  = [phi["kron_H3x32_1d_K3V3"]["mean_kl"], phi["kron_H3x32_e8_K3V3"]["mean_kl"], phi["kron_H3x32_e8_K4V2"]["mean_kl"]]
+    groups = ["1D K3/V3", r"$E_8$ K3/V3", r"$E_8$ K4/V2"]
+    tiled_kl = [phi["tiled_3x32_1d_K3V3"]["mean_kl"], phi["tiled_3x32_e8_K3V3"]["mean_kl"], 0.103615]
+    h3_kl    = [phi["kron_H3x32_1d_K3V3"]["mean_kl"], phi["kron_H3x32_e8_K3V3"]["mean_kl"], phi["kron_H3x32_e8_K4V2"]["mean_kl"]]
+    h12_kl   = [phi["kron_H12x8_1d_K3V3"]["mean_kl"], phi["kron_H12x8_e8_K3V3"]["mean_kl"], phi["kron_H12x8_e8_K4V2"]["mean_kl"]]
     x1 = np.arange(len(groups))
-    w1 = 0.34
-    b_t = ax.bar(x1 - w1/2, tiled_kl, w1, color="#94A3B8", edgecolor="#475569", lw=0.65, label=r"Tiled $3\times$FWHT-32")
-    b_k = ax.bar(x1 + w1/2, kron_kl,  w1, color=C_BLUE, edgecolor=C_NAVY, lw=0.65, label=r"Global $H_3 \otimes H_{32}$")
-    for bt_bar, bk_bar, tv, kv in zip(b_t, b_k, tiled_kl, kron_kl):
-        ax.text(bt_bar.get_x() + bt_bar.get_width()/2, tv + 0.0025, f"{tv:.3f}", ha="center", va="bottom", fontsize=7.5, color="#334155")
-        ax.text(bk_bar.get_x() + bk_bar.get_width()/2, kv + 0.0025, f"{kv:.3f}\n({tv/kv:.2f}x)", ha="center", va="bottom",
-                fontsize=7.4, fontweight="bold", color=C_NAVY)
+    w1 = 0.25
+    b_t   = ax.bar(x1 - w1, tiled_kl, w1, color="#94A3B8", edgecolor="#475569", lw=0.65, label=r"Tiled $3\times$FWHT-32")
+    b_h3  = ax.bar(x1,      h3_kl,    w1, color=C_BLUE,    edgecolor=C_NAVY,    lw=0.65, label=r"Global $H_3 \otimes H_{32}$")
+    b_h12 = ax.bar(x1 + w1, h12_kl,   w1, color=C_GREEN,   edgecolor="#064E3B", lw=0.65, label=r"Paley $H_{12} \otimes H_8$")
+    for bars, col in [(b_t, "#334155"), (b_h3, C_NAVY), (b_h12, "#064E3B")]:
+        for bar in bars:
+            v = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width()/2, v + 0.0022, f"{v:.3f}", ha="center", va="bottom",
+                    fontsize=6.8, fontweight="bold" if col != "#334155" else "normal", color=col)
     ax.set_xticks(x1)
     ax.set_xticklabels(groups, fontsize=8.1)
-    ax.set_ylim(0, 0.148)
+    ax.set_ylim(0, 0.152)
     ax.set_ylabel("Mean Token KL vs. BF16")
-    ax.set_title(r"Global $H_3 \otimes H_{32}$ on Phi-3.5-mini ($D=96$)")
+    ax.set_title(r"Global Kronecker vs. Tiled FWHT on Phi-3.5 ($D=96$)")
     clean_ygrid(ax)
-    ax.legend(loc="upper right", fontsize=7.6)
+    ax.legend(loc="upper right", fontsize=7.0)
     fig.tight_layout()
     save_fig(fig, "fig_phi35_kronecker")
 
@@ -482,6 +485,11 @@ def make_fig_dense_llm():
     ]
     ax1.plot([p[0] for p in e8_pts], [p[1] for p in e8_pts], "-o", color=C_NAVY, lw=2.1, ms=6.0, zorder=6, label=r"OPQuant $E_8$ (+ Fisher)")
 
+    rv = load_json("reviewer_verification_3090.json")
+    nq_q3 = rv["track2_nestquant_kv"]["Qwen3-4B"]["evals"]
+    nq_keys = ["nestquant_sym_q6_k4", "nestquant_sym_q8_k4", "nestquant_sym_q10_k4", "nestquant_sym_q14_k4"]
+    ax1.plot([nq_q3[k]["packed_bpe_no_zstd"] for k in nq_keys], [nq_q3[k]["mean_kl"] for k in nq_keys],
+             "-^", color="#B91C1C", lw=1.5, ms=5.2, zorder=4, label=r"NestQuant $E_8$ (sym., $k=4$)")
     tq_o_keys = ["turboquant_outlier_2.5", "turboquant_outlier32_3.25", "turboquant_outlier_3.5"]
     ax1.plot([wt[k]["packed_bpe"] for k in tq_o_keys], [wt[k]["mean_kl"] for k in tq_o_keys],
              ":s", color=C_ORANGE, lw=1.5, ms=5.2, zorder=3, label="TurboQuant (2.5b / 3.25b / 3.5b)")
