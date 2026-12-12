@@ -7,14 +7,14 @@
 
 OPQuant shows that the six operational axes of online vector and attention quantization (orthogonal basis, scalar rescaling, lattice packing, shaping, tensor rate split, and layer/support allocation) factor into three decoupled operators on the quantization triple $(V, M, \mu)$:
 
-1. **Conformal Symmetry $\mathrm{CO}(D) = O(D) \times \mathbb{R}_{>0}$ (Axes 1 & 3):** Zero-storage $O(D \log D)$ global orthonormal transforms (`FWHT` for $D = 2^k$, exact $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$, and 2-stage RHT $H\Sigma_2 H\Sigma_1$ proved to match dense Haar fourth-moment block-norm variance to $1 + 2/D$), paired with the continuous ray-scaling invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) for zero-bit unbiased inner products.
+1. **Conformal Symmetry $\mathrm{CO}(D) = O(D) \times \mathbb{R}_{>0}$ (Axes 1 & 3):** Zero-storage $O(D \log D)$ global orthonormal transforms (`FWHT` for $D = 2^k$, exact $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$, and 2-stage RHT $H\Sigma_2 H\Sigma_1$ proved to match dense Haar fourth-moment block-norm variance to $1 + 2/D$), paired with affine-conformal Key gauge centering and the continuous ray-scaling invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) for zero-bit unbiased inner products.
 2. **Conformal Lattice Quotients $\Lambda/q\Lambda$ (Axis 4):** Pure conformal Conway-Sloane nested Voronoi lattices ($E_8 / q E_8$, zero lookup tables, exact mod-$q$ integer bijection, $O(1)$ random access), alongside a proof of the **Conformal Obstruction of Radial Companding** in $m \ge 2$ showing why nonlinear radial warps squash Voronoi cells ($+2.61$ dB floor in 8D). Also supports 1D scalar integer-ratio 2-bit codes $\{-10, -3, +3, +10\} \cdot d$.
 3. **Spectral Metric Isotropy & Hierarchical Water-Filling (Axes 5, 2 & 6):** One unified Spectral Metric Isotropy law ($\mathcal{K}_{\text{iso}}(A) = \operatorname{tr}_w(A)/\det_w(A) \ge 1$, also yielding Conformal Obstruction) acting across three nested scales:
    * **Micro-scale (Axis 5):** Fixed-$\Delta$ variable-radix **Rank-Partitioned Water-Filled $E_8$** across the $M = D/8$ blocks of each vector/head (exact dual to NestQuant's fixed-$q$ multi-$\beta$ union codes, capturing the $1.139\times$ AM/GM gain at strictly fixed rate, $1\times$ $E_8$ decode, zero calibration data, and zero `zstd`).
    * **Meso-scale (Axis 2):** Two-probe validation calibration ($< 5$ s) predicting each model's optimal Key/Value bit split $b_K^* - b_V^* = \frac{1}{2}\log_2 \hat{\gamma}$ ($< 1.021\times$ mixed-radix snapping penalty).
    * **Macro-scale (Axis 6):** Zero-sum per-layer Fisher offsets and KKT sparse-support eviction (per-row `Q8` sparse-indexer compression, $3.88\times$).
 
-All analytical bounds and memory-layout certificates are machine-checked in Lean 4 across **3 Lean 4 modules (52 theorems, zero `sorry`s, standard axioms only)**.
+All analytical bounds and memory-layout certificates are machine-checked in Lean 4 across **3 Lean 4 modules (53 theorems, zero `sorry`s, standard axioms only)**.
 
 ## Key Results (Single RTX 3090, 24 GB)
 
@@ -22,8 +22,8 @@ All analytical bounds and memory-layout certificates are machine-checked in Lean
 * **Zero-Shot Rate Prediction (6 LLM Architectures):** Two-probe validation calibration hits or statistically ties the oracle K/V split on `11/12` checks (`7/8` on 4 strictly blind models, `1.021x` mean regret).
 * **Non-Power-of-2 Heads (`Phi-3.5-mini`, $D = 96$):** Global $H_3 \otimes H_{32}$ and Paley $H_{12} \otimes H_8$ perform comparably and cut 4K WikiText-103 KL up to `1.65x`--`1.71x` below tiled `3x FWHT-32`.
 * **Dense LLMs (`Qwen3-4B`, `Llama-3.1-8B`):** Rank-WF $E_8$ strictly dominates `NestQuant` ($k=4$, both symmetric and asymmetric), `TurboQuant` (3.5b), `KIVI-2b`, and `PolyKV` across all tested budgets:
-  * `Llama-3.1-8B` (8K WikiText-103): KL `0.0242` (`3.124b`), `0.0125` (`3.624b`), `0.0082` (`4.010b`, zero calib.), and `0.0063` (`4.122b`, `1.34x` below `NestQuant` `q=14` at `4.182b`).
-  * `Qwen3-4B` (8K WikiText-103): 2-stage RHT + zero-calibration Rank-WF $E_8$ reaches KL `0.0773` (`3.098b`), `0.0378` (`3.556b`, `3.92x` below `NestQuant`, `2.92x` below `TurboQuant` 3.5b), and `0.0133` (`4.107b`, `5.65x` below `NestQuant`). On matched `R=128` GSM8K ($n=100$), `OPQuant` $E_8$ reaches `93.0%` (matching `BF16` oracle vs. `KIVI-2b`'s `91.0%`; at `R=0`, $E_8$ vs. 1D is significant at exact McNemar $p=0.0215$).
+  * `Llama-3.1-8B` (8K WikiText-103): Rank-WF $E_8$ reaches KL `0.0242` (`3.124b`), `0.0125` (`3.624b`), `0.0082` (`4.010b`, zero calib.), and `0.0063` (`4.122b`, `1.34x` below `NestQuant` `q=14` at `4.182b`), while zero-calibration Gauge-K reaches `0.0356` (`3.070b`), `0.0153` (`3.607b`), and `0.0084` (`4.010b`); un-regularized per-head Fisher (`2*L*H_kv`) is noisier (`0.0902` at `3.125b`, `0.0480` at `3.625b`) than layer-level Fisher, while Barnes-Wall $\Lambda_{16}$ verifies $G(\Lambda_{16}) = 0.06830$ (`+0.93 dB` asymptotic gap).
+  * `Qwen3-4B` (8K WikiText-103): 2-stage RHT + zero-calibration Rank-WF $E_8$ reaches KL `0.0773` (`3.098b`), `0.0378` (`3.556b`), and `0.0133` (`4.107b`); adding zero-cost prefix Key gauge centering lowers KL to `0.0506` (`3.098b`), `0.0180` (`3.556b`, `8.22x` below `NestQuant`), and `0.0109` (`4.107b`, beating `PolyKV` at `5.500b` / `0.0113`). On matched `R=128` GSM8K ($n=100$), `OPQuant` $E_8$ reaches `93.0%` (matching `BF16` oracle vs. `KIVI-2b`'s `91.0%`; at `R=0`, $E_8$ vs. 1D is significant at exact McNemar $p=0.0215$).
 * **Million-Token Single-GPU Serving (`Qwen4-35B-A3B`):** Serves `1,048,576` tokens 100% in 24 GB VRAM (`4.46 GiB` KV + `Q8` indexer, `4.73 GiB` total with shared RoPE/pages, `215 MiB` free), achieving `15/15` exact passes across 5-seed 1M-token RULER (Wilson 95% CI `[79.6%, 100%]`).
 
 ## Quick Start
@@ -52,7 +52,7 @@ x_hat = apply_inverse_transform(y_hat, signs=signs)
 ## Repository Layout
 
 * `opq/` - Unified Python implementation (`OPQuantizer`, `RankPartitionSpec`, `apply_transform`, `make_rht_signs`, `decode_e8`, `solve_hierarchical_waterfilling`).
-* `OPQ/` - 52 Lean 4 theorems across 3 modules (`ConformalSymmetry.lean`, `LatticePacking.lean`, `SpectralWaterFilling.lean`).
+* `OPQ/` - 53 Lean 4 theorems across 3 modules (`ConformalSymmetry.lean`, `LatticePacking.lean`, `SpectralWaterFilling.lean`).
 * `paper/` - Paper source (`main.tex`, `references.bib`), compiled PDF (`main.pdf`), and figure generation script (`paper/scripts/generate_theory_figures.py`).
 * `patches/` - Fused Ampere (`sm_86`) CUDA/C++ patches (`strata_opquant.diff`, `idx_q8.hpp`).
 * `benchmarks/` - Reproducible benchmark scripts and RTX 3090 JSON results (`benchmarks/results/`).
@@ -61,7 +61,7 @@ x_hat = apply_inverse_transform(y_hat, signs=signs)
 ## Reproduction Commands
 
 ```bash
-# 1. Verify all 52 Lean 4 theorems across all 3 modules (zero sorrys, standard axioms only)
+# 1. Verify all 53 Lean 4 theorems across all 3 modules (zero sorrys, standard axioms only)
 ./scripts/verify_lean.sh
 
 # 2. Regenerate all paper figures from benchmarks/results/*.json
