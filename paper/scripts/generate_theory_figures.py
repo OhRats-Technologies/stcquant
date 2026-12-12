@@ -543,7 +543,7 @@ def make_fig_dense_llm():
     r2 = ax2.bar(x2,      s_rad, w2, color=C_SKY,     edgecolor=C_BLUE,    lw=0.65,
                  label=r"OPQuant Radial $E_8$ (companded)")
     r3 = ax2.bar(x2 + w2, s_rwf, w2, color=C_NAVY,    edgecolor="#082036", lw=0.65,
-                 label=r"OPQuant Rank-WF $E_8$ (3-pillar)")
+                 label=r"OPQuant Rank-WF $E_8$")
 
     ax2.set_yscale("log")
     ax2.set_ylim(0.004, 0.95)
@@ -561,7 +561,7 @@ def make_fig_dense_llm():
     ax2.set_xticks(x2)
     ax2.set_xticklabels(clusters, fontsize=7.8)
     ax2.set_ylabel("Mean Token KL vs. BF16 (log, 8K WikiText)")
-    ax2.set_title(r"(b) Pillar-III Rank-WF $E_8$ vs. NestQuant & Radial $E_8$")
+    ax2.set_title(r"(b) Rank-WF $E_8$ vs. NestQuant & Radial $E_8$")
     clean_ygrid(ax2)
     ax2.legend(loc="upper left", fontsize=6.9)
 

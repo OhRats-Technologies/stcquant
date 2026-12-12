@@ -1,9 +1,9 @@
 """
-OPQuant Unified Library: Three Orthogonal Pillars Covering All Six Quantization Axes
+OPQuant Unified Library: Conformal Symmetry, Lattice Packing, and Spectral Water-Filling
 ====================================================================================
-Implements the unified operator Q_OPQ governed by three mathematical mechanisms:
+Implements the unified operator Q_OPQ acting on (V, M, mu) via three decoupled operators:
 
-  Pillar I — Isotropy & Projection Geometry (Axes 1 & 3):
+  1. Conformal Symmetry CO(D) = O(D) x R_{>0} (Axes 1 & 3):
     * Zero-storage O(D log D) global orthonormal transforms:
         - D = 2^k:     Fast Walsh-Hadamard Transform (FWHT), max|H_ij| = 1 / sqrt(D).
         - D = 3 * 2^k: Kronecker-Householder H_3 (x) FWHT_{D/3}, max|H_ij| = 2 / sqrt(3D).
@@ -11,12 +11,12 @@ Implements the unified operator Q_OPQ governed by three mathematical mechanisms:
           concentration even on single-channel spike layers (zero data calibration).
     * Continuous ray-scaling invariant s(lam) = s_mse^(1 - lam) * s_ip^lam for lam in [0, 1].
 
-  Pillar II — Conformal Lattice Packing (Axis 4 + Conformal Obstruction):
+  2. Conformal Lattice Quotient Lambda / q Lambda (Axis 4):
     * Pure conformal Conway-Sloane nested Voronoi codes E_8 / q E_8 (zero LUT, zero radial
       cell squashing, exact q^8 bijection for any integer radix q >= 2) plus Shell-1 at q = 2.
     * Scalar m = 1 Gaussian Lloyd-Max fallback (with exact integer-ratio snap at b = 2).
 
-  Pillar III — Hierarchical Water-Filling (Axes 2, 5 & 6 Unified):
+  3. Spectral Metric Isotropy & Hierarchical Water-Filling (Axes 2, 5 & 6):
     * Micro-scale (Axis 5): Rank-Partitioned Water-Filled E_8 (fixed-Delta variable-radix
       across M = D / 8 blocks per head/vector; 100% fixed-rate, zero zstd, 1x E_8 decode
       per block, calibrated once on synthetic N(0, I_D)).
@@ -35,7 +35,7 @@ import torch
 
 
 # ==============================================================================
-# PILLAR I: Isotropy & Projection Geometry (Axes 1 & 3)
+# 1. Conformal Symmetry CO(D) = O(D) x R_{>0} (Axes 1 & 3)
 # ==============================================================================
 
 def _is_power_of_two(n: int) -> bool:
@@ -124,7 +124,7 @@ def apply_scale_invariant(target: torch.Tensor, code: torch.Tensor, lam: float =
 
 
 # ==============================================================================
-# PILLAR II: Conformal Lattice Packing (Axis 4 + Conformal Obstruction)
+# 2. Conformal Lattice Packing: Nested Voronoi Quotients (Axis 4)
 # ==============================================================================
 
 def build_e8_basis() -> tuple[np.ndarray, np.ndarray]:
@@ -214,7 +214,7 @@ def compute_gaussian_lloyd_max(
 
 
 # ==============================================================================
-# PILLAR III: Hierarchical Water-Filling (Axes 2, 5 & 6 Unified)
+# 3. Spectral Metric Isotropy & Hierarchical Water-Filling (Axes 2, 5 & 6)
 # ==============================================================================
 
 @dataclass(frozen=True)
@@ -259,16 +259,16 @@ DEFAULT_RANK_WF_128: dict[str, RankPartitionSpec] = {
 
 @dataclass(frozen=True)
 class OPQConfig:
-    """Unified 3-pillar quantization configuration."""
+    """Unified OPQuant quantization configuration."""
     radix: int = 8
     lattice_dim: int = 8                             # 8 for conformal E_8; 1 for scalar Lloyd-Max
     group_size: int = 0                              # 0 => full vector/head; else block size g
-    lam: float = 0.0                                 # Pillar I Axis-3 scale: 0=s_mse, 0.5=s_norm, 1=s_ip
-    rank_partition: RankPartitionSpec | None = None  # Pillar III micro-scale Rank-WF E_8
+    lam: float = 0.0                                 # Axis-3 ray scale: 0=s_mse, 0.5=s_norm, 1=s_ip
+    rank_partition: RankPartitionSpec | None = None  # Axis-5 micro-scale Rank-WF E_8
 
 
 class OPQuantizer:
-    """Unified OPQuant operator combining all three orthogonal pillars."""
+    """Unified OPQuant operator composing conformal symmetry, lattice packing, and water-filling."""
 
     def __init__(self, device: torch.device | str = "cpu"):
         self.device = torch.device(device)
@@ -280,7 +280,7 @@ class OPQuantizer:
 
     def voronoi_e8_conformal(self, u: torch.Tensor, radix: int) -> torch.Tensor:
         """
-        Pillar II: Pure conformal Conway-Sloane nested Voronoi quantizer E_8 / q E_8.
+        Pure conformal Conway-Sloane nested Voronoi quantizer E_8 / q E_8.
         Zero radial cell squashing, zero LUT, exact mod-q integer bijection.
         """
         if radix == 2:
@@ -319,9 +319,9 @@ class OPQuantizer:
         lam: float = 0.0,
     ) -> torch.Tensor:
         """
-        Pillars II + III: Conformal E_8 + Micro-Scale Rank-Partitioned Water-Filling.
+        Conformal E_8 + Micro-Scale Rank-Partitioned Water-Filling.
         Sorts the M = D/8 blocks by 8D norm, quantizes each block ONCE on its conformal
-        lattice step delta_t with radix q_t, and applies Pillar I scale s(lam).
+        lattice step delta_t with radix q_t, and applies ray scale s(lam).
         """
         orig_shape = rotated_tensor.shape
         dim = orig_shape[-1]
@@ -349,7 +349,7 @@ class OPQuantizer:
         return apply_scale_invariant(y, code, lam).reshape(orig_shape).to(rotated_tensor.dtype)
 
     def quantize_rotated(self, rotated_tensor: torch.Tensor, cfg: OPQConfig) -> torch.Tensor:
-        """Quantize an already-rotated tensor (..., D) across all three pillars."""
+        """Quantize an already-rotated tensor (..., D) with conformal lattice/scalar coding and ray scaling."""
         if cfg.rank_partition is not None:
             return self.quantize_rank_wf_e8(rotated_tensor, cfg.rank_partition, lam=cfg.lam)
 
@@ -437,7 +437,7 @@ def solve_hierarchical_waterfilling(
     allowed_radices: Iterable[int] = (2, 3, 4, 5, 6, 8, 12, 16, 32),
 ) -> tuple[list[int], list[int], float]:
     """
-    Pillar III Meso + Macro Water-Filling Allocator (`hierarchical_waterfilling_master`):
+    Meso + Macro Hierarchical Water-Filling Allocator (`hierarchical_waterfilling_master`):
       Decouples global K/V sensitivity `gamma_global` (Axis 2) from zero-sum per-layer
       offsets (Axis 6) and snaps onto either discrete bit rates `allowed_rates` (returning
       level indices) or discrete radices `allowed_radices` (returning radix values).

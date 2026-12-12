@@ -5,16 +5,16 @@
 **Author:** Fernando Nogueira (OhRats Technologies | University of Ottawa)  
 **Paper:** [`paper/main.pdf`](paper/main.pdf)
 
-OPQuant shows that the six operational axes of online vector and attention quantization (orthogonal basis, scalar rescaling, lattice packing, shaping, tensor rate split, and layer/support allocation) collapse into **three orthogonal mathematical pillars**:
+OPQuant shows that the six operational axes of online vector and attention quantization (orthogonal basis, scalar rescaling, lattice packing, shaping, tensor rate split, and layer/support allocation) factor into three decoupled operators on the quantization triple $(V, M, \mu)$:
 
-1. **Pillar I (Isotropy & Projection Geometry; Axes 1 & 3):** Zero-storage $O(D \log D)$ global orthonormal transforms (`FWHT` for $D = 2^k$, exact $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$, and 2-stage RHT $H\Sigma_2 H\Sigma_1$ proved to match dense Haar fourth-moment block-norm variance to $1 + 2/D$), paired with the continuous ray-scaling invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) for zero-bit unbiased inner products.
-2. **Pillar II (Conformal Lattice Packing; Axis 4):** Pure conformal Conway-Sloane nested Voronoi lattices ($E_8 / q E_8$, zero lookup tables, exact mod-$q$ integer bijection, $O(1)$ random access), alongside a proof of the **Conformal Obstruction of Radial Companding** in $m \ge 2$ showing why nonlinear radial warps squash Voronoi cells ($+2.61$ dB floor in 8D). Also supports 1D scalar integer-ratio 2-bit codes $\{-10, -3, +3, +10\} \cdot d$.
-3. **Pillar III (Hierarchical Water-Filling; Axes 5, 2 & 6 Unified):** One unified Spectral Metric Isotropy law ($\mathcal{K}_{\text{iso}}(A) = \operatorname{tr}_w(A)/\det_w(A) \ge 1$, also yielding Conformal Obstruction) acting across three nested scales:
+1. **Conformal Symmetry $\mathrm{CO}(D) = O(D) \times \mathbb{R}_{>0}$ (Axes 1 & 3):** Zero-storage $O(D \log D)$ global orthonormal transforms (`FWHT` for $D = 2^k$, exact $O(3)$-minimax Kronecker reflector $H_3 \otimes H_{2^k}$ for $D = 3 \cdot 2^k$, and 2-stage RHT $H\Sigma_2 H\Sigma_1$ proved to match dense Haar fourth-moment block-norm variance to $1 + 2/D$), paired with the continuous ray-scaling invariant $s(\lambda) = s_{\text{mse}}^{1-\lambda} s_{\text{ip}}^\lambda$ ($\lambda \in [0, 1]$) for zero-bit unbiased inner products.
+2. **Conformal Lattice Quotients $\Lambda/q\Lambda$ (Axis 4):** Pure conformal Conway-Sloane nested Voronoi lattices ($E_8 / q E_8$, zero lookup tables, exact mod-$q$ integer bijection, $O(1)$ random access), alongside a proof of the **Conformal Obstruction of Radial Companding** in $m \ge 2$ showing why nonlinear radial warps squash Voronoi cells ($+2.61$ dB floor in 8D). Also supports 1D scalar integer-ratio 2-bit codes $\{-10, -3, +3, +10\} \cdot d$.
+3. **Spectral Metric Isotropy & Hierarchical Water-Filling (Axes 5, 2 & 6):** One unified Spectral Metric Isotropy law ($\mathcal{K}_{\text{iso}}(A) = \operatorname{tr}_w(A)/\det_w(A) \ge 1$, also yielding Conformal Obstruction) acting across three nested scales:
    * **Micro-scale (Axis 5):** Fixed-$\Delta$ variable-radix **Rank-Partitioned Water-Filled $E_8$** across the $M = D/8$ blocks of each vector/head (exact dual to NestQuant's fixed-$q$ multi-$\beta$ union codes, capturing the $1.139\times$ AM/GM gain at strictly fixed rate, $1\times$ $E_8$ decode, zero calibration data, and zero `zstd`).
    * **Meso-scale (Axis 2):** Two-probe validation calibration ($< 5$ s) predicting each model's optimal Key/Value bit split $b_K^* - b_V^* = \frac{1}{2}\log_2 \hat{\gamma}$ ($< 1.021\times$ mixed-radix snapping penalty).
    * **Macro-scale (Axis 6):** Zero-sum per-layer Fisher offsets and KKT sparse-support eviction (per-row `Q8` sparse-indexer compression, $3.88\times$).
 
-All analytical bounds and memory-layout certificates are machine-checked in Lean 4 across **3 matching pillar modules (52 theorems, zero `sorry`s, standard axioms only)**.
+All analytical bounds and memory-layout certificates are machine-checked in Lean 4 across **3 Lean 4 modules (52 theorems, zero `sorry`s, standard axioms only)**.
 
 ## Key Results (Single RTX 3090, 24 GB)
 
@@ -51,8 +51,8 @@ x_hat = apply_inverse_transform(y_hat, signs=signs)
 
 ## Repository Layout
 
-* `opq/` - Unified 3-pillar Python implementation (`OPQuantizer`, `RankPartitionSpec`, `apply_transform`, `make_rht_signs`, `decode_e8`, `solve_hierarchical_waterfilling`).
-* `OPQ/` - 52 Lean 4 theorems across 3 orthogonal pillar modules (`Pillar1_IsotropyProjection.lean`, `Pillar2_ConformalPacking.lean`, `Pillar3_HierarchicalWaterFilling.lean`).
+* `opq/` - Unified Python implementation (`OPQuantizer`, `RankPartitionSpec`, `apply_transform`, `make_rht_signs`, `decode_e8`, `solve_hierarchical_waterfilling`).
+* `OPQ/` - 52 Lean 4 theorems across 3 modules (`ConformalSymmetry.lean`, `LatticePacking.lean`, `SpectralWaterFilling.lean`).
 * `paper/` - Paper source (`main.tex`, `references.bib`), compiled PDF (`main.pdf`), and figure generation script (`paper/scripts/generate_theory_figures.py`).
 * `patches/` - Fused Ampere (`sm_86`) CUDA/C++ patches (`strata_opquant.diff`, `idx_q8.hpp`).
 * `benchmarks/` - Reproducible benchmark scripts and RTX 3090 JSON results (`benchmarks/results/`).
@@ -61,7 +61,7 @@ x_hat = apply_inverse_transform(y_hat, signs=signs)
 ## Reproduction Commands
 
 ```bash
-# 1. Verify all 52 Lean 4 theorems across the 3 pillar modules (zero sorrys, standard axioms only)
+# 1. Verify all 52 Lean 4 theorems across all 3 modules (zero sorrys, standard axioms only)
 ./scripts/verify_lean.sh
 
 # 2. Regenerate all paper figures from benchmarks/results/*.json

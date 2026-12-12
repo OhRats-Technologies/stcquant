@@ -1,6 +1,6 @@
 /-
-  OPQ/Pillar1_IsotropyProjection.lean
-  Pillar I: Isotropy & Projection Geometry (Axes 1 & 3).
+  OPQ/ConformalSymmetry.lean
+  Conformal Symmetry CO(D) = O(D) x R_{>0}: Rotations, 2-Design RHT, and Ray Projection (Axes 1 & 3).
 
   Machine-checked Lean 4 proofs for:
     1. Unitary incoherence lower bound (1 / sqrt D) and saturation
@@ -11,7 +11,7 @@
 -/
 import Mathlib
 
-namespace OPQ.Pillar1_IsotropyProjection
+namespace OPQ.ConformalSymmetry
 
 open Finset Real Matrix
 
@@ -1151,4 +1151,4 @@ theorem two_stage_rht_spike_fourth_moment {D : ℕ} (hD : 0 < D)
     have hDp2_ne : (D : ℝ) + 2 ≠ 0 := by linarith
     field_simp
 
-end OPQ.Pillar1_IsotropyProjection
+end OPQ.ConformalSymmetry

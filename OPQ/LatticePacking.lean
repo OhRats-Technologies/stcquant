@@ -1,6 +1,6 @@
 /-
-  OPQ/Pillar2_ConformalPacking.lean
-  Pillar II: Conformal Lattice Packing (Axis 4 & Conformal Obstruction).
+  OPQ/LatticePacking.lean
+  Conformal Lattice Packing: Nested Voronoi Quotients Lambda/qLambda & Radial Obstruction (Axis 4).
 
   Machine-checked Lean 4 proofs for:
     1. 1D Panter-Dite vs. 8D E_8 Zador-Gersho packing x shaping factorization
@@ -9,12 +9,12 @@
     4. Pythagorean 1D Lloyd-cell certificate for integer-ratio scalar fallback
 -/
 import Mathlib
-import OPQ.Pillar3_HierarchicalWaterFilling
+import OPQ.SpectralWaterFilling
 
-namespace OPQ.Pillar2_ConformalPacking
+namespace OPQ.LatticePacking
 
 open Finset Real Matrix
-open OPQ.Pillar3_HierarchicalWaterFilling
+open OPQ.SpectralWaterFilling
 
 /-! ### 3. Axes 4 & 5 Platonic Gap: Panter-Dite Space-Filling × Shaping Factorization -/
 
@@ -342,4 +342,4 @@ theorem gaussian_lloyd_int8_gap_bound :
 
 
 
-end OPQ.Pillar2_ConformalPacking
+end OPQ.LatticePacking

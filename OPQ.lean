@@ -1,3 +1,3 @@
-import OPQ.Pillar1_IsotropyProjection
-import OPQ.Pillar2_ConformalPacking
-import OPQ.Pillar3_HierarchicalWaterFilling
+import OPQ.ConformalSymmetry
+import OPQ.LatticePacking
+import OPQ.SpectralWaterFilling

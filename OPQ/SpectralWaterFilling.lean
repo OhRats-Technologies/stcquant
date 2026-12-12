@@ -1,6 +1,6 @@
 /-
-  OPQ/Pillar3_HierarchicalWaterFilling.lean
-  Pillar III: Hierarchical Water-Filling & Attention Support (Axes 2, 5 & 6 Unified).
+  OPQ/SpectralWaterFilling.lean
+  Spectral Metric Isotropy & 3-Scale Hierarchical Water-Filling (Axes 2, 5 & 6).
 
   Machine-checked Lean 4 proofs for:
     1. Micro-scale Axis 5 Fixed-Delta Water-Filling Duality (constant step, variable radix)
@@ -12,7 +12,7 @@
 -/
 import Mathlib
 
-namespace OPQ.Pillar3_HierarchicalWaterFilling
+namespace OPQ.SpectralWaterFilling
 
 open Finset Real Matrix
 
@@ -34,7 +34,7 @@ noncomputable def multiDistortion {M : ℕ} (γ b : Fin M → ℝ) : ℝ :=
 
 /-! ### 0. Master Spectral Metric Isotropy Inequality (`K_iso(A) = tr_w(A) / det_w(A) ≥ 1`)
 
-All metric-shaping and rate-allocation bounds in Pillars II & III (Conformal Obstruction in m ≥ 2,
+All metric-shaping and rate-allocation bounds across conformal packing and hierarchical water-filling (Conformal Obstruction in m ≥ 2,
 Axis-5 Fixed-Δ Duality, Axis-2 K/V split, Axis-6 per-layer water-filling, Two-Probe Flat Basin,
 and Mixed-Radix Snapping) are exact specializations of a single spectral operator inequality:
 for any positive-definite spectrum `lam : ι → ℝ` and probability weights `w : ι → ℝ` (`w i > 0`,
@@ -1237,4 +1237,4 @@ theorem akvq_1m_memory_certificate :
 
 
 
-end OPQ.Pillar3_HierarchicalWaterFilling
+end OPQ.SpectralWaterFilling
