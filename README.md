@@ -46,10 +46,11 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
 ```
 
 ## Latest Session State (2026-12-11)
-- **Status:** Submission-ready. All unattended GPU tracks (D, E1, E2, F) completed and integrated into `paper/main.tex` and `paper/main.pdf`.
-- **Lean 4:** 61 theorems/lemmas verified across 5 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only).
-- **Manuscript:** `paper/main.tex` + `paper/main.pdf` (14 pages, 6 vector figures, zero overfull hboxes, zero undefined references, zero double-blind leaks).
-- **Headline Verified Results:**
-  - **Track D (`0d84fc4`, SHA `6882fc9`):** Preregistered 6-model zero-shot $\hat{\gamma}_{42}$ verification verdict `PASS_ADAPTIVE` (`11/12` hit-or-tie, `1.021x` mean / `1.158x` max regret; strictly blind 4-model subtotal `7/8`, `1.031x` mean / `1.158x` max).
-  - **Tracks E1/E2 (`62de70b`, `08e8ce5`):** Official `KIVI-2b (g=32, R=128)` on `Qwen3-4B` (KL `0.1277`, GSM8K `91.0%`, RULER 32K `84.7%`) and `Llama-3.1-8B` (KL `0.1856`, GSM8K `85.0%`, LongBench-E `48.22`).
-  - **Track F (`83e7d8e`):** 5-seed / 15-query 1M-token RULER on `Qwen4-35B-A3B` (`15/15` exact passes, Wilson 95% CI `[79.6%, 100.0%]`, 100% VRAM on one 24 GB RTX 3090).
+- **Status:** Complete theory-first preprint and canonical unified library (`opq/core.py`). All GPU tracks finished and integrated.
+- **Lean 4:** **70 theorems/lemmas** verified across 6 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only), including `OPQ/OptimalAxisTheory.lean` ($O(3)$ minimax $H_3$, Kronecker $H_3 \otimes H_{2^k}$, mixed-radix `< 1.021x`, 8D $E_8$ Zador-Gersho `< 1.376x`, Conway-Sloane $\Lambda/q\Lambda$ bijection, and Axis-2/6 KKT decoupling).
+- **Manuscript:** *OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested $E_8$ Lattices* (Fernando Nogueira, OhRats Technologies | University of Ottawa) — `paper/main.tex` + `paper/main.pdf` (15 pages, single-column with clickable navigation header, 5 figures via `paper/scripts/generate_theory_figures.py`, zero overfull hboxes, zero undefined references).
+- **Key Verified Benchmarks:**
+  - `e8_openai3_10seed_3090.json`: 10-seed Haar-1536 `OpenAI3-1536` (`E8/qE8` beats 1D EDEN and Extended RaBitQ on every metric across $b=1..4$; zero-matrix $H_3 \otimes H_{512}$ matches dense Haar within `0.9%`).
+  - `breakthrough_llm_complete_3090.json`: `Phi-3.5-mini` ($D=96$) $H_3 \otimes H_{32}$ cuts KL `1.18x--1.57x`; `Llama-3.1-8B` progressive stack `0.0507 -> 0.0395 -> 0.0310 -> 0.0278` at `3.12b` and `0.0142` at `3.63b` (`1.57x` below `TurboQuant-Outlier`); `Qwen3-4B` decoupled Axis-2/6 `0.0402` at `3.62b` (`2.75x` below `TurboQuant-Outlier`) and `90%` GSM8K (`R=0`) with $E_8$ Values.
+  - `gamma_verified_test_results_3090.json` (`6882fc9`): 6-architecture zero-shot $\hat{\gamma}$ (`11/12` hit-or-tie, `1.021x` mean / `1.158x` max regret).
+  - `qwen4_35b_ruler_1m_multiseed_opquant_3090.json`: `15/15` exact 1M RULER passes (Wilson 95% CI `[79.6%, 100%]`) on one 24 GB RTX 3090.
