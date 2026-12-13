@@ -387,6 +387,53 @@ export const SCRIPT = [
   ]
  },
  {
+  "title": "one vector, rotated",
+  "lines": [
+   {
+    "text": "Before we go deeper, let's pick one vector and follow it all the way through. Here are 8 numbers from a key, the kind of vector the cache stores. Most of them are small, but the third one is 4.1. That is an outlier.",
+    "play": false,
+    "audio": "audio/a7c0c44611b2.mp3",
+    "dur": 13.252
+   },
+   {
+    "text": "Suppose we just round each number to one of 4 levels, which is 2 bits each. To reach the outlier, the levels have to go out to 4.1, so they end up 2.73 apart. The small numbers all land far from a level, and the mean squared error is 1.124.",
+    "play": false,
+    "audio": "audio/6f538c666fab.mp3",
+    "dur": 15.974
+   },
+   {
+    "text": "So one outlier forces a coarse grid on everything else. Let's fix that first.",
+    "play": false,
+    "audio": "audio/fe95edea3e88.mp3",
+    "dur": 4.764
+   },
+   {
+    "text": "We flip the sign of some coordinates, picked at random once and shared by every vector. The flipped ones are in rose. Flipping signs doesn't change the length.",
+    "play": false,
+    "audio": "audio/1faf0d44d9d9.mp3",
+    "dur": 8.472
+   },
+   {
+    "text": "Then we run the Hadamard butterfly. At each of the three stages, pairs of numbers become their sum and their difference, divided by root 2. Watch the outlier get spread over all the others.",
+    "play": false,
+    "audio": "audio/027dc369658b.mp3",
+    "dur": 10.472
+   },
+   {
+    "text": "The length is still 4.16, but the largest value is now about 2 instead of 4.1. No single number dominates anymore.",
+    "play": false,
+    "audio": "audio/aca3a317ca4d.mp3",
+    "dur": 8.332
+   },
+   {
+    "text": "Last, we multiply by one number so the values sit on the scale of our half-integer grid. Each grid line has the color of its coset.",
+    "play": false,
+    "audio": "audio/0fe2e96dcebe.mp3",
+    "dur": 7.832
+   }
+  ]
+ },
+ {
   "title": "why cosets and states",
   "lines": [
    {
@@ -499,6 +546,41 @@ export const SCRIPT = [
   ]
  },
  {
+  "title": "encoding our vector",
+  "lines": [
+   {
+    "text": "Now let's encode our vector. The white dots are the 8 targets, each on its own ladder of half integers. Below is the trellis, with 16 states.",
+    "play": false,
+    "audio": "audio/2b64dd9d534e.mp3",
+    "dur": 9.012
+   },
+   {
+    "text": "The Viterbi algorithm sweeps from left to right. For every state, it keeps only the cheapest way to get there. Brighter states are cheaper so far.",
+    "play": false,
+    "audio": "audio/9adf052fc3a7.mp3",
+    "dur": 7.772
+   },
+   {
+    "text": "At the end, it takes the cheapest final state and walks back. That gives one path. At each step, the state allows only two cosets, and each target snaps to the nearest allowed level. The red lines are the errors.",
+    "play": false,
+    "audio": "audio/72b6ee008ea5.mp3",
+    "dur": 12.432
+   },
+   {
+    "text": "Look at the start, though. The path had to begin in state 0. That was fixed in advance, not chosen for this vector.",
+    "play": false,
+    "audio": "audio/aee6bb376b27.mp3",
+    "dur": 6.273
+   },
+   {
+    "text": "The total squared error on this open path is 1.914. Keep that number in mind.",
+    "play": false,
+    "audio": "audio/41a0526d4c50.mp3",
+    "dur": 5.142
+   }
+  ]
+ },
+ {
   "title": "close the loop",
   "lines": [
    {
@@ -536,6 +618,35 @@ export const SCRIPT = [
     "play": false,
     "audio": "audio/e9835c75e5fa.mp3",
     "dur": 11.122
+   }
+  ]
+ },
+ {
+  "title": "closing our vector",
+  "lines": [
+   {
+    "text": "Now we close the loop on our vector. We try each of the 16 states as both start and end, and run Viterbi each time. Each bar on the right is the error of one loop.",
+    "play": false,
+    "audio": "audio/40be596ec348.mp3",
+    "dur": 9.826
+   },
+   {
+    "text": "State 4 wins, with a total error of 1.609.",
+    "play": false,
+    "audio": "audio/4153c640989e.mp3",
+    "dur": 3.582
+   },
+   {
+    "text": "Here is the closed path, starting and ending in state 4. Its error is about 16 percent lower than the open path. That is the start penalty from before, gone for this vector.",
+    "play": false,
+    "audio": "audio/461d9f627aba.mp3",
+    "dur": 10.372
+   },
+   {
+    "text": "And the decoder is never told the start state. We'll see how it finds it when we decode.",
+    "play": false,
+    "audio": "audio/add9c6ffdf58.mp3",
+    "dur": 4.502
    }
   ]
  },
@@ -664,6 +775,29 @@ export const SCRIPT = [
   ]
  },
  {
+  "title": "our vector as integers",
+  "lines": [
+   {
+    "text": "From the closed path, we keep only the half integers. Each one becomes a whole number m, its size minus one half.",
+    "play": false,
+    "audio": "audio/3288ae76a3af.mp3",
+    "dur": 7.122
+   },
+   {
+    "text": "Each m is a triangle of dots. The triangles add up to K equals 11, so the squared length is 2 plus 2 times 11, which is 24. Our vector sits inside the ball.",
+    "play": false,
+    "audio": "audio/b7ab63eea60e.mp3",
+    "dur": 10.952
+   },
+   {
+    "text": "We store these 8 integers and a single sign bit. Everything else, the sign of each number, the states, the start state, comes back from the integers.",
+    "play": false,
+    "audio": "audio/f96b17867561.mp3",
+    "dur": 8.372
+   }
+  ]
+ },
+ {
   "title": "thirty-two bits at a time",
   "lines": [
    {
@@ -711,6 +845,35 @@ export const SCRIPT = [
   ]
  },
  {
+  "title": "our vector in bytes",
+  "lines": [
+   {
+    "text": "To turn our integers into bytes, we use a probability table. Small values of m are common, so they get big shares. Each step up in triangle size makes a value rarer.",
+    "play": false,
+    "audio": "audio/d34b946dc379.mp3",
+    "dur": 9.932
+   },
+   {
+    "text": "The rANS coder takes the integers from last to first. Each one grows the 32-bit register a little. Common values grow it less, rare ones more. When it gets too big, a byte drops out the bottom.",
+    "play": false,
+    "audio": "audio/da0a9cb0fcdf.mp3",
+    "dur": 12.662
+   },
+   {
+    "text": "At the end, the register itself is flushed out. Our vector fits in 5 bytes.",
+    "play": false,
+    "audio": "audio/660f95e300e8.mp3",
+    "dur": 4.618
+   },
+   {
+    "text": "The integers themselves only cost about 15 bits, under 2 bits per number. The rest is the flush, a fixed cost that a head with 128 numbers spreads thin.",
+    "play": false,
+    "audio": "audio/01d19d3fb217.mp3",
+    "dur": 10.402
+   }
+  ]
+ },
+ {
   "title": "one number for length",
   "lines": [
    {
@@ -748,6 +911,70 @@ export const SCRIPT = [
     "play": false,
     "audio": "audio/ca6bcc9ee6d7.mp3",
     "dur": 6.332
+   }
+  ]
+ },
+ {
+  "title": "our vector, scaled",
+  "lines": [
+   {
+    "text": "Now the length. Here is the rotated vector in cyan, and our codeword in amber. The codeword lives on the integer scale, so it's a bit too big.",
+    "play": false,
+    "audio": "audio/5c89f65ba45b.mp3",
+    "dur": 8.005
+   },
+   {
+    "text": "We shrink it by one number, the scale, here 0.821. That is the best fit along the codeword's direction, and the error drops to 0.141 per number.",
+    "play": false,
+    "audio": "audio/496c0c3a13a2.mp3",
+    "dur": 10.202
+   },
+   {
+    "text": "So the stored record is 5 bytes, one sign bit and a 16-bit scale. That is everything the decoder gets.",
+    "play": false,
+    "audio": "audio/21c3035c06a9.mp3",
+    "dur": 6.692
+   }
+  ]
+ },
+ {
+  "title": "decoding it back",
+  "lines": [
+   {
+    "text": "Decoding runs everything backwards. The rANS decoder reads the bytes and hands back the integers in order. 2, 1, 0, 1, 1, 2, 1, 1.",
+    "play": false,
+    "audio": "audio/81a4f9db702b.mp3",
+    "dur": 10.422
+   },
+   {
+    "text": "From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign.",
+    "play": false,
+    "audio": "audio/0d663ea5173d.mp3",
+    "dur": 7.832
+   },
+   {
+    "text": "Then it multiplies by the scale.",
+    "play": false,
+    "audio": "audio/d819a1a211bb.mp3",
+    "dur": 1.523
+   },
+   {
+    "text": "And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips.",
+    "play": false,
+    "audio": "audio/8cfe7c736029.mp3",
+    "dur": 8.06
+   },
+   {
+    "text": "Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid gave 1.124, about 8 times more, at a similar number of bits.",
+    "play": false,
+    "audio": "audio/bbb9d63464d8.mp3",
+    "dur": 13.312
+   },
+   {
+    "text": "And that's one vector. The real system does this for every key and value in the cache, millions of times, in parallel.",
+    "play": false,
+    "audio": "audio/3161c0e2c263.mp3",
+    "dur": 6.872
    }
   ]
  },

@@ -9,6 +9,7 @@ import { Floor } from './scenes/floor.js';
 import { part } from './scenes/part.js';
 import { Tri } from './scenes/tri.js';
 import { Why } from './scenes/why.js';
+import { Journey } from './scenes/journey.js';
 import { Gaps } from './scenes/gaps.js';
 import { Rotate } from './scenes/rotate.js';
 import { TrellisScene } from './scenes/trellis.js';
@@ -34,7 +35,7 @@ class App {
     this.g = new Draw(this.ctx);
     this.ambient = new Ambient();
     this.narr = new Narrator(document.getElementById('narr'));
-    this.scenes = [Boot, Memory, Snap, part(Floor, 0, 5, 'thin shells'), part(Floor, 5, 10, 'counting small balls'), part(Floor, 10, 16, 'solving for the floor'), Gap, part(Gaps, 0, 7, 'packing'), part(Gaps, 7, 12, 'shaping'), Rotate, Why, TrellisScene, Loop, Tri, Sphere, Bits, Scale, Results, Outro].map(S => new S(this));
+    this.scenes = [Boot, Memory, Snap, part(Floor, 0, 5, 'thin shells'), part(Floor, 5, 10, 'counting small balls'), part(Floor, 10, 16, 'solving for the floor'), Gap, part(Gaps, 0, 7, 'packing'), part(Gaps, 7, 12, 'shaping'), Rotate, part(Journey, 0, 7, 'one vector, rotated'), Why, TrellisScene, part(Journey, 7, 12, 'encoding our vector'), Loop, part(Journey, 12, 16, 'closing our vector'), Tri, Sphere, part(Journey, 16, 19, 'our vector as integers'), Bits, part(Journey, 19, 23, 'our vector in bytes'), Scale, part(Journey, 23, 26, 'our vector, scaled'), part(Journey, 26, 32, 'decoding it back'), Results, Outro].map(S => new S(this));
     // narration lives in SCRIPT.md (built into script.js); scenes own only the visuals of each beat
     this.scenes.forEach((s, i) => {
       const lines = SCRIPT[i] ? SCRIPT[i].lines : [];

@@ -220,7 +220,7 @@ export class Gaps extends Scene {
     if (this.goal.v > 0.01) {
       const x = X(128);
       g.line(x, p.y1, x, p.y0, C.phos, 1, 0.4 * this.goal.v * a, [3, 4]);
-      g.label('stcquant shapes all D at once', x + 8, p.y1 - 30, { a: this.goal.v * a, color: C.phos });
+      g.label('stcquant shapes all D at once', x + 8, (p.y0 + p.y1) / 2, { a: this.goal.v * a, color: C.phos });
     }
   }
   beats = [

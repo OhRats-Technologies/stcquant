@@ -120,7 +120,6 @@ export class Rotate extends Scene {
       row('length out', (p >= STAGES ? n(out) : n(st[Math.floor(p)])).toFixed(4), C.phos);
       row('peak share in', peak(inp).toFixed(3), C.amber);
       row('peak share out', p >= STAGES ? peak(out).toFixed(3) : '...', p >= STAGES ? C.phos : C.dim);
-      g.text(`every entry of H is ±1/√${D} = ±${(1 / Math.sqrt(D)).toFixed(2)}`,x, y - 10, { size: 11, color: C.dim, a: ra, align: 'right' });
     }
   }
   beats = [
@@ -128,7 +127,7 @@ export class Rotate extends Scene {
     { run: s => s.read.set(1, 1) },
     { run: s => s.run() },
     {},
-    { run: s => s.tex('h', 'H_{D}\;=\;\\tfrac{1}{\\sqrt 2}\\begin{pmatrix} H_{D/2} & H_{D/2} \\\\ H_{D/2} & -H_{D/2} \\end{pmatrix}', () => [s.A.x1 - 10, s.A.y1 - 80], { size: 18, align: 'right', cap: 'walsh-hadamard, recursively' }) },
+    { run: s => s.tex('h', 'H_{D}\;=\;\\tfrac{1}{\\sqrt 2}\\begin{pmatrix} H_{D/2} & H_{D/2} \\\\ H_{D/2} & -H_{D/2} \\end{pmatrix}', () => [s.A.x1 - 10, s.A.y1 - 80], { size: 18, align: 'right', cap: 'walsh-hadamard: every entry is ±1/√D' }) },
     { cut: true, run: s => { s.hideTex('h'); s.preset('random'); s.useSigns = true; s.btns[3].active = true; s.run(); s.tex('rht', 'y \;=\; H_D\\,\\Sigma_2\\,H_D\\,\\Sigma_1\\,x', () => [s.A.x1 - 10, s.A.y1 - 80], { size: 22, align: 'right', cls: 'hot', cap: 'two-stage randomized hadamard' }); } },
   ];
 }
