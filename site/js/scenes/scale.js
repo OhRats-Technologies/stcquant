@@ -80,6 +80,7 @@ export class Scale extends Scene {
     if (this.mse.v > 0.01) g.line(Y[0], Y[1], fm[0], fm[1], C.dim, 1, 0.6 * this.mse.v * a, [3, 4]);
     mark(sc.mse, 's_mse', C.phos, this.mse.v);
     mark(sc.ip, 's_ip', C.rose, this.ip.v);
+    mark(sc.norm, 's_norm (E_M=0)', C.amber, this.wall.v);
     // the current scaled codeword and its error
     if (this.mse.v > 0.01) {
       const tip = this.S([c[0] * sc.cur, c[1] * sc.cur]);

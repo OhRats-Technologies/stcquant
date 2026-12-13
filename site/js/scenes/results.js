@@ -24,6 +24,15 @@ const GPU = {
   title: 'decompression, 1536-d vectors at 3 bits, one RTX 3090 (million vectors per second, higher is better)',
   rows: [['PolarQuant', 2.36], ['TurboQuant-MSE', 3.6], ['STCQuant C*  (S=64)', 4.04, true]],
 };
+const FD = {
+  title: '32K GQA FlashDecode, RTX 3090 (H_kv=8, H_q=32, D=128, FP16), microseconds, lower is better',
+  rows: [
+    ['KVarN', 731.1, 'amber', '731.1 µs'],
+    ['FP16 SDPA (uncompressed)', 349.2, 'dim', '349.2 µs'],
+    ['STCQuant 2-Sym (exact C*)', 300.0, 'phos', '300.0 µs · 1.16x FP16 · 2.44x KVarN'],
+    ['STCQuant Turbo (2.19b)', 218.1, 'phos', '218.1 µs · 1.60x FP16 · 3.35x KVarN', true],
+  ],
+};
 
 export class Results extends Scene {
   constructor(app) {
@@ -40,7 +49,7 @@ export class Results extends Scene {
     if (this.p[0].v > 0.01) this.drawLadder(g, this.p[0].v, t);
     if (this.p[1].v > 0.01) this.drawKV(g, this.p[1].v);
     if (this.p[2].v > 0.01) this.drawBars(g, this.p[2].v, RET, false, v => v.toFixed(v < 1.1 ? 3 : 2) + 'x');
-    if (this.p[3].v > 0.01) this.drawBars(g, this.p[3].v, GPU, true, v => v.toFixed(2) + 'M/s');
+    if (this.p[3].v > 0.01) { this.drawBars(g, this.p[3].v, GPU, true, v => v.toFixed(2) + 'M/s', 0, 0.42); this.drawFlash(g, this.p[3].v); }
   }
   drawLadder(g, a, t) {
     const A = this.A, x0 = A.x0 + (A.x1 - A.x0) * 0.32, x1 = A.x1 - 40;
@@ -88,8 +97,8 @@ export class Results extends Scene {
       y += rowH * 0.8;
     }
   }
-  drawBars(g, a, data, higher, fmt) {
-    const A = this.A, gx = this.grow.v;
+  drawBars(g, a, data, higher, fmt, off = 0, frac = 1) {
+    const A = { ...this.A, y1: this.A.y0 + (this.A.y1 - this.A.y0) * frac }, gx = this.grow.v;
     g.label(data.title, A.x0 + 10, A.y0 + 10, { a });
     const mx = Math.max(...data.rows.map(r => r[1]));
     const lx = A.x0 + 10, bx = A.x0 + Math.max((A.x1 - A.x0) * 0.3, 260), bw = (A.x1 - bx) * 0.5;
@@ -102,6 +111,23 @@ export class Results extends Scene {
       if (hero) g.glow(bx + len, y - 5, 26, col, 0.8 * a);
       g.text(lab, lx, y, { size: 14, color: hero ? C.paper : C.dim, a });
       g.text(fmt(v), bx + len + 16, y, { font: SERIF, size: 28, color: col, a: a * clamp(gx * 2 - 1) });
+    });
+  }
+  drawFlash(g, a) {
+    const A = this.A, gx = this.grow.v, y0 = A.y0 + (A.y1 - A.y0) * 0.47;
+    g.line(A.x0 + 10, y0 - 14, A.x1 - 10, y0 - 14, C.dim, 1, 0.4 * a);
+    g.label(FD.title, A.x0 + 10, y0, { a });
+    const mx = Math.max(...FD.rows.map(r => r[1]));
+    const lx = A.x0 + 10, bx = A.x0 + Math.max((A.x1 - A.x0) * 0.3, 260), bw = (A.x1 - bx) * 0.4;
+    const rowH = Math.min(46, (A.y1 - y0 - 30) / FD.rows.length);
+    const ref = bx + (349.2 / mx) * bw;
+    g.line(ref, y0 + 14, ref, y0 + 14 + rowH * FD.rows.length - 14, C.dim, 1, 0.6 * a * gx, [3, 4]);
+    FD.rows.forEach(([lab, v, ck, txt, hero], i) => {
+      const y = y0 + 38 + i * rowH, col = C[ck], len = (v / mx) * bw * gx;
+      g.beam(bx, y - 5, bx + len, y - 5, col, ck === 'phos' ? 3 : 2, a * (ck === 'dim' ? 0.6 : 0.9));
+      if (hero) g.glow(bx + len, y - 5, 26, col, 0.8 * a);
+      g.text(lab, lx, y, { size: 13, color: ck === 'phos' ? C.paper : C.dim, a });
+      g.text(txt, bx + len + 14, y, { size: 14, color: col, a: a * clamp(gx * 2 - 1), weight: 400 });
     });
   }
   beats = [

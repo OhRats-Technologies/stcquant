@@ -837,10 +837,10 @@ export const SCRIPT = [
     "dur": 7.772
    },
    {
-    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second.",
+    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk—fused directly into FlashDecode attention on the GPU, with zero intermediate decompression in memory.",
     "play": false,
-    "audio": "audio/7a40fc0fe001.mp3",
-    "dur": 12.349
+    "audio": null,
+    "dur": 0
    }
   ]
  },
@@ -901,10 +901,10 @@ export const SCRIPT = [
     "dur": 7.122
    },
    {
-    "text": "A single formula, s-star of mu, gives every tradeoff between these two choices, and it costs no extra bits.",
+    "text": "A single formula, s-star of mu, gives every tradeoff between these two choices—including exact zero magnitude error, which halves the norm error of KVarN on real Qwen3-4B keys—and it costs no extra bits.",
     "play": false,
-    "audio": "audio/78760950717a.mp3",
-    "dur": 6.322
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.",
@@ -1006,10 +1006,10 @@ export const SCRIPT = [
     "dur": 10.029
    },
    {
-    "text": "With the same key centering, that is 2.3 times lower than PolarQuant, and 3.1 times lower than TurboQuant. It is also 1.6 times lower than the E8 lattice.",
+    "text": "With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice—and at 2 bits, it cuts KL up to 2.5 times below KVarN on Qwen3-4B and Llama-3.1-8B.",
     "play": false,
-    "audio": "audio/b41378b41d6f.mp3",
-    "dur": 9.872
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.",
@@ -1018,10 +1018,10 @@ export const SCRIPT = [
     "dur": 11.692
    },
    {
-    "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, which is faster than TurboQuant and PolarQuant. At 128 dimensions though, TurboQuant's simpler decoder is still faster.",
+    "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant. And fused into 32K FlashDecode on an RTX 3090, exact STCQuant beats uncompressed FP16 SDPA by 1.16 times and runs 2.4 times faster than KVarN—while our Turbo codec hits 1.6 times FP16 and 3.4 times KVarN, and encodes 2.6 to 4.7 times faster.",
     "play": false,
-    "audio": "audio/1b037122049e.mp3",
-    "dur": 12.352
+    "audio": null,
+    "dur": 0
    }
   ]
  },
@@ -1053,10 +1053,10 @@ export const SCRIPT = [
     "dur": 9.652
    },
    {
-    "text": "The bijection and its bounds are checked in Lean 4, across 242 theorems with no gaps.",
+    "text": "The bijection, fused kernels, and autoregressive bounds are checked in Lean 4, across 275 theorems with no gaps.",
     "play": false,
-    "audio": "audio/68a2eba02c81.mp3",
-    "dur": 5.442
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "You can find the links to the paper and the code below.",

@@ -164,7 +164,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 4. Its table of probabilities falls off with the triangle numbers, which matches how much energy each integer costs.
 5. We push each integer into the register, and then whenever the register gets too large, a byte comes out at the bottom.
 6. We proved a bound on the total size for every codeword in the ball. So each vector fits in a fixed slot, and nothing ever overflows.
-7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second.
+7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk—fused directly into FlashDecode attention on the GPU, with zero intermediate decompression in memory.
 
 ## 20 our vector in bytes
 1. To turn our integers into bytes, we use a probability table. Small values of m are common, so they get big shares. Each step up in triangle size makes a value rarer.
@@ -177,7 +177,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. To get the smallest squared error, we project y onto the codeword. So the scale is the dot product of y and c, divided by the squared length of c.
 3. But attention works with inner products. And this projection always comes out a bit too short, so the inner products are too small on average.
 4. To remove this bias, we stretch the scale a little. Now it becomes the squared length of y, divided by the dot product of y and c.
-5. A single formula, s-star of mu, gives every tradeoff between these two choices, and it costs no extra bits.
+5. A single formula, s-star of mu, gives every tradeoff between these two choices—including exact zero magnitude error, which halves the norm error of KVarN on real Qwen3-4B keys—and it costs no extra bits.
 6. On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.
 
 ## 22 our vector, scaled
@@ -198,14 +198,14 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. A scalar quantizer sits at 4.35. The E8 lattice gets down to 1.38, and the Leech lattice to 0.68.
 3. STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.
 4. On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about 3.1 bits, the KL divergence is 0.031.
-5. With the same key centering, that is 2.3 times lower than PolarQuant, and 3.1 times lower than TurboQuant. It is also 1.6 times lower than the E8 lattice.
+5. With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice—and at 2 bits, it cuts KL up to 2.5 times below KVarN on Qwen3-4B and Llama-3.1-8B.
 6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.
-7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, which is faster than TurboQuant and PolarQuant. At 128 dimensions though, TurboQuant's simpler decoder is still faster.
+7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant. And fused into 32K FlashDecode on an RTX 3090, exact STCQuant beats uncompressed FP16 SDPA by 1.16 times and runs 2.4 times faster than KVarN—while our Turbo codec hits 1.6 times FP16 and 3.4 times KVarN, and encodes 2.6 to 4.7 times faster.
 
 ## 25 closed
 1. So, let's recap. First, we rotate each vector so that it looks Gaussian.
 2. Then we count its energy with triangle numbers, close the trellis into a loop, and add the negatives.
 3. Finally, we pack the integers into 32-bit words and store one scale per vector. There is no lookup table and no calibration step.
 4. In our fork of Halo, this runs as an opt-in KV cache that keeps the packed bytes in GPU memory, and we turn it on with one environment variable.
-5. The bijection and its bounds are checked in Lean 4, across 242 theorems with no gaps.
+5. The bijection, fused kernels, and autoregressive bounds are checked in Lean 4, across 275 theorems with no gaps.
 6. You can find the links to the paper and the code below.

@@ -33,6 +33,8 @@ SPOKEN = [
     (r"\brANS\b", "R-ANS"),
     (r"\bKV\b", "K V"),
     (r"\bKL\b", "K L"),
+    (r"\bKVarN\b", "K Varn"),
+    (r"\bSDPA\b", "S D P A"),
     (r"\bRTX 3090\b", "R T X thirty ninety"),
     (r"\bGPUs\b", "G P Us"),
     (r"\bGPU\b", "G P U"),
