@@ -1,0 +1,14 @@
+README.md
+pyproject.toml
+opq/__init__.py
+opq/ball_codec.py
+opq/conformal.py
+opq/core.py
+opq/quantizer.py
+opq/sstcq.py
+opq/trellis.py
+opq/triton_kernels.py
+opq.egg-info/PKG-INFO
+opq.egg-info/SOURCES.txt
+opq.egg-info/dependency_links.txt
+opq.egg-info/top_level.txt

@@ -24,8 +24,8 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from opq import find_kmax_for_rate  # noqa: E402
-from opq.sstcq import UNGERBOECK_POLYS  # noqa: E402
+from stcquant import find_kmax_for_rate  # noqa: E402
+from stcquant.sstcq import UNGERBOECK_POLYS  # noqa: E402
 from search_trellis_packing import gap_db, make_quantizer, tables_lfsr  # noqa: E402
 from search_trellis_stage2 import gauss  # noqa: E402
 
@@ -51,7 +51,7 @@ def valid_lfsr_pairs(nu):
 
 def make_q_any(nu, tables):
     """SSTCQQuantizer with arbitrary nu (bypass __init__ poly restriction)."""
-    from opq.sstcq import SSTCQQuantizer
+    from stcquant.sstcq import SSTCQQuantizer
     q = object.__new__(SSTCQQuantizer)
     q.nu = nu
     q.S = 1 << nu

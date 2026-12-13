@@ -33,8 +33,8 @@
   not modelled; the empirical finite-state packing gaps must be re-measured
   per band width before claiming a measured dB figure.
 -/
-import OPQ.LatticePacking
-import OPQ.MetricTransformCoding
+import STCQuant.LatticePacking
+import STCQuant.MetricTransformCoding
 
 namespace OPQ.BandSSTCQ
 

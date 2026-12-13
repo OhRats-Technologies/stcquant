@@ -1,21 +1,21 @@
-# OPQuant (`opq`)
+# STCQuant (`stcquant`)
 
-**Exact Spherical Shaping of Tail-Biting Trellis Codes**
+**Exact Quantization with Spherical Tail-Biting Trellis Codes**
 
 **Author:** Fernando Nogueira (OhRats Technologies | University of Ottawa)  
 **Paper:** [`paper/main.pdf`](paper/main.pdf)
 
 Zero-LUT, zero-calibration, continuous-rate online vector quantization built on three parameter-free mathematical operators:
 
-1. **Canonical Spherical Tail-Biting Trellis Codebook `C* = {+1, -1} * C_TB(D, K_max)` (`opq/trellis.py`, `opq/ball_codec.py`, `opq/quantizer.py`):**
+1. **Canonical Spherical Tail-Biting Trellis Codebook `C* = {+1, -1} * C_TB(D, K_max)` (`stcquant/trellis.py`, `stcquant/ball_codec.py`, `stcquant/quantizer.py`):**
    * Half-integer Ungerboeck cosets over full-rank `F_2`-invertible tail-biting trellises (`I + M` and `I + M + M^2` units over `F_2` for `nu in {4, 6, 8}` and every `D in {2^k, 3 * 2^k}`) induce an exact closed-loop bijection `Phi_T^TB : Z_{>=0}^D <-> T_TB` preserving Euclidean ball energy `||u||_2^2 = D/4 + 2 * sum_t m_t(m_t + 1)/2`, cyclic coordinate symmetry, and exact antipodal disjointness `C_TB cap (-C_TB) = empty`.
    * Absorbing the antipodal sign into the stored floating-point scale yields `C*(D, K_max)` at zero extra bitstream bits, with codebook cardinality independent of trellis state count `S = 2^nu`, continuous `1/D`-bit granularity, and an exact Schalkwijk enumerative bitstream codec (`EnumerativeBallCodec`, `0.000` bits overhead).
-   * Dimension-generic Dual Midpoint Potential Split Triton kernels (`opq/triton_kernels.py`, `S = 16, 64`) certify exact global cyclic optimality across all `2S` antipodal loops and expose a single continuous `(1 + tol_delta)`-certified Pareto tolerance `tol_delta >= 0.0` (`0.0` = globally exact).
-2. **Conformal Preconditioning & Rational Optimal Scaling (`opq/conformal.py`):**
+   * Dimension-generic Dual Midpoint Potential Split Triton kernels (`stcquant/triton_kernels.py`, `S = 16, 64`) certify exact global cyclic optimality across all `2S` antipodal loops and expose a single continuous `(1 + tol_delta)`-certified Pareto tolerance `tol_delta >= 0.0` (`0.0` = globally exact).
+2. **Conformal Preconditioning & Rational Optimal Scaling (`stcquant/conformal.py`):**
    * Zero-storage `O(D log D)` orthonormal transforms: `FWHT` (`D = 2^k`), `O(3)`-minimax Kronecker reflector `H_3 x H_{2^k}` (`D = 3 * 2^k`), and minimal 2-stage RHT `H Sigma_2 H Sigma_1`.
    * Zero-bit softmax-invariant prefix key centering (`center_keys_prefix`).
    * Exact rational optimal scale `s*(mu) = <y, c>(1 + mu) / (||c||^2 + mu <y, c>^2 / ||y||^2)` (`mu in [0, inf]`), attaining the exact Joint Pareto Wall `W(R, mu) = 4^(-R)(1 + mu) / (1 + mu - mu 4^(-R))` (`mu = 0`: `s_mse`; `mu = inf`: exact zero-bias `s_ip`).
-3. **Exact All-Rate KKT Reverse Water-Filling (`opq/conformal.py`):**
+3. **Exact All-Rate KKT Reverse Water-Filling (`stcquant/conformal.py`):**
    * Exact `O(L log L)` all-rate KKT reverse water-filling (`solve_waterfilling_rates`) with natural zero-bit pruning and zero arbitrary rate-clipping bounds, plus exact two-probe global K/V sensitivity recovery (`estimate_gamma_two_probe`).
 
 All analytical bounds, bijections, `F_2` invertibility certificates, coset-reversal duality, and Joint Antipodal Dual-Split `(1 + delta)`-pruning theorems are machine-checked in Lean 4 across **11 modules (223 theorems, zero `sorry`s, standard axioms only)**.
@@ -80,13 +80,13 @@ x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs)  # Unbiase
 
 ## Repository Layout
 
-* `opq/` - Clean modular library separating pure mathematics from GPU kernels:
-  * `opq/conformal.py` - Orthonormal transforms (`FWHT`, `H_3 x H_{D/3}`, 2-stage RHT), key centering, rational `s*(mu)`, KKT reverse water-filling.
-  * `opq/trellis.py` - Ungerboeck tables, `F_2` algebra & `(I + M^D)^(-1)`, closed-loop bijection `Phi_T^TB` & antipodal inverse.
-  * `opq/ball_codec.py` - Tilted-FFT ball cardinality, `find_kmax_for_rate`, `EnumerativeBallCodec`.
-  * `opq/triton_kernels.py` - Isolated dimension-generic Dual-Split Triton kernels (`S = 16, 64`).
-  * `opq/quantizer.py` - `SphericalTrellisQuantizer` driver & ball-boundary encoder.
-* `OPQ/` - 223 verified Lean 4 theorems across 11 modules (`./scripts/verify_lean.sh`).
+* `stcquant/` - Clean modular library separating pure mathematics from GPU kernels:
+  * `stcquant/conformal.py` - Orthonormal transforms (`FWHT`, `H_3 x H_{D/3}`, 2-stage RHT), key centering, rational `s*(mu)`, KKT reverse water-filling.
+  * `stcquant/trellis.py` - Ungerboeck tables, `F_2` algebra & `(I + M^D)^(-1)`, closed-loop bijection `Phi_T^TB` & antipodal inverse.
+  * `stcquant/ball_codec.py` - Tilted-FFT ball cardinality, `find_kmax_for_rate`, `EnumerativeBallCodec`.
+  * `stcquant/triton_kernels.py` - Isolated dimension-generic Dual-Split Triton kernels (`S = 16, 64`).
+  * `stcquant/quantizer.py` - `SphericalTrellisQuantizer` driver & ball-boundary encoder.
+* `STCQuant/` - 223 verified Lean 4 theorems across 11 modules (`./scripts/verify_lean.sh`).
 * `benchmarks/` - `bench_canonical_sstcq.py` (Tracks 1 to 4) and `bench_modern_baselines.py` (exact TurboQuant ICLR 2026 & PolarQuant AISTATS 2026 reference implementations).
 * `paper/` - 8-page LaTeX manuscript (`paper/main.tex`, `paper/main.pdf`, `paper/scripts/generate_figures.py`).
 * `scripts/test_sstcq.py` & `scripts/verify_lean.sh` - End-to-end Python/Triton (7 suites, including brute-force `2S` exactness) and Lean 4 verification suites.

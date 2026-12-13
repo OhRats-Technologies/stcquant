@@ -96,7 +96,7 @@ ax1.semilogy(bs, m3["nested_e8"]["dprod_iso"], "D-.", color="#0D9488", lw=1.15, 
 ax1.semilogy(bs, lb_ip, "--", color="#15803D", lw=1.25, alpha=0.92,
              label="Shannon bound: $\\frac{1}{d} 4^{-b}$")
 ax1.semilogy(bs, m3["cstar_s64_unbiased"]["dprod_iso"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
-             label="$\\mathcal{C}^*$ ($S{=}64$, unbiased)")
+             label="STCQuant ($\\mathcal{C}^*, S{=}64$, unb.)")
 
 r4_ip = m3["turboquant_prod"]["dprod_iso"][3] / m3["cstar_s64_unbiased"]["dprod_iso"][3]
 r4_sh = m3["cstar_s64_unbiased"]["dprod_iso"][3] / lb_ip[3]
@@ -128,7 +128,7 @@ ax2.semilogy(bs, m3["nested_e8"]["mse"], "D-.", color="#0D9488", lw=1.15, ms=3.5
 ax2.semilogy(bs, lb_mse, "--", color="#15803D", lw=1.25, alpha=0.92,
              label="Shannon bound: $4^{-b}$")
 ax2.semilogy(bs, m3["cstar_s64_mse"]["mse"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
-             label="$\\mathcal{C}^*$ ($S{=}64$)")
+             label="STCQuant ($\\mathcal{C}^*, S{=}64$)")
 
 r5_mse = m3["turboquant_mse"]["mse"][4] / m3["cstar_s64_mse"]["mse"][4]
 ax2.annotate(
@@ -172,7 +172,7 @@ ax1.plot(coords, tq_mse_c, color="#64748B", lw=0.9, alpha=0.50, label="$\\mathrm
 ax1.plot(coords, e8_mse_c, color="#0D9488", lw=0.9, alpha=0.52, label="Rotated Nested $E_8$ (3b)")
 ax1.plot(coords, pin_mse, color="#B91C1C", lw=1.20, alpha=0.88, label="Pinned TCQ ($s_0=0$)")
 ax1.axhline(4.0 ** (-3.0) * 1e3, color="#15803D", lw=0.95, ls="--", label="Shannon $4^{-R}$")
-ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.60, zorder=5, label="Cyclic $\\mathcal{C}^*$ ($S{=}64$)")
+ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.60, zorder=5, label="STCQuant ($\\mathcal{C}^*, S{=}64$)")
 
 ax1.annotate(
     f"{prof['pinned_c0_mse']/prof['pinned_mid_mse']:.2f}$\\times$ spike",
@@ -217,11 +217,11 @@ ax2.scatter([x_cstar], [y_cstar_rans], s=76, marker="o", color="#1D4ED8", edgeco
 ax2.scatter([x_cstar], [y_cstar_trel], s=62, marker="s", color="#60A5FA", edgecolor="#1D4ED8", lw=0.9, zorder=5)
 
 # Clean non-overlapping labels directly beside points
-ax2.annotate(f"$\\mathcal{{C}}^*$ (32-bit Gibbs-rANS)\n{x_cstar:.2f}$\\times$, {y_cstar_rans:.2f}M/s",
+ax2.annotate(f"STCQuant (32-bit Gibbs-rANS)\n{x_cstar:.2f}$\\times$, {y_cstar_rans:.2f}M/s",
              xy=(x_cstar, y_cstar_rans), xytext=(1.17, 2.75),
              arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85),
              fontsize=6.4, fontweight="bold", color="#1D4ED8", va="center")
-ax2.annotate(f"$\\mathcal{{C}}^*$ (trellis+2RHT)\n{y_cstar_trel:.2f}M/s",
+ax2.annotate(f"STCQuant (trellis+2RHT)\n{y_cstar_trel:.2f}M/s",
              xy=(x_cstar, y_cstar_trel), xytext=(1.17, 7.6),
              arrowprops=dict(arrowstyle="->", color="#2563EB", lw=0.75),
              fontsize=6.1, color="#1E40AF", va="center")
@@ -274,10 +274,10 @@ ax1.axhline(1.38, color="#B91C1C", lw=0.9, ls=":", label="$E_8$ (+1.38 dB)")
 ax1.axhline(0.93, color="#D97706", lw=0.9, ls=":", label="$\\Lambda_{16}$ (+0.93 dB)")
 ax1.axhline(0.68, color="#6B7280", lw=0.9, ls="-.", label="Leech $\\Lambda_{24}$ (+0.68 dB)")
 
-ax1.plot(rates, s16_128, "s-", color="#60A5FA", lw=1.35, ms=4.0, label="$\\mathcal{C}^*$ ($S=16, D=128$)")
-ax1.plot(rates, s64_128, "o-", color="#1D4ED8", lw=1.7, ms=4.4, label="$\\mathcal{C}^*$ ($S=64, D=128$)")
-ax1.plot(rates, s256_128, "^-", color="#0F172A", lw=1.45, ms=4.4, label="$\\mathcal{C}^*$ ($S=256, D=128$)")
-ax1.plot([1, 2, 3, 4], s64_1536, "D--", color="#059669", lw=1.35, ms=4.0, label="$\\mathcal{C}^*$ ($S=64, D=1536$)")
+ax1.plot(rates, s16_128, "s-", color="#60A5FA", lw=1.35, ms=4.0, label="STCQuant ($S=16, D=128$)")
+ax1.plot(rates, s64_128, "o-", color="#1D4ED8", lw=1.7, ms=4.4, label="STCQuant ($S=64, D=128$)")
+ax1.plot(rates, s256_128, "^-", color="#0F172A", lw=1.45, ms=4.4, label="STCQuant ($S=256, D=128$)")
+ax1.plot([1, 2, 3, 4], s64_1536, "D--", color="#059669", lw=1.35, ms=4.0, label="STCQuant ($S=64, D=1536$)")
 
 ax1.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax1.set_ylabel("Distortion relative to $4^{-R}$ (dB)")
@@ -307,8 +307,8 @@ ax2.semilogy(rs, ratio_rb, "s--", color="#D97706", lw=1.3, ms=4.0, label="Extend
 ax2.semilogy(rs, ratio_1d, "v--", color="#7C3AED", lw=1.25, ms=4.0, label="1D Lloyd-Max / TQ-MSE ($+s_{\\mathrm{ip}}$)")
 ax2.semilogy([4], [ratio_pq9], "P", color="#DC2626", ms=5.5, label="PolarQuant ($L{=}9, +s_{\\mathrm{ip}}$)")
 ax2.semilogy(rs, ratio_e8, "^-.", color="#0D9488", lw=1.35, ms=4.2, label="Rotated Nested $E_8$ ($+s_{\\mathrm{ip}}$)")
-ax2.semilogy(rs, ratio_ss64, "o-", color="#1D4ED8", lw=1.8, ms=4.6, label="$\\mathcal{C}^*$ ($S=64$, Haar)")
-ax2.semilogy(rs, ratio_ss64_k, "D", color="#059669", ms=4.3, fillstyle="none", mew=1.2, label="$\\mathcal{C}^*$ ($S=64$, $H_3 \\otimes H_{512}$)")
+ax2.semilogy(rs, ratio_ss64, "o-", color="#1D4ED8", lw=1.8, ms=4.6, label="STCQuant ($S=64$, Haar)")
+ax2.semilogy(rs, ratio_ss64_k, "D", color="#059669", ms=4.3, fillstyle="none", mew=1.2, label="STCQuant ($S=64$, $H_3 \\otimes H_{512}$)")
 
 ax2.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax2.set_ylabel("Excess factor $D_{\\mathrm{prod}} / D_{\\mathrm{prod}}^*$ (log)")

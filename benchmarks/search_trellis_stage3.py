@@ -16,7 +16,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from opq import find_kmax_for_rate  # noqa: E402
+from stcquant import find_kmax_for_rate  # noqa: E402
 from search_trellis_packing import gap_db, make_quantizer, tables_lfsr  # noqa: E402
 from search_trellis_stage2 import eval_paired, gauss  # noqa: E402
 

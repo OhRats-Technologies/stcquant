@@ -10,8 +10,8 @@
        fixed-slot capacity certificate with zero overflow exceptions).
 -/
 import Mathlib
-import OPQ.ConformalSymmetry
-import OPQ.LatticePacking
+import STCQuant.ConformalSymmetry
+import STCQuant.LatticePacking
 
 namespace OPQ.FastMorphisms
 

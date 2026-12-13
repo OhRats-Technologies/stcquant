@@ -3,11 +3,11 @@ set -euo pipefail
 export PATH="$HOME/.elan/bin:$PATH"
 cd "$(dirname "$0")/.."
 
-echo "=== 1. Building OPQ Lean 4 Library ==="
-lake build OPQ
+echo "=== 1. Building STCQuant Lean 4 Library ==="
+lake build STCQuant
 
 echo "=== 2. Auditing Zero sorrys ==="
-if grep -rnE '(^|[^a-zA-Z0-9_`])sorry([^a-zA-Z0-9_`]|$)' OPQ/ | grep -vE '^\s*(--|/-|\*)'; then
+if grep -rnE '(^|[^a-zA-Z0-9_`])sorry([^a-zA-Z0-9_`]|$)' STCQuant/ | grep -vE '^\s*(--|/-|\*)'; then
   echo "ERROR: Found sorry in Lean proof!"
   exit 1
 fi
@@ -17,9 +17,9 @@ echo "=== 3. Auditing Axioms Across ALL Theorems ==="
 TMP_AUDIT="$(mktemp /tmp/opq_axiom_audit_XXXX.lean)"
 trap 'rm -f "$TMP_AUDIT"' EXIT
 {
-  echo "import OPQ"
-  for f in OPQ/*.lean; do
-    mod="OPQ.$(basename "$f" .lean)"
+  echo "import STCQuant"
+  for f in STCQuant/*.lean; do
+    mod="STCQuant.$(basename "$f" .lean)"
     grep -oE "^theorem [A-Za-z0-9_']+" "$f" | awk -v m="$mod" '{print "#print axioms " m "." $2}'
   done
 } > "$TMP_AUDIT"

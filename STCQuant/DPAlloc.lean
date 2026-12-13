@@ -26,7 +26,7 @@
        `cosh(h * ln 2)` (rate error `h/2`, not `h/4`).
 -/
 import Mathlib
-import OPQ.SpectralWaterFilling
+import STCQuant.SpectralWaterFilling
 
 namespace OPQ.DPAlloc
 

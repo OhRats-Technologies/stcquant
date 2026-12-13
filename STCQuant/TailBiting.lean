@@ -5,7 +5,7 @@
   deployed/searched profile matrices). Extracted from LatticePacking §3c.
 -/
 import Mathlib
-import OPQ.LatticePacking
+import STCQuant.LatticePacking
 
 namespace OPQ.TailBiting
 

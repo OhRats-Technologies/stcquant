@@ -17,8 +17,8 @@ BENCH = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH))
 sys.path.insert(0, str(BENCH.parent))
 
-from opq import find_kmax_for_rate  # noqa: E402
-from opq.sstcq import UNGERBOECK_POLYS  # noqa: E402
+from stcquant import find_kmax_for_rate  # noqa: E402
+from stcquant.sstcq import UNGERBOECK_POLYS  # noqa: E402
 from search_trellis_packing import (  # noqa: E402
     dev,
     gap_db,

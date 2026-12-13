@@ -48,7 +48,7 @@
   are in that model. Positivity `C_i, D_i > 0` is assumed throughout the spectral part.
 -/
 import Mathlib
-import OPQ.MetricTransformCoding
+import STCQuant.MetricTransformCoding
 
 namespace OPQ.TokenWavelet
 

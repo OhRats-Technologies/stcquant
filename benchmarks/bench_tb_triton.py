@@ -39,8 +39,8 @@ OPQ_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(OPQ_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from opq.sstcq import SSTCQQuantizer, build_trellis_tables, find_kmax_for_rate
-from opq.core import apply_scale_invariant
+from stcquant.sstcq import SSTCQQuantizer, build_trellis_tables, find_kmax_for_rate
+from stcquant.core import apply_scale_invariant
 
 dev = torch.device("cuda:0")
 

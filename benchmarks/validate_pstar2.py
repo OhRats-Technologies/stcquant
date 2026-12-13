@@ -32,7 +32,7 @@ from bench_canonical_sstcq import (  # noqa: E402
     get_ref_lp,
     load_wikitext_tokens,
 )
-from opq import SSTCQQuantizer, find_kmax_for_rate, make_rht_signs  # noqa: E402
+from stcquant import SSTCQQuantizer, find_kmax_for_rate, make_rht_signs  # noqa: E402
 from validate_pstar import rates_with_powers  # noqa: E402
 
 

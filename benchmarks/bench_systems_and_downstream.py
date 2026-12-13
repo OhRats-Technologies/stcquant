@@ -38,7 +38,7 @@ OUT_PATH = RES_DIR / "systems_and_downstream_3090.json"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmarks"))
 
-from opq import (
+from stcquant import (
     EnumerativeBallCodec,
     GibbsRANSCodec,
     SphericalTrellisQuantizer,
@@ -51,7 +51,7 @@ from opq import (
     tail_biting_inverse_matrix,
     trellis_reconstruct_from_magnitudes,
 )
-from opq.triton_kernels import tb_reconstruct_kernel
+from stcquant.triton_kernels import tb_reconstruct_kernel
 import bench_modern_baselines as bmb
 
 dev = torch.device("cuda:0")

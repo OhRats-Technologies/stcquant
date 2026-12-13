@@ -19,7 +19,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from opq import find_kmax_for_rate  # noqa: E402
+from stcquant import find_kmax_for_rate  # noqa: E402
 from search_trellis_packing import tables_lfsr  # noqa: E402
 from search_trellis_stage2 import gauss  # noqa: E402
 from search_trellis_stage4 import make_q_any  # noqa: E402

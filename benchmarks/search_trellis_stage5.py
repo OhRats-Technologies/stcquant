@@ -17,8 +17,8 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from opq import SSTCQQuantizer, find_kmax_for_rate  # noqa: E402
-from opq.sstcq import UNGERBOECK_POLYS  # noqa: E402
+from stcquant import SSTCQQuantizer, find_kmax_for_rate  # noqa: E402
+from stcquant.sstcq import UNGERBOECK_POLYS  # noqa: E402
 from search_trellis_packing import gap_db, tables_lfsr  # noqa: E402
 from search_trellis_stage2 import gauss  # noqa: E402
 from search_trellis_stage4 import make_q_any, valid_lfsr_pairs  # noqa: E402

@@ -21,7 +21,7 @@
        `M` in the KLT basis, `∏ (Uᵀ M U)ᵢᵢ / det M ≥ 1`.
 -/
 import Mathlib
-import OPQ.SpectralWaterFilling
+import STCQuant.SpectralWaterFilling
 
 namespace OPQ.MetricTransformCoding
 

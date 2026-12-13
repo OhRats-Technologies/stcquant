@@ -29,7 +29,7 @@
   exactly `sigma^2/(sigma^2+eps^2)` for the exponential distortion objective.
 -/
 import Mathlib
-import OPQ.SpectralWaterFilling
+import STCQuant.SpectralWaterFilling
 
 namespace OPQ.Shrinkage
 

@@ -9,7 +9,7 @@
     4. Pythagorean 1D Lloyd-cell certificate for integer-ratio scalar fallback
 -/
 import Mathlib
-import OPQ.SpectralWaterFilling
+import STCQuant.SpectralWaterFilling
 
 namespace OPQ.LatticePacking
 

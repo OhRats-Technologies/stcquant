@@ -19,8 +19,8 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from opq import SSTCQQuantizer, find_kmax_for_rate  # noqa: E402
-from opq.sstcq import build_trellis_tables  # noqa: E402
+from stcquant import SSTCQQuantizer, find_kmax_for_rate  # noqa: E402
+from stcquant.sstcq import build_trellis_tables  # noqa: E402
 
 dev = torch.device("cuda:0")
 

@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from opq import (
+from stcquant import (
     EnumerativeBallCodec,
     SSTCQQuantizer,
     apply_scale_invariant,
@@ -148,7 +148,7 @@ for target in [0.25, 1.2, 2.5, 3.5, 5.2]:
 print("[PASS] Exact O(L log L) all-rate KKT reverse water-filling (<1e-12 budget & KKT stationarity, zero rate clips).")
 
 # 7. Fused Triton FWHT / 2-RHT / H_3 x FWHT exactness & 32-bit GibbsRANSCodec GPU roundtrip
-from opq import GibbsRANSCodec, apply_transform, apply_inverse_transform
+from stcquant import GibbsRANSCodec, apply_transform, apply_inverse_transform
 for D_t in [64, 128, 256, 1536]:
     g_t = torch.Generator(device=dev).manual_seed(777 + D_t)
     X_t = torch.randn(128, D_t, generator=g_t, device=dev)

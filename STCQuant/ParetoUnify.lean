@@ -59,9 +59,9 @@
       of `W(R,mu)`. There is no proved coupling between the `mu` coordinate
       and the `(theta, t, b)` coordinates beyond that shared slot.
 -/
-import OPQ.BandSSTCQ
-import OPQ.ConformalSymmetry
-import OPQ.MetricTransformCoding
+import STCQuant.BandSSTCQ
+import STCQuant.ConformalSymmetry
+import STCQuant.MetricTransformCoding
 
 namespace OPQ.ParetoUnify
 

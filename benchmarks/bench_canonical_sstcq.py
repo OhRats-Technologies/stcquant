@@ -36,7 +36,7 @@ OPQ_DIR = Path(__file__).resolve().parent.parent
 RES_DIR = OPQ_DIR / "benchmarks" / "results"
 sys.path.insert(0, str(OPQ_DIR))
 
-from opq import (
+from stcquant import (
     SSTCQQuantizer,
     apply_inverse_transform,
     apply_transform,

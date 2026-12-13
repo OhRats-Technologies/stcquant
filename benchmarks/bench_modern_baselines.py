@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RES_DIR = ROOT / "benchmarks" / "results"
 sys.path.insert(0, str(ROOT))
 
-from opq.conformal import apply_scale_invariant, center_keys_prefix
+from stcquant.conformal import apply_scale_invariant, center_keys_prefix
 
 dev = torch.device("cuda:0")
 

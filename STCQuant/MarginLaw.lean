@@ -18,7 +18,7 @@
   here; it is derived under an explicit iid score assumption in RESULTS.md
   (and `benchmarks/margin_law.py`), where it is labelled assumption-dependent.
 -/
-import OPQ.SpectralWaterFilling
+import STCQuant.SpectralWaterFilling
 
 namespace OPQ.MarginLaw
 

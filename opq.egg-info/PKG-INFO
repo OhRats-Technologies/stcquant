@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: opq
+Version: 0.1.0
+Summary: Exact Spherical Shaping of Tail-Biting Trellis Codes (C*)
+Requires-Python: >=3.10
