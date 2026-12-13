@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STCQuant: a sphere built from integers</title>
+<meta name="description" content="An interactive, narrated explanation of STCQuant: exact quantization with spherical tail-biting trellis codes, from one number to a full-dimensional sphere.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="tex"></div>
+
+<div id="chapter"><span class="num"></span><span class="name"></span></div>
+
+<nav id="rail" aria-label="Chapters"></nav>
+
+<div id="narr">
+  <canvas id="scope" width="120" height="44"></canvas>
+  <div class="body">
+    <div class="who">wire://narrator <span class="state"></span></div>
+    <div class="line"></div>
+    <div class="cont">your turn. <b>enter</b> or click here to continue</div>
+  </div>
+</div>
+
+<div id="hud">
+  <button data-act="voice" class="voice">voice <i>on</i></button>
+  <span>space pause</span><span>&larr; &rarr; step</span><span>drag to play</span>
+</div>
+
+<div id="gate">
+  <canvas id="gatenoise"></canvas>
+  <div class="inner">
+    <div class="kicker">present day. present memory.</div>
+    <h1 data-text="STCQuant">STCQuant</h1>
+    <div class="sub">exact quantization with spherical tail-biting trellis codes</div>
+    <div class="choices">
+      <button data-go="voice">connect <em>with voice</em></button>
+      <button data-go="silent">connect <em>silently</em></button>
+    </div>
+    <div class="fine">about 25 minutes. headphones help. everything you see is computed live in your browser.</div>
+  </div>
+</div>
+
+<div class="fx scan"></div>
+<canvas class="fx grain" id="grain" width="160" height="160"></canvas>
+<div class="fx vignette"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

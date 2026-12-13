@@ -1,0 +1,22 @@
+# Only site/ and deploy/server ship in the image; skip the Lean toolchain,
+# paper, benchmarks, and local state (see Dockerfile).
+.lake/
+.git/
+.claude/
+.env
+paper/
+benchmarks/
+docs/
+patches/
+scripts/
+stcquant/
+STCQuant/
+STCQuant.lean
+lakefile.toml
+lake-manifest.json
+lean-toolchain
+pyproject.toml
+*.egg-info/
+site/tools/
+site/SCRIPT.md
+__pycache__/
