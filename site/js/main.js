@@ -6,6 +6,7 @@ import { Boot } from './scenes/boot.js';
 import { Memory } from './scenes/memory.js';
 import { Snap, Gap } from './scenes/snap.js';
 import { Floor } from './scenes/floor.js';
+import { part } from './scenes/part.js';
 import { Tri } from './scenes/tri.js';
 import { Gaps } from './scenes/gaps.js';
 import { Rotate } from './scenes/rotate.js';
@@ -32,7 +33,7 @@ class App {
     this.g = new Draw(this.ctx);
     this.ambient = new Ambient();
     this.narr = new Narrator(document.getElementById('narr'));
-    this.scenes = [Boot, Memory, Snap, Floor, Gap, Gaps, Rotate, TrellisScene, Loop, Tri, Sphere, Bits, Scale, Results, Outro].map(S => new S(this));
+    this.scenes = [Boot, Memory, Snap, part(Floor, 0, 5, 'thin shells'), part(Floor, 5, 10, 'counting small balls'), part(Floor, 10, 16, 'solving for the floor'), Gap, part(Gaps, 0, 7, 'packing'), part(Gaps, 7, 12, 'shaping'), Rotate, TrellisScene, Loop, Tri, Sphere, Bits, Scale, Results, Outro].map(S => new S(this));
     // narration lives in SCRIPT.md (built into script.js); scenes own only the visuals of each beat
     this.scenes.forEach((s, i) => {
       const lines = SCRIPT[i] ? SCRIPT[i].lines : [];

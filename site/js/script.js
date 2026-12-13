@@ -112,7 +112,7 @@ export const SCRIPT = [
   ]
  },
  {
-  "title": "where the floor comes from",
+  "title": "thin shells",
   "lines": [
    {
     "text": "Shannon's idea was to stop rounding one number at a time. Instead, we take n numbers together and treat them as one vector. Here is one vector with 16 numbers, drawn as bars.",
@@ -143,7 +143,12 @@ export const SCRIPT = [
     "play": false,
     "audio": "audio/024e80d5237e.mp3",
     "dur": 12.224
-   },
+   }
+  ]
+ },
+ {
+  "title": "counting small balls",
+  "lines": [
    {
     "text": "Now pick one codeword c. It stands in for the vectors around it. The error x minus c also has n numbers, and if each has squared error D on average, the same argument gives a length of root n D. So each codeword covers a small ball.",
     "play": false,
@@ -173,7 +178,12 @@ export const SCRIPT = [
     "play": false,
     "audio": "audio/3042ab47f79d.mp3",
     "dur": 12.452
-   },
+   }
+  ]
+ },
+ {
+  "title": "solving for the floor",
+  "lines": [
    {
     "text": "How many codewords can we afford? Each of the n numbers gets R bits, so the vector gets n times R bits, and every pattern of those bits names one codeword. With 2 numbers and 2 bits each, we get 16 labels, from 0000 to 1111.",
     "play": false,
@@ -254,7 +264,7 @@ export const SCRIPT = [
   ]
  },
  {
-  "title": "packing and shaping",
+  "title": "packing",
   "lines": [
    {
     "text": "The first cause is called packing. To see it, we need two numbers at once. The first number goes along the horizontal axis, and the second one along the vertical axis. So this is not a picture of an embedding, just a pair of coordinates.",
@@ -297,7 +307,12 @@ export const SCRIPT = [
     "play": false,
     "audio": "audio/13ffb05967a8.mp3",
     "dur": 15.142
-   },
+   }
+  ]
+ },
+ {
+  "title": "shaping",
+  "lines": [
    {
     "text": "The second cause is called shaping, and it is about the overall region that all the codewords cover. Here we draw three numbers as a single point in 3D.",
     "play": false,

@@ -174,7 +174,7 @@ export class Gaps extends Scene {
       g.dot(s[0], s[1], 1.2, C.phos, a * (0.35 + 0.4 * (1 - s[2])));
     }
     g.norm();
-    g.label('three numbers drawn as one point in 3D', cam.cx, this.A.y0 + 8, { a, align: 'center' });
+    g.label('three numbers drawn as one point in 3D', cam.cx, this.A.y1 - 34, { a, align: 'center' });
     g.label('cube: where a grid puts codewords', cam.cx, this.A.y1 - 18, { a, align: 'center', color: C.amber });
     g.label('ball: where gaussian vectors live', cam.cx, this.A.y1 - 2, { a, align: 'center', color: C.phos });
     if (this.dens.v > 0.01) this.drawDensity(g, a * this.dens.v);
