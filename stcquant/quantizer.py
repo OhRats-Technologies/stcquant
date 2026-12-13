@@ -471,6 +471,87 @@ class SphericalTrellisQuantizer:
         return torch.where(take_neg.unsqueeze(-1), u_neg, u_pos)
 
     @torch.no_grad()
+    def _encode_ball_with_sign(self, yb: torch.Tensor, K_max: int, tol_delta: float) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return (u_tb, sign) where u_tb in C_TB(D, K_max) and sign in {-1, +1} (int8), so u = sign * u_tb."""
+        N, D = yb.shape
+        Y2 = torch.cat([yb, -yb], dim=0).contiguous()
+        ynorm = torch.linalg.norm(Y2, dim=-1, keepdim=True).clamp(min=1e-12)
+        r_max = math.sqrt((D + 8.0 * K_max) / 4.0)
+        alpha = r_max / ynorm
+        u, K = self._viterbi_tb_single(Y2 * alpha, tol_delta)
+        ov = K > K_max
+        if ov.any():
+            y_ov = Y2[ov]
+            hi = alpha[ov].clone()
+            lo = torch.zeros_like(hi)
+            n_steps = math.ceil(math.log2(max(2.0 * r_max, 2.0 / torch.finfo(torch.bfloat16).eps)))
+            best_u = torch.empty_like(y_ov)
+            best_sc = torch.full((y_ov.shape[0],), -1.0, device=yb.device)
+            for _ in range(n_steps):
+                mid = 0.5 * (lo + hi)
+                u_m, K_m = self._viterbi_tb_single(y_ov * mid, tol_delta)
+                ok = K_m <= K_max
+                sc = _cosine_sq_score(y_ov, u_m)
+                take = ok & (sc > best_sc)
+                best_u = torch.where(take.unsqueeze(-1), u_m, best_u)
+                best_sc = torch.where(take, sc, best_sc)
+                lo = torch.where(ok.unsqueeze(-1), mid, lo)
+                hi = torch.where(ok.unsqueeze(-1), hi, mid)
+            missing = best_sc < 0.0
+            if missing.any():
+                u_zero, _ = self._viterbi_tb_single(torch.zeros_like(y_ov[missing]), tol_delta)
+                best_u[missing] = u_zero
+            u = u.clone()
+            u[ov] = best_u
+        u_tb_pos, u_tb_neg = u[:N], u[N:]
+        take_neg = _cosine_sq_score(yb, -u_tb_neg) > _cosine_sq_score(yb, u_tb_pos)
+        u_tb = torch.where(take_neg.unsqueeze(-1), u_tb_neg, u_tb_pos)
+        sign = torch.where(take_neg, -1, 1).to(torch.int8)
+        return u_tb, sign
+
+    @torch.no_grad()
+    def encode_rotated_packed(
+        self,
+        y: torch.Tensor,
+        rate_bpe: float,
+        codec: "GibbsRANSCodec",
+        *,
+        mu: float = 0.0,
+        tol_delta: float | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Encode rotated vectors y (..., D) into packed uint8 Gibbs-rANS slots and signed FP16 scales."""
+        orig_lead = y.shape[:-1]
+        D = y.shape[-1]
+        K_max, _ = find_kmax_for_rate(D, rate_bpe)
+        delta = self.tol_delta if tol_delta is None else float(tol_delta)
+        Y = y.float().reshape(-1, D)
+        N = Y.shape[0]
+        chunk = self._auto_chunk(N, D)
+        slots_out = torch.empty((N, codec.slot_bytes), dtype=torch.uint8, device=Y.device)
+        scales_out = torch.empty((N,), dtype=torch.float16, device=Y.device)
+        for st in range(0, N, chunk):
+            yb = Y[st : st + chunk]
+            u_tb, sign = self._encode_ball_with_sign(yb, K_max, delta)
+            u_signed = u_tb * sign.float().unsqueeze(-1)
+            # Compute rational scale s*(mu) >= 0 and fold sign into signed FP16 scale (0 extra bytes for sign!)
+            inner_prod = (yb * u_signed).sum(dim=-1)
+            code_norm_sq = (u_signed * u_signed).sum(dim=-1).clamp(min=1e-12)
+            if mu == 0.0:
+                sc = inner_prod / code_norm_sq
+            elif math.isinf(mu):
+                target_norm_sq = (yb * yb).sum(dim=-1)
+                denom = torch.where(inner_prod >= 0.0, inner_prod.clamp(min=1e-12), inner_prod.clamp(max=-1e-12))
+                sc = target_norm_sq / denom
+            else:
+                target_norm_sq = (yb * yb).sum(dim=-1).clamp(min=1e-12)
+                denom = (code_norm_sq + mu * (inner_prod * inner_prod) / target_norm_sq).clamp(min=1e-12)
+                sc = inner_prod * (1.0 + mu) / denom
+            m_i16 = ((u_tb.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+            slots_out[st : st + chunk] = codec.encode_gpu(m_i16)
+            scales_out[st : st + chunk] = (sc * sign.float()).to(torch.float16)
+        return slots_out.reshape(*orig_lead, codec.slot_bytes), scales_out.reshape(*orig_lead)
+
+    @torch.no_grad()
     def quantize_rotated(
         self,
         y: torch.Tensor,
