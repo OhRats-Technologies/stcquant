@@ -5,7 +5,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 ## 00 signal
 1. When a language model reads a sequence of tokens, every token leaves behind a key vector and a value vector in every layer, and the model keeps all of them around until the end.
 2. Here each dot is one of those vectors. Once we rotate them and fix their scale, they end up lying close to the surface of a sphere.
-3. In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it gets a KL divergence three times lower than TurboQuant.
+3. In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it surpasses the state of the art, including TurboQuant.
 4. We will start from a single number and work our way up to that sphere. But first, why does this memory matter at all?
 
 ## 01 the cache remembers everything
@@ -198,11 +198,11 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. A scalar quantizer sits at 4.35. The E8 lattice gets down to 1.38, and the Leech lattice to 0.68.
 3. STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.
 4. On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about 3.1 bits, the KL divergence is 0.031.
-5. With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice. And at 2 bits, it cuts KL by up to 2.5 times below KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.
-6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.
+5. With the same key centering, that is lower than PolarQuant, TurboQuant, and the E8 lattice, so we surpass all three. And at 2 bits, we also surpass KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.
+6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.
 7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.
 8. Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.
-9. On an RTX 3090, the exact mode is 1.16 times faster than uncompressed FP16 attention, and 2.4 times faster than KVarN. The Turbo mode is 1.6 times faster than FP16, 3.4 times faster than KVarN, and it encodes up to 4.7 times faster.
+9. On an RTX 3090, both modes surpass KVarN. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin. Turbo also encodes faster than KVarN.
 
 ## 25 closed
 1. So, let's recap. First, we rotate each vector so that it looks Gaussian.

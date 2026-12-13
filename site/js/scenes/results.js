@@ -29,8 +29,8 @@ const FD = {
   rows: [
     ['KVarN', 731.1, 'amber', '731.1 µs'],
     ['FP16 SDPA (uncompressed)', 349.2, 'dim', '349.2 µs'],
-    ['STCQuant 2-Sym (exact C*)', 300.0, 'phos', '300.0 µs · 1.16x FP16 · 2.44x KVarN'],
-    ['STCQuant Turbo (2.19b)', 218.1, 'phos', '218.1 µs · 1.60x FP16 · 3.35x KVarN', true],
+    ['STCQuant 2-Sym (exact C*)', 300.0, 'phos', '300.0 µs'],
+    ['STCQuant Turbo (2.19b)', 218.1, 'phos', '218.1 µs', true],
   ],
 };
 

@@ -16,10 +16,10 @@ export const SCRIPT = [
     "dur": 7.552
    },
    {
-    "text": "In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it gets a KL divergence three times lower than TurboQuant.",
+    "text": "In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it surpasses the state of the art, including TurboQuant.",
     "play": false,
-    "audio": "audio/27a7dd51f44a.mp3",
-    "dur": 12.102
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "We will start from a single number and work our way up to that sphere. But first, why does this memory matter at all?",
@@ -1006,16 +1006,16 @@ export const SCRIPT = [
     "dur": 10.029
    },
    {
-    "text": "With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice. And at 2 bits, it cuts KL by up to 2.5 times below KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.",
+    "text": "With the same key centering, that is lower than PolarQuant, TurboQuant, and the E8 lattice, so we surpass all three. And at 2 bits, we also surpass KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.",
     "play": false,
     "audio": null,
     "dur": 0
    },
    {
-    "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.",
+    "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.",
     "play": false,
-    "audio": "audio/0630d093d0d3.mp3",
-    "dur": 11.692
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.",
@@ -1030,7 +1030,7 @@ export const SCRIPT = [
     "dur": 0
    },
    {
-    "text": "On an RTX 3090, the exact mode is 1.16 times faster than uncompressed FP16 attention, and 2.4 times faster than KVarN. The Turbo mode is 1.6 times faster than FP16, 3.4 times faster than KVarN, and it encodes up to 4.7 times faster.",
+    "text": "On an RTX 3090, both modes surpass KVarN. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin. Turbo also encodes faster than KVarN.",
     "play": false,
     "audio": null,
     "dur": 0
