@@ -207,3 +207,41 @@ V1 = F.linear(x_att, wv_r).view(2, 16, 2, 128).transpose(1, 2)
 out1 = F.linear(F.scaled_dot_product_attention(fwht_power_of_two(Q0), fwht_power_of_two(K0).repeat_interleave(2, 1), V1.repeat_interleave(2, 1)).transpose(1, 2).reshape(2, 16, 512), wo_r)
 assert (out0 - out1).abs().max().item() < 1e-5, "absorb_hadamard_wv_wo attention mismatch"
 print(f"[PASS] Single-pass SoA Gibbs-rANS + ALU trellis (err=0.0) & absorb_hadamard_wv_wo (err={(out0 - out1).abs().max().item():.2e}).")
+
+# 9. K=8 F_2-superposition homomorphism & zero-materialization fused GQA FlashDecode
+for nu_g in [4, 6]:
+    K128_2g, _ = find_kmax_for_rate(128, 2.0)
+    codec_g = GibbsRANSCodec.fast_kv(D=128, K_max=K128_2g, nu=nu_g, device=str(dev))
+    hs_np = codec_g.hom_s8_t.cpu().numpy()
+    ht_np = codec_g.hom_t8_t.cpu().numpy()
+    # Exhaustive check of Hom_S8[s] ^ Hom_T8[tau8] across all S * 256 pairs
+    for s_i in range(1 << nu_g):
+        for t_i in range(256):
+            s_cur, ym = s_i, 0
+            for j in range(8):
+                y0 = s_cur & 1
+                ym |= (y0 << j)
+                tau_j = (t_i >> j) & 1
+                s_cur = (s_cur >> 1) ^ (codec_g.m_tap if y0 else 0) ^ (codec_g.b_tap if tau_j else 0)
+            assert (int(hs_np[s_i]) ^ int(ht_np[t_i])) == ((ym << 8) | s_cur)
+
+q_g = SSTCQQuantizer(nu=6, device=dev, tol_delta=0.02)
+codec_g6 = GibbsRANSCodec.fast_kv(D=128, K_max=find_kmax_for_rate(128, 2.0)[0], nu=6, device=str(dev))
+g_gqa = torch.Generator(device=dev).manual_seed(2026)
+H_kv_t, G_rep_t, N_tok_t = 4, 4, 512
+Q_gqa = torch.randn((H_kv_t, G_rep_t, 128), generator=g_gqa, device=dev, dtype=torch.float32)
+K_gqa_raw = torch.randn((H_kv_t * N_tok_t, 128), generator=g_gqa, device=dev, dtype=torch.float32)
+V_gqa_raw = torch.randn((H_kv_t * N_tok_t, 128), generator=g_gqa, device=dev, dtype=torch.float32)
+K_sl_g, K_sc_g = q_g.encode_rotated_packed_soa(K_gqa_raw, 2.0, codec_g6, gap_tol=0.02)
+V_sl_g, V_sc_g = q_g.encode_rotated_packed_soa(V_gqa_raw, 2.0, codec_g6, gap_tol=0.02)
+O_gqa_fused = codec_g6.fused_gqa_decode_soa(Q_gqa, K_sl_g, K_sc_g, V_sl_g, V_sc_g, N_tok_t, out_dtype=torch.float32)
+K_dec_g = codec_g6.decode_reconstruct_gpu_soa(K_sl_g, K_sc_g, out_dtype=torch.float32, transpose_out=False).view(H_kv_t, N_tok_t, 128)
+V_dec_g = codec_g6.decode_reconstruct_gpu_soa(V_sl_g, V_sc_g, out_dtype=torch.float32, transpose_out=False).view(H_kv_t, N_tok_t, 128)
+O_gqa_ref = F.scaled_dot_product_attention(
+    Q_gqa.view(1, H_kv_t * G_rep_t, 1, 128),
+    K_dec_g.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+    V_dec_g.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+).view(H_kv_t, G_rep_t, 128)
+gqa_err = (O_gqa_fused - O_gqa_ref).abs().max().item()
+assert gqa_err < 1e-5, f"Fused GQA mismatch: {gqa_err}"
+print(f"[PASS] K=8 F_2-superposition (nu=4,6 exhaustive 16,384/16,384) & zero-materialization GQA FlashDecode (err={gqa_err:.2e}).")

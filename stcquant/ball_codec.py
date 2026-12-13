@@ -306,6 +306,24 @@ class GibbsRANSCodec:
         h0, h1 = UNGERBOECK_POLYS[nu]
         self.a_tap = h0 >> 1
         self.b_tap = h1 >> 1
+        self.m_tap = self.a_tap ^ self.b_tap
+
+        # Precompute K=8 F_2-superposition tables (aluTauRollout_chunk8_hom):
+        # low 8 bits = s_{t+8}, high 8 bits = 8-bit y0 parity mask
+        S_cnt = 1 << nu
+        def _rollout8(s_init: int, tau8: int) -> int:
+            s_cur = s_init
+            ym = 0
+            for j in range(8):
+                y0 = s_cur & 1
+                ym |= (y0 << j)
+                tau_j = (tau8 >> j) & 1
+                s_cur = (s_cur >> 1) ^ (self.m_tap if y0 else 0) ^ (self.b_tap if tau_j else 0)
+            return (ym << 8) | s_cur
+        hom_s8 = np.array([_rollout8(s, 0) for s in range(S_cnt)], dtype=np.int32)
+        hom_t8 = np.array([_rollout8(0, t) for t in range(256)], dtype=np.int32)
+        self.hom_s8_t = torch.tensor(hom_s8, dtype=torch.int32, device=self.device).contiguous()
+        self.hom_t8_t = torch.tensor(hom_t8, dtype=torch.int32, device=self.device).contiguous()
         self.soa_hdr_bytes = 5 if self.max_emit_bytes < 256 else 6
         self.soa_slot_bytes = self.max_emit_bytes + self.soa_hdr_bytes
         if self.q_bits == 8 and self.l_bits == 16:
@@ -418,3 +436,65 @@ class GibbsRANSCodec:
             BLOCK_N=BLOCK_N, num_warps=4,
         )
         return U_t if transpose_out else U_t.T.contiguous()
+
+    def fused_gqa_decode_soa(
+        self,
+        q_rot,
+        k_slots_t,
+        k_scale,
+        v_slots_t,
+        v_scale,
+        n_tok: int,
+        *,
+        out_dtype=None,
+        block_n: int = 128,
+        num_warps: int = 2,
+    ):
+        """
+        Zero-materialization fused GQA FlashDecode directly on SoA Gibbs-rANS K/V caches.
+          q_rot:     (BH_kv, G_rep, D) float16/bfloat16/float32 (already Hadamard-rotated)
+          k_slots_t: (soa_slot_bytes, BH_kv * n_tok) uint8
+          k_scale:   (BH_kv * n_tok,) signed FP16/FP32 scales
+          v_slots_t: (soa_slot_bytes, BH_kv * n_tok) uint8
+          v_scale:   (BH_kv * n_tok,) signed FP16/FP32 scales
+        Returns O_rot of shape (BH_kv, G_rep, D) in rotated space (for offline-absorbed W_o').
+        """
+        import torch
+        import triton
+        from .triton_kernels import fused_gqa_soa_stage1_kernel, fused_gqa_soa_stage2_kernel
+
+        if self.lut_packed_t is None:
+            raise ValueError("fused_gqa_decode_soa requires q_bits=8, l_bits=16 (use GibbsRANSCodec.fast_kv).")
+        if self.D % 8 != 0:
+            raise ValueError(f"fused_gqa_decode_soa requires D % 8 == 0, got D={self.D}.")
+        if out_dtype is None:
+            out_dtype = q_rot.dtype
+        BH_kv, G_rep, D = q_rot.shape
+        assert D == self.D
+        q_f32 = q_rot.to(self.device, torch.float32).contiguous()
+        num_splits = triton.cdiv(n_tok, block_n)
+        s_pad = 1 << (num_splits - 1).bit_length()
+        o_part = torch.empty((BH_kv, num_splits, G_rep, D), dtype=torch.float32, device=self.device)
+        m_part = torch.empty((BH_kv, num_splits, G_rep), dtype=torch.float32, device=self.device)
+        l_part = torch.empty((BH_kv, num_splits, G_rep), dtype=torch.float32, device=self.device)
+        out = torch.empty((BH_kv, G_rep, D), dtype=out_dtype, device=self.device)
+        sm_scale = 1.0 / math.sqrt(D)
+        fused_gqa_soa_stage1_kernel[(num_splits, BH_kv)](
+            q_f32,
+            k_slots_t.contiguous(), k_scale.contiguous(),
+            v_slots_t.contiguous(), v_scale.contiguous(),
+            self.lut_packed_t, self.hom_s8_t, self.hom_t8_t,
+            o_part, m_part, l_part,
+            n_tok, BH_kv * n_tok, sm_scale,
+            NUM_SPLITS=num_splits, G_REP=G_rep, D=D,
+            HDR_BYTES=self.soa_hdr_bytes, Q_BITS=self.q_bits, L_VAL=self.L,
+            BLOCK_N=block_n, num_warps=num_warps,
+        )
+        fused_gqa_soa_stage2_kernel[(BH_kv, G_rep)](
+            o_part, m_part, l_part, out,
+            NUM_SPLITS=num_splits, G_REP=G_rep, D=D, S_PAD=s_pad,
+            OUT_IS_FP16=(out_dtype == torch.float16),
+            OUT_IS_BF16=(out_dtype == torch.bfloat16),
+            num_warps=4,
+        )
+        return out

@@ -459,6 +459,284 @@ if HAS_TRITON:
                 tl.store(U_ptr + t * N + row, v, mask=mask, eviction_policy="evict_first")
 
 
+
+    @triton.jit
+    def fused_gqa_soa_stage1_kernel(
+        Q_ptr,
+        K_SLOT_T_ptr,
+        K_SCALE_ptr,
+        V_SLOT_T_ptr,
+        V_SCALE_ptr,
+        LUT_PK_ptr,
+        HOM_S8_ptr,
+        HOM_T8_ptr,
+        O_PART_ptr,
+        M_PART_ptr,
+        L_PART_ptr,
+        N_tok, Total_N,
+        SM_SCALE,
+        NUM_SPLITS: tl.constexpr,
+        G_REP: tl.constexpr,
+        D: tl.constexpr,
+        HDR_BYTES: tl.constexpr,
+        Q_BITS: tl.constexpr,
+        L_VAL: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """
+        Zero-materialization fused GQA FlashDecode (Stage 1: Split-K over N_tok).
+        Decodes SoA 24-bit Gibbs-rANS K and V streams directly into registers via the
+        proved K=8 F_2-superposition homomorphism (Hom_S8[s] ^ Hom_T8[tau8] yielding
+        both s_{t+8} and y0_mask8), computes Q @ K^T, online softmax, and P @ V
+        without ever materializing decompressed K or V to HBM.
+        """
+        pid_s = tl.program_id(0)
+        pid_bh = tl.program_id(1)
+
+        t_offs = pid_s * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = t_offs < N_tok
+        row = pid_bh * N_tok + t_offs
+        Q_MASK: tl.constexpr = (1 << Q_BITS) - 1
+
+        # Pass A: Zero-materialization K decode + Q @ K^T
+        kx0 = tl.load(K_SLOT_T_ptr + 0 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        kx1 = tl.load(K_SLOT_T_ptr + 1 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        kx2 = tl.load(K_SLOT_T_ptr + 2 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        kx = kx0 | (kx1 << 8) | (kx2 << 16)
+        kptr = tl.load(K_SLOT_T_ptr + 3 * Total_N + row, mask=mask, other=0).to(tl.int32)
+        ks = tl.load(K_SLOT_T_ptr + 4 * Total_N + row, mask=mask, other=0).to(tl.int32)
+        if HDR_BYTES == 6:
+            kptr = kptr | (tl.load(K_SLOT_T_ptr + 5 * Total_N + row, mask=mask, other=0).to(tl.int32) << 8)
+        ksc = tl.load(K_SCALE_ptr + row, mask=mask, other=0.0).to(tl.float32) * 0.5 * SM_SCALE
+
+        g_offs = tl.arange(0, G_REP)
+        acc = tl.zeros([G_REP, BLOCK_N], dtype=tl.float32)
+        q_base = pid_bh * G_REP * D
+
+        for blk in range(0, D // 8):
+            tau8 = tl.zeros([BLOCK_N], dtype=tl.int32)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va0 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_0 = va0 & 7; tau8 = tau8 | ((((r8_0 == 3) | (r8_0 == 5)).to(tl.int32)) << 0)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va1 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_1 = va1 & 7; tau8 = tau8 | ((((r8_1 == 3) | (r8_1 == 5)).to(tl.int32)) << 1)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va2 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_2 = va2 & 7; tau8 = tau8 | ((((r8_2 == 3) | (r8_2 == 5)).to(tl.int32)) << 2)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va3 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_3 = va3 & 7; tau8 = tau8 | ((((r8_3 == 3) | (r8_3 == 5)).to(tl.int32)) << 3)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va4 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_4 = va4 & 7; tau8 = tau8 | ((((r8_4 == 3) | (r8_4 == 5)).to(tl.int32)) << 4)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va5 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_5 = va5 & 7; tau8 = tau8 | ((((r8_5 == 3) | (r8_5 == 5)).to(tl.int32)) << 5)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va6 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_6 = va6 & 7; tau8 = tau8 | ((((r8_6 == 3) | (r8_6 == 5)).to(tl.int32)) << 6)
+
+            sl = (kx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va7 = 2 * (pk >> 16).to(tl.int32) + 1
+            kx = ((pk >> 8) & 0xFF) * (kx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = kx < L_VAL; kptr = tl.where(nd, kptr - 1, kptr)
+            kx = tl.where(nd, (kx << 8) | tl.load(K_SLOT_T_ptr + (HDR_BYTES + tl.maximum(kptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), kx)
+            r8_7 = va7 & 7; tau8 = tau8 | ((((r8_7 == 3) | (r8_7 == 5)).to(tl.int32)) << 7)
+
+            comb = tl.load(HOM_S8_ptr + ks, mask=mask, other=0) ^ tl.load(HOM_T8_ptr + tau8, mask=mask, other=0)
+            ks = comb & 0xFF
+            ym = comb >> 8
+
+            d0 = blk * 8
+            y0 = (ym >> 0) & 1; t0 = (tau8 >> 0) & 1; v0 = tl.where(r8_0 == (((((y0 ^ t0) << 1) | y0) << 1) | 1), va0, -va0).to(tl.float32)
+            y1 = (ym >> 1) & 1; t1 = (tau8 >> 1) & 1; v1 = tl.where(r8_1 == (((((y1 ^ t1) << 1) | y1) << 1) | 1), va1, -va1).to(tl.float32)
+            y2 = (ym >> 2) & 1; t2 = (tau8 >> 2) & 1; v2 = tl.where(r8_2 == (((((y2 ^ t2) << 1) | y2) << 1) | 1), va2, -va2).to(tl.float32)
+            y3 = (ym >> 3) & 1; t3 = (tau8 >> 3) & 1; v3 = tl.where(r8_3 == (((((y3 ^ t3) << 1) | y3) << 1) | 1), va3, -va3).to(tl.float32)
+            y4 = (ym >> 4) & 1; t4 = (tau8 >> 4) & 1; v4 = tl.where(r8_4 == (((((y4 ^ t4) << 1) | y4) << 1) | 1), va4, -va4).to(tl.float32)
+            y5 = (ym >> 5) & 1; t5 = (tau8 >> 5) & 1; v5 = tl.where(r8_5 == (((((y5 ^ t5) << 1) | y5) << 1) | 1), va5, -va5).to(tl.float32)
+            y6 = (ym >> 6) & 1; t6 = (tau8 >> 6) & 1; v6 = tl.where(r8_6 == (((((y6 ^ t6) << 1) | y6) << 1) | 1), va6, -va6).to(tl.float32)
+            y7 = (ym >> 7) & 1; t7 = (tau8 >> 7) & 1; v7 = tl.where(r8_7 == (((((y7 ^ t7) << 1) | y7) << 1) | 1), va7, -va7).to(tl.float32)
+
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 0))[:, None] * v0[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 1))[:, None] * v1[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 2))[:, None] * v2[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 3))[:, None] * v3[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 4))[:, None] * v4[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 5))[:, None] * v5[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 6))[:, None] * v6[None, :]
+            acc += tl.load(Q_ptr + q_base + g_offs * D + (d0 + 7))[:, None] * v7[None, :]
+
+        logits = tl.where(mask[None, :], acc * ksc[None, :], -1e30)
+        m_g = tl.max(logits, axis=1)
+        p_g = tl.exp(logits - m_g[:, None])
+        p_g = tl.where(mask[None, :], p_g, 0.0)
+        l_g = tl.sum(p_g, axis=1)
+
+        ml_base = (pid_bh * NUM_SPLITS + pid_s) * G_REP + g_offs
+        tl.store(M_PART_ptr + ml_base, m_g)
+        tl.store(L_PART_ptr + ml_base, l_g)
+
+        # Pass B: Zero-materialization V decode + P @ V
+        vx0 = tl.load(V_SLOT_T_ptr + 0 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        vx1 = tl.load(V_SLOT_T_ptr + 1 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        vx2 = tl.load(V_SLOT_T_ptr + 2 * Total_N + row, mask=mask, other=0).to(tl.uint32)
+        vx = vx0 | (vx1 << 8) | (vx2 << 16)
+        vptr = tl.load(V_SLOT_T_ptr + 3 * Total_N + row, mask=mask, other=0).to(tl.int32)
+        vs = tl.load(V_SLOT_T_ptr + 4 * Total_N + row, mask=mask, other=0).to(tl.int32)
+        if HDR_BYTES == 6:
+            vptr = vptr | (tl.load(V_SLOT_T_ptr + 5 * Total_N + row, mask=mask, other=0).to(tl.int32) << 8)
+        vsc = tl.load(V_SCALE_ptr + row, mask=mask, other=0.0).to(tl.float32) * 0.5
+        p_scaled = p_g * vsc[None, :]
+        o_base = (pid_bh * NUM_SPLITS + pid_s) * G_REP * D
+
+        for blk in range(0, D // 8):
+            tau8 = tl.zeros([BLOCK_N], dtype=tl.int32)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va0 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_0 = va0 & 7; tau8 = tau8 | ((((r8_0 == 3) | (r8_0 == 5)).to(tl.int32)) << 0)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va1 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_1 = va1 & 7; tau8 = tau8 | ((((r8_1 == 3) | (r8_1 == 5)).to(tl.int32)) << 1)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va2 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_2 = va2 & 7; tau8 = tau8 | ((((r8_2 == 3) | (r8_2 == 5)).to(tl.int32)) << 2)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va3 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_3 = va3 & 7; tau8 = tau8 | ((((r8_3 == 3) | (r8_3 == 5)).to(tl.int32)) << 3)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va4 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_4 = va4 & 7; tau8 = tau8 | ((((r8_4 == 3) | (r8_4 == 5)).to(tl.int32)) << 4)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va5 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_5 = va5 & 7; tau8 = tau8 | ((((r8_5 == 3) | (r8_5 == 5)).to(tl.int32)) << 5)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va6 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_6 = va6 & 7; tau8 = tau8 | ((((r8_6 == 3) | (r8_6 == 5)).to(tl.int32)) << 6)
+
+            sl = (vx & Q_MASK).to(tl.int32); pk = tl.load(LUT_PK_ptr + sl, mask=mask, other=0)
+            va7 = 2 * (pk >> 16).to(tl.int32) + 1
+            vx = ((pk >> 8) & 0xFF) * (vx >> Q_BITS) + (sl.to(tl.uint32) - (pk & 0xFF))
+            nd = vx < L_VAL; vptr = tl.where(nd, vptr - 1, vptr)
+            vx = tl.where(nd, (vx << 8) | tl.load(V_SLOT_T_ptr + (HDR_BYTES + tl.maximum(vptr, 0)) * Total_N + row, mask=mask & nd, other=0).to(tl.uint32), vx)
+            r8_7 = va7 & 7; tau8 = tau8 | ((((r8_7 == 3) | (r8_7 == 5)).to(tl.int32)) << 7)
+
+            comb = tl.load(HOM_S8_ptr + vs, mask=mask, other=0) ^ tl.load(HOM_T8_ptr + tau8, mask=mask, other=0)
+            vs = comb & 0xFF
+            ym = comb >> 8
+
+            d0 = blk * 8
+            y0 = (ym >> 0) & 1; t0 = (tau8 >> 0) & 1; v0 = tl.where(r8_0 == (((((y0 ^ t0) << 1) | y0) << 1) | 1), va0, -va0).to(tl.float32)
+            y1 = (ym >> 1) & 1; t1 = (tau8 >> 1) & 1; v1 = tl.where(r8_1 == (((((y1 ^ t1) << 1) | y1) << 1) | 1), va1, -va1).to(tl.float32)
+            y2 = (ym >> 2) & 1; t2 = (tau8 >> 2) & 1; v2 = tl.where(r8_2 == (((((y2 ^ t2) << 1) | y2) << 1) | 1), va2, -va2).to(tl.float32)
+            y3 = (ym >> 3) & 1; t3 = (tau8 >> 3) & 1; v3 = tl.where(r8_3 == (((((y3 ^ t3) << 1) | y3) << 1) | 1), va3, -va3).to(tl.float32)
+            y4 = (ym >> 4) & 1; t4 = (tau8 >> 4) & 1; v4 = tl.where(r8_4 == (((((y4 ^ t4) << 1) | y4) << 1) | 1), va4, -va4).to(tl.float32)
+            y5 = (ym >> 5) & 1; t5 = (tau8 >> 5) & 1; v5 = tl.where(r8_5 == (((((y5 ^ t5) << 1) | y5) << 1) | 1), va5, -va5).to(tl.float32)
+            y6 = (ym >> 6) & 1; t6 = (tau8 >> 6) & 1; v6 = tl.where(r8_6 == (((((y6 ^ t6) << 1) | y6) << 1) | 1), va6, -va6).to(tl.float32)
+            y7 = (ym >> 7) & 1; t7 = (tau8 >> 7) & 1; v7 = tl.where(r8_7 == (((((y7 ^ t7) << 1) | y7) << 1) | 1), va7, -va7).to(tl.float32)
+
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 0), tl.sum(p_scaled * v0[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 1), tl.sum(p_scaled * v1[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 2), tl.sum(p_scaled * v2[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 3), tl.sum(p_scaled * v3[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 4), tl.sum(p_scaled * v4[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 5), tl.sum(p_scaled * v5[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 6), tl.sum(p_scaled * v6[None, :], axis=1))
+            tl.store(O_PART_ptr + o_base + g_offs * D + (d0 + 7), tl.sum(p_scaled * v7[None, :], axis=1))
+
+    @triton.jit
+    def fused_gqa_soa_stage2_kernel(
+        O_PART_ptr, M_PART_ptr, L_PART_ptr, OUT_ptr,
+        NUM_SPLITS: tl.constexpr,
+        G_REP: tl.constexpr,
+        D: tl.constexpr,
+        S_PAD: tl.constexpr,
+        OUT_IS_FP16: tl.constexpr,
+        OUT_IS_BF16: tl.constexpr,
+    ):
+        """FlashDecode Stage-2 log-sum-exp reduction over NUM_SPLITS."""
+        pid_bh = tl.program_id(0)
+        pid_g = tl.program_id(1)
+        s_offs = tl.arange(0, S_PAD)
+        s_mask = s_offs < NUM_SPLITS
+        d_offs = tl.arange(0, D)
+
+        ml_offs = (pid_bh * NUM_SPLITS + s_offs) * G_REP + pid_g
+        m = tl.load(M_PART_ptr + ml_offs, mask=s_mask, other=-1e30)
+        l = tl.load(L_PART_ptr + ml_offs, mask=s_mask, other=0.0)
+        m_max = tl.max(m, axis=0)
+        w = tl.where(s_mask, tl.exp(m - m_max), 0.0)
+        l_sum = tl.sum(w * l, axis=0)
+        inv_l = 1.0 / tl.maximum(l_sum, 1e-30)
+
+        o_offs = ((pid_bh * NUM_SPLITS + s_offs[:, None]) * G_REP + pid_g) * D + d_offs[None, :]
+        o_part = tl.load(O_PART_ptr + o_offs, mask=s_mask[:, None], other=0.0)
+        o_final = tl.sum(o_part * w[:, None], axis=0) * inv_l
+        out_offs = (pid_bh * G_REP + pid_g) * D + d_offs
+        if OUT_IS_FP16:
+            tl.store(OUT_ptr + out_offs, o_final.to(tl.float16))
+        elif OUT_IS_BF16:
+            tl.store(OUT_ptr + out_offs, o_final.to(tl.bfloat16))
+        else:
+            tl.store(OUT_ptr + out_offs, o_final)
+
+
 def fused_orthonormal_triton(
     x: torch.Tensor,
     signs: list[torch.Tensor] | tuple[torch.Tensor, ...] | None = None,

@@ -664,4 +664,191 @@ theorem alu_trellis_step_equiv_nu6 :
       tbNext tbM6' tbBvec6 (natToStateVec (ν := 6) s.val) b := by
   decide
 
+
+/-! ### 7. Zero-Multiply `M_TAP = A_TAP ^^^ B_TAP` Identity & `K`-Step `F₂`-Superposition Homomorphism -/
+
+/-- Zero-multiply ALU trellis step directly driven by the magnitude parity bit `tau`:
+    replaces `b = y0 ^^^ tau; (s >>> 1) ^^^ (y0 * A) ^^^ (b * B)` with
+    `(s >>> 1) ^^^ (y0 * (A ^^^ B)) ^^^ (tau * B)`. -/
+def aluTauStep (aTap bTap s : ℕ) (tau : Bool) : ℕ :=
+  (s >>> 1) ^^^ (if (s &&& 1) == 1 then (aTap ^^^ bTap) else 0) ^^^ (if tau then bTap else 0)
+
+/-- Exact zero-multiply `M_TAP = A_TAP ^^^ B_TAP` equivalence for all taps, states, and `tau`. -/
+theorem aluTauStep_eq_aluNextState (aTap bTap s : ℕ) (tau : Bool) :
+    aluTauStep aTap bTap s tau = aluNextState aTap bTap s (xor ((s &&& 1) == 1) tau) := by
+  unfold aluTauStep aluNextState
+  cases ((s &&& 1) == 1) <;> cases tau <;> simp [Nat.xor_assoc]
+
+/-- Exact `F₂`-linearity of `aluTauStep` in `(s, tau)`. -/
+theorem aluTauStep_xor (aTap bTap s₁ s₂ : ℕ) (τ₁ τ₂ : Bool) :
+    aluTauStep aTap bTap (s₁ ^^^ s₂) (xor τ₁ τ₂) =
+      aluTauStep aTap bTap s₁ τ₁ ^^^ aluTauStep aTap bTap s₂ τ₂ := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  unfold aluTauStep
+  simp only [Nat.testBit_xor, Nat.testBit_shiftRight, Nat.and_one_is_mod]
+  have hm : (s₁ ^^^ s₂) % 2 = 1 ↔ xor (s₁ % 2 == 1) (s₂ % 2 == 1) = true := by
+    have h0 := Nat.testBit_xor s₁ s₂ 0
+    simp only [Nat.testBit_zero] at h0
+    cases h1 : (s₁ % 2 == 1) <;> cases h2 : (s₂ % 2 == 1) <;> simp_all
+  cases h1 : (s₁ % 2 == 1) <;> cases h2 : (s₂ % 2 == 1) <;> cases τ₁ <;> cases τ₂ <;>
+    simp_all [Bool.xor_comm, Bool.xor_left_comm]
+
+/-- `K`-step trellis rollout returning `(s_end, y0_mask)` where bit `j` of `y0_mask`
+    is the state parity `y0` at step `j` (`0 ≤ j < K`), driven by `tauBits`. -/
+def aluTauRollout (aTap bTap : ℕ) : ℕ → ℕ → ℕ → ℕ × ℕ
+  | 0, s, _ => (s, 0)
+  | k + 1, s, tauBits =>
+    let y0 := s &&& 1
+    let s' := aluTauStep aTap bTap s (Nat.testBit tauBits 0)
+    let res := aluTauRollout aTap bTap k s' (tauBits >>> 1)
+    (res.1, y0 ^^^ (res.2 <<< 1))
+
+/-- Exact `K`-step `F₂`-superposition homomorphism for BOTH next state and `K`-bit parity mask:
+    `aluTauRollout aTap bTap K s tauBits = (Hom_S[s] ^^^ Hom_T[tauBits], Par_S[s] ^^^ Par_T[tauBits])`
+    where `(Hom_S[s], Par_S[s]) = aluTauRollout aTap bTap K s 0` and
+    `(Hom_T[tauBits], Par_T[tauBits]) = aluTauRollout aTap bTap K 0 tauBits`. -/
+theorem aluTauRollout_superposition (aTap bTap : ℕ) :
+    ∀ (K s₁ s₂ τ₁ τ₂ : ℕ),
+      (aluTauRollout aTap bTap K (s₁ ^^^ s₂) (τ₁ ^^^ τ₂)).1 =
+        (aluTauRollout aTap bTap K s₁ τ₁).1 ^^^ (aluTauRollout aTap bTap K s₂ τ₂).1 ∧
+      (aluTauRollout aTap bTap K (s₁ ^^^ s₂) (τ₁ ^^^ τ₂)).2 =
+        (aluTauRollout aTap bTap K s₁ τ₁).2 ^^^ (aluTauRollout aTap bTap K s₂ τ₂).2 := by
+  intro K
+  induction K with
+  | zero =>
+    intro s₁ s₂ τ₁ τ₂
+    simp [aluTauRollout]
+  | succ k ih =>
+    intro s₁ s₂ τ₁ τ₂
+    simp only [aluTauRollout, Nat.testBit_xor, Nat.shiftRight_xor_distrib]
+    rw [aluTauStep_xor aTap bTap s₁ s₂ (Nat.testBit τ₁ 0) (Nat.testBit τ₂ 0)]
+    have hrec := ih
+      (aluTauStep aTap bTap s₁ (Nat.testBit τ₁ 0))
+      (aluTauStep aTap bTap s₂ (Nat.testBit τ₂ 0))
+      (τ₁ >>> 1) (τ₂ >>> 1)
+    refine ⟨hrec.1, ?_⟩
+    rw [hrec.2]
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_xor, Nat.testBit_and, Nat.testBit_shiftLeft]
+    cases i with
+    | zero => simp [Bool.xor_comm]
+    | succ n =>
+      have h1 : Nat.testBit 1 (n + 1) = false := by simp [Nat.testBit_succ]
+      simp [h1]
+
+/-- `K = 8` chunked superposition corollary: decomposing `s = s ^^^ 0` and `tau8 = 0 ^^^ tau8`
+    yields exact 8-step state + 8-bit parity lookup via `Hom_S8[s] ^^^ Hom_T8[tau8]`. -/
+theorem aluTauRollout_chunk8_hom (aTap bTap s tau8 : ℕ) :
+    (aluTauRollout aTap bTap 8 s tau8).1 =
+      (aluTauRollout aTap bTap 8 s 0).1 ^^^ (aluTauRollout aTap bTap 8 0 tau8).1 ∧
+    (aluTauRollout aTap bTap 8 s tau8).2 =
+      (aluTauRollout aTap bTap 8 s 0).2 ^^^ (aluTauRollout aTap bTap 8 0 tau8).2 := by
+  have h := aluTauRollout_superposition aTap bTap 8 s 0 0 tau8
+  simpa using h
+
+/-! ### 8. Generalized Single-Word Renormalization (`Q ∣ B`, `B ∣ L`, e.g. 2-Symbol 16-Bit rANS) -/
+
+/-- Generalized single-word renormalization sufficiency and state-range invariance for rANS
+    with probability resolution `Q`, word radix `B` (`Q ∣ B`), and lower bound `L` (`B ∣ L`)
+    (covering both 8-bit byte renorm `Q=256, B=256, L=65536` and 16-bit word renorm
+    `Q=1024, B=65536, L=65536` for 2-symbol super-symbol rANS). -/
+theorem rans_word_renorm_enc (Q B L f C x : ℕ)
+    (hQ : 0 < Q) (hQB : Q ∣ B) (hBL : B ∣ L) (hf : 0 < f) (hcf : C + f ≤ Q)
+    (hL_lo : L ≤ x) (hL_hi : x < B * L) :
+    let x_max := f * (L / Q) * B
+    let x_r := if x_max ≤ x then x / B else x
+    x_r < x_max ∧
+    f * L ≤ x_r * Q ∧
+    L ≤ ransEncodeStep Q f C x_r ∧
+    ransEncodeStep Q f C x_r < B * L := by
+  rcases hQB with ⟨m, rfl⟩
+  rcases hBL with ⟨k, rfl⟩
+  have hm : 0 < m := by
+    by_contra h0
+    have hm0 : m = 0 := by omega
+    subst hm0
+    simp at hL_hi
+  have hB : 0 < Q * m := Nat.mul_pos hQ hm
+  have hLQ : (Q * m * k) / Q = m * k := by
+    rw [show Q * m * k = Q * (m * k) by ring, Nat.mul_div_cancel_left _ hQ]
+  have hupper : ∀ x_r : ℕ, x_r < f * (m * k) * (Q * m) →
+      ransEncodeStep Q f C x_r < (Q * m) * (Q * m * k) := by
+    intro x_r hxr
+    unfold ransEncodeStep
+    have hdiv_lt : x_r / f < (m * k) * (Q * m) := by
+      refine (Nat.div_lt_iff_lt_mul hf).mpr ?_
+      calc x_r < f * (m * k) * (Q * m) := hxr
+        _ = (m * k) * (Q * m) * f := by ring
+    have hmod_lt : x_r % f < f := Nat.mod_lt x_r hf
+    have hrem_lt : C + x_r % f < Q := by omega
+    calc (x_r / f) * Q + C + x_r % f
+        < (x_r / f) * Q + Q := by omega
+      _ = (x_r / f + 1) * Q := by ring
+      _ ≤ ((m * k) * (Q * m)) * Q := Nat.mul_le_mul_right Q hdiv_lt
+      _ = (Q * m) * (Q * m * k) := by ring
+  dsimp only
+  rw [hLQ]
+  split_ifs with hge
+  · have hdiv_lt : x / (Q * m) < f * (m * k) * (Q * m) := by
+      have h1 : x / (Q * m) < Q * m * k :=
+        (Nat.div_lt_iff_lt_mul hB).mpr (by rw [mul_comm]; exact hL_hi)
+      have h2 : Q * m * k ≤ f * (m * k) * (Q * m) := by
+        calc Q * m * k = 1 * (1 * k) * (Q * m) := by ring
+          _ ≤ f * (m * k) * (Q * m) := Nat.mul_le_mul_right _ (Nat.mul_le_mul hf (Nat.mul_le_mul_right k hm))
+      omega
+    have hfmk_le : f * (m * k) ≤ x / (Q * m) := by
+      refine (Nat.le_div_iff_mul_le hB).mpr ?_
+      exact hge
+    have hinv : f * (Q * m * k) ≤ (x / (Q * m)) * Q := by
+      calc f * (Q * m * k) = (f * (m * k)) * Q := by ring
+        _ ≤ (x / (Q * m)) * Q := Nat.mul_le_mul_right Q hfmk_le
+    have hmk_le : m * k ≤ (x / (Q * m)) / f := by
+      refine (Nat.le_div_iff_mul_le hf).mpr ?_
+      calc m * k * f = f * (m * k) := by ring
+        _ ≤ x / (Q * m) := hfmk_le
+    have hstep_lo : Q * m * k ≤ ransEncodeStep Q f C (x / (Q * m)) := by
+      unfold ransEncodeStep
+      have h1 : (m * k) * Q ≤ ((x / (Q * m)) / f) * Q := Nat.mul_le_mul_right Q hmk_le
+      calc Q * m * k = (m * k) * Q := by ring
+        _ ≤ ((x / (Q * m)) / f) * Q := h1
+        _ ≤ ((x / (Q * m)) / f) * Q + C + (x / (Q * m)) % f := by omega
+    exact ⟨hdiv_lt, hinv, hstep_lo, hupper (x / (Q * m)) hdiv_lt⟩
+  · push Not at hge
+    have hfQ : f ≤ Q := by omega
+    have hinv : f * (Q * m * k) ≤ x * Q := by
+      calc f * (Q * m * k) ≤ Q * (Q * m * k) := Nat.mul_le_mul_right _ hfQ
+        _ ≤ Q * x := Nat.mul_le_mul_left Q hL_lo
+        _ = x * Q := by ring
+    have hstep_lo : Q * m * k ≤ ransEncodeStep Q f C x := by
+      unfold ransEncodeStep
+      have hdm : (x / f) * f + x % f = x := by rw [mul_comm]; exact Nat.div_add_mod x f
+      have hmul : (x / f) * f ≤ (x / f) * Q := Nat.mul_le_mul_left (x / f) hfQ
+      omega
+    exact ⟨hge, hinv, hstep_lo, hupper x hge⟩
+
+/-- Exact single-branch word-renormalized rANS decode inversion (`Q ∣ B`, `B ∣ L`). -/
+theorem rans_word_renorm_dec (Q B L f C x : ℕ)
+    (hB : 0 < B) (hf : 0 < f) (hcf : C + f ≤ Q)
+    (hL_lo : L ≤ x) (hL_hi : x < B * L) :
+    let x_max := f * (L / Q) * B
+    let x_r := if x_max ≤ x then x / B else x
+    let y := ransEncodeStep Q f C x_r
+    let x' := ransDecodeState Q f C y
+    (if x' < L then x' * B + x % B else x') = x := by
+  dsimp only
+  have hbij := (rans_step_bijection Q f C hf hcf).2.1
+  split_ifs with hge hlt hlt'
+  · rw [hbij (x / B), mul_comm (x / B) B]
+    exact Nat.div_add_mod x B
+  · exfalso
+    rw [hbij (x / B)] at hlt
+    have hdiv_lt : x / B < L := (Nat.div_lt_iff_lt_mul hB).mpr (by rw [mul_comm]; exact hL_hi)
+    exact hlt hdiv_lt
+  · exfalso
+    rw [hbij x] at hlt'
+    omega
+  · exact hbij x
+
 end OPQ.FastMorphisms
