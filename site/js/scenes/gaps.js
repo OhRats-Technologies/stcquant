@@ -215,7 +215,7 @@ export class Gaps extends Scene {
       const x = X(m), y = Y(shapingdB(m));
       g.glow(x, y, 16, col, 0.6 * a); g.dot(x, y, 3, col, a);
       const last = m === 1536;
-      g.text(`${lab}  ${shapingdB(m).toFixed(m > 100 ? 3 : 2)}`, last ? x - 8 : x + 8, y + (i % 2 ? 20 : -10), { size: 11, color: col, a, weight: 400, align: last ? 'right' : 'left' });
+      g.text(`${lab}  ${shapingdB(m).toFixed(m > 100 ? 3 : 2)}`, last ? x - 8 : x + 8, y - (i % 2 ? 26 : 10), { size: 11, color: col, a, weight: 400, align: last ? 'right' : 'left' });
     });
     if (this.goal.v > 0.01) {
       const x = X(128);
