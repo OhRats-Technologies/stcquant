@@ -250,10 +250,10 @@ export const SCRIPT = [
     "dur": 8.005
    },
    {
-    "text": "Spacing the levels unevenly helps, but only up to a point. Even the best possible scalar quantizer stays 4.35 decibels above the floor at high rates. That is 2.7 times more error than the bound allows.",
+    "text": "Spacing the levels unevenly helps, but only up to a point. Even the Lloyd-Max quantizer, the best possible scalar quantizer, stays 4.35 decibels above the floor at high rates. That is 2.7 times more error than the bound allows.",
     "play": false,
-    "audio": "audio/cf6b650dcf2f.mp3",
-    "dur": 14.122
+    "audio": "audio/1f11e7adada5.mp3",
+    "dur": 14.882
    },
    {
     "text": "So where does this gap come from? It turns out there are two separate causes, and we will look at them one at a time.",
@@ -387,19 +387,72 @@ export const SCRIPT = [
   ]
  },
  {
+  "title": "why cosets and states",
+  "lines": [
+   {
+    "text": "So far, rounding each number on its own wastes 1.53 decibels on packing, and searching a lattice in 128 dimensions is far too slow. Let's look for a cheaper idea. With R bits, our grid has a fixed spacing, here 2, and each target rounds to its nearest level.",
+    "play": false,
+    "audio": "audio/dfb0c7113600.mp3",
+    "dur": 18.392
+   },
+   {
+    "text": "If we had one more bit, we could use a grid twice as fine. The errors get much smaller, but we pay that extra bit for every number.",
+    "play": false,
+    "audio": "audio/b939b870525b.mp3",
+    "dur": 7.4
+   },
+   {
+    "text": "This idea comes from Ungerboeck's work on coded modulation in the 1980s. We split the fine grid into four interleaved groups, c0 to c3, which we call cosets.",
+    "play": false,
+    "audio": "audio/c7140c25d3ce.mp3",
+    "dur": 10.789
+   },
+   {
+    "text": "Two cosets together, c0 and c2, form a grid with the original spacing of 2. And c1 with c3 forms a second grid of the same spacing, shifted by 1. Call them grid A and grid B.",
+    "play": false,
+    "audio": "audio/191f88eb7910.mp3",
+    "dur": 11.762
+   },
+   {
+    "text": "So every number could use grid A or grid B, whichever is closer. But if each number picks freely, we have to store that choice, which costs the extra bit again.",
+    "play": false,
+    "audio": "audio/49cc04e4d59c.mp3",
+    "dur": 9.352
+   },
+   {
+    "text": "The trick is to let the earlier choices decide which grid the next number may use. We keep a small number, called the state, that is updated by each choice. An even state allows grid A, and an odd state allows grid B.",
+    "play": false,
+    "audio": "audio/b227472114ec.mp3",
+    "dur": 12.062
+   },
+   {
+    "text": "The decoder follows the same rule, so it always knows which grid comes next, and this costs no extra bits. That is what we mean by each choice depending on the ones before it.",
+    "play": false,
+    "audio": "audio/c5b2df1eb81f.mp3",
+    "dur": 8.812
+   },
+   {
+    "text": "The encoder can still steer the whole sequence, because each choice also sets up the grids that follow. Drawing every possible sequence of states gives a graph called a trellis, which is what we build next.",
+    "play": false,
+    "audio": "audio/4ccd1ccbfe53.mp3",
+    "dur": 10.072
+   }
+  ]
+ },
+ {
   "title": "trellis coded quantization",
   "lines": [
    {
-    "text": "So far, rounding each number on its own wastes 1.53 decibels on packing. A lattice fixes that, but searching a lattice in 128 dimensions is far too slow. So we try a cheaper idea: let each number's choice depend on the numbers before it.",
+    "text": "Here are the four cosets again, laid out on the half integers. The colors repeat every four units, so 0.5 and 4.5 share the same color.",
     "play": false,
-    "audio": "audio/7a814811db16.mp3",
-    "dur": 16.425
+    "audio": "audio/3d7bba202a80.mp3",
+    "dur": 8.492
    },
    {
-    "text": "To set this up, we take the half integers and color them into four groups, which we call cosets. The colors repeat every four units, so 0.5 and 4.5 share the same color.",
+    "text": "Now we build the real thing, one piece at a time.",
     "play": false,
-    "audio": "audio/3f0866d3db83.mp3",
-    "dur": 10.552
+    "audio": "audio/1f1e30cff645.mp3",
+    "dur": 2.408
    },
    {
     "text": "Next, we add a small state machine with four states. In each state, only two of the four colors are allowed.",

@@ -8,6 +8,7 @@ import { Snap, Gap } from './scenes/snap.js';
 import { Floor } from './scenes/floor.js';
 import { part } from './scenes/part.js';
 import { Tri } from './scenes/tri.js';
+import { Why } from './scenes/why.js';
 import { Gaps } from './scenes/gaps.js';
 import { Rotate } from './scenes/rotate.js';
 import { TrellisScene } from './scenes/trellis.js';
@@ -33,7 +34,7 @@ class App {
     this.g = new Draw(this.ctx);
     this.ambient = new Ambient();
     this.narr = new Narrator(document.getElementById('narr'));
-    this.scenes = [Boot, Memory, Snap, part(Floor, 0, 5, 'thin shells'), part(Floor, 5, 10, 'counting small balls'), part(Floor, 10, 16, 'solving for the floor'), Gap, part(Gaps, 0, 7, 'packing'), part(Gaps, 7, 12, 'shaping'), Rotate, TrellisScene, Loop, Tri, Sphere, Bits, Scale, Results, Outro].map(S => new S(this));
+    this.scenes = [Boot, Memory, Snap, part(Floor, 0, 5, 'thin shells'), part(Floor, 5, 10, 'counting small balls'), part(Floor, 10, 16, 'solving for the floor'), Gap, part(Gaps, 0, 7, 'packing'), part(Gaps, 7, 12, 'shaping'), Rotate, Why, TrellisScene, Loop, Tri, Sphere, Bits, Scale, Results, Outro].map(S => new S(this));
     // narration lives in SCRIPT.md (built into script.js); scenes own only the visuals of each beat
     this.scenes.forEach((s, i) => {
       const lines = SCRIPT[i] ? SCRIPT[i].lines : [];
@@ -67,7 +68,7 @@ class App {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const narrow = this.W < 760;
     // free area for scene content (CSS px), clear of rail, title and subtitles
-    this.area = { x0: narrow ? 50 : 110, y0: narrow ? 70 : 92, x1: this.W - (narrow ? 14 : 40), y1: this.H - (narrow ? 150 : 170) };
+    this.area = { x0: narrow ? 50 : 110, y0: narrow ? 70 : 92, x1: this.W - (narrow ? 14 : 40), y1: this.H - (narrow ? 175 : 200) };
     for (const s of this.scenes) s.layout(this.W, this.H, this.area);
   }
 
@@ -268,6 +269,7 @@ class App {
       for (const tw of s.tweens) tw.snap(tw.to);
       s.tick(0.5, this.t);
       document.getElementById('chapter').classList.remove('big');
+      const ln = document.querySelector('#narr .line'); if (ln) ln.textContent = s.beats[bi].say || '';
       await new Promise(r => setTimeout(r, 900));
       for (const tw of s.tweens) tw.snap(tw.to);
       g.boxes = [];

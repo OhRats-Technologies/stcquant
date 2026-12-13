@@ -51,7 +51,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. On this scale, a factor of four is about 6 decibels. So every extra bit moves the floor down by 6 decibels, and it becomes a straight line.
 3. The red mark is our four-level quantizer. It got 0.1188, while the floor is 0.0625. So we are 2.79 decibels above the floor, almost twice the error the bound allows.
 4. [play] Try different numbers of bits and different spacings. Notice that as we add bits, the evenly spaced grid falls further behind the floor.
-5. Spacing the levels unevenly helps, but only up to a point. Even the best possible scalar quantizer stays 4.35 decibels above the floor at high rates. That is 2.7 times more error than the bound allows.
+5. Spacing the levels unevenly helps, but only up to a point. Even the Lloyd-Max quantizer, the best possible scalar quantizer, stays 4.35 decibels above the floor at high rates. That is 2.7 times more error than the bound allows.
 6. So where does this gap come from? It turns out there are two separate causes, and we will look at them one at a time.
 
 ## 07 packing
@@ -78,9 +78,19 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 5. Because this is a rotation, the length stays exactly the same, so we lose no information. And we never store a matrix. It only takes D log D additions.
 6. However, a flat input can turn into a spike again. So in practice, we flip random signs, rotate, flip again and rotate once more. After that, the coordinates behave like Gaussian samples.
 
-## 10 trellis coded quantization
-1. So far, rounding each number on its own wastes 1.53 decibels on packing. A lattice fixes that, but searching a lattice in 128 dimensions is far too slow. So we try a cheaper idea: let each number's choice depend on the numbers before it.
-2. To set this up, we take the half integers and color them into four groups, which we call cosets. The colors repeat every four units, so 0.5 and 4.5 share the same color.
+## 10 why cosets and states
+1. So far, rounding each number on its own wastes 1.53 decibels on packing, and searching a lattice in 128 dimensions is far too slow. Let's look for a cheaper idea. With R bits, our grid has a fixed spacing, here 2, and each target rounds to its nearest level.
+2. If we had one more bit, we could use a grid twice as fine. The errors get much smaller, but we pay that extra bit for every number.
+3. This idea comes from Ungerboeck's work on coded modulation in the 1980s. We split the fine grid into four interleaved groups, c0 to c3, which we call cosets.
+4. Two cosets together, c0 and c2, form a grid with the original spacing of 2. And c1 with c3 forms a second grid of the same spacing, shifted by 1. Call them grid A and grid B.
+5. So every number could use grid A or grid B, whichever is closer. But if each number picks freely, we have to store that choice, which costs the extra bit again.
+6. The trick is to let the earlier choices decide which grid the next number may use. We keep a small number, called the state, that is updated by each choice. An even state allows grid A, and an odd state allows grid B.
+7. The decoder follows the same rule, so it always knows which grid comes next, and this costs no extra bits. That is what we mean by each choice depending on the ones before it.
+8. The encoder can still steer the whole sequence, because each choice also sets up the grids that follow. Drawing every possible sequence of states gives a graph called a trellis, which is what we build next.
+
+## 11 trellis coded quantization
+1. Here are the four cosets again, laid out on the half integers. The colors repeat every four units, so 0.5 and 4.5 share the same color.
+2. Now we build the real thing, one piece at a time.
 3. Next, we add a small state machine with four states. In each state, only two of the four colors are allowed.
 4. At each step, we spend one bit to choose a branch. This branch also moves the machine to its next state.
 5. So a path through this graph gives us one codeword. This way, each number can reach a fine grid of levels, while we only pay the bits for a coarse one.
@@ -89,7 +99,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 8. This is called trellis coded quantization, and it packs well across the whole vector. But there are two problems.
 9. First, its codebook is still a cube made of one dimensional levels. Second, every path has to start in state zero.
 
-## 11 close the loop
+## 12 close the loop
 1. Let's fix the second problem first, since it is easier. We roll the trellis into a circle, and the path has to end in the same state where it started.
 2. This is called a tail-biting trellis. Now there is no first coordinate anymore.
 3. Here we measure the error at each position, averaged over many random vectors. With a fixed start, the first few coordinates pay more, because the path has fewer choices there. In contrast, with the closed loop, every position gets the same error.
@@ -97,7 +107,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 5. Fortunately, we can cut the circle in the middle and run two half passes instead. This gives us a lower bound on the cost of every loop at once.
 6. If a loop's bound is already worse than the best answer we found so far, we can skip it. At 64 states, this removes more than 98% of the loops, and the result is still exactly optimal.
 
-## 12 squares of half integers
+## 13 squares of half integers
 1. Our codewords use half integers, the numbers halfway between whole numbers, like 0.5, 1.5 or 5.5. Each one is a whole number m plus one half. For 5.5, m is 5.
 2. To get the energy of a codeword, we need the square of each coordinate. Let's double first: 2 times 5.5 is 11, an odd whole number. So the square of 5.5 is 11 squared divided by 4, and we can count 11 squared with dots.
 3. Every odd square has exactly one dot in the center.
@@ -110,7 +120,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 10. Now take a vector with 4 coordinates. Each coordinate gives one quarter plus twice its triangle number. Adding them up, the squared length is 1 plus twice 10, which is 21, and we can check this directly with the decimals.
 11. So if we cap the sum of triangle numbers at a budget K, the squared length can never pass D over 4 plus 2 K. This means every codeword lies inside one ball, and we only had to count integers to get there.
 
-## 13 a sphere built from integers
+## 14 a sphere built from integers
 1. But how do we turn the integers into a path through the trellis? Here we have 8 integers. For each one, its value mod 8 tells us its type, A or B.
 2. The type fixes the branch bit, the state fixes the coset, and the coset fixes the sign. So the integers alone decide the whole path, and then the trellis just follows.
 3. To close the loop, we solve for the start state directly, and this only takes a few XOR operations on 4 bits.
@@ -120,7 +130,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 7. And we get one more thing for free. The negative of a codeword is never a codeword itself. So we can add all the negatives and double the codebook. We call the result C star.
 8. [play] Try different numbers of states and different energy budgets.
 
-## 14 thirty-two bits at a time
+## 15 thirty-two bits at a time
 1. Next, we need to store each codeword as bits. Remember that a codeword is just a list of integers inside the budget.
 2. We could number every codeword exactly. But at 128 dimensions and 3 bits, that index is 384 bits long, while a GPU works with 32-bit integers.
 3. So instead, we use rANS. This is an entropy coder whose whole state fits in a single 32-bit register.
@@ -129,7 +139,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 6. We proved a bound on the total size for every codeword in the ball. So each vector fits in a fixed slot, and nothing ever overflows.
 7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second.
 
-## 15 one number for length
+## 16 one number for length
 1. Each vector also stores a single scale. The codeword gives us a direction, and the scale tells us how far to go along it.
 2. To get the smallest squared error, we project y onto the codeword. So the scale is the dot product of y and c, divided by the squared length of c.
 3. But attention works with inner products. And this projection always comes out a bit too short, so the inner products are too small on average.
@@ -137,7 +147,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 5. A single formula, s-star of mu, gives every tradeoff between these two choices, and it costs no extra bits.
 6. On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.
 
-## 16 what it buys
+## 17 what it buys
 1. So how well does all of this work? This chart shows how far each method sits above Shannon's floor for Gaussian vectors, in decibels.
 2. A scalar quantizer sits at 4.35. The E8 lattice gets down to 1.38, and the Leech lattice to 0.68.
 3. STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.
@@ -146,7 +156,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.
 7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, which is faster than TurboQuant and PolarQuant. At 128 dimensions though, TurboQuant's simpler decoder is still faster.
 
-## 17 closed
+## 18 closed
 1. So, let's recap. First, we rotate each vector so that it looks Gaussian.
 2. Then we count its energy with triangle numbers, close the trellis into a loop, and add the negatives.
 3. Finally, we pack the integers into 32-bit words and store one scale per vector. There is no lookup table and no calibration step.

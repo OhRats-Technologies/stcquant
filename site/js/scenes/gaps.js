@@ -91,7 +91,7 @@ export class Gaps extends Scene {
       if (sx < this.A.x0 - u || sx > this.A.x1 + u || sy < this.A.y0 - u || sy > this.A.y1 + u) continue;
       const fade = a * clamp(1.5 - Math.hypot(px, py) / 6, 0.1, 1);
       if (this.cells.v > 0.01) g.path(cell.map(([x, y]) => S(px + x, py + y)), C.glow, 1, 0.28 * fade * this.cells.v, true);
-      g.dot(sx, sy, 1.6, C.amber, 0.8 * fade);
+      g.glow(sx, sy, 12, C.amber, 0.45 * fade); g.dot(sx, sy, 3.2, C.amber, 0.95 * fade);
     }
     // samples and their rounding errors
     const inv = 1 / det, ca = this.cloud.v;
@@ -220,7 +220,7 @@ export class Gaps extends Scene {
     if (this.goal.v > 0.01) {
       const x = X(128);
       g.line(x, p.y1, x, p.y0, C.phos, 1, 0.4 * this.goal.v * a, [3, 4]);
-      g.label('stcquant shapes all D at once', x + 8, p.y0 + 4, { a: this.goal.v * a, color: C.phos });
+      g.label('stcquant shapes all D at once', x + 8, p.y1 - 30, { a: this.goal.v * a, color: C.phos });
     }
   }
   beats = [

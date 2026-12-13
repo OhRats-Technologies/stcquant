@@ -120,7 +120,7 @@ export class Rotate extends Scene {
       row('length out', (p >= STAGES ? n(out) : n(st[Math.floor(p)])).toFixed(4), C.phos);
       row('peak share in', peak(inp).toFixed(3), C.amber);
       row('peak share out', p >= STAGES ? peak(out).toFixed(3) : '...', p >= STAGES ? C.phos : C.dim);
-      g.text(`every entry of H is ±1/√${D} = ±${(1 / Math.sqrt(D)).toFixed(3)}: a spike lands evenly everywhere`,x, y - 10, { size: 11, color: C.dim, a: ra, align: 'right' });
+      g.text(`every entry of H is ±1/√${D} = ±${(1 / Math.sqrt(D)).toFixed(2)}`,x, y - 10, { size: 11, color: C.dim, a: ra, align: 'right' });
     }
   }
   beats = [
