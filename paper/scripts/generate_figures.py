@@ -243,7 +243,7 @@ ax2.text(1.06, 26.5, "$\\nwarrow$ Better (faster & closer to $1\\times$)", fonts
          bbox=dict(boxstyle="round,pad=0.22", fc="#F8FAFC", ec="#CBD5E1", lw=0.6))
 
 ax2.set_yscale("log")
-ax2.set_title("(b) GPU Decompression Pareto ($D = 1536, R = 3$)", fontweight="bold")
+ax2.set_title("(b) GPU Decompression ($D=1536, R=3$)", fontweight="bold", fontsize=8.5)
 ax2.set_xlabel("MSE relative to Shannon $4^{-R}$ ($\\times$, lower is better)")
 ax2.set_ylabel("GPU Decompression (M vecs/s, log)")
 ax2.set_xlim(0.95, 2.48)
