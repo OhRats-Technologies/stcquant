@@ -9,3 +9,4 @@ import OPQ.TokenWavelet
 import OPQ.MarginLaw
 import OPQ.ParetoUnify
 import OPQ.DPAlloc
+import OPQ.FastMorphisms
