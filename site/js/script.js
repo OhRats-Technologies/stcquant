@@ -18,8 +18,8 @@ export const SCRIPT = [
    {
     "text": "In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about three bits per number, it surpasses the state of the art, including TurboQuant.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/24056673607c.mp3",
+    "dur": 11.123
    },
    {
     "text": "We will start from a single number and work our way up to that sphere. But first, why does this memory matter at all?",
@@ -88,20 +88,20 @@ export const SCRIPT = [
    {
     "text": "To measure how good the quantizer is, we square each error and average over many samples. This is the mean squared error, and we call it the distortion D. With four levels, it comes out to about 0.12.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/86267db14457.mp3",
+    "dur": 11.032
    },
    {
     "text": "Now let's add a bit. With three bits we have eight levels, and the error drops to roughly a third of what we had.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/3fc43528bd65.mp3",
+    "dur": 6.082
    },
    {
     "text": "With four bits, it drops by about a factor of three again.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/683eabd59465.mp3",
+    "dur": 3.182
    },
    {
     "text": "So every extra bit helps. But can we keep going like this forever, or is there a limit to how low the error can go? To answer that, we need one idea from Shannon.",
@@ -187,8 +187,8 @@ export const SCRIPT = [
    {
     "text": "How many codewords can we afford? Each of the n numbers gets R bits, so the vector gets n times R bits, and every pattern of those bits names one codeword. With 2 numbers and 2 bits each, we get 16 distinct four-bit labels.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/2a7e4f7a1073.mp3",
+    "dur": 14.162
    },
    {
     "text": "So 2 to the n R has to be at least the ratio to the power n. Both sides are something to the power n, so we take the n-th root and the n disappears. 2 to the R must be at least the ratio of the radii.",
@@ -240,8 +240,8 @@ export const SCRIPT = [
    {
     "text": "The red mark is our four-level quantizer. Its error is almost twice what the floor allows, about 2.8 decibels above the bound.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/d2ed3e3b1c79.mp3",
+    "dur": 8.067
    },
    {
     "text": "Try different numbers of bits and different spacings. Notice that as we add bits, the evenly spaced grid falls further behind the floor.",
@@ -839,8 +839,8 @@ export const SCRIPT = [
    {
     "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On a GPU, this decodes at very high speed. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/570579fe0cb2.mp3",
+    "dur": 13.862
    }
   ]
  },
@@ -903,14 +903,14 @@ export const SCRIPT = [
    {
     "text": "A single formula, s-star of mu, gives every tradeoff between these two choices. It even includes a third choice, where the stored vector has exactly the right length, so the magnitude error is zero. And it costs no extra bits.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/7c97dbd8f7a2.mp3",
+    "dur": 12.702
    },
    {
     "text": "On OpenAI embeddings at 4 bits, the unbiased version lands close to the theoretical floor.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/303b0e0a7bea.mp3",
+    "dur": 5.242
    }
   ]
  },
@@ -949,8 +949,8 @@ export const SCRIPT = [
    {
     "text": "From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign. On the GPU, we simply keep the start state in a small header, which skips the solve, and then fold eight steps of the walk into a single XOR.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/e62bbbbadde3.mp3",
+    "dur": 15.712
    },
    {
     "text": "Then it multiplies by the scale.",
@@ -961,8 +961,8 @@ export const SCRIPT = [
    {
     "text": "And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips. Inside attention, we skip this step entirely, by folding the rotation into the value and output weights ahead of time.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/94fb03e8064d.mp3",
+    "dur": 13.002
    },
    {
     "text": "Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid spent 2 bits per number and got 1.124. Ours spends fewer bits and gets 8 times less error.",
@@ -996,44 +996,44 @@ export const SCRIPT = [
    {
     "text": "STCQuant at 128 dimensions, with 5 bits and 256 states, lands essentially on the exact bound. It even dips below the asymptotic floor, which is possible at a finite dimension.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/354646eb00b5.mp3",
+    "dur": 12.062
    },
    {
     "text": "On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about three bits, we measure the KL divergence to the original model.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/ff8201e0f1d8.mp3",
+    "dur": 10.566
    },
    {
     "text": "With the same key centering, that is lower than PolarQuant, TurboQuant, and the E8 lattice, so we surpass all three. And at 2 bits, we also surpass KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/768b1b613baf.mp3",
+    "dur": 15.376
    },
    {
     "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error sits right at the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/d6657fc232eb.mp3",
+    "dur": 13.122
    },
    {
     "text": "At 1536 dimensions, STCQuant decodes faster than both TurboQuant and PolarQuant.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/939655ee873e.mp3",
+    "dur": 5.772
    },
    {
     "text": "Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/7cccfd5d68ab.mp3",
+    "dur": 19.632
    },
    {
     "text": "On an RTX 3090, both modes surpass KVarN in speed. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin at a small accuracy tradeoff. Turbo also encodes faster than KVarN.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/bc821ba4ac28.mp3",
+    "dur": 14.982
    }
   ]
  },
@@ -1067,8 +1067,8 @@ export const SCRIPT = [
    {
     "text": "The bijection, fused kernels, and autoregressive bounds are formally verified in Lean 4, with no gaps.",
     "play": false,
-    "audio": null,
-    "dur": 0
+    "audio": "audio/d9e092b841d9.mp3",
+    "dur": 6.152
    },
    {
     "text": "You can find the links to the paper and the code below.",
