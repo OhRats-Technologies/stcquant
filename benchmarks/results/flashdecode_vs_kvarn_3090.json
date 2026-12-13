@@ -1,0 +1,61 @@
+{
+  "timestamp": "2026-12-13T16:14:25.788763",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "exact_2sym_slot_bytes": 46,
+  "turbo_bytes_per_vec": 35,
+  "encode_128t": {
+    "kvarn_8iter_rtn_ms": 2.562,
+    "stcquant_turbo_S16_1sign_ms": 0.543,
+    "stcquant_turbo_S16_antipodal_ms": 0.998,
+    "stcquant_exact_S64_cert_ms": 14.6,
+    "turbo_1sign_vs_kvarn_speedup": 4.72,
+    "turbo_antipodal_vs_kvarn_speedup": 2.57
+  },
+  "gqa4_flashdecode": {
+    "4k": {
+      "fp16_sdpa_us": 55.3,
+      "kvarn_2b_e2e_us": 88.1,
+      "stc_1sym_soa_us": 119.8,
+      "stc_2sym_wt_46B_us": 92.2,
+      "stc_turbo_35B_us": 64.5,
+      "exact_2sym_vs_fp16": 0.6,
+      "exact_2sym_vs_kvarn": 0.96,
+      "turbo_vs_fp16": 0.86,
+      "turbo_vs_kvarn": 1.37
+    },
+    "8k": {
+      "fp16_sdpa_us": 87.0,
+      "kvarn_2b_e2e_us": 193.5,
+      "stc_1sym_soa_us": 156.7,
+      "stc_2sym_wt_46B_us": 120.8,
+      "stc_turbo_35B_us": 79.9,
+      "exact_2sym_vs_fp16": 0.72,
+      "exact_2sym_vs_kvarn": 1.6,
+      "turbo_vs_fp16": 1.09,
+      "turbo_vs_kvarn": 2.42
+    },
+    "16k": {
+      "fp16_sdpa_us": 173.1,
+      "kvarn_2b_e2e_us": 370.2,
+      "stc_1sym_soa_us": 266.2,
+      "stc_2sym_wt_46B_us": 171.0,
+      "stc_turbo_35B_us": 121.9,
+      "exact_2sym_vs_fp16": 1.01,
+      "exact_2sym_vs_kvarn": 2.16,
+      "turbo_vs_fp16": 1.42,
+      "turbo_vs_kvarn": 3.04
+    },
+    "32k": {
+      "fp16_sdpa_us": 349.2,
+      "kvarn_2b_e2e_us": 731.1,
+      "stc_1sym_soa_us": 476.2,
+      "stc_2sym_wt_46B_us": 300.0,
+      "stc_turbo_35B_us": 218.1,
+      "exact_2sym_vs_fp16": 1.16,
+      "exact_2sym_vs_kvarn": 2.44,
+      "turbo_vs_fp16": 1.6,
+      "turbo_vs_kvarn": 3.35
+    }
+  },
+  "wall_s": 8.1
+}
