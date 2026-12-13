@@ -38,6 +38,9 @@
 }
 
 \captionsetup{font=small,labelfont=bf}
+\setlength{\dblfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
 \titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
 \titlespacing*{\section}{0pt}{8pt}{3pt}
@@ -114,7 +117,7 @@
   \navitem{4}{sec:scaling}{4.\ Scaling \& Allocation}\;\textbar\;%
   \navitem{5}{sec:experiments}{5.\ Experiments}\;\textbar\;%
   \navitem{6}{sec:conclusion}{6.\ Conclusion}\;\textbar\;%
-  \hyperref[app:proofs]{\textcolor{black}{App.\ A: Proofs}}%
+  \hyperref[app:proofs]{\textcolor{black}{\ifinappendix\textbf{App.\ A: Proofs}\else App.\ A: Proofs\fi}}%
 }
 \fancyfoot[C]{\small\thepage}
 
@@ -145,8 +148,9 @@
     \includegraphics[width=0.96\textwidth]{figures/fig_hero_bounds.pdf}
   \end{center}
   \vspace{-6pt}
+  {\captionsetup{hypcap=false}
   \captionof{figure}{\textbf{Distortion vs.\ Theoretical Bounds ($d{=}1536$, $N{=}2048$ unit-norm vectors).} \textbf{(a)} Unbiased inner-product error $D_{\mathrm{prod}}$: STCQuant ($S{=}64$, rational unbiased scaling) tracks the $\frac{1}{d}4^{-b}$ floor across $b \in \{1,\dots,5\}$, cutting error $1.6\times$--$5.3\times$ below orthogonal-$\Pi$ $\mathrm{TurboQuant}_{\mathrm{prod}}$ and outperforming PolarQuant ($L{=}9$), $\mathrm{TurboQuant}_{\mathrm{mse}}$, and rotated Nested $E_8$. \textbf{(b)} Mean squared error $D_{\mathrm{mse}}$: STCQuant stays at $1.06\times$ the Shannon bound $4^{-b}$ ($1.4\times$--$2.5\times$ below $\mathrm{TurboQuant}_{\mathrm{mse}}$ and PolarQuant).}
-  \label{fig:hero}
+  \label{fig:hero}}
   \vspace{4pt}
   \begin{theorembox}{STCQuant: Exact Spherical Tail-Biting Codebook}{thm:main}{proof:thm1}
     \setlength{\abovedisplayskip}{3.5pt}
@@ -212,9 +216,9 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
 \subsection{Cosets, Tail-Biting Closure, and Triangular Energy}\label{sec:defs}
 To combine $D$-dimensional trellis packing with exact $D$-dimensional spherical shaping, we align Ungerboeck's four scalar cosets with Euclidean energy. Fix dimension $D \ge 2$ and trellis memory $\nu \ge 1$ ($S = 2^\nu$ states in $\mathbb{F}_2^\nu$). Every coordinate is quantized onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd), partitioned modulo $8$ into four Ungerboeck cosets $\mathcal{A}_c := \{v \in \mathbb{Z} : v \equiv 2c+1 \pmod 8\}$ ($c \in \{0,1,2,3\}$). Cosets $\{0,3\}$ form \emph{Type~A} ($|v| \equiv 1,7 \pmod 8$) and $\{1,2\}$ form \emph{Type~B} ($|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) yields the exact \emph{triangular-energy identity}:
 \begin{equation}\label{eq:tri_energy}
-  u_t^2 \;=\; \frac{1}{4} + 2\,\mathrm{tri}(m_t),
-  \qquad
-  \mathrm{tri}(m) := \frac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
+  u_t^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m_t),
+  \quad
+  \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
 \end{equation}
 
 In a rate-$1/2$ systematic feedback Ungerboeck trellis~\cite{ungerboeck1982channel}, each state $s_t \in \mathbb{F}_2^\nu$ emits one Type-A coset and one Type-B coset across its two outgoing branches. Consequently, any integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$ fixes the Type-A/B parity bit $\tau(m_t) := \mathbf{1}[(2m_t+1) \bmod 8 \in \{3,5\}] \in \mathbb{F}_2$, which uniquely selects both the branch bit and the sign of $v_t$. Eliminating the branch bit turns the trellis transition into a strictly $\mathbb{F}_2$-affine recursion:
@@ -391,7 +395,7 @@ Table~\ref{tab:llms} compares strictly \emph{uniform}, zero-calibration STCQuant
   \centering
   \scriptsize
   \setlength{\tabcolsep}{3.8pt}
-  \renewcommand{\arraystretch}{0.95}
+  \renewcommand{\arraystretch}{0.88}
   \caption{LLM KV-cache compression on 8,192-token WikiText-103 and 4,096-token GSM8K with all tokens quantized (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). All baselines use Haar rotation; ``+center'' applies identical prefix key centering.}
   \label{tab:llms}
   \begin{tabular}{@{}llccccc@{}}
@@ -440,7 +444,7 @@ Table~\ref{tab:llms} compares strictly \emph{uniform}, zero-calibration STCQuant
   \end{tabular}
 \end{table*}
 
-\subsection{Autoregressive Drift and Zero-Materialization FlashDecode vs.\ KVarN}\label{sec:exp_kvarn}
+\paragraph{Autoregressive Drift and Zero-Materialization FlashDecode vs.\ KVarN.}\label{sec:exp_kvarn}
 \begin{figure*}[t]
   \centering
   \includegraphics[width=0.99\textwidth]{figures/fig_kvarn_systems.pdf}
@@ -480,7 +484,6 @@ Panel~(c) and Table~\ref{tab:flashdecode} quantify the explicit rate-latency tra
 % ==============================================================================
 We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises (Theorem~\ref{thm:main}, Appendix~\ref{app:thm1}): STCQuant achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling at zero lookup-table or calibration cost. Paired with 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), rational conformal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}), STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$, stays within $1.05\times$ of the unbiased Shannon wall on 1536D retrieval, and surpasses PolarQuant and TurboQuant-MSE in both distortion and high-dimensional GPU decompression speed. With two-symbol word-renormalized warp-tiled decoding and $K{=}8$ $\mathbb{F}_2$-superposition, exact STCQuant surpasses both KVarN and native FP16 SDPA in $16\text{K}$--$32\text{K}$ GQA-4 attention latency, while zero-rANS STCQuant-Turbo surpasses KVarN on both encode and decode latency at a smaller $35$~B/vec footprint. Exploiting cross-token temporal correlation along KV sequences remains open.
 
-\FloatBarrier
 {\footnotesize
 \bibliographystyle{plainnat}
 \bibliography{references}
@@ -567,10 +570,12 @@ Negating $z \mapsto -z$ maps cosets bijectively via $c \mapsto 3-c$. For every m
 \begin{proof}\phantomsection\label{proof:lem_dual}
 For any $u = 4k + c + \tfrac{1}{2}$ in coset $c \in \{0,1,2,3\}$, negation gives $-u = 4(-k-1) + (3-c) + \tfrac{1}{2}$, which lies in coset $3 - c$; thus negation permutes cosets bijectively. For any fixed midpoint $w \in \mathbb{F}_2^\nu$,
 \[
+\begin{aligned}
   L_\phi(\sigma, s)
-  \;=\; \min_u\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) + \min_v\bigl(d_2(\sigma, v, s) - \phi(\sigma, v)\bigr)
-  \;\le\; \bigl(d_1(\sigma, s, w) + \phi(\sigma, w)\bigr) + \bigl(d_2(\sigma, w, s) - \phi(\sigma, w)\bigr)
+  &\;=\; \min_u\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) + \min_v\bigl(d_2(\sigma, v, s) - \phi(\sigma, v)\bigr) \\
+  &\;\le\; \bigl(d_1(\sigma, s, w) + \phi(\sigma, w)\bigr) + \bigl(d_2(\sigma, w, s) - \phi(\sigma, w)\bigr)
   \;=\; d_1(\sigma, s, w) + d_2(\sigma, w, s).
+\end{aligned}
 \]
 Taking the minimum over $w \in \mathbb{F}_2^\nu$ yields $L_\phi(\sigma, s) \le C(\sigma, s)$. If the two minima in~\eqref{eq:dualsplit_lb} are achieved at a common state $u^* = v^*$, the potential cancels directly and $L_\phi(\sigma, s) = d_1(\sigma, s, u^*) + d_2(\sigma, u^*, s) \ge C(\sigma, s)$, giving equality. Finally, for every $(\sigma, s) \in E$, $U \le C(\sigma, s) \le (1+\delta) C(\sigma, s)$ since $\delta \ge 0$ and $C(\sigma, s) \ge 0$; for every $(\sigma, s) \notin E$, $U \le (1+\delta) L_\phi(\sigma, s) \le (1+\delta) C(\sigma, s)$. Taking the minimum over $(\sigma, s)$ completes the certificate.
 \end{proof}
@@ -713,7 +718,7 @@ where $\psi(\delta) := \ln \mathbb{E}_p[e^\delta]$ is the cumulant generating fu
 \end{proof}
 
 % ------------------------------------------------------------------------------
-\subsection{Auxiliary Results: Shaping Factor, Fused Butterfly, and $\mathrm{SphLB}_2$}\label{app:aux}
+\subsection{Auxiliary Results: Shaping Factor, Fused Butterfly, and \texorpdfstring{$\mathrm{SphLB}_2$}{SphLB2}}\label{app:aux}
 % ------------------------------------------------------------------------------
 \paragraph{Spherical Shaping Factor $S(m)$.}
 For $m > 0$, $\ln S(m) = \tfrac{m+2}{2}\ln(1 + 2/m) - 1$. Setting $u = 2/m > 0$ and expanding $\ln(1+u) = \int_0^u \frac{dt}{1+t}$ gives $\frac{2u}{2+u} < \ln(1+u) < \frac{u(2+u)}{2(1+u)} \implies 0 < \ln S(m) < 1/m$, so $1 < S(m) < e^{1/m}$ with $S'(m) < 0$ monotonically approaching $1$ as $m \to \infty$.
