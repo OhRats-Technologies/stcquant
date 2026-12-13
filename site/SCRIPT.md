@@ -209,5 +209,5 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. Then we count its energy with triangle numbers, close the trellis into a loop, and add the negatives.
 3. Finally, we pack the integers into 32-bit words and store one scale per vector. There is no lookup table and no calibration step.
 4. In our fork of Halo, this runs as an opt-in KV cache that keeps the packed bytes in GPU memory, and we turn it on with one environment variable.
-5. The bijection, fused kernels, and autoregressive bounds are checked in Lean 4, across 275 theorems with no gaps.
+5. The bijection, fused kernels, and autoregressive bounds are formally verified in Lean 4, with no gaps.
 6. You can find the links to the paper and the code below.

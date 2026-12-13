@@ -52,7 +52,7 @@ export class Outro extends Scene {
       g.text('HALO_KV_CACHE_MODE=stcquant', x, y + 40, { font: MONO, size: 20, weight: 400, color: C.phos, a: h, glow: 12 });
       g.text('packed uint8 Gibbs-rANS slots + fp16 scales, resident in VRAM', x, y + 66, { size: 12, color: C.dim, a: h });
       g.text('opt-in; the stock cache stays the default', x, y + 84, { size: 12, color: C.dim, a: h });
-      if (this.lean.v > 0.01) g.text('275 verified Lean 4 theorems · 13 modules · 0 sorrys', x, y + 112, { font: MONO, size: 12, color: C.phos, a: this.lean.v });
+      if (this.lean.v > 0.01) g.text('formally verified in Lean 4 · 0 sorrys', x, y + 112, { font: MONO, size: 12, color: C.phos, a: this.lean.v });
     }
     const e = this.end.v;
     if (e > 0.01) {

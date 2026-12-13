@@ -1065,7 +1065,7 @@ export const SCRIPT = [
     "dur": 9.652
    },
    {
-    "text": "The bijection, fused kernels, and autoregressive bounds are checked in Lean 4, across 275 theorems with no gaps.",
+    "text": "The bijection, fused kernels, and autoregressive bounds are formally verified in Lean 4, with no gaps.",
     "play": false,
     "audio": null,
     "dur": 0
