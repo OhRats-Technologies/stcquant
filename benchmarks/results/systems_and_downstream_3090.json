@@ -1,0 +1,351 @@
+{
+  "timestamp": "2026-12-12T21:55:46.054841",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "part_b_latency": {
+    "D128_N65536_R3": {
+      "turboquant_mse_haar": {
+        "encode": {
+          "ms": 0.54,
+          "M_vecs_s": 121.408
+        },
+        "reconstruct": {
+          "ms": 0.478,
+          "M_vecs_s": 137.015
+        }
+      },
+      "polarquant_haar": {
+        "encode": {
+          "ms": 0.95,
+          "M_vecs_s": 68.997
+        },
+        "reconstruct": {
+          "ms": 1.187,
+          "M_vecs_s": 55.218
+        }
+      },
+      "rotated_nested_e8_2rht": {
+        "encode": {
+          "ms": 3.485,
+          "M_vecs_s": 18.806
+        },
+        "reconstruct": {
+          "ms": 0.177,
+          "M_vecs_s": 369.817
+        }
+      },
+      "cstar_S16": {
+        "viterbi_exact_d0": {
+          "ms": 10.889,
+          "M_vecs_s": 6.019
+        },
+        "viterbi_cert_d005": {
+          "ms": 10.709,
+          "M_vecs_s": 6.12
+        },
+        "encode_e2e_exact_d0": {
+          "ms": 106.172,
+          "M_vecs_s": 0.617
+        },
+        "gibbs_rans_pack": {
+          "ms": 0.343,
+          "M_vecs_s": 190.976
+        },
+        "reconstruct_trellis_plus_2rht": {
+          "ms": 1.737,
+          "M_vecs_s": 37.73
+        },
+        "reconstruct_gibbs_rans_plus_2rht": {
+          "ms": 1.124,
+          "M_vecs_s": 58.317
+        },
+        "gibbs_rans_slot_bpe": 3.4375
+      },
+      "cstar_S64": {
+        "viterbi_exact_d0": {
+          "ms": 15.02,
+          "M_vecs_s": 4.363
+        },
+        "viterbi_cert_d005": {
+          "ms": 14.622,
+          "M_vecs_s": 4.482
+        },
+        "encode_e2e_exact_d0": {
+          "ms": 155.644,
+          "M_vecs_s": 0.421
+        },
+        "gibbs_rans_pack": {
+          "ms": 0.369,
+          "M_vecs_s": 177.619
+        },
+        "reconstruct_trellis_plus_2rht": {
+          "ms": 1.746,
+          "M_vecs_s": 37.541
+        },
+        "reconstruct_gibbs_rans_plus_2rht": {
+          "ms": 1.16,
+          "M_vecs_s": 56.495
+        },
+        "gibbs_rans_slot_bpe": 3.4375
+      }
+    },
+    "D1536_N4096_R3": {
+      "turboquant_mse_haar": {
+        "encode": {
+          "ms": 1.229,
+          "M_vecs_s": 3.333
+        },
+        "reconstruct": {
+          "ms": 1.137,
+          "M_vecs_s": 3.603
+        }
+      },
+      "polarquant_haar": {
+        "encode": {
+          "ms": 1.568,
+          "M_vecs_s": 2.612
+        },
+        "reconstruct": {
+          "ms": 1.733,
+          "M_vecs_s": 2.363
+        }
+      },
+      "rotated_nested_e8_2rht": {
+        "encode": {
+          "ms": 2.744,
+          "M_vecs_s": 1.493
+        },
+        "reconstruct": {
+          "ms": 0.191,
+          "M_vecs_s": 21.477
+        }
+      },
+      "cstar_S16": {
+        "viterbi_exact_d0": {
+          "ms": 2.28,
+          "M_vecs_s": 1.797
+        },
+        "viterbi_cert_d005": {
+          "ms": 2.301,
+          "M_vecs_s": 1.78
+        },
+        "encode_e2e_exact_d0": {
+          "ms": 34.957,
+          "M_vecs_s": 0.117
+        },
+        "gibbs_rans_pack": {
+          "ms": 0.338,
+          "M_vecs_s": 12.112
+        },
+        "reconstruct_trellis_plus_2rht": {
+          "ms": 0.994,
+          "M_vecs_s": 4.122
+        },
+        "reconstruct_gibbs_rans_plus_2rht": {
+          "ms": 1.253,
+          "M_vecs_s": 3.269
+        },
+        "gibbs_rans_slot_bpe": 3.0938
+      },
+      "cstar_S64": {
+        "viterbi_exact_d0": {
+          "ms": 4.702,
+          "M_vecs_s": 0.871
+        },
+        "viterbi_cert_d005": {
+          "ms": 3.204,
+          "M_vecs_s": 1.279
+        },
+        "encode_e2e_exact_d0": {
+          "ms": 45.592,
+          "M_vecs_s": 0.09
+        },
+        "gibbs_rans_pack": {
+          "ms": 0.319,
+          "M_vecs_s": 12.843
+        },
+        "reconstruct_trellis_plus_2rht": {
+          "ms": 0.759,
+          "M_vecs_s": 5.396
+        },
+        "reconstruct_gibbs_rans_plus_2rht": {
+          "ms": 1.014,
+          "M_vecs_s": 4.039
+        },
+        "gibbs_rans_slot_bpe": 3.0938
+      }
+    },
+    "cpu_schalkwijk_bigint_D128_R3": {
+      "total_bits": 384,
+      "encode_us_per_vec_single_core": 37.9,
+      "decode_us_per_vec_single_core": 39.1
+    }
+  },
+  "part_a_qwen3_polarquant_centered": {
+    "bf16_wt_ppl": 10.3989,
+    "bf16_gsm_ppl": 2.7076,
+    "evals": {
+      "polarquant_L7_3.109b_centered": {
+        "packed_bpe": 3.1094,
+        "wt8k_kl": 0.07163,
+        "wt8k_ppl": 10.8668,
+        "wt8k_top1": 0.88098,
+        "gsm4k_kl": 0.04937,
+        "gsm4k_ppl": 2.702,
+        "gsm4k_top1": 0.94141
+      },
+      "polarquant_L7_3.602b_centered": {
+        "packed_bpe": 3.6016,
+        "wt8k_kl": 0.0377,
+        "wt8k_ppl": 10.6248,
+        "wt8k_top1": 0.91321,
+        "gsm4k_kl": 0.023419,
+        "gsm4k_ppl": 2.7442,
+        "gsm4k_top1": 0.95532
+      },
+      "polarquant_L7_4.102b_centered": {
+        "packed_bpe": 4.1016,
+        "wt8k_kl": 0.01966,
+        "wt8k_ppl": 10.5729,
+        "wt8k_top1": 0.93982,
+        "gsm4k_kl": 0.013798,
+        "gsm4k_ppl": 2.7304,
+        "gsm4k_top1": 0.9624
+      }
+    }
+  },
+  "part_c_gsm8k_generative": {
+    "Qwen3-4B": {
+      "bf16": {
+        "packed_bpe": 16.0,
+        "correct": 93,
+        "total": 100,
+        "accuracy": 0.93,
+        "avg_out_tokens": 277.5,
+        "wall_s": 65.3
+      },
+      "turboquant_mse_3b": {
+        "packed_bpe": 3.125,
+        "correct": 16,
+        "total": 100,
+        "accuracy": 0.16,
+        "avg_out_tokens": 391.2,
+        "wall_s": 92.2
+      },
+      "turboquant_mse_3b_centered": {
+        "packed_bpe": 3.125,
+        "correct": 65,
+        "total": 100,
+        "accuracy": 0.65,
+        "avg_out_tokens": 336.7,
+        "wall_s": 93.2
+      },
+      "turboquant_outlier_32x4_96x3": {
+        "packed_bpe": 3.5,
+        "correct": 72,
+        "total": 100,
+        "accuracy": 0.72,
+        "avg_out_tokens": 331.9,
+        "wall_s": 119.5
+      },
+      "polarquant_L7_3.109b": {
+        "packed_bpe": 3.1094,
+        "correct": 46,
+        "total": 100,
+        "accuracy": 0.46,
+        "avg_out_tokens": 422.6,
+        "wall_s": 182.3
+      },
+      "polarquant_L7_3.109b_centered": {
+        "packed_bpe": 3.1094,
+        "correct": 74,
+        "total": 100,
+        "accuracy": 0.74,
+        "avg_out_tokens": 327.6,
+        "wall_s": 202.2
+      },
+      "polarquant_L7_3.602b": {
+        "packed_bpe": 3.6016,
+        "correct": 87,
+        "total": 100,
+        "accuracy": 0.87,
+        "avg_out_tokens": 298.5,
+        "wall_s": 194.0
+      },
+      "cstar_S64_3.09b": {
+        "packed_bpe": 3.09,
+        "correct": 87,
+        "total": 100,
+        "accuracy": 0.87,
+        "avg_out_tokens": 298.4,
+        "wall_s": 433.3
+      },
+      "cstar_S64_3.55b": {
+        "packed_bpe": 3.551,
+        "correct": 89,
+        "total": 100,
+        "accuracy": 0.89,
+        "avg_out_tokens": 282.4,
+        "wall_s": 422.9
+      }
+    },
+    "Llama-3.1-8B": {
+      "bf16": {
+        "packed_bpe": 16.0,
+        "correct": 86,
+        "total": 100,
+        "accuracy": 0.86,
+        "avg_out_tokens": 225.6,
+        "wall_s": 41.3
+      },
+      "turboquant_mse_3b": {
+        "packed_bpe": 3.125,
+        "correct": 76,
+        "total": 100,
+        "accuracy": 0.76,
+        "avg_out_tokens": 227.7,
+        "wall_s": 44.8
+      },
+      "turboquant_outlier_32x4_96x3": {
+        "packed_bpe": 3.5,
+        "correct": 85,
+        "total": 100,
+        "accuracy": 0.85,
+        "avg_out_tokens": 214.4,
+        "wall_s": 53.4
+      },
+      "polarquant_L7_3.109b": {
+        "packed_bpe": 3.1094,
+        "correct": 77,
+        "total": 100,
+        "accuracy": 0.77,
+        "avg_out_tokens": 221.9,
+        "wall_s": 80.1
+      },
+      "polarquant_L7_3.602b": {
+        "packed_bpe": 3.6016,
+        "correct": 87,
+        "total": 100,
+        "accuracy": 0.87,
+        "avg_out_tokens": 232.0,
+        "wall_s": 73.9
+      },
+      "cstar_S64_3.07b": {
+        "packed_bpe": 3.066,
+        "correct": 86,
+        "total": 100,
+        "accuracy": 0.86,
+        "avg_out_tokens": 220.0,
+        "wall_s": 739.0
+      },
+      "cstar_S64_3.59b": {
+        "packed_bpe": 3.59,
+        "correct": 84,
+        "total": 100,
+        "accuracy": 0.84,
+        "avg_out_tokens": 226.0,
+        "wall_s": 614.8
+      }
+    }
+  },
+  "resume_wall_s": 2522.9
+}

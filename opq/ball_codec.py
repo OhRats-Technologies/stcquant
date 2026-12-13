@@ -207,3 +207,135 @@ class EnumerativeBallCodec:
     def decode_antipodal(self, rank: int, sign: int) -> np.ndarray:
         u = self.decode_codeword(rank)
         return u if sign >= 0 else -u
+
+
+class GibbsRANSCodec:
+    """
+    Formally verified 32-bit fixed-slot byte-renormalized Gibbs-rANS codec for C*(D, K_max).
+    Backed by `gibbs_ball_self_info_bound`, `rans_step_bijection`, and
+    `rans_fixed_slot_capacity` in `OPQ/FastMorphisms.lean`:
+      - Zero big-integer arithmetic and zero D x K_max DP table (4 KB 1D L1 lookup table).
+      - Deterministic fixed byte-slot length certified to hold EVERY vector in C_TB(D, K_max).
+      - Fused single-kernel GPU decode + O(D) tail-biting trellis reconstruction Phi_T^TB(m).
+    """
+
+    def __init__(
+        self,
+        D: int,
+        K_max: int,
+        nu: int,
+        *,
+        q_bits: int = 12,
+        l_bits: int = 23,
+        device: str = "cuda",
+    ):
+        import torch
+        from .trellis import build_trellis_tables
+
+        self.D = D
+        self.K_max = K_max
+        self.nu = nu
+        self.q_bits = q_bits
+        self.Q = 1 << q_bits
+        self.l_bits = l_bits
+        self.L = 1 << l_bits
+        self.device = torch.device(device)
+
+        inv_mat = tail_biting_inverse_matrix(nu, D)
+        m_max_all = int((math.sqrt(1 + 8 * K_max) - 1) // 2)
+        if m_max_all + 1 > self.Q:
+            raise ValueError(f"Alphabet size {m_max_all + 1} exceeds Q={self.Q}; increase q_bits.")
+        tri_all = np.array([m * (m + 1) // 2 for m in range(m_max_all + 1)], dtype=np.float64)
+
+        target_e = K_max / D
+        lo, hi = 1e-6, 25.0
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            w = np.exp(-mid * tri_all)
+            if float((w * tri_all).sum() / w.sum()) > target_e:
+                lo = mid
+            else:
+                hi = mid
+        self.beta = 0.5 * (lo + hi)
+
+        w = np.exp(-self.beta * tri_all)
+        p = w / w.sum()
+        rem = self.Q - (m_max_all + 1)
+        raw = p * rem
+        f = np.ones(m_max_all + 1, dtype=np.int32) + np.floor(raw).astype(np.int32)
+        leftover = self.Q - int(f.sum())
+        if leftover > 0:
+            order = np.argsort(-(raw - np.floor(raw)))
+            f[order[:leftover]] += 1
+        assert int(f.sum()) == self.Q and (f >= 1).all()
+
+        C = np.zeros(m_max_all + 1, dtype=np.int32)
+        C[1:] = np.cumsum(f[:-1])
+        lut = np.empty(self.Q, dtype=np.uint16)
+        for a in range(m_max_all + 1):
+            lut[C[a] : C[a] + f[a]] = a
+
+        # Certified worst-case byte capacity via Gibbs tangent bound (`rans_fixed_slot_capacity`)
+        cost = np.log2(self.Q / f.astype(np.float64))
+        best_wc_bits = float("inf")
+        for lam in np.linspace(0.0, self.beta / math.log(2.0) * 1.5 + 1.0, 4000):
+            c0 = float(np.max(cost - lam * tri_all))
+            wc = D * c0 + lam * K_max
+            if wc < best_wc_bits:
+                best_wc_bits = wc
+        renorm_bits = D * math.log2(1.0 + self.Q / self.L)
+        self.max_emit_bytes = int(math.ceil((best_wc_bits + renorm_bits) / 8.0)) + 1
+        self.hdr_bytes = 5 if self.max_emit_bytes < 256 else 6
+        self.slot_bytes = self.max_emit_bytes + self.hdr_bytes
+        self.slot_rate_bpe = (self.slot_bytes * 8.0) / D
+
+        self.f_np = f
+        self.C_np = C
+        self.lut_np = lut
+
+        _, _, next_s, next_c = build_trellis_tables(nu)
+        inv_rows = [sum(int(inv_mat[j, k]) << k for k in range(nu)) for j in range(nu)]
+        self.f_t = torch.tensor(f, dtype=torch.int32, device=self.device).contiguous()
+        self.C_t = torch.tensor(C, dtype=torch.int32, device=self.device).contiguous()
+        self.lut_t = torch.tensor(lut, dtype=torch.uint16, device=self.device).contiguous()
+        self.next_s_t = torch.tensor(next_s, dtype=torch.int32, device=self.device).contiguous()
+        self.next_c_t = torch.tensor(next_c, dtype=torch.int32, device=self.device).contiguous()
+        self.inv_rows_t = torch.tensor(inv_rows, dtype=torch.int32, device=self.device).contiguous()
+
+    def encode_gpu(self, m_i16):
+        """Encode nonnegative magnitudes m_i16 (N, D) into fixed-slot uint8 tensor (N, slot_bytes)."""
+        import torch
+        import triton
+        from .triton_kernels import gibbs_rans_byte_enc_kernel
+
+        m_c = m_i16.to(self.device, torch.int16).contiguous()
+        N, D = m_c.shape
+        assert D == self.D
+        slots = torch.zeros((N, self.slot_bytes), dtype=torch.uint8, device=self.device)
+        BLOCK_N = 128
+        gibbs_rans_byte_enc_kernel[(triton.cdiv(N, BLOCK_N),)](
+            m_c, slots, self.f_t, self.C_t, N, D,
+            SLOT_STRIDE=self.slot_bytes, HDR_BYTES=self.hdr_bytes,
+            Q_BITS=self.q_bits, L_VAL=self.L, BLOCK_N=BLOCK_N, num_warps=4,
+        )
+        return slots
+
+    def decode_reconstruct_gpu(self, slots, sign, scale):
+        """Fused single-kernel 32-bit Gibbs-rANS decode + O(D) Phi_T^TB(m) reconstruction."""
+        import torch
+        import triton
+        from .triton_kernels import gibbs_rans_byte_dec_reconstruct_kernel
+
+        N = slots.shape[0]
+        U = torch.empty((N, self.D), dtype=torch.float32, device=self.device)
+        BLOCK_N = 128
+        gibbs_rans_byte_dec_reconstruct_kernel[(triton.cdiv(N, BLOCK_N),)](
+            slots.contiguous(), sign.to(self.device, torch.int8).contiguous(),
+            scale.to(self.device, torch.float32).contiguous(), U,
+            self.f_t, self.C_t, self.lut_t,
+            self.next_s_t, self.next_c_t, self.inv_rows_t,
+            N, self.D, NU=self.nu,
+            SLOT_STRIDE=self.slot_bytes, HDR_BYTES=self.hdr_bytes,
+            Q_BITS=self.q_bits, L_VAL=self.L, BLOCK_N=BLOCK_N, num_warps=4,
+        )
+        return U

@@ -68,7 +68,13 @@ def apply_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None
     Forward zero-storage orthonormal transform:
       - signs=None: symmetric involutive FWHT (D = 2^k) or H_3 (x) FWHT (D = 3 * 2^k).
       - signs=[s_1, s_2]: 2-stage RHT  H Sigma_2 H Sigma_1.
+    Uses the fused single-kernel Triton butterfly implementation on CUDA when available.
     """
+    if x.is_cuda:
+        from .triton_kernels import fused_orthonormal_triton
+        out = fused_orthonormal_triton(x, signs, inverse=False)
+        if out is not None:
+            return out
     if not signs:
         return _apply_base_transform(x)
     cur = x
@@ -79,6 +85,11 @@ def apply_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None
 
 def apply_inverse_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None) -> torch.Tensor:
     """Exact inverse of `apply_transform`: Sigma_1 H Sigma_2 H."""
+    if x.is_cuda:
+        from .triton_kernels import fused_orthonormal_triton
+        out = fused_orthonormal_triton(x, signs, inverse=True)
+        if out is not None:
+            return out
     if not signs:
         return _apply_base_transform(x)
     cur = x

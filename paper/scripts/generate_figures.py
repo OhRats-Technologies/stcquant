@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the two scientific figures for the paper directly from benchmarks/results/*.json."""
+"""Generate all paper figures programmatically from benchmarks/results/*.json."""
 import json
 import math
 from pathlib import Path
@@ -17,10 +17,10 @@ OUT.mkdir(parents=True, exist_ok=True)
 plt.rcParams.update({
     "font.family": "serif",
     "font.size": 8.5,
-    "axes.titlesize": 9.5,
-    "axes.labelsize": 8.5,
-    "xtick.labelsize": 8,
-    "ytick.labelsize": 8,
+    "axes.titlesize": 9.2,
+    "axes.labelsize": 8.3,
+    "xtick.labelsize": 7.8,
+    "ytick.labelsize": 7.8,
     "legend.fontsize": 6.8,
     "axes.spines.top": False,
     "axes.spines.right": False,
@@ -66,65 +66,72 @@ def sphere_cap_lb2_db(D: int, R: float) -> float:
 
 
 # ==============================================================================
-# Figure 1: Cyclic Symmetry & (1 + delta)-Certified Dual-Split Flow
+# Figure 1 (Single-Column): Cyclic Symmetry Eliminates Boundary Spike
 # ==============================================================================
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.55), dpi=300)
-
+fig, ax = plt.subplots(figsize=(3.35, 2.25), dpi=300)
 coords = np.arange(prof["D"])
 pin_mse = np.array(prof["pinned_per_coord_mse"]) * 1e3
 tb_mse = np.array(prof["tb_per_coord_mse"]) * 1e3
 
-ax1.plot(coords, pin_mse, color="#B91C1C", lw=1.2, alpha=0.85, label="Pinned $s_0=0$")
-ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.35, label="Cyclic antipodal $\\mathcal{C}^*$")
-ax1.axhline(4.0 ** (-3.0) * 1e3, color="#111111", lw=0.9, ls="--", label="Asymptotic $4^{-R}$")
-ax1.annotate(
-    f"{prof['pinned_c0_mse']/prof['pinned_mid_mse']:.2f}$\\times$ boundary spike",
-    xy=(0, pin_mse[0]), xytext=(22, pin_mse[0] - 0.8),
-    arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=0.9),
-    fontsize=7.2, color="#B91C1C",
+ax.plot(coords, pin_mse, color="#B91C1C", lw=1.15, alpha=0.88, label="Pinned $s_0=0$")
+ax.plot(coords, tb_mse, color="#1D4ED8", lw=1.35, label="Cyclic antipodal $\\mathcal{C}^*$")
+ax.axhline(4.0 ** (-3.0) * 1e3, color="#111111", lw=0.9, ls="--", label="Asymptotic $4^{-R}$")
+
+# Place annotation cleanly below the legend with zero overlap
+ax.annotate(
+    f"{prof['pinned_c0_mse']/prof['pinned_mid_mse']:.2f}$\\times$ spike",
+    xy=(0.5, pin_mse[0]), xytext=(16, 25.0),
+    arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=0.9, connectionstyle="arc3,rad=0.12"),
+    fontsize=7.3, color="#B91C1C", fontweight="bold",
 )
-ax1.set_xlabel("Coordinate index $t \\in \\{0, \\dots, 127\\}$")
-ax1.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
-ax1.set_title("(a) Cyclic Symmetry Eliminates Boundary Spike")
-ax1.set_xlim(-2, 129)
-ax1.set_ylim(10.5, 29.0)
-ax1.legend(loc="upper right", frameon=True, framealpha=0.94)
-
-finite_pts = [p for p in prof["delta_sweep"] if p["delta"] != "inf"]
-deltas = np.array([p["delta"] for p in finite_pts])
-s2b = np.array([p["avg_stage2b_passes"] for p in finite_pts])
-wc_gap = np.array([p["max_ratio"] - 1.0 for p in finite_pts])
-
-ax2_r = ax2.twinx()
-ax2_r.spines["top"].set_visible(False)
-
-l1 = ax2.plot(deltas, wc_gap, "o-", color="#1D4ED8", lw=1.5, ms=4.2, label="Measured $\\max_i (C_i / C_i^* - 1)$")
-l2 = ax2.plot(deltas, deltas, "k--", lw=1.0, label="Certified upper bound $\\delta$")
-l3 = ax2_r.plot(deltas, s2b, "s-", color="#059669", lw=1.4, ms=4.0, label="Refinement passes / vec (of 128)")
-
-ax2.set_xlabel("Optimality tolerance $\\delta$")
-ax2.set_ylabel("Worst-case relative gap", color="#1D4ED8")
-ax2.tick_params(axis="y", labelcolor="#1D4ED8")
-ax2_r.set_ylabel("Stage-2b passes / vec", color="#059669")
-ax2_r.tick_params(axis="y", labelcolor="#059669")
-ax2_r.grid(False)
-ax2.set_title("(b) Dual-Split $(1+\\delta)$-Certified Flow")
-ax2.set_xlim(-0.002, 0.083)
-ax2.set_ylim(-0.004, 0.112)
-ax2_r.set_ylim(-0.12, 3.65)
-
-lines = l1 + l2 + l3
-labels = [ln.get_label() for ln in lines]
-ax2.legend(lines, labels, loc="upper left", frameon=True, framealpha=0.94, fontsize=6.4)
-
-fig.tight_layout(w_pad=1.8)
-fig.savefig(OUT / "fig_geometry_and_symmetry.pdf", bbox_inches="tight")
+ax.set_xlabel("Coordinate index $t \\in \\{0, \\dots, 127\\}$")
+ax.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
+ax.set_xlim(-3, 130)
+ax.set_ylim(10.8, 30.0)
+ax.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=6.8)
+fig.tight_layout()
+fig.savefig(OUT / "fig_cyclic_symmetry.pdf", bbox_inches="tight")
+fig.savefig("/tmp/fig1_cyclic.png", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
-# Figure 2: Finite-D Rate-Distortion Limits & High-D Retrieval Ladder
+# Figure 2 (Single-Column): Dual-Bound Cyclic Pruning Trade-Off
 # ==============================================================================
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.60), dpi=300)
+fig, ax = plt.subplots(figsize=(3.35, 2.25), dpi=300)
+finite_pts = [p for p in prof["delta_sweep"] if p["delta"] != "inf"]
+deltas = np.array([p["delta"] for p in finite_pts])
+verified_loops = np.array([p["avg_stage2b_passes"] for p in finite_pts])
+wc_gap = np.array([p["max_ratio"] - 1.0 for p in finite_pts])
+
+ax_r = ax.twinx()
+ax_r.spines["top"].set_visible(False)
+
+l1 = ax.plot(deltas, wc_gap, "o-", color="#1D4ED8", lw=1.45, ms=4.0, label="Measured $\\max_i (C_i / C_i^* - 1)$")
+l2 = ax.plot(deltas, deltas, "k--", lw=1.0, label="Certified bound $\\delta$")
+l3 = ax_r.plot(deltas, verified_loops, "s-", color="#059669", lw=1.35, ms=3.8, label="Unpruned loops verified / vec")
+
+ax.set_xlabel("Optimality tolerance $\\delta$")
+ax.set_ylabel("Worst-case relative gap", color="#1D4ED8")
+ax.tick_params(axis="y", labelcolor="#1D4ED8")
+ax_r.set_ylabel("Verified loops / vec (of 128)", color="#059669")
+ax_r.tick_params(axis="y", labelcolor="#059669")
+ax_r.grid(False)
+ax.set_xlim(-0.002, 0.083)
+ax.set_ylim(-0.004, 0.118)
+ax_r.set_ylim(-0.12, 3.80)
+
+lines = l1 + l2 + l3
+labels = [ln.get_label() for ln in lines]
+ax.legend(lines, labels, loc="upper left", frameon=True, framealpha=0.95, fontsize=6.4)
+fig.tight_layout()
+fig.savefig(OUT / "fig_dual_pruning.pdf", bbox_inches="tight")
+fig.savefig("/tmp/fig2_pruning.png", bbox_inches="tight")
+plt.close(fig)
+
+# ==============================================================================
+# Figure 3 (Two-Column): Finite-D Rate-Distortion Limits & High-D Retrieval Ladder
+# ==============================================================================
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.55), dpi=300)
 
 rates = [1, 2, 3, 4, 5]
 s16_128 = [canon["track1_synthetic"]["scaling"]["D128"]["S16"][f"R{r}"]["gap_db"] for r in rates]
@@ -151,7 +158,6 @@ ax1.set_xticks(rates)
 ax1.set_ylim(-0.22, 1.98)
 ax1.legend(loc="upper right", frameon=True, framealpha=0.94, ncol=2, fontsize=5.8, columnspacing=0.8, handlelength=1.6)
 
-# Panel (b): OpenAI3-1536 ratio D_prod / D_prod* (unbiased Shannon floor)
 t2 = canon["track2_openai3_1536"]["haar_10seed"]
 t2_k = canon["track2_openai3_1536"]["kronecker_h3_h512_3seed"]
 rb_all = comp["openai3_1536_10seed_e8_and_rabitq"]["haar_10seed_summary"]
@@ -188,4 +194,4 @@ ax2.legend(loc="upper left", frameon=True, framealpha=0.94, ncol=2, fontsize=5.3
 fig.tight_layout(w_pad=1.6)
 fig.savefig(OUT / "fig_rate_distortion_limits.pdf", bbox_inches="tight")
 plt.close(fig)
-print("Regenerated both scientific figures with modern 2025-2026 baselines!")
+print("Generated 3 clean figures (2 single-column + 1 two-column)!")

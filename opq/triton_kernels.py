@@ -1,29 +1,33 @@
 """
-Dimension-Generic Dual-Split Tail-Biting Triton Kernels (S = 16, 64)
-====================================================================
-Isolated GPU kernel generation for exact Dual Midpoint Potential Splitting:
-  1. `tb_split_s{S}_kernel`: computes midpoint potential phi = (B_M - F_M) / 2,
-     lower bounds L_phi(s) for all S cyclic states, and checks midpoint-match
-     optimality at s* = argmin L_phi.
-  2. `tb_cost_s{S}_kernel`: evaluates exact closed-loop cost C(s_0) for surviving
-     uncertified candidates after (1 + tol_delta) pruning.
-  3. `tb_trace_s{S}_kernel`: reconstructs the winning closed-loop path u and
-     exact triangular energy K(u).
-
-Dimension D and midpoint M are runtime int32 arguments so each state count S
-compiles once for all dimensions.
+Fused Triton GPU Kernels for Spherical Tail-Biting Trellis Quantization
+=======================================================================
+Isolated GPU kernels backing the formally verified morphisms in OPQ:
+  1. Fused Butterfly Orthonormal Transforms (`OPQ/FastMorphisms.lean`):
+     - Single-kernel register/SRAM FWHT and 2-stage RHT for D = 2^k (D <= 512)
+     - Fused Kronecker reflector H_3 (x) FWHT_B for D = 3 * 2^k (e.g. D = 1536)
+  2. Dimension-Generic Dual-Split Tail-Biting Viterbi (S = 16, 64) (`OPQ/TailBiting.lean`):
+     - `tb_split_s{S}_kernel`, `tb_cost_s{S}_kernel`, `tb_trace_s{S}_kernel`
+  3. Fused O(D) Tail-Biting Trellis Reconstruction & 32-Bit Fixed-Slot Gibbs-rANS
+     (`OPQ/FastMorphisms.lean`):
+     - `tb_reconstruct_kernel`: O(D) forward Phi_T^TB(m) without Viterbi
+     - `gibbs_rans_byte_enc_kernel`: 32-bit fixed-slot byte-renormalized Gibbs-rANS
+     - `gibbs_rans_byte_dec_reconstruct_kernel`: single-kernel 32-bit rANS decode
+       fused directly into O(D) tail-biting trellis reconstruction (zero scratch DRAM)
 """
 from __future__ import annotations
 
 import importlib.util
+import math
 import tempfile
 from pathlib import Path
+
+import torch
 
 from .trellis import build_trellis_tables
 
 try:
     import triton
-    import triton.language as tl  # noqa: F401
+    import triton.language as tl
 
     HAS_TRITON = True
 except Exception:
@@ -31,6 +35,370 @@ except Exception:
 
 _KERNEL_CACHE: dict[int, tuple[object, object, object]] = {}
 
+
+# ==============================================================================
+# 1. Fused Butterfly Orthonormal Transform Kernels (FWHT, 2-RHT, H_3 x FWHT)
+# ==============================================================================
+
+if HAS_TRITON:
+    @triton.jit
+    def _fwht_2rht_kernel(
+        X_ptr, OUT_ptr, S1_ptr, S2_ptr,
+        N,
+        D: tl.constexpr,
+        LOG2_D: tl.constexpr,
+        HAS_S1: tl.constexpr,
+        HAS_S2: tl.constexpr,
+        IS_INV: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
+        cols = tl.arange(0, D)
+        mask = rows[:, None] < N
+        offs = rows[:, None] * D + cols[None, :]
+        x = tl.load(X_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+
+        inv_sqrt_d = 1.0 / tl.sqrt(float(D))
+
+        if HAS_S1 and not IS_INV:
+            s1 = tl.load(S1_ptr + cols).to(tl.float32)
+            x = x * s1[None, :]
+
+        for _ in tl.static_range(LOG2_D):
+            x2 = tl.reshape(x, (BLOCK_M, 2, D // 2))
+            x2_t = tl.trans(x2, (0, 2, 1))
+            a, b = tl.split(x2_t)
+            x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, D))
+        x = x * inv_sqrt_d
+
+        if HAS_S2:
+            s2 = tl.load(S2_ptr + cols).to(tl.float32)
+            x = x * s2[None, :]
+            for _ in tl.static_range(LOG2_D):
+                x2 = tl.reshape(x, (BLOCK_M, 2, D // 2))
+                x2_t = tl.trans(x2, (0, 2, 1))
+                a, b = tl.split(x2_t)
+                x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, D))
+            x = x * inv_sqrt_d
+
+        if HAS_S1 and IS_INV:
+            s1 = tl.load(S1_ptr + cols).to(tl.float32)
+            x = x * s1[None, :]
+
+        tl.store(OUT_ptr + offs, x, mask=mask)
+
+    @triton.jit
+    def _h3_fwht_stage_kernel(
+        X_ptr, OUT_ptr, S_ptr,
+        N,
+        B: tl.constexpr,
+        LOG2_B: tl.constexpr,
+        PRE_SIGN: tl.constexpr,
+        POST_SIGN: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
+        cols = tl.arange(0, B)
+        mask = rows[:, None] < N
+        D = 3 * B
+        off0 = rows[:, None] * D + cols[None, :]
+        off1 = off0 + B
+        off2 = off0 + 2 * B
+        x0 = tl.load(X_ptr + off0, mask=mask, other=0.0).to(tl.float32)
+        x1 = tl.load(X_ptr + off1, mask=mask, other=0.0).to(tl.float32)
+        x2 = tl.load(X_ptr + off2, mask=mask, other=0.0).to(tl.float32)
+
+        if PRE_SIGN:
+            x0 = x0 * tl.load(S_ptr + cols).to(tl.float32)[None, :]
+            x1 = x1 * tl.load(S_ptr + B + cols).to(tl.float32)[None, :]
+            x2 = x2 * tl.load(S_ptr + 2 * B + cols).to(tl.float32)[None, :]
+
+        s3 = (x0 + x1 + x2) * (2.0 / 3.0)
+        x0 = x0 - s3
+        x1 = x1 - s3
+        x2 = x2 - s3
+
+        inv_sqrt_b = 1.0 / tl.sqrt(float(B))
+        for _ in tl.static_range(LOG2_B):
+            t0 = tl.trans(tl.reshape(x0, (BLOCK_M, 2, B // 2)), (0, 2, 1))
+            a0, b0 = tl.split(t0)
+            x0 = tl.reshape(tl.join(a0 + b0, a0 - b0), (BLOCK_M, B))
+            t1 = tl.trans(tl.reshape(x1, (BLOCK_M, 2, B // 2)), (0, 2, 1))
+            a1, b1 = tl.split(t1)
+            x1 = tl.reshape(tl.join(a1 + b1, a1 - b1), (BLOCK_M, B))
+            t2 = tl.trans(tl.reshape(x2, (BLOCK_M, 2, B // 2)), (0, 2, 1))
+            a2, b2 = tl.split(t2)
+            x2 = tl.reshape(tl.join(a2 + b2, a2 - b2), (BLOCK_M, B))
+
+        x0 = x0 * inv_sqrt_b
+        x1 = x1 * inv_sqrt_b
+        x2 = x2 * inv_sqrt_b
+
+        if POST_SIGN:
+            x0 = x0 * tl.load(S_ptr + cols).to(tl.float32)[None, :]
+            x1 = x1 * tl.load(S_ptr + B + cols).to(tl.float32)[None, :]
+            x2 = x2 * tl.load(S_ptr + 2 * B + cols).to(tl.float32)[None, :]
+
+        tl.store(OUT_ptr + off0, x0, mask=mask)
+        tl.store(OUT_ptr + off1, x1, mask=mask)
+        tl.store(OUT_ptr + off2, x2, mask=mask)
+
+    @triton.jit
+    def tb_reconstruct_kernel(
+        M_ptr, SIGN_ptr, SCALE_ptr, U_ptr,
+        NEXT_S_ptr, NEXT_C_ptr, INV_ROW_ptr,
+        N, D, NU: tl.constexpr, BLOCK_N: tl.constexpr,
+    ):
+        """Fused O(D) forward tail-biting trellis map u = scale * sign * Phi_T^TB(m)."""
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+
+        s_z = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for t in range(0, D):
+            m_t = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
+            v_abs = 2 * m_t + 1
+            r8 = v_abs & 7
+            tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
+            b = (s_z & 1) ^ tau
+            s_z = tl.load(NEXT_S_ptr + s_z * 2 + b, mask=mask, other=0)
+
+        s = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for j in range(0, NU):
+            rmask = tl.load(INV_ROW_ptr + j)
+            prod = s_z & rmask
+            p = prod ^ (prod >> 4)
+            p = p ^ (p >> 2)
+            p = (p ^ (p >> 1)) & 1
+            s = s | (p << j)
+
+        sgn = tl.load(SIGN_ptr + row, mask=mask, other=1.0).to(tl.float32)
+        sc = tl.load(SCALE_ptr + row, mask=mask, other=1.0).to(tl.float32) * sgn
+        for t in range(0, D):
+            m_t = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
+            v_abs = 2 * m_t + 1
+            r8 = v_abs & 7
+            tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
+            b = (s & 1) ^ tau
+            idx = s * 2 + b
+            coset = tl.load(NEXT_C_ptr + idx, mask=mask, other=0)
+            s = tl.load(NEXT_S_ptr + idx, mask=mask, other=0)
+            tmod = 2 * coset + 1
+            v = tl.where(r8 == tmod, v_abs, -v_abs).to(tl.float32)
+            tl.store(U_ptr + row * D + t, (0.5 * v) * sc, mask=mask)
+
+    @triton.jit
+    def gibbs_rans_byte_enc_kernel(
+        M_ptr, SLOT_ptr, F_ptr, C_ptr,
+        N, D,
+        SLOT_STRIDE: tl.constexpr,
+        HDR_BYTES: tl.constexpr,
+        Q_BITS: tl.constexpr,
+        L_VAL: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """32-bit fixed-slot byte-renormalized Gibbs-rANS encoder (zero big integers)."""
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+        x = tl.full([BLOCK_N], L_VAL, dtype=tl.uint32)
+        b_cnt = tl.zeros([BLOCK_N], dtype=tl.int32)
+        base = row * SLOT_STRIDE
+
+        for step in range(0, D):
+            t = D - 1 - step
+            sym = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
+            f = tl.load(F_ptr + sym, mask=mask, other=1).to(tl.uint32)
+            c = tl.load(C_ptr + sym, mask=mask, other=0).to(tl.uint32)
+            x_max = (f * (L_VAL >> Q_BITS)) << 8
+            for _ in tl.static_range(2):
+                need = x >= x_max
+                tl.store(SLOT_ptr + base + HDR_BYTES + b_cnt, (x & 0xFF).to(tl.uint8), mask=mask & need)
+                b_cnt = tl.where(need, b_cnt + 1, b_cnt)
+                x = tl.where(need, x >> 8, x)
+            q_div = x // f
+            rem = x - q_div * f
+            x = (q_div << Q_BITS) + c + rem
+
+        tl.store(SLOT_ptr + base + 0, (x & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_ptr + base + 1, ((x >> 8) & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_ptr + base + 2, ((x >> 16) & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_ptr + base + 3, ((x >> 24) & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_ptr + base + 4, (b_cnt & 0xFF).to(tl.uint8), mask=mask)
+        if HDR_BYTES == 6:
+            tl.store(SLOT_ptr + base + 5, ((b_cnt >> 8) & 0xFF).to(tl.uint8), mask=mask)
+
+    @triton.jit
+    def gibbs_rans_byte_dec_reconstruct_kernel(
+        SLOT_ptr, SIGN_ptr, SCALE_ptr, U_ptr,
+        F_ptr, C_ptr, LUT_ptr,
+        NEXT_S_ptr, NEXT_C_ptr, INV_ROW_ptr,
+        N, D,
+        NU: tl.constexpr,
+        SLOT_STRIDE: tl.constexpr,
+        HDR_BYTES: tl.constexpr,
+        Q_BITS: tl.constexpr,
+        L_VAL: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """Fused single-kernel 32-bit Gibbs-rANS decode + O(D) Phi_T^TB(m) reconstruction."""
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+        Q_MASK: tl.constexpr = (1 << Q_BITS) - 1
+        base = row * SLOT_STRIDE
+
+        x0 = tl.load(SLOT_ptr + base + 0, mask=mask, other=0).to(tl.uint32)
+        x1 = tl.load(SLOT_ptr + base + 1, mask=mask, other=0).to(tl.uint32)
+        x2 = tl.load(SLOT_ptr + base + 2, mask=mask, other=0).to(tl.uint32)
+        x3 = tl.load(SLOT_ptr + base + 3, mask=mask, other=0).to(tl.uint32)
+        x_init = x0 | (x1 << 8) | (x2 << 16) | (x3 << 24)
+        n_bytes = tl.load(SLOT_ptr + base + 4, mask=mask, other=0).to(tl.int32)
+        if HDR_BYTES == 6:
+            n_bytes = n_bytes | (tl.load(SLOT_ptr + base + 5, mask=mask, other=0).to(tl.int32) << 8)
+
+        x = x_init
+        ptr = n_bytes
+        s_z = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for t in range(0, D):
+            slot = (x & Q_MASK).to(tl.int32)
+            sym = tl.load(LUT_ptr + slot, mask=mask, other=0).to(tl.int32)
+            f = tl.load(F_ptr + sym, mask=mask, other=1).to(tl.uint32)
+            c = tl.load(C_ptr + sym, mask=mask, other=0).to(tl.uint32)
+            x = f * (x >> Q_BITS) + (slot.to(tl.uint32) - c)
+            for _ in tl.static_range(2):
+                need = x < L_VAL
+                ptr = tl.where(need, ptr - 1, ptr)
+                b8 = tl.load(SLOT_ptr + base + HDR_BYTES + tl.maximum(ptr, 0), mask=mask & need, other=0).to(tl.uint32)
+                x = tl.where(need, (x << 8) | b8, x)
+
+            v_abs = 2 * sym + 1
+            r8 = v_abs & 7
+            tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
+            b = (s_z & 1) ^ tau
+            s_z = tl.load(NEXT_S_ptr + s_z * 2 + b, mask=mask, other=0)
+
+        s = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for j in range(0, NU):
+            rmask = tl.load(INV_ROW_ptr + j)
+            prod = s_z & rmask
+            p = prod ^ (prod >> 4)
+            p = p ^ (p >> 2)
+            p = (p ^ (p >> 1)) & 1
+            s = s | (p << j)
+
+        x = x_init
+        ptr = n_bytes
+        sgn = tl.load(SIGN_ptr + row, mask=mask, other=1.0).to(tl.float32)
+        sc = tl.load(SCALE_ptr + row, mask=mask, other=1.0).to(tl.float32) * sgn
+        for t in range(0, D):
+            slot = (x & Q_MASK).to(tl.int32)
+            sym = tl.load(LUT_ptr + slot, mask=mask, other=0).to(tl.int32)
+            f = tl.load(F_ptr + sym, mask=mask, other=1).to(tl.uint32)
+            c = tl.load(C_ptr + sym, mask=mask, other=0).to(tl.uint32)
+            x = f * (x >> Q_BITS) + (slot.to(tl.uint32) - c)
+            for _ in tl.static_range(2):
+                need = x < L_VAL
+                ptr = tl.where(need, ptr - 1, ptr)
+                b8 = tl.load(SLOT_ptr + base + HDR_BYTES + tl.maximum(ptr, 0), mask=mask & need, other=0).to(tl.uint32)
+                x = tl.where(need, (x << 8) | b8, x)
+
+            v_abs = 2 * sym + 1
+            r8 = v_abs & 7
+            tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
+            b = (s & 1) ^ tau
+            idx = s * 2 + b
+            coset = tl.load(NEXT_C_ptr + idx, mask=mask, other=0)
+            s = tl.load(NEXT_S_ptr + idx, mask=mask, other=0)
+            tmod = 2 * coset + 1
+            v = tl.where(r8 == tmod, v_abs, -v_abs).to(tl.float32)
+            tl.store(U_ptr + row * D + t, (0.5 * v) * sc, mask=mask)
+
+
+def fused_orthonormal_triton(
+    x: torch.Tensor,
+    signs: list[torch.Tensor] | tuple[torch.Tensor, ...] | None = None,
+    *,
+    inverse: bool = False,
+) -> torch.Tensor | None:
+    """
+    Execute fused Triton FWHT / 2-stage RHT / H_3 (x) FWHT_B on CUDA when supported.
+    Returns None if CPU or unsupported dimension so `opq.conformal` falls back cleanly.
+    """
+    if not HAS_TRITON or not x.is_cuda:
+        return None
+    orig_shape = x.shape
+    orig_dtype = x.dtype
+    D = orig_shape[-1]
+    is_pow2 = D > 0 and (D & (D - 1)) == 0
+    is_3pow2 = (D % 3 == 0) and (D // 3 > 0) and ((D // 3) & ((D // 3) - 1)) == 0
+    if is_pow2 and 2 <= D <= 512:
+        if signs is not None and len(signs) not in (0, 1, 2):
+            return None
+        X = x.contiguous().float().reshape(-1, D)
+        N = X.shape[0]
+        if N == 0:
+            return x.clone()
+        out = torch.empty_like(X)
+        log2_d = int(round(math.log2(D)))
+        BLOCK_M = 32 if D <= 128 else (16 if D <= 256 else 4)
+        has_s1 = signs is not None and len(signs) >= 1
+        has_s2 = signs is not None and len(signs) >= 2
+        s1 = signs[0].to(X.device, torch.float32).contiguous() if has_s1 else X
+        s2 = signs[1].to(X.device, torch.float32).contiguous() if has_s2 else X
+        _fwht_2rht_kernel[(triton.cdiv(N, BLOCK_M),)](
+            X, out, s1, s2, N,
+            D=D, LOG2_D=log2_d, HAS_S1=has_s1, HAS_S2=has_s2, IS_INV=inverse,
+            BLOCK_M=BLOCK_M, num_warps=4,
+        )
+        return out.reshape(orig_shape).to(orig_dtype)
+    if is_3pow2 and 2 <= (D // 3) <= 512:
+        if signs is not None and len(signs) not in (0, 2):
+            return None
+        B = D // 3
+        X = x.contiguous().float().reshape(-1, D)
+        N = X.shape[0]
+        if N == 0:
+            return x.clone()
+        out = torch.empty_like(X)
+        log2_b = int(round(math.log2(B)))
+        BLOCK_M = 2 if B >= 512 else (4 if B >= 256 else 8)
+        if not signs:
+            _h3_fwht_stage_kernel[(triton.cdiv(N, BLOCK_M),)](
+                X, out, X, N, B=B, LOG2_B=log2_b,
+                PRE_SIGN=False, POST_SIGN=False, BLOCK_M=BLOCK_M, num_warps=4,
+            )
+            return out.reshape(orig_shape).to(orig_dtype)
+        s0 = signs[0].to(X.device, torch.float32).contiguous()
+        s1 = signs[1].to(X.device, torch.float32).contiguous()
+        tmp = torch.empty_like(X)
+        if not inverse:
+            _h3_fwht_stage_kernel[(triton.cdiv(N, BLOCK_M),)](
+                X, tmp, s0, N, B=B, LOG2_B=log2_b,
+                PRE_SIGN=True, POST_SIGN=False, BLOCK_M=BLOCK_M, num_warps=4,
+            )
+            _h3_fwht_stage_kernel[(triton.cdiv(N, BLOCK_M),)](
+                tmp, out, s1, N, B=B, LOG2_B=log2_b,
+                PRE_SIGN=True, POST_SIGN=False, BLOCK_M=BLOCK_M, num_warps=4,
+            )
+        else:
+            _h3_fwht_stage_kernel[(triton.cdiv(N, BLOCK_M),)](
+                X, tmp, s1, N, B=B, LOG2_B=log2_b,
+                PRE_SIGN=False, POST_SIGN=True, BLOCK_M=BLOCK_M, num_warps=4,
+            )
+            _h3_fwht_stage_kernel[(triton.cdiv(N, BLOCK_M),)](
+                tmp, out, s0, N, B=B, LOG2_B=log2_b,
+                PRE_SIGN=False, POST_SIGN=True, BLOCK_M=BLOCK_M, num_warps=4,
+            )
+        return out.reshape(orig_shape).to(orig_dtype)
+    return None
+
+
+# ==============================================================================
+# 2. Dual-Split Tail-Biting Viterbi Kernels (S = 16, 64)
+# ==============================================================================
 
 def _load_generated_triton_module(name: str, filename: str, src: str):
     cache_dir = Path(tempfile.gettempdir()) / "opq_triton_cache"

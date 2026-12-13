@@ -2,26 +2,20 @@
 """
 Systems Latency, Centering Symmetry, and Downstream Generative GSM8K Suite
 ==========================================================================
-Addresses three key reviewer checks on a single NVIDIA RTX 3090:
-  Part A: PolarQuant (L=7, +center) on Qwen3-4B (8K WikiText-103 & 4K GSM8K)
-          for exact centering symmetry with TurboQuant-MSE (+center) in Table 3.
-  Part B: Head-to-head RTX 3090 encode & reconstruct latency (ms, M vecs/s) for
-          C* (S=16, 64), TurboQuant-MSE (Haar), PolarQuant (Haar), and Rotated
-          Nested E8 (2-stage RHT), cleanly separating:
-            - raw Dual-Split cyclic Viterbi (delta=0.0 exact & delta=0.05)
-            - full ball-constrained encode (2-stage RHT + boundary bisection)
-            - fused GPU O(D) trellis reconstruction Phi_T^TB(m) + inverse 2-RHT
-            - CPU big-int Schalkwijk enumerative rank/unrank (explicitly isolated)
-  Part C: Downstream generative GSM8K exact-match accuracy (100 test problems,
-          greedy decoding, max_new_tokens=512) on both Qwen3-4B-Instruct and
-          Llama-3.1-8B-Instruct comparing BF16, C* (S=64), TurboQuant-MSE,
-          TurboQuant-Outlier, and PolarQuant (L=7) at matched ~3.1b & ~3.6b.
-
-Saves incremental results after each part to:
+Resumable RTX 3090 benchmark saving incrementally to:
   benchmarks/results/systems_and_downstream_3090.json
+
+  Part A: PolarQuant (L=7, +center) on Qwen3-4B (8K WikiText-103 & 4K GSM8K)
+  Part B: Head-to-head RTX 3090 encode & reconstruct latency (ms, M vecs/s) for
+          C* (S=16, 64) with fused Triton FWHT/2-RHT/H3xFWHT, fused O(D) trellis
+          reconstruction, and 32-bit fixed-slot Gibbs-rANS GPU decode+trellis,
+          versus TurboQuant-MSE, PolarQuant, and Rotated Nested E8.
+  Part C: Downstream generative GSM8K exact-match accuracy (100 test problems,
+          greedy decoding, max_new_tokens=512) on Qwen3-4B and Llama-3.1-8B.
 """
 from __future__ import annotations
 
+import argparse
 import gc
 import json
 import math
@@ -35,7 +29,6 @@ import numpy as np
 import pyarrow.parquet as pq
 import torch
 import triton
-import triton.language as tl
 from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache
 from transformers.cache_utils import DynamicLayer
 
@@ -47,6 +40,7 @@ sys.path.insert(0, str(ROOT / "benchmarks"))
 
 from opq import (
     EnumerativeBallCodec,
+    GibbsRANSCodec,
     SphericalTrellisQuantizer,
     apply_inverse_transform,
     apply_transform,
@@ -55,66 +49,22 @@ from opq import (
     find_kmax_for_rate,
     make_rht_signs,
     tail_biting_inverse_matrix,
+    trellis_reconstruct_from_magnitudes,
 )
+from opq.triton_kernels import tb_reconstruct_kernel
 import bench_modern_baselines as bmb
 
 dev = torch.device("cuda:0")
 
 
+def load_json() -> dict:
+    if OUT_PATH.exists():
+        return json.loads(OUT_PATH.read_text())
+    return {}
+
+
 def save_json(payload: dict) -> None:
     OUT_PATH.write_text(json.dumps(payload, indent=2))
-
-
-# ==============================================================================
-# Fused Triton GPU Kernel for O(D) Tail-Biting Trellis Reconstruction Phi_T^TB(m)
-# ==============================================================================
-
-@triton.jit
-def _tb_reconstruct_kernel(
-    M_ptr, SIGN_ptr, SCALE_ptr, U_ptr,
-    NEXT_S_ptr, NEXT_C_ptr, INV_ROW_ptr,
-    N, D, NU: tl.constexpr, BLOCK_N: tl.constexpr,
-):
-    pid = tl.program_id(0)
-    row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
-    mask = row < N
-
-    # Pass 1: zero-initial-state forward pass to compute s_zero(m)
-    s_z = tl.zeros([BLOCK_N], dtype=tl.int32)
-    for t in range(0, D):
-        m_t = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
-        v_abs = 2 * m_t + 1
-        r8 = v_abs & 7
-        tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
-        b = (s_z & 1) ^ tau
-        s_z = tl.load(NEXT_S_ptr + s_z * 2 + b, mask=mask, other=0)
-
-    # Solve s_0 = (I + M^D)^(-1) s_zero(m) over F_2 (NU bit-rows)
-    s = tl.zeros([BLOCK_N], dtype=tl.int32)
-    for j in range(0, NU):
-        rmask = tl.load(INV_ROW_ptr + j)
-        prod = s_z & rmask
-        # Parity of NU-bit integer (NU <= 8)
-        p = prod ^ (prod >> 4)
-        p = p ^ (p >> 2)
-        p = (p ^ (p >> 1)) & 1
-        s = s | (p << j)
-
-    # Pass 2: O(D) forward reconstruction of u = scale * sign * Phi_T^TB(m)
-    sgn = tl.load(SIGN_ptr + row, mask=mask, other=1.0).to(tl.float32)
-    sc = tl.load(SCALE_ptr + row, mask=mask, other=1.0).to(tl.float32) * sgn
-    for t in range(0, D):
-        m_t = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
-        v_abs = 2 * m_t + 1
-        r8 = v_abs & 7
-        tau = tl.where((r8 == 3) | (r8 == 5), 1, 0)
-        b = (s & 1) ^ tau
-        idx = s * 2 + b
-        coset = tl.load(NEXT_C_ptr + idx, mask=mask, other=0)
-        s = tl.load(NEXT_S_ptr + idx, mask=mask, other=0)
-        tmod = 2 * coset + 1
-        v = tl.where(r8 == tmod, v_abs, -v_abs).to(tl.float32)
-        tl.store(U_ptr + row * D + t, (0.5 * v) * sc, mask=mask)
 
 
 def make_gpu_reconstruct_fn(nu: int, D: int):
@@ -126,19 +76,18 @@ def make_gpu_reconstruct_fn(nu: int, D: int):
     ir_t = torch.tensor(inv_rows, dtype=torch.int32, device=dev).contiguous()
 
     @torch.no_grad()
-    def reconstruct(m_u8: torch.Tensor, sgn: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
-        N = m_u8.shape[0]
+    def reconstruct(m_i16: torch.Tensor, sgn: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        N = m_i16.shape[0]
         U = torch.empty((N, D), dtype=torch.float32, device=dev)
         BLOCK_N = 128
-        _tb_reconstruct_kernel[(triton.cdiv(N, BLOCK_N),)](
-            m_u8, sgn, scale, U, ns_t, nc_t, ir_t, N, D, NU=nu, BLOCK_N=BLOCK_N, num_warps=4,
+        tb_reconstruct_kernel[(triton.cdiv(N, BLOCK_N),)](
+            m_i16, sgn, scale, U, ns_t, nc_t, ir_t, N, D, NU=nu, BLOCK_N=BLOCK_N, num_warps=4,
         )
         return U
 
     return reconstruct
 
 
-# Conway-Sloane E8 nearest-point decoder for latency baseline
 @torch.no_grad()
 def _decode_d8(x: torch.Tensor) -> torch.Tensor:
     z = torch.round(x)
@@ -147,7 +96,6 @@ def _decode_d8(x: torch.Tensor) -> torch.Tensor:
         diff = x - z
         idx = diff.abs().argmax(dim=-1)
         z = z.clone()
-        ar = torch.arange(z.shape[0], device=z.device)
         z[odd, idx[odd]] += torch.where(diff[odd, idx[odd]] >= 0, 1.0, -1.0)
     return z
 
@@ -163,16 +111,18 @@ def decode_e8_batch(x: torch.Tensor) -> torch.Tensor:
     return torch.where((d1 <= d2).unsqueeze(-1), c1, c2).reshape(orig)
 
 
-# ==============================================================================
-# Part B: Head-to-Head RTX 3090 Encode & Reconstruct Latency Benchmark
-# ==============================================================================
-
 @torch.no_grad()
 def run_part_b_latency() -> dict:
-    print("\n=== [PART B] Head-to-Head RTX 3090 Encode & Reconstruct Latency ===", flush=True)
+    print("\n=== [PART B] Head-to-Head RTX 3090 Encode & Reconstruct Latency (with Fused Morphisms) ===", flush=True)
     out = {}
 
-    def bench_gpu(fn, n_vecs: int, warmup: int = 3, iters: int = 10) -> dict:
+    # Warm GPU clocks to full P0 state before timing
+    _w = torch.randn(2048, 2048, device=dev)
+    for _ in range(10): _w = _w @ _w.T / 2048.0
+    torch.cuda.synchronize()
+    del _w
+
+    def bench_gpu(fn, n_vecs: int, warmup: int = 5, iters: int = 15) -> dict:
         for _ in range(warmup):
             fn()
         torch.cuda.synchronize()
@@ -217,7 +167,7 @@ def run_part_b_latency() -> dict:
             }
         }
 
-        # 2. PolarQuant (Haar, L=7 for D=128 / L=9 for D=1536)
+        # 2. PolarQuant (Haar)
         pq_cbs = [torch.tensor(bmb.polarquant_angle_centroids(ell, pq_bits[ell - 1]), device=dev) for ell in range(1, pq_L + 1)]
         pq_bounds = [0.5 * (cb[:-1] + cb[1:]) for cb in pq_cbs]
         K0 = 1 << pq_bits[0]
@@ -251,7 +201,7 @@ def run_part_b_latency() -> dict:
             "reconstruct": bench_gpu(pq_reconstruct, N),
         }
 
-        # 3. Rotated Nested E8 (2-stage RHT)
+        # 3. Rotated Nested E8 (with fused Triton 2-stage RHT)
         def e8_encode():
             y = apply_transform(X, signs=signs)
             norm = torch.linalg.norm(y, dim=-1, keepdim=True).clamp(min=1e-12)
@@ -268,7 +218,7 @@ def run_part_b_latency() -> dict:
             "reconstruct": bench_gpu(e8_reconstruct, N),
         }
 
-        # 4. C* (S=16 & S=64, 2-stage RHT, R=3)
+        # 4. C* (S=16 & S=64) with Fused 2-RHT, Fused O(D) Trellis, and Fused 32-Bit Gibbs-rANS
         K_max, _ = find_kmax_for_rate(D, 3.0)
         Y_rot = apply_transform(X, signs=signs)
         Z_raw = Y_rot * (math.sqrt((D + 8.0 * K_max) / 4.0) / torch.linalg.norm(Y_rot, dim=-1, keepdim=True))
@@ -278,37 +228,44 @@ def run_part_b_latency() -> dict:
             q_ex = SphericalTrellisQuantizer(nu=nu, device=dev, tol_delta=0.0)
             q_d05 = SphericalTrellisQuantizer(nu=nu, device=dev, tol_delta=0.05)
             reconstruct_tb = make_gpu_reconstruct_fn(nu, D)
+            grans = GibbsRANSCodec(D=D, K_max=K_max, nu=nu, device=str(dev))
 
-            u_sample = q_ex._encode_ball(Y_rot, K_max, 0.0)
-            m_u8 = ((torch.floor(2.0 * u_sample.abs() + 0.5).long() - 1) >> 1).to(torch.uint8).contiguous()
+            u_sample = q_ex._encode_ball(Y_rot[:min(N, 4096)], K_max, 0.0)
+            if N > 4096:
+                u_sample = u_sample.repeat(N // 4096, 1)
+            m_i16 = ((torch.floor(2.0 * u_sample.abs() + 0.5).long() - 1) >> 1).to(torch.int16).contiguous()
             sgn_t = torch.ones(N, dtype=torch.int8, device=dev)
             sc_t = torch.ones(N, dtype=torch.float32, device=dev)
+            slots = grans.encode_gpu(m_i16)
 
-            def cstar_reconstruct():
-                u_rec = reconstruct_tb(m_u8, sgn_t, sc_t)
-                return apply_inverse_transform(u_rec, signs=signs)
-
-            # Verify bit-exactness of GPU reconstruct kernel on first 16 rows
-            u_gpu_check = reconstruct_tb(m_u8[:16], sgn_t[:16], sc_t[:16]).cpu().numpy()
-            from opq import trellis_reconstruct_from_magnitudes
-            u_cpu_check = trellis_reconstruct_from_magnitudes(m_u8[:16].cpu().numpy(), nu=nu)
-            assert np.allclose(u_gpu_check, u_cpu_check, atol=1e-5), f"GPU reconstruct mismatch nu={nu}"
+            # Verify bit-exactness of GPU reconstruct and fused Gibbs-rANS decode+trellis
+            u_gpu_check = reconstruct_tb(m_i16[:16], sgn_t[:16], sc_t[:16]).cpu().numpy()
+            u_rans_check = grans.decode_reconstruct_gpu(slots[:16], sgn_t[:16], sc_t[:16]).cpu().numpy()
+            u_cpu_check = trellis_reconstruct_from_magnitudes(m_i16[:16].cpu().numpy(), nu=nu)
+            assert np.allclose(u_gpu_check, u_cpu_check, atol=1e-5)
+            assert np.allclose(u_rans_check, u_cpu_check, atol=1e-5)
 
             res_d[f"cstar_S{S}"] = {
                 "viterbi_exact_d0": bench_gpu(lambda: q_ex.viterbi(Z_raw, tol_delta=0.0), N),
                 "viterbi_cert_d005": bench_gpu(lambda: q_d05.viterbi(Z_raw, tol_delta=0.05), N),
                 "encode_e2e_exact_d0": bench_gpu(lambda: q_ex.quantize(X, 3.0, mu=0.0, signs=signs), N, warmup=2, iters=5),
-                "encode_e2e_cert_d005": bench_gpu(lambda: q_d05.quantize(X, 3.0, mu=0.0, signs=signs), N, warmup=2, iters=5),
-                "reconstruct_trellis_plus_2rht": bench_gpu(cstar_reconstruct, N),
-                "reconstruct_trellis_only": bench_gpu(lambda: reconstruct_tb(m_u8, sgn_t, sc_t), N),
+                "gibbs_rans_pack": bench_gpu(lambda: grans.encode_gpu(m_i16), N),
+                "reconstruct_trellis_plus_2rht": bench_gpu(lambda: apply_inverse_transform(reconstruct_tb(m_i16, sgn_t, sc_t), signs=signs), N),
+                "reconstruct_gibbs_rans_plus_2rht": bench_gpu(lambda: apply_inverse_transform(grans.decode_reconstruct_gpu(slots, sgn_t, sc_t), signs=signs), N),
+                "gibbs_rans_slot_bpe": round(grans.slot_rate_bpe, 4),
             }
 
         for mname, mv in res_d.items():
-            summary = " | ".join(f"{k}={v['ms']:.2f}ms ({v['M_vecs_s']:.2f}M/s)" for k, v in mv.items())
-            print(f"  {mname:24s}: {summary}", flush=True)
+            parts = []
+            for k, v in mv.items():
+                if isinstance(v, dict):
+                    parts.append(f"{k}={v['ms']:.2f}ms ({v['M_vecs_s']:.2f}M/s)")
+                else:
+                    parts.append(f"{k}={v}")
+            print(f"  {mname:24s}: " + " | ".join(parts), flush=True)
         out[key] = res_d
 
-    # 5. Isolated CPU big-int Schalkwijk enumerative rank/unrank timing (D=128, R=3, nu=6, 256 vectors)
+    # Isolated CPU big-int Schalkwijk timing (D=128, R=3, nu=6, 256 vectors)
     K128_3, _ = find_kmax_for_rate(128, 3.0)
     codec = EnumerativeBallCodec(D=128, K_max=K128_3, nu=6)
     q64 = SphericalTrellisQuantizer(nu=6, device=dev)
@@ -330,60 +287,6 @@ def run_part_b_latency() -> dict:
     print(f"\n  CPU Schalkwijk big-int ({codec.total_bits}-bit, single-core Python): rank={t_enc_us:.1f} us/vec, unrank={t_dec_us:.1f} us/vec", flush=True)
     return out
 
-
-# ==============================================================================
-# Part A: PolarQuant (L=7, +center) on Qwen3-4B (WT8K & GSM4K)
-# ==============================================================================
-
-@torch.no_grad()
-def run_part_a_polarquant_centered() -> dict:
-    print("\n=== [PART A] Qwen3-4B PolarQuant (L=7, +center) Symmetry Check ===", flush=True)
-    tok = AutoTokenizer.from_pretrained(bmb.QWEN3_MODEL_ID, local_files_only=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        bmb.QWEN3_MODEL_ID, dtype=torch.bfloat16, device_map="cuda:0", local_files_only=True
-    ).eval()
-    nl = model.config.num_hidden_layers
-    wt_ids = torch.tensor([bmb.load_wikitext_tokens(tok, 0, 8192)], dtype=torch.long, device=dev)
-    gsm = pq.read_table(bmb.GSM8K_PARQUET).to_pylist()
-    gsm_ids = torch.tensor(
-        [tok.encode("\n\n".join(r["question"] + "\n" + r["answer"] for r in gsm), add_special_tokens=False)[:4097]],
-        dtype=torch.long, device=dev,
-    )
-    bf16_wt, ref_wt = bmb.get_ref_lp(model, wt_ids)
-    bf16_gsm, ref_gsm = bmb.get_ref_lp(model, gsm_ids)
-    Q128 = [bmb.make_haar_orthogonal(128, 2026 + i * 31, dev) for i in range(nl)]
-
-    pq_configs = [
-        ("polarquant_L7_3.109b_centered", 7, [4, 2, 2, 2, 2, 2, 2], 3.1094),
-        ("polarquant_L7_3.602b_centered", 7, [4, 3, 3, 3, 3, 3, 3], 3.6016),
-        ("polarquant_L7_4.102b_centered", 7, [5, 3, 3, 3, 3, 3, 3], 4.1016),
-    ]
-    out = {"bf16_wt_ppl": bf16_wt, "bf16_gsm_ppl": bf16_gsm, "evals": {}}
-    for name, L, bl, bpe in pq_configs:
-        cbs = [torch.tensor(bmb.polarquant_angle_centroids(ell, bl[ell - 1]), device=dev) for ell in range(1, L + 1)]
-        def mk_cache(L=L, bl=bl, cbs=cbs):
-            return bmb.BaselineKVCache([
-                bmb.BaselineKVLayer(bmb.make_polarquant_fn(Q128[i], L, bl, cbs), center_keys=True)
-                for i in range(nl)
-            ])
-        rw = bmb.eval_kl(model, wt_ids, ref_wt, mk_cache)
-        rg = bmb.eval_kl(model, gsm_ids, ref_gsm, mk_cache)
-        out["evals"][name] = {
-            "packed_bpe": round(bpe, 4),
-            "wt8k_kl": rw["mean_kl"], "wt8k_ppl": rw["ppl"], "wt8k_top1": rw["top1_agree"],
-            "gsm4k_kl": rg["mean_kl"], "gsm4k_ppl": rg["ppl"], "gsm4k_top1": rg["top1_agree"],
-        }
-        print(f"  {name:32s} ({bpe:.3f}b) | WT8K KL={rw['mean_kl']:.5f} PPL={rw['ppl']:.3f} | GSM4K KL={rg['mean_kl']:.5f} PPL={rg['ppl']:.3f}", flush=True)
-
-    del model, wt_ids, gsm_ids, ref_wt, ref_gsm
-    gc.collect()
-    torch.cuda.empty_cache()
-    return out
-
-
-# ==============================================================================
-# Part C: Downstream Generative GSM8K Exact-Match (100 Problems, Qwen3-4B & Llama-3.1-8B)
-# ==============================================================================
 
 def extract_gsm8k_number(text: str) -> str | None:
     m = re.findall(r"####\s*([-+]?[\d,]+\.?\d*)", text)
@@ -438,7 +341,16 @@ class CStarKVCache(DynamicCache):
 
 
 @torch.no_grad()
-def eval_gsm8k_model(mname: str, mid: str, use_2rht: bool, rate_pairs: list[tuple[float, float, str, float]], n_problems: int = 100, batch_size: int = 25) -> dict:
+def eval_gsm8k_model(
+    mname: str,
+    mid: str,
+    use_2rht: bool,
+    rate_pairs: list[tuple[float, float, str, float]],
+    payload: dict,
+    n_problems: int = 100,
+    batch_size: int = 25,
+) -> dict:
+    existing = payload.setdefault("part_c_gsm8k_generative", {}).setdefault(mname, {})
     print(f"\n=== [PART C] Generative GSM8K ({mname}, {n_problems} problems, greedy, max_new=512) ===", flush=True)
     tok = AutoTokenizer.from_pretrained(mid, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(mid, dtype=torch.bfloat16, device_map="cuda:0", local_files_only=True).eval()
@@ -494,8 +406,11 @@ def eval_gsm8k_model(mname: str, mid: str, use_2rht: bool, rate_pairs: list[tupl
             lambda rK=rK, rV=rV: CStarKVCache([CStarKVLayer(rK, rV, q64, signs_per_layer[i]) for i in range(nl)]),
         ))
 
-    res = {}
     for name, bpe, cache_fn in methods:
+        if name in existing:
+            v = existing[name]
+            print(f"  [SKIP saved] {name:30s} ({bpe:5.3f}b) | Acc={v['correct']:3d}/{v['total']} ({100*v['accuracy']:5.1f}%)", flush=True)
+            continue
         t1 = time.time()
         correct, tot_tok = 0, 0
         for bs in range(0, n_problems, batch_size):
@@ -518,10 +433,11 @@ def eval_gsm8k_model(mname: str, mid: str, use_2rht: bool, rate_pairs: list[tupl
                         ok = pred == gold
                 correct += int(ok)
                 tot_tok += int((gen_ids[idx] != tok.pad_token_id).sum().item())
+            print(f"    [{name}] batch {bs+batch_size}/{n_problems} done ({time.time()-t1:.1f}s, running_acc={correct}/{bs+batch_size})", flush=True)
             del enc, out, c
             torch.cuda.empty_cache()
         wall = round(time.time() - t1, 1)
-        res[name] = {
+        existing[name] = {
             "packed_bpe": round(bpe, 4),
             "correct": correct,
             "total": n_problems,
@@ -529,43 +445,45 @@ def eval_gsm8k_model(mname: str, mid: str, use_2rht: bool, rate_pairs: list[tupl
             "avg_out_tokens": round(tot_tok / n_problems, 1),
             "wall_s": wall,
         }
+        save_json(payload)
         print(f"  {name:30s} ({bpe:5.3f}b) | Acc={correct:3d}/{n_problems} ({100*correct/n_problems:5.1f}%) | avg_tok={tot_tok/n_problems:5.1f} | {wall}s", flush=True)
 
     del model
     gc.collect()
     torch.cuda.empty_cache()
-    return res
+    return existing
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--part-b-only", action="store_true")
+    ap.add_argument("--resume-part-c", action="store_true")
+    args = ap.parse_args()
+
     t0 = time.time()
-    payload = {"timestamp": datetime.now().isoformat(), "gpu": torch.cuda.get_device_name(0)}
+    payload = load_json()
+    payload["timestamp"] = datetime.now().isoformat()
+    payload["gpu"] = torch.cuda.get_device_name(0)
 
-    # Part B first (fastest, ~15s)
-    payload["part_b_latency"] = run_part_b_latency()
-    save_json(payload)
+    if not args.resume_part_c:
+        payload["part_b_latency"] = run_part_b_latency()
+        save_json(payload)
+        if args.part_b_only:
+            return
 
-    # Part A (~35s)
-    payload["part_a_qwen3_polarquant_centered"] = run_part_a_polarquant_centered()
-    save_json(payload)
-
-    # Part C: Qwen3-4B then Llama-3.1-8B GSM8K exact-match
-    payload["part_c_gsm8k_generative"] = {}
-    payload["part_c_gsm8k_generative"]["Qwen3-4B"] = eval_gsm8k_model(
+    eval_gsm8k_model(
         "Qwen3-4B", bmb.QWEN3_MODEL_ID, True,
         [(3.98, 1.96, "3.09b", 3.090), (4.24, 2.62, "3.55b", 3.551)],
-        n_problems=100, batch_size=25,
+        payload, n_problems=100, batch_size=100,
     )
-    save_json(payload)
-
-    payload["part_c_gsm8k_generative"]["Llama-3.1-8B"] = eval_gsm8k_model(
+    eval_gsm8k_model(
         "Llama-3.1-8B", bmb.LLAMA31_MODEL_ID, False,
         [(3.74, 2.15, "3.07b", 3.066), (3.98, 2.96, "3.59b", 3.590)],
-        n_problems=100, batch_size=25,
+        payload, n_problems=100, batch_size=50,
     )
-    payload["total_wall_s"] = round(time.time() - t0, 1)
+    payload["resume_wall_s"] = round(time.time() - t0, 1)
     save_json(payload)
-    print(f"\nALL PARTS COMPLETE in {payload['total_wall_s']}s -> {OUT_PATH}", flush=True)
+    print(f"\nALL PARTS COMPLETE -> {OUT_PATH}", flush=True)
 
 
 if __name__ == "__main__":

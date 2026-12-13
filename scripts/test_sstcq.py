@@ -146,3 +146,28 @@ for target in [0.25, 1.2, 2.5, 3.5, 5.2]:
     if (~active).any():
         assert lam_all[~active].max() <= thetas.mean() + 1e-12, "Inactive mode above water-level"
 print("[PASS] Exact O(L log L) all-rate KKT reverse water-filling (<1e-12 budget & KKT stationarity, zero rate clips).")
+
+# 7. Fused Triton FWHT / 2-RHT / H_3 x FWHT exactness & 32-bit GibbsRANSCodec GPU roundtrip
+from opq import GibbsRANSCodec, apply_transform, apply_inverse_transform
+for D_t in [64, 128, 256, 1536]:
+    g_t = torch.Generator(device=dev).manual_seed(777 + D_t)
+    X_t = torch.randn(128, D_t, generator=g_t, device=dev)
+    sg_t = make_rht_signs(D_t, seed=2026, device=dev)
+    Y_t = apply_transform(X_t, signs=sg_t)
+    Xr_t = apply_inverse_transform(Y_t, signs=sg_t)
+    assert (X_t - Xr_t).abs().max().item() < 5e-6, f"Fused transform roundtrip error at D={D_t}"
+
+K128_3, _ = find_kmax_for_rate(128, 3.0)
+grans = GibbsRANSCodec(D=128, K_max=K128_3, nu=6, device=str(dev))
+q_gr = SSTCQQuantizer(nu=6, device=dev)
+X_gr = torch.randn(128, 128, device=dev)
+u_gr = q_gr._encode_ball(X_gr, K128_3, 0.0)
+m_np, sgn_np = trellis_decode_antipodal(u_gr.cpu().numpy(), nu=6)
+slots_gr = grans.encode_gpu(torch.tensor(m_np, dtype=torch.int16, device=dev))
+u_rec = grans.decode_reconstruct_gpu(
+    slots_gr,
+    torch.tensor(sgn_np, dtype=torch.int8, device=dev),
+    torch.ones(128, dtype=torch.float32, device=dev),
+)
+assert (u_rec - u_gr).abs().max().item() == 0.0, "GibbsRANSCodec GPU decode+trellis mismatch"
+print(f"[PASS] Fused Triton orthonormal transforms & 32-bit GibbsRANSCodec GPU decode+trellis (err=0.0, slot={grans.slot_rate_bpe:.3f}b).")

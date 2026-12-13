@@ -1,5 +1,5 @@
 """Compatibility re-export of trellis algebra, ball codec, and quantizer."""
-from .ball_codec import EnumerativeBallCodec, exact_ball_log2_card, find_kmax_for_rate
+from .ball_codec import EnumerativeBallCodec, GibbsRANSCodec, exact_ball_log2_card, find_kmax_for_rate
 from .quantizer import SSTCQQuantizer, SphericalTrellisQuantizer
 from .trellis import (
     UNGERBOECK_POLYS,
@@ -12,6 +12,7 @@ from .trellis import (
 
 __all__ = [
     "EnumerativeBallCodec",
+    "GibbsRANSCodec",
     "SSTCQQuantizer",
     "SphericalTrellisQuantizer",
     "UNGERBOECK_POLYS",
