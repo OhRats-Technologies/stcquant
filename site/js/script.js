@@ -86,22 +86,22 @@ export const SCRIPT = [
     "dur": 12.412
    },
    {
-    "text": "To measure how good the quantizer is, we square each error and average over many samples. This is the mean squared error, and we call it the distortion D. With four levels, it comes out to 0.1188.",
+    "text": "To measure how good the quantizer is, we square each error and average over many samples. This is the mean squared error, and we call it the distortion D. With four levels, it comes out to about 0.12.",
     "play": false,
-    "audio": "audio/dd3002a60f30.mp3",
-    "dur": 11.902
+    "audio": null,
+    "dur": 0
    },
    {
-    "text": "Now let's add a bit. With three bits we have eight levels, and the error drops to 0.0374, roughly a third of what we had.",
+    "text": "Now let's add a bit. With three bits we have eight levels, and the error drops to roughly a third of what we had.",
     "play": false,
-    "audio": "audio/9ff26ec452b0.mp3",
-    "dur": 8.672
+    "audio": null,
+    "dur": 0
    },
    {
-    "text": "With four bits, it drops by about three again, to 0.0115.",
+    "text": "With four bits, it drops by about a factor of three again.",
     "play": false,
-    "audio": "audio/56ec8c79a7d6.mp3",
-    "dur": 5.682
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "So every extra bit helps. But can we keep going like this forever, or is there a limit to how low the error can go? To answer that, we need one idea from Shannon.",
@@ -185,10 +185,10 @@ export const SCRIPT = [
   "title": "solving for the floor",
   "lines": [
    {
-    "text": "How many codewords can we afford? Each of the n numbers gets R bits, so the vector gets n times R bits, and every pattern of those bits names one codeword. With 2 numbers and 2 bits each, we get 16 labels, from 0000 to 1111.",
+    "text": "How many codewords can we afford? Each of the n numbers gets R bits, so the vector gets n times R bits, and every pattern of those bits names one codeword. With 2 numbers and 2 bits each, we get 16 distinct four-bit labels.",
     "play": false,
-    "audio": "audio/0892195275bd.mp3",
-    "dur": 16.382
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "So 2 to the n R has to be at least the ratio to the power n. Both sides are something to the power n, so we take the n-th root and the n disappears. 2 to the R must be at least the ratio of the radii.",
@@ -238,10 +238,10 @@ export const SCRIPT = [
     "dur": 8.412
    },
    {
-    "text": "The red mark is our four-level quantizer. It got 0.1188, while the floor is 0.0625. So we are 2.79 decibels above the floor, almost twice the error the bound allows.",
+    "text": "The red mark is our four-level quantizer. Its error is almost twice what the floor allows, about 2.8 decibels above the bound.",
     "play": false,
-    "audio": "audio/386b3c889e71.mp3",
-    "dur": 13.392
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "Try different numbers of bits and different spacings. Notice that as we add bits, the evenly spaced grid falls further behind the floor.",
