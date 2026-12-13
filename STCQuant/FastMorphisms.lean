@@ -851,4 +851,76 @@ theorem rans_word_renorm_dec (Q B L f C x : ℕ)
     omega
   · exact hbij x
 
+/-! ### 8. Generalized Magnitude Antipodal Disjointness, Multi-Lane rANS Invariance & Register-Fused GQA Exactness -/
+
+/-- **Generalized Magnitude Profile Antipodal Disjointness (Unifies Exact Spherical C* and STCQuant-Turbo):**
+    For ANY strictly positive injective magnitude profile `a : ℕ → ℝ` (half-integers `m + 1/2` for spherical `C*`,
+    or universal `S^{D-1}`-optimal centroids `a_0 < ... < a_{2^R-1}` for zero-rANS `STCQuant-Turbo`),
+    every coordinate `± a(m_t)` is strictly nonzero, so antipodal sign absorption into the FP16 scale
+    doubles the codebook (`C_TB ∩ (-C_TB) = ∅`) at zero extra bits whenever `D > 0`. -/
+theorem generalized_antipodal_disjoint {D : ℕ} (hD : 0 < D)
+    (a : ℕ → ℝ) (ha_pos : ∀ m, 0 < a m) (ha_inj : Function.Injective a)
+    (sgn : (Fin D → ℕ) → Fin D → Bool)
+    (m₁ m₂ : Fin D → ℕ)
+    (hneg : ∀ t, (if sgn m₁ t then -(a (m₁ t)) else a (m₁ t)) =
+                 -(if sgn m₂ t then -(a (m₂ t)) else a (m₂ t))) :
+    False := by
+  have hm_eq : m₁ = m₂ := by
+    funext t
+    have ht := hneg t
+    have habs : |if sgn m₁ t then -(a (m₁ t)) else a (m₁ t)| =
+                |-(if sgn m₂ t then -(a (m₂ t)) else a (m₂ t))| := congrArg abs ht
+    rw [abs_neg] at habs
+    have h1 : |if sgn m₁ t then -(a (m₁ t)) else a (m₁ t)| = a (m₁ t) := by
+      cases sgn m₁ t <;> simp [abs_neg, abs_of_pos (ha_pos _)]
+    have h2 : |if sgn m₂ t then -(a (m₂ t)) else a (m₂ t)| = a (m₂ t) := by
+      cases sgn m₂ t <;> simp [abs_neg, abs_of_pos (ha_pos _)]
+    rw [h1, h2] at habs
+    exact ha_inj habs
+  subst hm_eq
+  let t0 : Fin D := ⟨0, hD⟩
+  have h0 := hneg t0
+  have hp := ha_pos (m₁ t0)
+  cases h : sgn m₁ t0 <;> simp [h] at h0 <;> linarith
+
+/-- **Multi-Lane Interleaved Gibbs-rANS Total Capacity Invariance:**
+    Splitting `D = 4 * K` symbols across 4 interleaved rANS lanes (`I_0 ⊔ I_1 ⊔ I_2 ⊔ I_3 = Fin (4 * K)`)
+    sharing ONE contiguous byte/word stream preserves the exact product of inverse symbol probabilities
+    `∏_{l=0}^3 ∏_{k=0}^{K-1} w(4k + l) = ∏_{t=0}^{4K-1} w(t)`, so the combined emitted capacity obeys
+    the exact same Gibbs tangent bound as single-lane rANS (zero per-lane worst-case blowup). -/
+theorem multilane4_product_invariance {K : ℕ} (w : Fin (4 * K) → ℝ) :
+    (∏ l : Fin 4, ∏ k : Fin K, w ⟨4 * k.val + l.val, by omega⟩) =
+      ∏ t : Fin (4 * K), w t := by
+  let e : Fin 4 × Fin K ≃ Fin (4 * K) :=
+    { toFun := fun p => ⟨4 * p.2.val + p.1.val, by omega⟩
+      invFun := fun t => (⟨t.val % 4, Nat.mod_lt _ (by norm_num)⟩,
+                          ⟨t.val / 4, Nat.div_lt_of_lt_mul (by omega)⟩)
+      left_inv := fun ⟨⟨l, hl⟩, ⟨k, hk⟩⟩ => by
+        ext <;> dsimp
+        · omega
+        · omega
+      right_inv := fun ⟨t, ht⟩ => by
+        ext; dsimp; omega }
+  rw [← Fintype.prod_prod_type']
+  exact Fintype.prod_equiv e (fun p => w (e p)) w (fun _ => rfl)
+
+/-- **Fused Zero-Materialization GQA Register Attention Exactness:**
+    Computing scaled `Q @ K^T` logits and `P @ V` value sums directly in registers from decoded
+    unscaled trellis codewords `u_K, u_V` and per-vector signed FP16 scales `s_K, s_V` is algebraically
+    identical to materializing BF16/FP32 K and V tensors first:
+      (a) `⟨q, s_K · u_K⟩ = s_K · ⟨q, u_K⟩`,
+      (b) `∑_t p_t · (s_{V,t} · u_{V,t}) = ∑_t (p_t · s_{V,t}) · u_{V,t}`. -/
+theorem fused_gqa_register_attention_exact {T D : ℕ}
+    (q : Fin D → ℝ) (uK : Fin D → ℝ) (sK : ℝ)
+    (p sV : Fin T → ℝ) (uV : Fin T → Fin D → ℝ) :
+    dotProduct q (fun d => sK * uK d) = sK * dotProduct q uK ∧
+    (fun d => ∑ t : Fin T, p t * (sV t * uV t d)) =
+      fun d => ∑ t : Fin T, (p t * sV t) * uV t d := by
+  constructor
+  · unfold dotProduct
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl fun d _ => ?_; ring
+  · funext d
+    refine Finset.sum_congr rfl fun t _ => ?_; ring
+
 end OPQ.FastMorphisms

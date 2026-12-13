@@ -245,3 +245,45 @@ O_gqa_ref = F.scaled_dot_product_attention(
 gqa_err = (O_gqa_fused - O_gqa_ref).abs().max().item()
 assert gqa_err < 1e-5, f"Fused GQA mismatch: {gqa_err}"
 print(f"[PASS] K=8 F_2-superposition (nu=4,6 exhaustive 16,384/16,384) & zero-materialization GQA FlashDecode (err={gqa_err:.2e}).")
+
+
+# 10. Minimax 2-Symbol Word-Renorm Warp-Tiled FlashDecode (Exact C*) & Zero-rANS STCQuantTurboCodec (35 B/vec)
+from stcquant import STCQuant2SymCodec, STCQuantTurboCodec
+
+codec_2s = STCQuant2SymCodec(D=128, rate_bpe=2.0, nu=6, q_bits=11, device=str(dev))
+uk_2s, sk_2s = q_g._encode_ball_with_sign_certified(K_gqa_raw, codec_2s.K_max, tol_delta=0.02, gap_tol=0.01)
+uv_2s, sv_2s = q_g._encode_ball_with_sign_certified(V_gqa_raw, codec_2s.K_max, tol_delta=0.02, gap_tol=0.01)
+mk_2s = ((uk_2s.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+mv_2s = ((uv_2s.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+sck_2s = (torch.randn(H_kv_t * N_tok_t, generator=g_gqa, device=dev).abs().clamp(min=0.1) * sk_2s.float()).half()
+scv_2s = (torch.randn(H_kv_t * N_tok_t, generator=g_gqa, device=dev).abs().clamp(min=0.1) * sv_2s.float()).half()
+kt_2s = codec_2s.pack_magnitudes(mk_2s)
+vt_2s = codec_2s.pack_magnitudes(mv_2s)
+O_2s = codec_2s.fused_gqa_decode_warptiled(Q_gqa, kt_2s, sck_2s, vt_2s, scv_2s, N_tok_t, out_dtype=torch.float32)
+K_2s_ref = (uk_2s * sck_2s.float()[:, None]).view(H_kv_t, N_tok_t, 128)
+V_2s_ref = (uv_2s * scv_2s.float()[:, None]).view(H_kv_t, N_tok_t, 128)
+O_2s_ref = F.scaled_dot_product_attention(
+    Q_gqa.view(1, H_kv_t * G_rep_t, 1, 128),
+    K_2s_ref.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+    V_2s_ref.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+).view(H_kv_t, G_rep_t, 128)
+err_2s = (O_2s - O_2s_ref).abs().max().item()
+assert err_2s < 5e-5, f"2-Sym Warp-Tiled FlashDecode mismatch: {err_2s}"
+
+for nu_t in [4, 6]:
+    turbo = STCQuantTurboCodec(D=128, nu=nu_t, device=str(dev))
+    km_t, ksc_t, ks0_t = turbo.encode_rotated(K_gqa_raw, antipodal=True)
+    vm_t, vsc_t, vs0_t = turbo.encode_rotated(V_gqa_raw, antipodal=True)
+    O_tb = turbo.fused_gqa_decode_turbo(Q_gqa, km_t, ksc_t, ks0_t, vm_t, vsc_t, vs0_t, N_tok_t, out_dtype=torch.float32)
+    Kt_ref = turbo.decode_to_float(km_t, ksc_t, ks0_t).view(H_kv_t, N_tok_t, 128)
+    Vt_ref = turbo.decode_to_float(vm_t, vsc_t, vs0_t).view(H_kv_t, N_tok_t, 128)
+    O_tb_ref = F.scaled_dot_product_attention(
+        Q_gqa.view(1, H_kv_t * G_rep_t, 1, 128),
+        Kt_ref.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+        Vt_ref.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+    ).view(H_kv_t, G_rep_t, 128)
+    err_tb = (O_tb - O_tb_ref).abs().max().item()
+    assert err_tb < 1e-5, f"Turbo nu={nu_t} FlashDecode mismatch: {err_tb}"
+    nmse_tb = ((K_gqa_raw - Kt_ref.reshape(-1, 128)) ** 2).sum().item() / (K_gqa_raw ** 2).sum().item()
+    assert nmse_tb < 0.088, f"Turbo nu={nu_t} NMSE too high: {nmse_tb}"
+print(f"[PASS] Exact C* 2-Sym Warp-Tiled FlashDecode ({codec_2s.slot_bytes}B, err={err_2s:.2e}) & STCQuantTurboCodec (35B, err={err_tb:.2e}, NMSE={nmse_tb:.5f}).")

@@ -47,3 +47,10 @@ __all__ = [
     "trellis_decode_magnitudes",
     "trellis_reconstruct_from_magnitudes",
 ]
+
+from .fused_attention import (
+    STCQuant2SymCodec,
+    STCQuantTurboCodec,
+    TURBO_UNIVERSAL_MAGS_2B,
+    build_minimax_2sym_table,
+)
