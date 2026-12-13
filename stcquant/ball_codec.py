@@ -302,6 +302,21 @@ class GibbsRANSCodec:
         self.next_c_t = torch.tensor(next_c, dtype=torch.int32, device=self.device).contiguous()
         self.inv_rows_t = torch.tensor(inv_rows, dtype=torch.int32, device=self.device).contiguous()
 
+        from .trellis import UNGERBOECK_POLYS
+        h0, h1 = UNGERBOECK_POLYS[nu]
+        self.a_tap = h0 >> 1
+        self.b_tap = h1 >> 1
+        self.soa_hdr_bytes = 5 if self.max_emit_bytes < 256 else 6
+        self.soa_slot_bytes = self.max_emit_bytes + self.soa_hdr_bytes
+        if self.q_bits == 8 and self.l_bits == 16:
+            lut_pk = np.empty(self.Q, dtype=np.uint32)
+            for sl in range(self.Q):
+                sym = int(lut[sl])
+                lut_pk[sl] = (sym << 16) | (int(f[sym]) << 8) | int(C[sym])
+            self.lut_packed_t = torch.tensor(lut_pk.astype(np.int64), dtype=torch.int64, device=self.device).to(torch.uint32).contiguous()
+        else:
+            self.lut_packed_t = None
+
     def encode_gpu(self, m_i16):
         """Encode nonnegative magnitudes m_i16 (N, D) into fixed-slot uint8 tensor (N, slot_bytes)."""
         import torch
@@ -339,3 +354,67 @@ class GibbsRANSCodec:
             Q_BITS=self.q_bits, L_VAL=self.L, BLOCK_N=BLOCK_N, num_warps=4,
         )
         return U
+
+    @classmethod
+    def fast_kv(cls, D: int, K_max: int, nu: int = 6, *, device: str = "cuda") -> "GibbsRANSCodec":
+        """Construct a low-latency SoA Gibbs-rANS codec (Q=256, L=65536, 1-byte renorm, 1-pass decode)."""
+        return cls(D=D, K_max=K_max, nu=nu, q_bits=8, l_bits=16, device=device)
+
+    def encode_gpu_soa(self, m_i16):
+        """Encode nonnegative magnitudes m_i16 (N, D) into coalesced SoA uint8 tensor (soa_slot_bytes, N)."""
+        import torch
+        import triton
+        from .triton_kernels import gibbs_rans_soa_enc_kernel
+
+        if self.lut_packed_t is None:
+            raise ValueError("encode_gpu_soa requires q_bits=8, l_bits=16 (use GibbsRANSCodec.fast_kv).")
+        m_c = m_i16.to(self.device, torch.int16).contiguous()
+        N, D = m_c.shape
+        assert D == self.D
+        slots_t = torch.empty((self.soa_slot_bytes, N), dtype=torch.uint8, device=self.device)
+        BLOCK_N = 256
+        gibbs_rans_soa_enc_kernel[(triton.cdiv(N, BLOCK_N),)](
+            m_c, slots_t, self.f_t, self.C_t, self.inv_rows_t,
+            N, D=D, NU=self.nu, A_TAP=self.a_tap, B_TAP=self.b_tap,
+            HDR_BYTES=self.soa_hdr_bytes, Q_BITS=self.q_bits, L_VAL=self.L,
+            BLOCK_N=BLOCK_N, num_warps=4,
+        )
+        return slots_t
+
+    def decode_reconstruct_gpu_soa(
+        self,
+        slots_t,
+        scale,
+        *,
+        sign=None,
+        out_dtype=None,
+        transpose_out: bool = True,
+    ):
+        """
+        Single-pass coalesced SoA Gibbs-rANS decode + ALU tail-biting trellis reconstruction.
+        If `sign` is None, `scale` is assumed to already carry the antipodal sign (zero extra memory).
+        Returns (D, N) if `transpose_out=True` (coalesced, ideal for K^T) else (N, D).
+        """
+        import torch
+        import triton
+        from .triton_kernels import gibbs_rans_soa_dec_reconstruct_kernel
+
+        if self.lut_packed_t is None:
+            raise ValueError("decode_reconstruct_gpu_soa requires q_bits=8, l_bits=16 (use GibbsRANSCodec.fast_kv).")
+        if out_dtype is None:
+            out_dtype = torch.float16
+        N = slots_t.shape[1]
+        sc = scale.to(self.device, torch.float32).contiguous()
+        if sign is not None:
+            sc = sc * sign.to(self.device, torch.float32).contiguous()
+        U_t = torch.empty((self.D, N), dtype=out_dtype, device=self.device)
+        BLOCK_N = 256
+        gibbs_rans_soa_dec_reconstruct_kernel[(triton.cdiv(N, BLOCK_N),)](
+            slots_t.contiguous(), sc, U_t, self.lut_packed_t,
+            N, D=self.D, A_TAP=self.a_tap, B_TAP=self.b_tap,
+            HDR_BYTES=self.soa_hdr_bytes, Q_BITS=self.q_bits, L_VAL=self.L,
+            OUT_IS_FP16=(out_dtype == torch.float16),
+            OUT_IS_BF16=(out_dtype == torch.bfloat16),
+            BLOCK_N=BLOCK_N, num_warps=4,
+        )
+        return U_t if transpose_out else U_t.T.contiguous()

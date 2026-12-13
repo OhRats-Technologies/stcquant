@@ -1,6 +1,7 @@
 """Spherical Tail-Biting Trellis Quantization (`opq`)."""
 from .ball_codec import EnumerativeBallCodec, GibbsRANSCodec, exact_ball_log2_card, find_kmax_for_rate
 from .conformal import (
+    absorb_hadamard_wv_wo,
     apply_inverse_transform,
     apply_scale_invariant,
     apply_transform,
@@ -29,6 +30,7 @@ __all__ = [
     "SSTCQQuantizer",
     "SphericalTrellisQuantizer",
     "UNGERBOECK_POLYS",
+    "absorb_hadamard_wv_wo",
     "apply_inverse_transform",
     "apply_scale_invariant",
     "apply_transform",

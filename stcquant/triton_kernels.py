@@ -317,6 +317,148 @@ if HAS_TRITON:
             tl.store(U_ptr + row * D + t, (0.5 * v) * sc, mask=mask)
 
 
+
+    @triton.jit
+    def gibbs_rans_soa_enc_kernel(
+        M_ptr, SLOT_T_ptr, F_ptr, C_ptr, INV_ROW_ptr,
+        N, D: tl.constexpr,
+        NU: tl.constexpr,
+        A_TAP: tl.constexpr,
+        B_TAP: tl.constexpr,
+        HDR_BYTES: tl.constexpr,
+        Q_BITS: tl.constexpr,
+        L_VAL: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """
+        Coalesced SoA 24-bit (Q_BITS=8, L_VAL=65536) single-renorm Gibbs-rANS encoder
+        that also computes the tail-biting start state s0 via ALU trellis + F_2 inverse
+        and packs s0 into header byte 4 (zero extra bytes, enabling single-pass decode).
+        SLOT_T layout: (slot_bytes, N) uint8.
+        """
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+
+        # Pass 1: ALU trellis state from 0 to recover tail-biting start state s0
+        s_z = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for t in range(0, D):
+            m_t = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
+            v_abs = 2 * m_t + 1
+            r8 = v_abs & 7
+            tau = ((r8 == 3) | (r8 == 5)).to(tl.int32)
+            y0 = s_z & 1
+            b = y0 ^ tau
+            s_z = (s_z >> 1) ^ (y0 * A_TAP) ^ (b * B_TAP)
+
+        s0 = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for j in range(0, NU):
+            rmask = tl.load(INV_ROW_ptr + j)
+            prod = s_z & rmask
+            p = prod ^ (prod >> 4)
+            p = p ^ (p >> 2)
+            p = (p ^ (p >> 1)) & 1
+            s0 = s0 | (p << j)
+
+        # Pass 2: Reverse single-step byte-renorm Gibbs-rANS encode into coalesced SoA
+        x = tl.full([BLOCK_N], L_VAL, dtype=tl.uint32)
+        b_cnt = tl.zeros([BLOCK_N], dtype=tl.int32)
+        for step in range(0, D):
+            t = D - 1 - step
+            sym = tl.load(M_ptr + row * D + t, mask=mask, other=0).to(tl.int32)
+            f = tl.load(F_ptr + sym, mask=mask, other=1).to(tl.uint32)
+            c = tl.load(C_ptr + sym, mask=mask, other=0).to(tl.uint32)
+            x_max = (f * (L_VAL >> Q_BITS)) << 8
+            need = x >= x_max
+            tl.store(
+                SLOT_T_ptr + (HDR_BYTES + b_cnt) * N + row,
+                (x & 0xFF).to(tl.uint8),
+                mask=mask & need,
+            )
+            b_cnt = tl.where(need, b_cnt + 1, b_cnt)
+            x = tl.where(need, x >> 8, x)
+            q_div = x // f
+            rem = x - q_div * f
+            x = (q_div << Q_BITS) + c + rem
+
+        # Store 5-byte (or 6-byte) coalesced SoA header: x[0..2], b_cnt, s0
+        tl.store(SLOT_T_ptr + 0 * N + row, (x & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_T_ptr + 1 * N + row, ((x >> 8) & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_T_ptr + 2 * N + row, ((x >> 16) & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_T_ptr + 3 * N + row, (b_cnt & 0xFF).to(tl.uint8), mask=mask)
+        tl.store(SLOT_T_ptr + 4 * N + row, (s0 & 0xFF).to(tl.uint8), mask=mask)
+        if HDR_BYTES == 6:
+            tl.store(SLOT_T_ptr + 5 * N + row, ((b_cnt >> 8) & 0xFF).to(tl.uint8), mask=mask)
+
+    @triton.jit
+    def gibbs_rans_soa_dec_reconstruct_kernel(
+        SLOT_T_ptr, SCALE_ptr, U_ptr,
+        LUT_PACKED_ptr,
+        N, D: tl.constexpr,
+        A_TAP: tl.constexpr,
+        B_TAP: tl.constexpr,
+        HDR_BYTES: tl.constexpr,
+        Q_BITS: tl.constexpr,
+        L_VAL: tl.constexpr,
+        OUT_IS_FP16: tl.constexpr,
+        OUT_IS_BF16: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """
+        Single-pass, 100% coalesced SoA Gibbs-rANS decode + ALU tail-biting trellis
+        reconstruction. Uses a 1 KB packed LUT (sym|f|c), zero trellis table loads,
+        guaranteed 1-byte renormalization (Q_BITS=8, L_VAL=65536), header-stored s0,
+        and evict_first FP16/BF16/FP32 writes to U_T of shape (D, N).
+        """
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+        Q_MASK: tl.constexpr = (1 << Q_BITS) - 1
+
+        x0 = tl.load(SLOT_T_ptr + 0 * N + row, mask=mask, other=0).to(tl.uint32)
+        x1 = tl.load(SLOT_T_ptr + 1 * N + row, mask=mask, other=0).to(tl.uint32)
+        x2 = tl.load(SLOT_T_ptr + 2 * N + row, mask=mask, other=0).to(tl.uint32)
+        x = x0 | (x1 << 8) | (x2 << 16)
+        ptr = tl.load(SLOT_T_ptr + 3 * N + row, mask=mask, other=0).to(tl.int32)
+        s = tl.load(SLOT_T_ptr + 4 * N + row, mask=mask, other=0).to(tl.int32)
+        if HDR_BYTES == 6:
+            ptr = ptr | (tl.load(SLOT_T_ptr + 5 * N + row, mask=mask, other=0).to(tl.int32) << 8)
+
+        sc = tl.load(SCALE_ptr + row, mask=mask, other=1.0).to(tl.float32) * 0.5
+
+        for t in range(0, D):
+            slot = (x & Q_MASK).to(tl.int32)
+            pk = tl.load(LUT_PACKED_ptr + slot, mask=mask, other=0)
+            sym = (pk >> 16).to(tl.int32)
+            f = (pk >> 8) & 0xFF
+            c = pk & 0xFF
+            x = f * (x >> Q_BITS) + (slot.to(tl.uint32) - c)
+            need = x < L_VAL
+            ptr = tl.where(need, ptr - 1, ptr)
+            b8 = tl.load(
+                SLOT_T_ptr + (HDR_BYTES + tl.maximum(ptr, 0)) * N + row,
+                mask=mask & need,
+                other=0,
+            ).to(tl.uint32)
+            x = tl.where(need, (x << 8) | b8, x)
+
+            v_abs = 2 * sym + 1
+            r8 = v_abs & 7
+            tau = ((r8 == 3) | (r8 == 5)).to(tl.int32)
+            y0 = s & 1
+            b = y0 ^ tau
+            coset = (b << 1) | y0
+            s = (s >> 1) ^ (y0 * A_TAP) ^ (b * B_TAP)
+            tmod = (coset << 1) | 1
+            v = tl.where(r8 == tmod, v_abs, -v_abs).to(tl.float32) * sc
+            if OUT_IS_FP16:
+                tl.store(U_ptr + t * N + row, v.to(tl.float16), mask=mask, eviction_policy="evict_first")
+            elif OUT_IS_BF16:
+                tl.store(U_ptr + t * N + row, v.to(tl.bfloat16), mask=mask, eviction_policy="evict_first")
+            else:
+                tl.store(U_ptr + t * N + row, v, mask=mask, eviction_policy="evict_first")
+
+
 def fused_orthonormal_triton(
     x: torch.Tensor,
     signs: list[torch.Tensor] | tuple[torch.Tensor, ...] | None = None,

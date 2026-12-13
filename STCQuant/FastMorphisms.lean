@@ -12,12 +12,14 @@
 import Mathlib
 import STCQuant.ConformalSymmetry
 import STCQuant.LatticePacking
+import STCQuant.TailBiting
 
 namespace OPQ.FastMorphisms
 
 open Finset
 open OPQ.ConformalSymmetry
 open OPQ.LatticePacking
+open OPQ.TailBiting
 
 /-! ### 1. Fused Butterfly Transform Equivalence (FWHT Stages) -/
 
@@ -447,5 +449,219 @@ theorem rans_fixed_slot_capacity (Q L : ℕ) (hL : 0 < L) :
       _ = (x 0 : ℝ) * (1 + (Q : ℝ) / (L : ℝ)) ^ (n + 1) *
           ((∏ t : Fin n, ((Q : ℝ) / (f' t : ℝ))) * ((Q : ℝ) / (f (Fin.last n) : ℝ))) := by
           rw [pow_succ]; ring
+
+
+/-! ### 4. Absorbed-Hadamard Attention Invariance (Zero-Online-V / Zero-Inverse-O Morphism) -/
+
+/-- Every normalized butterfly stage is additive. -/
+theorem butterflyStage_add {k : ℕ} (s : Fin k) (x y : Fin (2 ^ k) → ℝ) :
+    butterflyStage s (fun i => x i + y i) = fun i => butterflyStage s x i + butterflyStage s y i := by
+  funext i
+  unfold butterflyStage
+  ring
+
+/-- Every normalized butterfly stage is homogeneous. -/
+theorem butterflyStage_smul {k : ℕ} (s : Fin k) (c : ℝ) (x : Fin (2 ^ k) → ℝ) :
+    butterflyStage s (fun i => c * x i) = fun i => c * butterflyStage s x i := by
+  funext i
+  unfold butterflyStage
+  ring
+
+/-- Every normalized butterfly stage preserves exact inner products (orthogonal morphism). -/
+theorem butterflyStage_dotProduct {k : ℕ} (s : Fin k) (x y : Fin (2 ^ k) → ℝ) :
+    dotProduct (butterflyStage s x) (butterflyStage s y) = dotProduct x y := by
+  have hpol : ∀ u v : Fin (2 ^ k) → ℝ,
+      2 * dotProduct u v = normSq (fun i => u i + v i) - normSq u - normSq v := by
+    intro u v
+    unfold normSq dotProduct
+    have hpt : ∀ i : Fin (2 ^ k), (u i + v i) * (u i + v i) = u i * u i + 2 * (u i * v i) + v i * v i := by
+      intro i; ring
+    rw [Finset.sum_congr rfl fun i _ => hpt i, Finset.sum_add_distrib, Finset.sum_add_distrib, ← Finset.mul_sum]
+    ring
+  have h1 := hpol (butterflyStage s x) (butterflyStage s y)
+  have h2 := hpol x y
+  rw [← butterflyStage_add s x y, butterflyStage_normSq, butterflyStage_normSq, butterflyStage_normSq] at h1
+  linarith
+
+/-- Any composed fused FWHT butterfly pipeline preserves exact inner products. -/
+theorem fwhtFused_dotProduct {k : ℕ} (stages : List (Fin k)) (x y : Fin (2 ^ k) → ℝ) :
+    dotProduct (fwhtFused stages x) (fwhtFused stages y) = dotProduct x y := by
+  induction stages generalizing x y with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [fwhtFused]
+    rw [ih, butterflyStage_dotProduct]
+
+theorem fwhtFused_add {k : ℕ} (stages : List (Fin k)) (x y : Fin (2 ^ k) → ℝ) :
+    fwhtFused stages (fun i => x i + y i) = fun i => fwhtFused stages x i + fwhtFused stages y i := by
+  induction stages generalizing x y with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [fwhtFused]
+    rw [butterflyStage_add]
+    exact ih (butterflyStage s x) (butterflyStage s y)
+
+theorem fwhtFused_smul {k : ℕ} (stages : List (Fin k)) (c : ℝ) (x : Fin (2 ^ k) → ℝ) :
+    fwhtFused stages (fun i => c * x i) = fun i => c * fwhtFused stages x i := by
+  induction stages generalizing x with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [fwhtFused]
+    rw [butterflyStage_smul]
+    exact ih (butterflyStage s x)
+
+theorem fwhtFused_zero {k : ℕ} (stages : List (Fin k)) :
+    fwhtFused stages (fun _ => 0) = fun _ => 0 := by
+  have h := fwhtFused_smul stages 0 (fun _ => 0)
+  simpa using h
+
+theorem fwhtFused_finset_sum {k : ℕ} {ι : Type*} (S : Finset ι)
+    (stages : List (Fin k)) (w : ι → ℝ) (v : ι → Fin (2 ^ k) → ℝ) :
+    fwhtFused stages (fun i => ∑ t ∈ S, w t * v t i) =
+      fun i => ∑ t ∈ S, w t * fwhtFused stages (v t) i := by
+  classical
+  induction S using Finset.induction_on with
+  | empty =>
+    simpa using fwhtFused_zero stages
+  | insert a s ha ih =>
+    have h1 : (fun i => ∑ t ∈ insert a s, w t * v t i) =
+        fun i => (w a * v a i) + ∑ t ∈ s, w t * v t i := by
+      funext i; exact Finset.sum_insert ha
+    rw [h1, fwhtFused_add, fwhtFused_smul, ih]
+    funext i
+    exact (Finset.sum_insert ha).symm
+
+/-- Exact Absorbed-Hadamard Attention Invariance (QuaRot / KVarN Fig. 7):
+    Rotating Q, K, and V (with V absorbed offline into `W_v`) and applying the inverse
+    transform (absorbed offline into `W_o`) yields the exact same attention output for
+    every score-weighting operator `attnWeight` (including causal softmax). -/
+theorem fwhtFused_attention_invariance {k T : ℕ} (stages : List (Fin k))
+    (attnWeight : (Fin T → ℝ) → (Fin T → ℝ))
+    (q : Fin (2 ^ k) → ℝ) (K V : Fin T → Fin (2 ^ k) → ℝ) :
+    fwhtFused stages.reverse
+      (fun i => ∑ t : Fin T,
+        attnWeight (fun t' => dotProduct (fwhtFused stages q) (fwhtFused stages (K t'))) t *
+        fwhtFused stages (V t) i) =
+      fun i => ∑ t : Fin T, attnWeight (fun t' => dotProduct q (K t')) t * V t i := by
+  have hscores : (fun t' : Fin T => dotProduct (fwhtFused stages q) (fwhtFused stages (K t'))) =
+      fun t' : Fin T => dotProduct q (K t') := by
+    funext t'; exact fwhtFused_dotProduct stages q (K t')
+  rw [hscores, ← fwhtFused_finset_sum Finset.univ stages (attnWeight (fun t' => dotProduct q (K t'))) V]
+  exact fwhtFused_reverse_inv stages _
+
+/-! ### 5. Single-Byte Renormalization & 3-Byte Header Invariant for Byte-Aligned rANS -/
+
+/-- Single-byte renormalization sufficiency and state-range invariance for byte-aligned rANS
+    (`Q = B`, `B ∣ L`, e.g. `B = 256, L = 65536` so `B * L = 2^24` fits in 3 header bytes):
+    emitting at most ONE byte (`x_r = if x ≥ f * L then x / B else x`) guarantees:
+      (1) `x_r < f * L` (no second renormalization iteration is ever needed),
+      (2) `f * L ≤ x_r * B` (the `rans_fixed_slot_capacity` lower invariant holds),
+      (3) `L ≤ ransEncodeStep B f C x_r < B * L` (state stays strictly inside `[L, B * L)`). -/
+theorem rans_single_byte_renorm_enc (B L f C x : ℕ)
+    (hB : 0 < B) (hf : 0 < f) (hcf : C + f ≤ B) (hBL : B ∣ L)
+    (hL_lo : L ≤ x) (hL_hi : x < B * L) :
+    let x_r := if f * L ≤ x then x / B else x
+    x_r < f * L ∧
+    f * L ≤ x_r * B ∧
+    L ≤ ransEncodeStep B f C x_r ∧
+    ransEncodeStep B f C x_r < B * L := by
+  rcases hBL with ⟨k, rfl⟩
+  have hupper : ∀ x_r : ℕ, x_r < f * (B * k) → ransEncodeStep B f C x_r < B * (B * k) := by
+    intro x_r hxr
+    unfold ransEncodeStep
+    have hdiv_lt : x_r / f < B * k := (Nat.div_lt_iff_lt_mul hf).mpr (by rw [mul_comm]; exact hxr)
+    have hmod_lt : x_r % f < f := Nat.mod_lt x_r hf
+    have hrem_lt : C + x_r % f < B := by omega
+    calc (x_r / f) * B + C + x_r % f
+        < (x_r / f) * B + B := by omega
+      _ = (x_r / f + 1) * B := by ring
+      _ ≤ (B * k) * B := Nat.mul_le_mul_right B hdiv_lt
+      _ = B * (B * k) := by ring
+  dsimp only
+  split_ifs with hge
+  · have hdiv_lt : x / B < f * (B * k) := by
+      have h1 : x / B < B * k := (Nat.div_lt_iff_lt_mul hB).mpr (by rw [mul_comm]; exact hL_hi)
+      have h2 : B * k ≤ f * (B * k) := Nat.le_mul_of_pos_left (B * k) hf
+      omega
+    have hfk_le : f * k ≤ x / B := by
+      refine (Nat.le_div_iff_mul_le hB).mpr ?_
+      calc f * k * B = f * (B * k) := by ring
+        _ ≤ x := hge
+    have hinv : f * (B * k) ≤ (x / B) * B := by
+      calc f * (B * k) = (f * k) * B := by ring
+        _ ≤ (x / B) * B := Nat.mul_le_mul_right B hfk_le
+    have hk_le : k ≤ (x / B) / f := by
+      refine (Nat.le_div_iff_mul_le hf).mpr ?_
+      calc k * f = f * k := by ring
+        _ ≤ x / B := hfk_le
+    have hstep_lo : B * k ≤ ransEncodeStep B f C (x / B) := by
+      unfold ransEncodeStep
+      have h1 : k * B ≤ ((x / B) / f) * B := Nat.mul_le_mul_right B hk_le
+      calc B * k = k * B := by ring
+        _ ≤ ((x / B) / f) * B := h1
+        _ ≤ ((x / B) / f) * B + C + (x / B) % f := by omega
+    exact ⟨hdiv_lt, hinv, hstep_lo, hupper (x / B) hdiv_lt⟩
+  · push Not at hge
+    have hfB : f ≤ B := by omega
+    have hinv : f * (B * k) ≤ x * B := by
+      calc f * (B * k) ≤ B * (B * k) := Nat.mul_le_mul_right (B * k) hfB
+        _ ≤ B * x := Nat.mul_le_mul_left B hL_lo
+        _ = x * B := by ring
+    have hstep_lo : B * k ≤ ransEncodeStep B f C x := by
+      unfold ransEncodeStep
+      have hdm : (x / f) * f + x % f = x := by rw [mul_comm]; exact Nat.div_add_mod x f
+      have hmul : (x / f) * f ≤ (x / f) * B := Nat.mul_le_mul_left (x / f) hfB
+      omega
+    exact ⟨hge, hinv, hstep_lo, hupper x hge⟩
+
+/-- Exact single-branch byte-renormalized rANS decode inversion:
+    decoding `y = ransEncodeStep B f C x_r` via `x' = ransDecodeState B f C y`
+    recovers the exact pre-renormalization state `x ∈ [L, B * L)` with a single
+    branch `if x' < L then x' * B + (x % B) else x'`. -/
+theorem rans_single_byte_renorm_dec (B L f C x : ℕ)
+    (hB : 0 < B) (hf : 0 < f) (hcf : C + f ≤ B)
+    (hL_lo : L ≤ x) (hL_hi : x < B * L) :
+    let x_r := if f * L ≤ x then x / B else x
+    let y := ransEncodeStep B f C x_r
+    let x' := ransDecodeState B f C y
+    (if x' < L then x' * B + x % B else x') = x := by
+  dsimp only
+  have hbij := (rans_step_bijection B f C hf hcf).2.1
+  split_ifs with hge hlt hlt'
+  · rw [hbij (x / B)]
+    rw [mul_comm (x / B) B]
+    exact Nat.div_add_mod x B
+  · exfalso
+    rw [hbij (x / B)] at hlt
+    have hdiv_lt : x / B < L := (Nat.div_lt_iff_lt_mul hB).mpr (by rw [mul_comm]; exact hL_hi)
+    exact hlt hdiv_lt
+  · exfalso
+    rw [hbij x] at hlt'
+    omega
+  · exact hbij x
+
+/-! ### 6. Bitwise ALU Trellis Step Equivalence to `tbNext` (Zero-Table Decode Morphism) -/
+
+/-- Register-level bitwise ALU Ungerboeck trellis transition used by the SoA Triton kernel. -/
+def aluNextState (aTap bTap : ℕ) (s : ℕ) (b : Bool) : ℕ :=
+  (s >>> 1) ^^^ (if (s &&& 1) == 1 then aTap else 0) ^^^ (if b then bTap else 0)
+
+/-- Interpret the low `ν` bits of a natural number as a state vector in `Fin ν → ZMod 2`. -/
+def natToStateVec {ν : ℕ} (s : ℕ) : Fin ν → ZMod 2 :=
+  fun i => if Nat.testBit s i.val then 1 else 0
+
+/-- Exact bitwise ALU equivalence to `tbNext tbM4' tbBvec4` across all `16 × 2` transitions (`ν = 4`, `a = 11, b = 7`). -/
+theorem alu_trellis_step_equiv_nu4 :
+    ∀ (s : Fin 16) (b : Bool),
+      natToStateVec (ν := 4) (aluNextState 11 7 s.val b) =
+      tbNext tbM4' tbBvec4 (natToStateVec (ν := 4) s.val) b := by
+  decide
+
+/-- Exact bitwise ALU equivalence to `tbNext tbM6' tbBvec6` across all `64 × 2` transitions (`ν = 6`, `a = 33, b = 10`). -/
+theorem alu_trellis_step_equiv_nu6 :
+    ∀ (s : Fin 64) (b : Bool),
+      natToStateVec (ν := 6) (aluNextState 33 10 s.val b) =
+      tbNext tbM6' tbBvec6 (natToStateVec (ν := 6) s.val) b := by
+  decide
 
 end OPQ.FastMorphisms

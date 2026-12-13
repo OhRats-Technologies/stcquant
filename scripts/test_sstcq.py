@@ -171,3 +171,39 @@ u_rec = grans.decode_reconstruct_gpu(
 )
 assert (u_rec - u_gr).abs().max().item() == 0.0, "GibbsRANSCodec GPU decode+trellis mismatch"
 print(f"[PASS] Fused Triton orthonormal transforms & 32-bit GibbsRANSCodec GPU decode+trellis (err=0.0, slot={grans.slot_rate_bpe:.3f}b).")
+
+# 8. Single-pass coalesced SoA Gibbs-rANS + ALU trellis + absorbed-Hadamard attention + certified ball
+from stcquant import absorb_hadamard_wv_wo, fwht_power_of_two
+import torch.nn.functional as F
+
+for nu_s in [4, 6]:
+    K128_2, _ = find_kmax_for_rate(128, 2.0)
+    codec_soa = GibbsRANSCodec.fast_kv(D=128, K_max=K128_2, nu=nu_s, device=str(dev))
+    q_soa = SSTCQQuantizer(nu=nu_s, device=dev, tol_delta=0.02)
+    g_s = torch.Generator(device=dev).manual_seed(2026 + nu_s)
+    X_s = torch.randn(256, 128, generator=g_s, device=dev)
+    u_tb_s, sign_s = q_soa._encode_ball_with_sign_certified(X_s, K128_2, tol_delta=0.02, gap_tol=0.01)
+    m_s = ((u_tb_s.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+    assert (((m_s.long() * (m_s.long() + 1)) // 2).sum(dim=-1) <= K128_2).all()
+    slots_t_s = codec_soa.encode_gpu_soa(m_s)
+    sc_s = (torch.randn(256, generator=g_s, device=dev).abs().clamp(min=0.1) * sign_s.float())
+    u_dec_fp32 = codec_soa.decode_reconstruct_gpu_soa(slots_t_s, sc_s, out_dtype=torch.float32, transpose_out=False)
+    assert (u_dec_fp32 - u_tb_s * sc_s[:, None]).abs().max().item() == 0.0, f"SoA FP32 mismatch nu={nu_s}"
+    u_dec_fp16_t = codec_soa.decode_reconstruct_gpu_soa(slots_t_s, sc_s.half(), out_dtype=torch.float16, transpose_out=True)
+    assert (u_dec_fp16_t.T - (u_tb_s * sc_s.half().float()[:, None]).half()).abs().max().item() == 0.0, f"SoA FP16 mismatch nu={nu_s}"
+
+g_att = torch.Generator(device=dev).manual_seed(2026)
+x_att = torch.randn(2, 16, 512, generator=g_att, device=dev)
+wq = torch.randn(512, 512, generator=g_att, device=dev) / math.sqrt(512)
+wk = torch.randn(256, 512, generator=g_att, device=dev) / math.sqrt(512)
+wv = torch.randn(256, 512, generator=g_att, device=dev) / math.sqrt(512)
+wo = torch.randn(512, 512, generator=g_att, device=dev) / math.sqrt(512)
+Q0 = F.linear(x_att, wq).view(2, 16, 4, 128).transpose(1, 2)
+K0 = F.linear(x_att, wk).view(2, 16, 2, 128).transpose(1, 2)
+V0 = F.linear(x_att, wv).view(2, 16, 2, 128).transpose(1, 2)
+out0 = F.linear(F.scaled_dot_product_attention(Q0, K0.repeat_interleave(2, 1), V0.repeat_interleave(2, 1)).transpose(1, 2).reshape(2, 16, 512), wo)
+wv_r, wo_r = absorb_hadamard_wv_wo(wv, wo, 128)
+V1 = F.linear(x_att, wv_r).view(2, 16, 2, 128).transpose(1, 2)
+out1 = F.linear(F.scaled_dot_product_attention(fwht_power_of_two(Q0), fwht_power_of_two(K0).repeat_interleave(2, 1), V1.repeat_interleave(2, 1)).transpose(1, 2).reshape(2, 16, 512), wo_r)
+assert (out0 - out1).abs().max().item() < 1e-5, "absorb_hadamard_wv_wo attention mismatch"
+print(f"[PASS] Single-pass SoA Gibbs-rANS + ALU trellis (err=0.0) & absorb_hadamard_wv_wo (err={(out0 - out1).abs().max().item():.2e}).")

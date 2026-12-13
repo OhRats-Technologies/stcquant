@@ -222,3 +222,38 @@ def solve_waterfilling_rates(
 
     all_r = _exact_kkt_reverse_waterfilling(log2_all, float(target_avg_bits) * log2_all.size)
     return all_r[:num_layers].tolist(), all_r[num_layers:].tolist()
+
+
+@torch.no_grad()
+def absorb_hadamard_wv_wo(
+    w_v: torch.Tensor,
+    w_o: torch.Tensor,
+    head_dim: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Offline head-wise Hadamard absorption into attention projection weights (QuaRot / KVarN Fig. 7):
+      - W_v' = (I_{H_kv} (x) H_{head_dim}) W_v   so V = x W_v'^T is already Hadamard-rotated
+      - W_o' = W_o (I_{H_q} (x) H_{head_dim})    so attention output in rotated space maps directly back
+    Because H is orthonormal and involutive (H^{-1} = H^T = H), V requires zero online transforms
+    and attention executes directly in rotated space with zero inverse transforms on K or V.
+    Assumes standard PyTorch Linear weight shapes:
+      w_v: (H_kv * head_dim, hidden_dim), w_o: (hidden_dim, H_q * head_dim).
+    """
+    if not _is_power_of_two(head_dim):
+        raise ValueError(f"head_dim must be a power of two for FWHT absorption, got {head_dim}.")
+    n_kv = w_v.shape[0] // head_dim
+    n_q = w_o.shape[1] // head_dim
+    # W_v' = H @ W_v along each head's output rows: transpose -> apply FWHT on last dim -> transpose back
+    wv_rot = (
+        fwht_power_of_two(w_v.float().view(n_kv, head_dim, -1).transpose(1, 2))
+        .transpose(1, 2)
+        .reshape_as(w_v)
+        .to(w_v.dtype)
+    )
+    # W_o' = W_o @ H along each head's input columns: apply FWHT directly on head_dim
+    wo_rot = (
+        fwht_power_of_two(w_o.float().view(w_o.shape[0], n_q, head_dim))
+        .reshape_as(w_o)
+        .to(w_o.dtype)
+    )
+    return wv_rot, wo_rot

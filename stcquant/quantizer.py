@@ -72,6 +72,7 @@ class SphericalTrellisQuantizer:
         self.next_c_i64 = self.next_c_i32.long()
         self.offsets = torch.tensor([0.5, 1.5, 2.5, 3.5], dtype=torch.float32, device=self.device).view(1, 1, 4)
         self._triton_tb = get_triton_tb_kernels(nu) if self.device.type == "cuda" else None
+        self._split_ws: dict[tuple[int, int, int], tuple[torch.Tensor, ...]] = {}
 
     @torch.no_grad()
     def _split_pass_triton(
@@ -90,13 +91,22 @@ class SphericalTrellisQuantizer:
         K = torch.empty(N, dtype=torch.int64, device=Z.device)
         DONE = torch.empty(N, dtype=torch.int8, device=Z.device)
         SSTAR = torch.empty(N, dtype=torch.int32, device=Z.device)
-        FM = torch.empty((N, S), dtype=torch.float32, device=Z.device)
-        PHI = torch.empty((N, S), dtype=torch.float32, device=Z.device)
-        B1 = torch.empty((N, S), dtype=torch.float32, device=Z.device)
-        BP1_lo = torch.empty((N, M), dtype=torch.uint32, device=Z.device)
-        BP2_lo = torch.empty((N, D - M), dtype=torch.uint32, device=Z.device)
-        BP1_hi = torch.empty((N, M) if use_hi else (1,), dtype=torch.uint32, device=Z.device)
-        BP2_hi = torch.empty((N, D - M) if use_hi else (1,), dtype=torch.uint32, device=Z.device)
+        ws_key = (N, D, Z.device.index or 0)
+        ws = self._split_ws.get(ws_key)
+        if ws is None:
+            if len(self._split_ws) >= 8:
+                self._split_ws.clear()
+            ws = (
+                torch.empty((N, S), dtype=torch.float32, device=Z.device),
+                torch.empty((N, S), dtype=torch.float32, device=Z.device),
+                torch.empty((N, S), dtype=torch.float32, device=Z.device),
+                torch.empty((N, M), dtype=torch.uint32, device=Z.device),
+                torch.empty((N, D - M), dtype=torch.uint32, device=Z.device),
+                torch.empty((N, M) if use_hi else (1,), dtype=torch.uint32, device=Z.device),
+                torch.empty((N, D - M) if use_hi else (1,), dtype=torch.uint32, device=Z.device),
+            )
+            self._split_ws[ws_key] = ws
+        FM, PHI, B1, BP1_lo, BP2_lo, BP1_hi, BP2_hi = ws
 
         k_split[(triton.cdiv(N, BLOCK_N),)](
             Z, L, U, K, DONE, SSTAR,
@@ -508,6 +518,197 @@ class SphericalTrellisQuantizer:
         u_tb = torch.where(take_neg.unsqueeze(-1), u_tb_neg, u_tb_pos)
         sign = torch.where(take_neg, -1, 1).to(torch.int8)
         return u_tb, sign
+
+
+    @torch.no_grad()
+    def _encode_ball_with_sign_certified(
+        self,
+        yb: torch.Tensor,
+        K_max: int,
+        tol_delta: float,
+        *,
+        gap_tol: float = 0.0,
+        secant_eta: float = 0.25,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Lean-certified radial ball encoder on C* = {+1, -1} * C_TB using the four
+        theorems in `STCQuant/FastMorphisms.lean`:
+          1. `radial_nn_energy_monotone`: Pass 1 at the exact coset-floor target
+             radius `r0 = sqrt(max(R_max^2 - D/4, D/4))` splits each vector into a
+             monotone bracket `[alpha0, alpha_max]` (if feasible) or `[0, alpha0]`
+             (if overflowed).
+          2. `radial_exact_shell_optimality`: if `K(u*) == K_max`, `u*` is provably
+             globally optimal over the entire ball -> immediate early exit.
+          3. `radial_lagrangian_gap_certificate`: for any feasible `u*` (`K <= K_max`)
+             at scale `alpha`, every feasible `u` satisfies
+               `<y, u> - <y, u*> <= (R_max^2 - ||u*||^2) / (2 * alpha)`,
+             allowing certified early exit once relative gap <= `gap_tol` (`0.0` = exact).
+          4. `safeguarded_secant_contraction`: floor-adjusted energy-ratio secant
+             updates clamped into `[lo + eta * (hi - lo), hi - eta * (hi - lo)]`
+             guarantee >= `(1 - eta)` bracket contraction per iteration.
+        """
+        if gap_tol < 0.0 or math.isnan(gap_tol):
+            raise ValueError(f"gap_tol must be >= 0.0, got {gap_tol}.")
+        if not (0.0 < secant_eta <= 0.5):
+            raise ValueError(f"secant_eta must be in (0, 0.5], got {secant_eta}.")
+
+        N, D = yb.shape
+        Y2 = torch.cat([yb, -yb], dim=0).contiguous()
+        ynorm = torch.linalg.norm(Y2, dim=-1, keepdim=True).clamp(min=1e-12)
+        r_max_sq = (D + 8.0 * K_max) / 4.0
+        r_max = math.sqrt(r_max_sq)
+        alpha_max = r_max / ynorm
+        eff_r2 = max(r_max_sq - 0.25 * D, 1.0)
+        r0 = math.sqrt(max(r_max_sq - 0.25 * D, 0.25 * D))
+        alpha0 = r0 / ynorm
+
+        u, K = self._viterbi_tb_single(Y2 * alpha0, tol_delta)
+        ok0 = K <= K_max
+        u_norm_sq_0 = (D + 8.0 * K.float()) / 4.0
+        exact_shell = K == K_max
+        if gap_tol > 0.0:
+            dot0 = (Y2 * u).sum(dim=-1).clamp(min=1e-12)
+            lag_gap0 = (r_max_sq - u_norm_sq_0).clamp(min=0.0) / (2.0 * alpha0.squeeze(-1).clamp(min=1e-12))
+            cert0 = ok0 & (exact_shell | (lag_gap0 <= gap_tol * dot0))
+        else:
+            cert0 = exact_shell
+
+        need = ~cert0
+        if need.any():
+            idx = need.nonzero(as_tuple=True)[0]
+            y_n = Y2[idx]
+            ok_n = ok0[idx]
+            lo = torch.where(ok_n.unsqueeze(-1), alpha0[idx], torch.zeros_like(alpha0[idx]))
+            hi = torch.where(ok_n.unsqueeze(-1), alpha_max[idx], alpha0[idx])
+            best_u = u[idx].clone()
+            best_sc = torch.where(
+                ok_n,
+                _cosine_sq_score(y_n, u[idx]),
+                torch.full((idx.shape[0],), -1.0, device=yb.device),
+            )
+            trial = alpha0[idx] * torch.sqrt(eff_r2 / (u_norm_sq_0[idx] - 0.25 * D).clamp(min=1.0)).unsqueeze(-1)
+            active = torch.ones((idx.shape[0],), dtype=torch.bool, device=yb.device)
+
+            max_steps = (
+                4
+                if gap_tol > 0.0
+                else math.ceil(math.log2(max(2.0 * r_max, 2.0 / torch.finfo(torch.bfloat16).eps)))
+            )
+            for _ in range(max_steps):
+                act_idx = active.nonzero(as_tuple=True)[0]
+                if act_idx.numel() == 0:
+                    break
+                lo_a = lo[act_idx]
+                hi_a = hi[act_idx]
+                span = hi_a - lo_a
+                eta_eff = torch.where(lo_a == 0.0, torch.full_like(lo_a, 0.005), torch.full_like(lo_a, secant_eta))
+                mid = trial[act_idx].clamp(min=lo_a + eta_eff * span, max=hi_a - eta_eff * span)
+                y_a = y_n[act_idx]
+                u_m, K_m = self._viterbi_tb_single(y_a * mid, tol_delta)
+                ok = K_m <= K_max
+                sc = _cosine_sq_score(y_a, u_m)
+                take = ok & (sc > best_sc[act_idx])
+                best_u[act_idx] = torch.where(take.unsqueeze(-1), u_m, best_u[act_idx])
+                best_sc[act_idx] = torch.where(take, sc, best_sc[act_idx])
+
+                lo_new = torch.where(ok.unsqueeze(-1), mid, lo_a)
+                hi_new = torch.where(ok.unsqueeze(-1), hi_a, mid)
+                lo[act_idx] = lo_new
+                hi[act_idx] = hi_new
+
+                u_norm_sq_m = (D + 8.0 * K_m.float()) / 4.0
+                trial[act_idx] = mid * torch.sqrt(eff_r2 / (u_norm_sq_m - 0.25 * D).clamp(min=1.0)).unsqueeze(-1)
+
+                exact_sh = K_m == K_max
+                if gap_tol > 0.0:
+                    dot_m = (y_a * u_m).sum(dim=-1).clamp(min=1e-12)
+                    lag_gap = (r_max_sq - u_norm_sq_m).clamp(min=0.0) / (2.0 * mid.squeeze(-1).clamp(min=1e-12))
+                    cert_d = ok & (exact_sh | (lag_gap <= gap_tol * dot_m))
+                else:
+                    cert_d = exact_sh
+                collapsed = (hi_new - lo_new).squeeze(-1) <= 1e-4 * hi_new.squeeze(-1).clamp(min=1.0)
+                done_a = cert_d | (collapsed & (best_sc[act_idx] >= 0.0))
+                active[act_idx] = ~done_a
+
+            missing = best_sc < 0.0
+            if missing.any():
+                y_m = y_n[missing]
+                lo_m = torch.zeros_like(hi[missing])
+                hi_m = hi[missing].clone()
+                bu_m = torch.empty_like(y_m)
+                bs_m = torch.full((y_m.shape[0],), -1.0, device=yb.device)
+                for _ in range(5):
+                    mid_m = 0.5 * (lo_m + hi_m)
+                    u_mm, K_mm = self._viterbi_tb_single(y_m * mid_m, tol_delta)
+                    ok_m = K_mm <= K_max
+                    sc_m = _cosine_sq_score(y_m, u_mm)
+                    tk_m = ok_m & (sc_m > bs_m)
+                    bu_m = torch.where(tk_m.unsqueeze(-1), u_mm, bu_m)
+                    bs_m = torch.where(tk_m, sc_m, bs_m)
+                    lo_m = torch.where(ok_m.unsqueeze(-1), mid_m, lo_m)
+                    hi_m = torch.where(ok_m.unsqueeze(-1), hi_m, mid_m)
+                still = bs_m < 0.0
+                if still.any():
+                    u_z, _ = self._viterbi_tb_single(torch.zeros_like(y_m[still]), tol_delta)
+                    bu_m[still] = u_z
+                best_u[missing] = bu_m
+            u = u.clone()
+            u[idx] = best_u
+
+        u_tb_pos, u_tb_neg = u[:N], u[N:]
+        take_neg = _cosine_sq_score(yb, -u_tb_neg) > _cosine_sq_score(yb, u_tb_pos)
+        u_tb = torch.where(take_neg.unsqueeze(-1), u_tb_neg, u_tb_pos)
+        sign = torch.where(take_neg, -1, 1).to(torch.int8)
+        return u_tb, sign
+
+    @torch.no_grad()
+    def encode_rotated_packed_soa(
+        self,
+        y: torch.Tensor,
+        rate_bpe: float,
+        codec: "GibbsRANSCodec",
+        *,
+        mu: float = 0.0,
+        tol_delta: float | None = None,
+        gap_tol: float = 0.0,
+        secant_eta: float = 0.25,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Encode rotated vectors y (..., D) into coalesced SoA uint8 Gibbs-rANS slots
+        of shape (soa_slot_bytes, N) and signed FP16 scales of shape (N,), ready for
+        single-pass `codec.decode_reconstruct_gpu_soa`.
+        Uses the Lean-certified shell-hit + Lagrangian-gap + safeguarded-secant ball encoder.
+        """
+        D = y.shape[-1]
+        K_max, _ = find_kmax_for_rate(D, rate_bpe)
+        delta = self.tol_delta if tol_delta is None else float(tol_delta)
+        Y = y.float().reshape(-1, D)
+        N = Y.shape[0]
+        chunk = self._auto_chunk(N, D)
+        slots_t_out = torch.empty((codec.soa_slot_bytes, N), dtype=torch.uint8, device=Y.device)
+        scales_out = torch.empty((N,), dtype=torch.float16, device=Y.device)
+        for st in range(0, N, chunk):
+            yb = Y[st : st + chunk]
+            u_tb, sign = self._encode_ball_with_sign_certified(
+                yb, K_max, delta, gap_tol=gap_tol, secant_eta=secant_eta
+            )
+            u_signed = u_tb * sign.float().unsqueeze(-1)
+            inner_prod = (yb * u_signed).sum(dim=-1)
+            code_norm_sq = (u_signed * u_signed).sum(dim=-1).clamp(min=1e-12)
+            if mu == 0.0:
+                sc = inner_prod / code_norm_sq
+            elif math.isinf(mu):
+                target_norm_sq = (yb * yb).sum(dim=-1)
+                denom = torch.where(inner_prod >= 0.0, inner_prod.clamp(min=1e-12), inner_prod.clamp(max=-1e-12))
+                sc = target_norm_sq / denom
+            else:
+                target_norm_sq = (yb * yb).sum(dim=-1).clamp(min=1e-12)
+                denom = (code_norm_sq + mu * (inner_prod * inner_prod) / target_norm_sq).clamp(min=1e-12)
+                sc = inner_prod * (1.0 + mu) / denom
+            m_i16 = ((u_tb.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+            slots_t_out[:, st : st + chunk] = codec.encode_gpu_soa(m_i16)
+            scales_out[st : st + chunk] = (sc * sign.float()).to(torch.float16)
+        return slots_t_out, scales_out
 
     @torch.no_grad()
     def encode_rotated_packed(
