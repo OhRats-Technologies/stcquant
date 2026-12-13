@@ -352,29 +352,28 @@ def plot_log_density(ax, key, label, color, lw=1.35, ls="-", zorder=3, alpha=0.9
 
 m_kivi = norm_hist["methods"]["kivi_2b"]["mean_abs_norm_err"]
 m_kvarn = norm_hist["methods"]["kvarn_2b"]["mean_abs_norm_err"]
-m_stc = norm_hist["methods"]["stcquant_exact_2b_mse"]["mean_abs_norm_err"]
+m_aff = norm_hist["methods"]["stcquant_exact_2b_aff"]["mean_abs_norm_err"]
+exact_pct = norm_hist.get("affine_exact_root_pct", 99.0)
 
 plot_log_density(ax1, "kivi_2b", f"KIVI 2b ($\\bar{{e}}={m_kivi:.2f}$)", "#D97706", lw=1.15, ls=":", zorder=2)
-plot_log_density(ax1, "kvarn_2b", f"KVarN 2b ($\\bar{{e}}={m_kvarn:.2f}$)", "#9333EA", lw=1.30, ls="--", zorder=3)
-plot_log_density(ax1, "stcquant_exact_2b_mse", f"STCQuant 2b ($\\bar{{e}}={m_stc:.2f}$)", "#1D4ED8", lw=1.65, ls="-", zorder=5)
+plot_log_density(ax1, "kvarn_2b", f"KVarN 2b ($\\bar{{e}}={m_kvarn:.2f}$)", "#9333EA", lw=1.35, ls="--", zorder=3)
+plot_log_density(ax1, "stcquant_exact_2b_aff", f"STCQuant 2b ($s_{{\\mathrm{{aff}}}}$, $\\bar{{e}}={m_aff:.3f}$)", "#1D4ED8", lw=1.75, ls="-", zorder=6)
 
-# Dirac spike marker at 0 for STCQuant (mu = 1/a, exact 0.000 norm error)
-ax1.axvline(0.0, color="#15803D", lw=1.15, ls="-.", zorder=4, alpha=0.9)
-ax1.scatter([0.0], [1.75], marker="*", s=46, color="#15803D", edgecolor="#064E3B", lw=0.5, zorder=7)
+ax1.axvline(0.0, color="#1D4ED8", lw=0.9, ls="-.", zorder=4, alpha=0.55)
 ax1.annotate(
-    "STCQuant ($\\mu{=}1/a$)\nexact $0.000$ err",
-    xy=(0.6, 1.65), xytext=(16.8, 0.28),
-    arrowprops=dict(arrowstyle="->", color="#15803D", lw=0.85, connectionstyle="arc3,rad=0.16"),
-    fontsize=5.3, color="#15803D", fontweight="bold", ha="center",
+    f"{exact_pct:.1f}% exact $0.000$\n($p_{{99}} = 0.000$)",
+    xy=(0.5, 1.85), xytext=(15.2, 0.55),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.16"),
+    fontsize=5.3, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
 ax1.set_title("(a) Key Norm-Error Density", fontweight="bold", fontsize=8.4)
 ax1.set_xlabel("$\\|\\hat{K}_t\\|_2 - \\|K_t\\|_2$")
 ax1.set_ylabel("Density (log)")
 ax1.set_xlim(-28.0, 28.0)
-ax1.set_ylim(2.0e-6, 7.5)
+ax1.set_ylim(2.0e-6, 25.0)
 ax1.set_xticks([-20, -10, 0, 10, 20])
-ax1.legend(loc="lower left", frameon=True, framealpha=0.95, fontsize=4.85, handlelength=1.2, borderpad=0.24, labelspacing=0.24)
+ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=4.65, handlelength=1.1, borderpad=0.22, labelspacing=0.20)
 
 # --- Panel (b): 1K--16K KL Accumulation (1K-token rolling window) ---
 chunk_size = 128

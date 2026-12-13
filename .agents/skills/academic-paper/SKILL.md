@@ -95,3 +95,17 @@ correctly to a reader who has never seen the codebase.
   conclusion, equality conditions. Proof sketches go in the appendix.
 - Model and dataset names are plain text; algorithm names (FWHT, TCQ)
   are text, not code formatting.
+## Visual, Readability & Structural Polish Rules (Learned Standards)
+
+8. **Never occlude data or tails with legends or annotations:**
+   - Place figure legends in genuinely empty whitespace (e.g. `upper left`, `upper right`, or outside/above the plot) and visually inspect the rendered PNG/PDF before committing. Never let a legend box cover a distribution tail, curve, or marker.
+9. **No number slop or math slop in the Abstract or main prose:**
+   - Open the Abstract directly with `"We introduce <Method>, ..."` in plain language. Explain the problem, gap, and core idea simply without overwhelming the reader.
+   - Keep the Abstract to 2–3 high-level contextualized takeaways; do not recite every table cell in prose. Let figures and tables carry granular numbers.
+10. **Consistent method naming (avoid raw set symbols in prose/tables/legends):**
+    - Use the method name (`STCQuant`) consistently in prose, captions, tables, and figure legends. Reserve mathematical set notation (`\mathcal{C}^*`) strictly for formal definitions, theorems, and appendix proofs.
+11. **Clean Theory vs. Systems separation & spacious Appendix:**
+    - Keep the main theory sections intuitive (explain *why* each mechanism exists before writing the equation) with clean Lemma boxes; move heavy derivations, bit-level tap formulas, and full proofs into a spacious `\onecolumn` Appendix (one clear subsection per Theorem/Lemma).
+    - Separate GPU systems/kernel architecture into its own concise subsection rather than interleaving hardware constants (`Q, B, L`, byte layouts) inside core coding theory.
+12. **Page 1 fit & layout audit:**
+    - Visually verify Page 1 so Title + Authors + Abstract + Hero Figure + Main Theorem fit cleanly on Page 1 with zero lines spilling onto Page 2, and verify zero duplicate QED boxes in the Appendix.

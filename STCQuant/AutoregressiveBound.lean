@@ -548,4 +548,57 @@ theorem roofline_bandwidth_dominance {B B_bf16 W BW F : ℝ}
   rw [hmax]
   field_simp [hB.ne', hBW.ne']
 
+/-- **Theorem 11 (Affine-Norm-Preserving Scale for Prefix-Centered Keys).**
+    For any prefix mean `c_k : Fin D → ℝ`, nonzero codeword direction `u : Fin D → ℝ`
+    (`A := ∑ d, (u d)^2 > 0`), and target key `K : Fin D → ℝ`, let `B := ∑ d, c_k d * u d`
+    and `C := (∑ d, (c_k d)^2) - (∑ d, (K d)^2)`.
+      (a) Whenever the discriminant `Δ := B^2 - A * C ≥ 0`, both closed-form roots
+          `s_± := (-B ± √Δ) / A` satisfy exact norm preservation
+          `∑ d, (c_k d + s_± * u d)^2 = ∑ d, (K d)^2` (zero magnitude error `E_M = 0`)
+          at zero extra bitstream bits.
+      (b) For every `s : ℝ`, `∑ d, (c_k d + s * u d)^2` is uniquely minimized at
+          `s_min := -B / A` (the optimal fallback when `Δ < 0`). -/
+theorem affine_norm_preserving_scale {D : ℕ} (c_k u K : Fin D → ℝ)
+    (hA : 0 < ∑ d : Fin D, (u d) ^ 2) :
+    let A := ∑ d : Fin D, (u d) ^ 2
+    let B := ∑ d : Fin D, c_k d * u d
+    let C := (∑ d : Fin D, (c_k d) ^ 2) - (∑ d : Fin D, (K d) ^ 2)
+    let Δ := B ^ 2 - A * C
+    (0 ≤ Δ →
+      (∑ d : Fin D, (c_k d + ((-B + Real.sqrt Δ) / A) * u d) ^ 2 = ∑ d : Fin D, (K d) ^ 2) ∧
+      (∑ d : Fin D, (c_k d + ((-B - Real.sqrt Δ) / A) * u d) ^ 2 = ∑ d : Fin D, (K d) ^ 2)) ∧
+    (∀ s : ℝ, ∑ d : Fin D, (c_k d + (-B / A) * u d) ^ 2 ≤ ∑ d : Fin D, (c_k d + s * u d) ^ 2) := by
+  intro A B C Δ
+  have hexp : ∀ s : ℝ, ∑ d : Fin D, (c_k d + s * u d) ^ 2 =
+      (∑ d : Fin D, (c_k d) ^ 2) + 2 * B * s + A * s ^ 2 := by
+    intro s
+    have h1 : ∀ d : Fin D, (c_k d + s * u d) ^ 2 =
+        (c_k d) ^ 2 + (2 * s) * (c_k d * u d) + s ^ 2 * (u d) ^ 2 := fun d => by ring
+    simp_rw [h1, Finset.sum_add_distrib, ← Finset.mul_sum]
+    change (∑ d : Fin D, (c_k d) ^ 2) + 2 * s * B + s ^ 2 * A = _
+    ring
+  have hA_ne : A ≠ 0 := hA.ne'
+  constructor
+  · intro hΔ
+    have hsq : Real.sqrt Δ ^ 2 = Δ := Real.sq_sqrt hΔ
+    constructor
+    · rw [hexp]
+      have hquad : A * ((-B + Real.sqrt Δ) / A) ^ 2 + 2 * B * ((-B + Real.sqrt Δ) / A) + C = 0 := by
+        field_simp [hA_ne]
+        nlinarith [hsq]
+      linarith
+    · rw [hexp]
+      have hquad : A * ((-B - Real.sqrt Δ) / A) ^ 2 + 2 * B * ((-B - Real.sqrt Δ) / A) + C = 0 := by
+        field_simp [hA_ne]
+        nlinarith [hsq]
+      linarith
+  · intro s
+    rw [hexp (-B / A), hexp s]
+    have hdiff : ((∑ d : Fin D, (c_k d) ^ 2) + 2 * B * s + A * s ^ 2) -
+        ((∑ d : Fin D, (c_k d) ^ 2) + 2 * B * (-B / A) + A * (-B / A) ^ 2) =
+        A * (s + B / A) ^ 2 := by
+      field_simp [hA_ne]
+      ring
+    nlinarith [sq_nonneg (s + B / A)]
+
 end STCQuant.AutoregressiveBound

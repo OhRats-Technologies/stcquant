@@ -57,7 +57,7 @@
     colback=lemmabg, colframe=lemmanavy, coltitle=white,
     fonttitle=\bfseries\footnotesize,
     title={Lemma~\thelemmacnt: #1 \hfill {\normalfont\scriptsize[\hyperref[#3]{\textcolor{white}{Proof, App.~A}}]}},
-    boxrule=0.65pt, breakable, arc=2pt,
+    boxrule=0.65pt, arc=2pt,
     left=5pt,right=5pt,top=3pt,bottom=3pt,
     toptitle=1.8pt,bottomtitle=1.8pt,
     before skip=3.5pt,after skip=3.5pt
@@ -71,7 +71,7 @@
     colback=lemmabg, colframe=lemmanavy, coltitle=white,
     fonttitle=\bfseries\small,
     title={Lemma~\thelemmacnt: #1},
-    boxrule=0.65pt, breakable, arc=2pt,
+    boxrule=0.65pt, arc=2pt,
     left=7pt,right=7pt,top=5pt,bottom=5pt,
     toptitle=2.5pt,bottomtitle=2.5pt,
     before skip=6pt,after skip=6pt
@@ -114,7 +114,7 @@
   \navitem{1}{sec:intro}{1.\ Intro}\;\textbar\;%
   \navitem{2}{sec:prior}{2.\ Related Work}\;\textbar\;%
   \navitem{3}{sec:main}{3.\ Spherical Tail-Biting Codes}\;\textbar\;%
-  \navitem{4}{sec:scaling}{4.\ Scaling \& Allocation}\;\textbar\;%
+  \navitem{4}{sec:scaling}{4.\ Scaling \& GPU Decode}\;\textbar\;%
   \navitem{5}{sec:experiments}{5.\ Experiments}\;\textbar\;%
   \navitem{6}{sec:conclusion}{6.\ Conclusion}\;\textbar\;%
   \hyperref[app:proofs]{\textcolor{black}{\ifinappendix\textbf{App.\ A: Proofs}\else App.\ A: Proofs\fi}}%
@@ -141,7 +141,7 @@
     \item\relax
     \small
     \noindent\textbf{Abstract.}\;
-    Online fixed-rate vector quantization compresses $D$-dimensional embeddings and Transformer key-value (KV) caches at inference time without dataset-specific codebook training or lookup tables. Existing algebraic constructions leave a structural gap between packing and shaping: low-dimensional lattice codes ($E_8$, $\Lambda_{16}$) tile $\mathbb{R}^D$ into fixed blocks with faceted outer boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but factors into one-dimensional marginals, forfeiting $D$-dimensional spherical shaping at high rates. We resolve both limitations via an exact algebraic bijection: half-integer Ungerboeck cosets on $\mathbb{F}_2$-invertible tail-biting trellises map nonnegative integer sequences bijectively onto closed-loop trellis paths while preserving exact Euclidean ball energy. This yields \textsc{STCQuant}, an antipodally disjoint spherical codebook $\mathcal{C}^*(D, K_{\max}) = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$ whose size depends solely on an integer energy budget $K_{\max}$ and is independent of trellis state count $S$. Paired with certified dual-bound cyclic decoding, 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction, rational optimal scaling, and continuous reverse water-filling, STCQuant operates at any real rate with zero lookup tables or calibration. On Gaussian vectors ($D{=}128, R{=}5$~bits/coord), STCQuant ($S{=}256$) reaches within $+0.086$~dB of the finite-$D$ antipodal spherical-cap bound (vs.\ $+0.68$~dB for the 24D Leech lattice). On OpenAI3-1536 retrieval ($4$~bits/coord, unbiased scaling), STCQuant ($S{=}64$) cuts inner-product MSE $2.80\times$ below Extended RaBitQ, $2.30\times$ below unbiased TurboQuant-MSE and PolarQuant, and $1.80\times$ below rotated Nested $E_8$. On 8K WikiText-103 KV caches, STCQuant ($S{=}64$) cuts next-token KL $2.2\times$--$3.8\times$ below TurboQuant-MSE and PolarQuant (even with matched key centering) and $1.6\times$--$1.7\times$ below rotated Nested $E_8$, while zero-materialization FlashDecode surpasses uncompressed FP16 SDPA latency ($1.16\times$) and KVarN ($2.44\times$) at $32\text{K}$ context.
+    We introduce \textsc{STCQuant}, an online, lookup-table-free vector quantizer for high-dimensional embeddings and Transformer key-value (KV) caches. Prior algebraic quantizers face a structural trade-off between packing and shaping: low-dimensional lattices such as $E_8$ partition vectors into small blocks with faceted boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but still factors into one-dimensional marginals and forfeits spherical shaping. STCQuant resolves both limits by aligning half-integer Ungerboeck cosets with $\mathbb{F}_2$-invertible tail-biting trellises, mapping nonnegative integer sequences bijectively onto a $D$-dimensional Euclidean ball. This unifies full-$D$ trellis packing and spherical shaping at any real rate with zero calibration, paired with certified cyclic decoding, fixed-slot Gibbs-rANS coding, and optimal per-vector scaling. On Gaussian vectors ($D{=}128, R{=}5$), STCQuant reaches within $+0.086$~dB of the finite-$D$ spherical-cap bound, while achieving the best quality scores compared to state-of-the-art methods (TurboQuant, PolarQuant, Extended RaBitQ, Nested $E_8$, and KVarN): it cuts 1536D retrieval error $1.8\times$--$2.8\times$ at $4$~bits/coord and 8K KV-cache KL $1.6\times$--$3.8\times$ below prior rotated quantizers. On GPU, zero-materialization FlashDecode surpasses uncompressed FP16 SDPA latency ($1.16\times$) at $32\text{K}$ context.
   \end{list}
   \vspace{2pt}
   \begin{center}
@@ -214,30 +214,30 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
 \end{figure*}
 
 \subsection{Cosets, Tail-Biting Closure, and Triangular Energy}\label{sec:defs}
-To combine $D$-dimensional trellis packing with exact $D$-dimensional spherical shaping, we align Ungerboeck's four scalar cosets with Euclidean energy. Fix dimension $D \ge 2$ and trellis memory $\nu \ge 1$ ($S = 2^\nu$ states in $\mathbb{F}_2^\nu$). Every coordinate is quantized onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd), partitioned modulo $8$ into four Ungerboeck cosets $\mathcal{A}_c := \{v \in \mathbb{Z} : v \equiv 2c+1 \pmod 8\}$ ($c \in \{0,1,2,3\}$). Cosets $\{0,3\}$ form \emph{Type~A} ($|v| \equiv 1,7 \pmod 8$) and $\{1,2\}$ form \emph{Type~B} ($|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) yields the exact \emph{triangular-energy identity}:
+To obtain $D$-dimensional spherical shaping from a trellis, we must count and index all trellis paths inside a Euclidean ball without searching over the trellis state graph. We achieve this by aligning Ungerboeck's four scalar cosets with integer squared energy. Fix dimension $D \ge 2$ and trellis memory $\nu \ge 1$ ($S = 2^\nu$ states in $\mathbb{F}_2^\nu$). Quantizing each coordinate onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd) partitions odd integers modulo $8$ into four Ungerboeck cosets $\mathcal{A}_c := \{v \in \mathbb{Z} : v \equiv 2c+1 \pmod 8\}$ ($c \in \{0,1,2,3\}$), grouped by magnitude into \emph{Type~A} ($\{0,3\}$, $|v| \equiv 1,7 \pmod 8$) and \emph{Type~B} ($\{1,2\}$, $|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) expresses coordinate energy purely in terms of the integer magnitude $m_t$ via the \emph{triangular-energy identity}:
 \begin{equation}\label{eq:tri_energy}
   u_t^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m_t),
   \quad
   \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
 \end{equation}
 
-In a rate-$1/2$ systematic feedback Ungerboeck trellis~\cite{ungerboeck1982channel}, each state $s_t \in \mathbb{F}_2^\nu$ emits one Type-A coset and one Type-B coset across its two outgoing branches. Consequently, any integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$ fixes the Type-A/B parity bit $\tau(m_t) := \mathbf{1}[(2m_t+1) \bmod 8 \in \{3,5\}] \in \mathbb{F}_2$, which uniquely selects both the branch bit and the sign of $v_t$. Eliminating the branch bit turns the trellis transition into a strictly $\mathbb{F}_2$-affine recursion:
+In a rate-$1/2$ systematic feedback Ungerboeck trellis~\cite{ungerboeck1982channel}, every state $s_t \in \mathbb{F}_2^\nu$ emits one Type-A coset and one Type-B coset across its two outgoing branches. Because any magnitude $m_t$ determines its Type-A/B parity bit $\tau(m_t) := \mathbf{1}[(2m_t+1) \bmod 8 \in \{3,5\}] \in \mathbb{F}_2$, knowing $m_t$ uniquely selects both the branch bit and the sign of $v_t$. Eliminating the branch bit turns the trellis evolution into an $\mathbb{F}_2$-affine recursion driven solely by the magnitude sequence:
 \begin{equation}\label{eq:affine_recurrence}
   s_{t+1} \;=\; M s_t \oplus \tau(m_t)\, b_{\mathrm{tap}},
   \qquad M \in \mathbb{F}_2^{\nu \times \nu},
 \end{equation}
-where $M$ and $b_{\mathrm{tap}}$ are determined by the feedback polynomial (explicit bit-level formulas and deployed octal taps for $\nu \in \{4,6,8\}$ appear in Appendix~\ref{app:thm1}).
+where $M$ and $b_{\mathrm{tap}}$ follow from the feedback polynomial (bit-level definitions and deployed octal taps for $\nu \in \{4,6,8\}$ appear in Appendix~\ref{app:thm1}).
 
-Let $s_{\mathrm{zero}}(m)$ be the state after $D$ steps of~\eqref{eq:affine_recurrence} from $s_0 = 0$, and let $\mathcal{T}_{\mathrm{TB}}$ denote \emph{tail-biting} (closed-loop) paths satisfying $s_D = s_0$. Closing the loop gives $s_D = M^D s_0 \oplus s_{\mathrm{zero}}(m) = s_0$, so whenever $I + M^D$ is invertible over $\mathbb{F}_2$, every magnitude sequence $m \in \mathbb{Z}_{\ge 0}^D$ fixes a unique initial state $s_0(m) = (I + M^D)^{-1} s_{\mathrm{zero}}(m)$ and defines an exact energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Imposing an integer energy budget $K_{\max} \ge 0$ yields the spherical tail-biting codebook and its antipodal double:
+Standard pinned-state trellises start at $s_0 = 0$, which restricts early coordinates and causes a $1.65\times$ boundary distortion spike (Figure~\ref{fig:mechanism}(a)). Instead, we enforce \emph{tail-biting} (closed-loop) paths $\mathcal{T}_{\mathrm{TB}}$ satisfying $s_D = s_0$. Letting $s_{\mathrm{zero}}(m)$ denote the state after $D$ steps of~\eqref{eq:affine_recurrence} from $s_0 = 0$, closing the loop gives $s_D = M^D s_0 \oplus s_{\mathrm{zero}}(m) = s_0$. Whenever $I + M^D$ is invertible over $\mathbb{F}_2$, each magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$ determines a unique closing state $s_0(m) = (I + M^D)^{-1} s_{\mathrm{zero}}(m)$ and defines an exact energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ yields the spherical tail-biting codebook and its antipodal double:
 \begin{align}
   \mathcal{C}_{\mathrm{TB}}(D, K_{\max}) &:= \Bigl\{u \in \mathcal{T}_{\mathrm{TB}} : \|u\|_2^2 \le \frac{D + 8 K_{\max}}{4}\Bigr\}, \label{eq:ctb}\\
   \mathcal{C}^*(D, K_{\max}) &:= \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max}). \label{eq:cstar}
 \end{align}
 
-Three structural properties follow immediately (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~invertibility of $I+M$ and $I+M+M^2$ suffices for all $D \in \{2^k, 3 \cdot 2^k : k \ge 1\}$; (ii)~closing the loop removes the $1.65\times$ boundary distortion spike of pinned-state trellises (Figure~\ref{fig:mechanism}(a)); and (iii)~because $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ maps $\{m : \sum_t \mathrm{tri}(m_t) \le K_{\max}\}$ bijectively onto $\mathcal{C}_{\mathrm{TB}}$, the codebook cardinality is strictly independent of state count $S$, while $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ doubles the codebook via a free sign absorbed into the stored scale.
+Three consequences follow directly (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~invertibility of $I+M$ and $I+M+M^2$ suffices for all $D \in \{2^k, 3 \cdot 2^k : k \ge 1\}$; (ii)~closing the loop restores cyclic symmetry across coordinates and removes the boundary distortion spike; and (iii)~since $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ maps $\{m : \sum_t \mathrm{tri}(m_t) \le K_{\max}\}$ bijectively onto $\mathcal{C}_{\mathrm{TB}}$, codebook size is independent of state count $S$, while $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ doubles the codebook via a free sign absorbed into the stored scalar scale.
 
 \subsection{Certified Dual-Bound Cyclic Decoding}\label{sec:dualsplit}
-Finding the nearest closed loop in $\mathcal{C}^*$ naively runs $2S$ independent $D$-step Viterbi passes (one per sign $\sigma \in \{\pm 1\}$ and starting state $s \in \mathbb{F}_2^\nu$). To avoid this $O(SD)$ cost, we split the trellis at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$. Let $d_1(\sigma, s, u)$ and $d_2(\sigma, u, s)$ be the minimum squared path costs on $[0, M_{\mathrm{mid}})$ and $[M_{\mathrm{mid}}, D)$ relative to $\sigma z$, so the exact closed-loop cost is $C(\sigma, s) := \min_u (d_1(\sigma, s, u) + d_2(\sigma, u, s))$. Adding and subtracting any midpoint potential $\phi : \{\pm 1\} \times \mathbb{F}_2^\nu \to \mathbb{R}$ decouples the two halves into the \emph{dual-split lower bound}:
+Finding the nearest closed loop in $\mathcal{C}^*$ naively requires $2S$ independent $D$-step Viterbi passes (one per sign $\sigma \in \{\pm 1\}$ and starting state $s \in \mathbb{F}_2^\nu$). To eliminate this $O(SD)$ bottleneck without sacrificing optimality, we split the closed loop at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$ and introduce a shared midpoint potential $\phi : \{\pm 1\} \times \mathbb{F}_2^\nu \to \mathbb{R}$. Writing $d_1(\sigma, s, u)$ and $d_2(\sigma, u, s)$ for the minimum squared path costs on $[0, M_{\mathrm{mid}})$ and $[M_{\mathrm{mid}}, D)$ relative to $\sigma z$, the exact closed-loop cost is $C(\sigma, s) := \min_u (d_1(\sigma, s, u) + d_2(\sigma, u, s))$. Adding $+\phi$ to the first half and $-\phi$ to the second half decouples the two halves into the \emph{dual-split lower bound}:
 \begin{equation}\label{eq:dualsplit_lb}
 \begin{aligned}
   L_\phi(\sigma, s) :={}& \min_{u}\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) \\
@@ -245,12 +245,12 @@ Finding the nearest closed loop in $\mathcal{C}^*$ naively runs $2S$ independent
 \end{aligned}
 \end{equation}
 
-Because $\phi$ cancels at every matched midpoint $u = v$, $L_\phi(\sigma, s) \le C(\sigma, s)$ always holds, with equality whenever both halves select the same midpoint (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}). Choosing $\phi$ as half the difference of open-boundary backward and forward costs at $M_{\mathrm{mid}}$ computes $L_\phi(\sigma, s)$ for all $2S$ loops in just two half-passes. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current feasible upper bound $U$) is pruned without verification, certifying $U \le (1+\delta)\min_{\sigma, s} C(\sigma, s)$ for every $\delta \ge 0$. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ closed loops are pruned ($2.46$ loops verified per vector at $\delta{=}0$, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
+Because $\phi$ cancels on every matched midpoint $u = v$, $L_\phi(\sigma, s) \le C(\sigma, s)$ always holds, with equality whenever both halves choose the same midpoint (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}). Setting $\phi$ to half the difference of open-boundary backward and forward costs at $M_{\mathrm{mid}}$ computes $L_\phi(\sigma, s)$ for all $2S$ loops in just two half-passes. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current feasible upper bound $U$) is safely pruned, certifying $U \le (1+\delta)\min_{\sigma, s} C(\sigma, s)$ for every $\delta \ge 0$. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ closed loops are pruned ($2.46$ loops verified per vector, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
 
-\subsection{Ball Encoding, Gibbs-rANS, and Zero-Materialization Decode}\label{sec:codec}
-For any target rate $R > 0$, we choose the largest $K_{\max}$ satisfying $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$ via exponentially tilted FFT convolution ($<10^{-10}$~bit error), providing continuous $1/D$-bit granularity. To encode a rotated vector $y \in \mathbb{R}^D$ onto ball radius $R_{\max} := \sqrt{(D + 8K_{\max})/4}$, each sign runs cyclic decoding at radial scale $\alpha_0 = R_{\max}/\|y\|_2$; any overflowing path ($K(u) > K_{\max}$) bisects $\alpha \in [0, \alpha_0]$ and keeps the highest cosine-alignment feasible codeword $u_\sigma \in \mathcal{C}_{\mathrm{TB}}$.
+\subsection{Ball Encoding and Fixed-Slot Gibbs-rANS}\label{sec:codec}
+Because the ball size $|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})|$ depends only on $K_{\max}$, STCQuant hits any real target rate $R > 0$ at $1/D$-bit granularity by picking the largest $K_{\max}$ with $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$ via exponentially tilted FFT convolution ($<10^{-10}$~bit error). To encode a rotated vector $y \in \mathbb{R}^D$ onto ball radius $R_{\max} := \sqrt{(D + 8K_{\max})/4}$, each sign runs cyclic decoding at radial scale $\alpha_0 = R_{\max}/\|y\|_2$; if a decoded path overflows ($K(u) > K_{\max}$), bisection on $\alpha \in [0, \alpha_0]$ finds the highest cosine-alignment feasible codeword $u_\sigma \in \mathcal{C}_{\mathrm{TB}}$.
 
-Offline, $m = (|2u|-1)/2$ can be indexed with zero rate overhead via Schalkwijk enumerative coding~\cite{schalkwijk1972algorithm}, but unranking requires $RD$-bit big integers. For fast GPU decompression without big integers or a $D \times K_{\max}$ table, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB 1D maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
+In principle, the magnitude sequence $m = (|2u|-1)/2$ can be indexed with zero rate overhead via Schalkwijk enumerative coding~\cite{schalkwijk1972algorithm}, but unranking requires $RD$-bit big-integer arithmetic and a $D \times K_{\max}$ table. To achieve fast fixed-width integer decoding without big integers, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB 1D maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
 
 \begin{lemmabox}{Deterministic Fixed-Slot 32-Bit Gibbs-rANS}{lem:gibbs_rans}{proof:lem_rans}
 For every $m \in \mathbb{Z}_{\ge 0}^D$ with $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ and quantized frequencies $f_a \ge 1$ ($\sum_a f_a = Q$) satisfying $f_a L \le x_{\mathrm{ren}} Q$, integer rANS is bijective and obeys
@@ -258,21 +258,16 @@ $x_D \cdot B^{\sum_t r_t} \le x_0 (1 + Q/L)^D \prod_{t=0}^{D-1} (Q / f_{m_t})$
 for any renormalization radix $B$ with $Q \mid B$ and $B \mid L$, yielding a deterministic fixed byte-slot ceiling with zero overflow exceptions and strictly 32-bit arithmetic.
 \end{lemmabox}
 
-Three algebraic morphisms turn Lemma~\ref{lem:gibbs_rans} into zero-materialization GPU attention (full derivations in Appendix~\ref{app:rans}):
-\begin{enumerate}
-  \item \textbf{Header $s_0$ and $K{=}8$ superposition:} Storing $s_0(m)$ in the slot header removes Pass~1 entirely, and $\mathbb{F}_2$-linearity of~\eqref{eq:affine_recurrence} collapses every $8$ trellis steps into a single XOR lookup $\mathrm{Hom}_{S8}[s_t] \oplus \mathrm{Hom}_{T8}[\tau_{t:t+7}]$, reconstructing $u$ in $O(D)$ register operations with no Viterbi search.
-  \item \textbf{Two-symbol word-renormalized FlashDecode:} Setting $Q{=}2048, B{=}L{=}65536$ in Lemma~\ref{lem:gibbs_rans} decodes two symbols per 16-bit word renormalization ($48$~B/vec at $D{=}128, R{=}2$ in a warp-tiled L1 layout), halving the serial rANS chain and fusing directly with offline-absorbed Hadamard weights ($W_v' = (I \otimes H_D)W_v$, $W_o' = W_o(I \otimes H_D)$) so compressed K and V are decoded straight into registers without HBM materialization.
-  \item \textbf{STCQuant-Turbo (zero-rANS mode):} For prefill-bound workloads where exact-ball bisection is costly, replacing half-integers with universal $S^{D-1}$-optimal $2^R$-level magnitudes preserves the tail-biting bijection and antipodal disjointness identically while eliminating both rANS and bisection ($35$~B/vec $= 2.1875$~bpe at $D{=}128$).
-\end{enumerate}
+Because $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ uniformly bounds inverse Gibbs probabilities, every vector fits a fixed byte slot with zero overflow checks; Section~\ref{sec:gpu_decode} fuses this layout into GPU attention.
 
 % ==============================================================================
-\section{Preconditioning, Scaling, and Rate Allocation}\label{sec:scaling}
+\section{Scaling, Rate Allocation, and Zero-Materialization GPU Decoding}\label{sec:scaling}
 % ==============================================================================
-\paragraph{Zero-Storage Orthonormal Preconditioning.}
-To whiten coordinates with zero stored rotation matrices, we apply the normalized Fast Walsh--Hadamard Transform (FWHT) $H_D$ for $D = 2^k$ (optimal incoherence $1/\sqrt{D}$ in $O(D \log D)$ time) and the Kronecker reflector $Q_D = H_3 \otimes H_{D/3}$ ($H_3 = I_3 - \tfrac{2}{3}\mathbf{1}\mathbf{1}^\top$, incoherence $2/\sqrt{3D}$) for $D = 3 \cdot 2^k$. A two-stage randomized Hadamard transform $H_D \Sigma_2 H_D \Sigma_1$ suppresses single-coordinate spikes and fuses into a single register/SRAM butterfly kernel (exact norm-preserving involution, Appendix~\ref{app:aux}). For Transformer keys, subtracting a per-head prefix mean $c_K$ before quantization preserves softmax attention identically while removing common-mode DC energy at zero extra bits.
 
-\paragraph{Rational Optimal Scaling.}
-Given rotated vector $y \in \mathbb{R}^D$ and unscaled codeword $c \in \mathcal{C}^*$ ($\langle y, c\rangle > 0$, squared cosine alignment $\rho := \langle y, c\rangle^2 / (\|y\|_2^2 \|c\|_2^2)$), let $\mathrm{NMSE}(s) := \|sc - y\|_2^2 / \|y\|_2^2$ and $\mathrm{Bias}(s) := (\langle y, sc\rangle - \|y\|_2^2)/\|y\|_2^2$. Decoupling the single stored scalar scale smoothly navigates MSE optimality, norm preservation, and zero-bias inner-product estimation at zero extra bits:
+\subsection{Preconditioning and Rational Optimal Scaling}\label{sec:precond_scaling}
+Spherical quantization is most effective when coordinate energy is spread evenly across dimensions. To whiten inputs with zero stored rotation matrices, we apply the normalized Fast Walsh--Hadamard Transform (FWHT) $H_D$ for $D = 2^k$ (optimal incoherence $1/\sqrt{D}$ in $O(D \log D)$ time) and the Kronecker reflector $Q_D = H_3 \otimes H_{D/3}$ ($H_3 = I_3 - \tfrac{2}{3}\mathbf{1}\mathbf{1}^\top$, incoherence $2/\sqrt{3D}$) for $D = 3 \cdot 2^k$. A two-stage randomized Hadamard transform $H_D \Sigma_2 H_D \Sigma_1$ suppresses isolated spikes in a single fused register/SRAM butterfly kernel (Appendix~\ref{app:aux}). For Transformer keys, subtracting a per-head prefix mean $c_K$ before quantization leaves softmax attention invariant while removing common-mode DC energy at zero extra bits.
+
+Once a rotated vector $y \in \mathbb{R}^D$ is mapped to an unscaled codeword $c \in \mathcal{C}^*$ ($\langle y, c\rangle > 0$, squared cosine alignment $\rho := \langle y, c\rangle^2 / (\|y\|_2^2 \|c\|_2^2)$), downstream tasks prioritize either minimal MSE or unbiased inner products. Writing $\mathrm{NMSE}(s) := \|sc - y\|_2^2 / \|y\|_2^2$ and $\mathrm{Bias}(s) := (\langle y, sc\rangle - \|y\|_2^2)/\|y\|_2^2$, decoupling the stored scalar scale traverses this frontier with zero overhead:
 
 \begin{lemmabox}{Rational Optimal Scaling \& Joint Pareto Wall}{lem:conformal}{proof:lem_conf}
 For every bias weight $\mu \in [0, \infty]$, $J_\mu(s) := \mathrm{NMSE}(s) + \mu\,\mathrm{Bias}(s)^2$ is uniquely minimized by
@@ -282,21 +277,33 @@ For every bias weight $\mu \in [0, \infty]$, $J_\mu(s) := \mathrm{NMSE}(s) + \mu
 attaining $W(R, \mu) := \frac{4^{-R}(1+\mu)}{1 + \mu - \mu 4^{-R}}$ when $1-\rho \ge 4^{-R}$ ($\mu{=}0$ recovers $s_{\mathrm{mse}}$ and $4^{-R}$; $\mu \to \infty$ recovers zero-bias $s_{\mathrm{ip}}$ and unbiased floor $1/(4^R-1)$).
 \end{lemmabox}
 
-\paragraph{Continuous All-Rate Reverse Water-Filling.}
-Because STCQuant supports $1/D$-bit rate steps, heterogeneous components (keys vs.\ values, or Transformer layers) with sensitivities $\lambda_1, \dots, \lambda_n > 0$ can be allocated directly on the continuous rate-distortion frontier:
+\subsection{Continuous Reverse Water-Filling}\label{sec:waterfilling}
+In Transformer KV caches, keys and values (as well as different layers) have markedly unequal quantization sensitivities. Because STCQuant supports $1/D$-bit rate steps, heterogeneous components with sensitivities $\lambda_1, \dots, \lambda_n > 0$ can be allocated directly along the continuous rate-distortion frontier:
 
 \begin{lemmabox}{Exact All-Rate Reverse Water-Filling}{lem:waterfilling}{proof:lem_wf}
 For water level $\theta > 0$, $d_i^*(\theta) := \min(\lambda_i, \theta)$ and $r_i^*(\theta) := \tfrac{1}{2}\log_2(\lambda_i / d_i^*(\theta))$ uniquely minimize $\sum_i d_i$ over all feasible $0 < d_i \le \lambda_i$ with $\sum_i \tfrac{1}{2}\log_2(\lambda_i / d_i) \le \sum_i r_i^*(\theta)$, solvable in $O(n \log n)$ with natural zero-bit pruning.
 \end{lemmabox}
 
-For global key/value ratio $\gamma = A_K/A_V$ under $D(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$, two probes recover $\gamma$ in closed form. When per-layer sensitivities $\hat{g}_l$ come from single-pass gradients, we apply shrinkage $\hat{g}_l^{0.5}$ to damp estimator bias relative to the noiseless optimum $p{=}1$.
+For global key/value sensitivity ratio $\gamma = A_K/A_V$ under $D(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$, two probes recover $\gamma$ in closed form. When per-layer sensitivities $\hat{g}_l$ are estimated from single-pass gradients, we apply shrinkage $\hat{g}_l^{0.5}$ to damp estimator bias relative to the noiseless optimum $p{=}1$.
 
-\paragraph{Autoregressive Magnitude Control and Non-Gaussian KL.}
-Recent work~\cite{muller2026kvarn} identifies per-token magnitude error $E_M = (\|y\|_2 - \|\hat{y}\|_2)^2$ as a primary driver of autoregressive KV-cache drift. Per-token spherical scaling controls $E_M$ analytically without Sinkhorn normalization or Gaussian assumptions:
+\subsection{Autoregressive Magnitude Control}\label{sec:ar_mag}
+Recent work~\cite{muller2026kvarn} shows that per-token magnitude error $E_M = (\|y\|_2 - \|\hat{y}\|_2)^2$ drives long-context KV-cache drift in autoregressive decoding. Per-token spherical scaling controls $E_M$ analytically without Sinkhorn iterations or Gaussian distributional assumptions:
 
-\begin{lemmabox}{Magnitude Control, Scale Invariance, and Non-Gaussian KL}{lem:autoregressive}{proof:lem_ar}
-For any rotated vector $y \in \mathbb{R}^D \setminus \{0\}$ and codeword $c \in \mathcal{C}^*$ with cosine alignment $a = \langle y, c\rangle/(\|y\|_2\|c\|_2) \in (0, 1)$: (i) under $s^*(0)$, $E_M / E_T = (1-a)/(1+a) \le \tfrac{4}{9}\mathrm{NMSE}$ for $a \ge \tfrac{1}{2}$, and both $\mathrm{NMSE}$ and $E_M/E_T$ are invariant to arbitrary per-token scaling $\alpha > 0$; (ii) setting $\mu_{\mathrm{norm}} = 1/a$ gives $s^*(\mu_{\mathrm{norm}}) = \|y\|_2/\|c\|_2$ with exact $E_M \equiv 0$; (iii) without any Gaussian assumption on keys or queries, softmax attention satisfies $\mathrm{KL}(p\|\hat{p}) \le \frac{\|q\|_2^2}{2D} \max_i \|K_i - \hat{K}_i\|_2^2$.
+\begin{lemmabox}{Magnitude Control, Affine Norm Preservation, and Non-Gaussian KL}{lem:autoregressive}{proof:lem_ar}
+For any rotated vector $y \in \mathbb{R}^D \setminus \{0\}$ and codeword $c \in \mathcal{C}^*$ with cosine alignment $a = \langle y, c\rangle/(\|y\|_2\|c\|_2) \in (0, 1)$: (i) under $s^*(0)$, $E_M / E_T = (1-a)/(1+a) \le \tfrac{4}{9}\mathrm{NMSE}$ for $a \ge \tfrac{1}{2}$, and both $\mathrm{NMSE}$ and $E_M/E_T$ are invariant to arbitrary per-token scaling $\alpha > 0$; (ii) setting $\mu_{\mathrm{norm}} = 1/a$ gives $s^*(\mu_{\mathrm{norm}}) = \|y\|_2/\|c\|_2$ with exact $E_M \equiv 0$, and for prefix-centered keys $\hat{K} = c_K + s u$, the closed-form quadratic root $s_{\mathrm{aff}} = (-B \pm \sqrt{\Delta})/A$ ($A{=}\|u\|_2^2, B{=}\langle c_K, u\rangle, \Delta{=}B^2 - A(\|c_K\|_2^2 - \|K\|_2^2) \ge 0$) preserves $\|\hat{K}\|_2 = \|K\|_2$ identically at zero extra bits (falling back to $s_{\min} = -B/A$ if $\Delta < 0$); (iii) without Gaussian assumptions, softmax attention satisfies $\mathrm{KL}(p\|\hat{p}) \le \frac{\|q\|_2^2}{2D} \max_i \|K_i - \hat{K}_i\|_2^2$.
 \end{lemmabox}
+
+\subsection{Zero-Materialization GPU Decoding}\label{sec:gpu_decode}
+Three lightweight systems techniques turn the fixed-slot code of Lemma~\ref{lem:gibbs_rans} into a zero-materialization GPU attention kernel that reads compressed keys and values directly into registers (algebraic derivations and exact integer parameters appear in Appendix~\ref{app:rans}):
+
+\paragraph{Header state caching and 8-step $\mathbb{F}_2$-linear superposition.}
+Although the closing state $s_0(m)$ is uniquely determined by $m$, computing it at decode time would require an extra pass over all $D$ coordinates. Storing $s_0(m)$ directly in the fixed slot header eliminates that first pass completely. Moreover, because the trellis transition~\eqref{eq:affine_recurrence} is linear over $\mathbb{F}_2$, every eight consecutive steps collapse into a single XOR of two tiny L1-resident lookup tables (one indexed by the current state and one by the 8-bit magnitude parity word), reconstructing signed coordinates in $O(D)$ register operations with no Viterbi search.
+
+\paragraph{Two-symbol FlashDecode and absorbed Hadamard weights.}
+Instantiating Lemma~\ref{lem:gibbs_rans} with 16-bit word renormalization decodes two magnitude symbols per renormalization step inside a warp-tiled L1 layout, halving the serial rANS dependency chain while preserving full spherical shaping. In addition, because the Hadamard transform is orthogonal, absorbing it offline into the value and output projection matrices leaves attention outputs mathematically identical and removes the online inverse transform on values. Together, these allow our FlashDecode kernel to decompress keys and values on the fly inside registers and compute attention directly, avoiding HBM materialization of unpacked FP16 KV tensors.
+
+\paragraph{Zero-rANS STCQuant-Turbo for prefill-bound workloads.}
+When fast encoding is prioritized over exact spherical shaping, replacing the half-integer grid with a fixed $2^R$-level magnitude alphabet preserves the exact tail-biting bijection and antipodal disjointness while removing both rANS entropy coding and ball-radius bisection. This provides a fast pure-register operating point that packs even tighter than 2-bit scalar caches while retaining trellis packing gains (Appendix~\ref{app:rans}).
 
 % ==============================================================================
 \section{Experiments}\label{sec:experiments}
@@ -310,7 +317,7 @@ All experiments ran on one NVIDIA RTX~3090 (24~GB) using STCQuant at exact $\del
 \end{itemize}
 
 \subsection{Gaussian Rate-Distortion \& GPU Latency}\label{sec:exp_synth}
-Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) report fixed-rate Gaussian distortion across $D \in \{64, 128, 256, 1536\}$ and $S \in \{16, 64, 256\}$. Every entry surpasses the asymptotic Zador--Gersho limits of $E_8$ ($+1.38$~dB), $\Lambda_{16}$ ($+0.93$~dB), and $\Lambda_{24}$ ($+0.68$~dB). At $D{=}128, R{=}5$, STCQuant with $S{=}64$ and $S{=}256$ reaches $+0.017$~dB and $-0.038$~dB relative to $4^{-R}$, placing them $+0.141$~dB and $+0.086$~dB ($1.020\times$) above $\mathrm{SphLB}_2$ ($-0.124$~dB vs.\ $4^{-R}$). At $D{=}1536, R{=}4$, STCQuant ($S{=}64$) achieves $+0.253$~dB ($<0.003$~dB shaping loss).
+Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) evaluate fixed-rate Gaussian distortion across $D \in \{64, 128, 256, 1536\}$ and $S \in \{16, 64, 256\}$. Every configuration surpasses the asymptotic Zador--Gersho limits of $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$; at $D{=}128, R{=}5$, STCQuant ($S{=}256$) reaches within $+0.086$~dB ($1.020\times$) of $\mathrm{SphLB}_2$, while at $D{=}1536$ the remaining shaping loss drops below $0.003$~dB.
 
 \begin{table}[t]
   \centering
@@ -339,7 +346,7 @@ Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) report fixed-rate Gaussian 
   \label{fig:rd}
 \end{figure*}
 
-Table~\ref{tab:latency} reports head-to-head RTX~3090 encode and decompression latency at $R{=}3$. With our fused butterfly transform ($0.145$~ms for $65{,}536 \times 128$) and fused 32-bit Gibbs-rANS + $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), STCQuant ($S{=}64$) decompresses packed fixed-slot bytes directly to float32 vectors in $1.16$~ms ($56.5\text{M}$~vecs/s) at $D{=}128$ (faster than PolarQuant at $1.19$~ms) and $1.01$~ms ($4.04\text{M}$~vecs/s, $3.094$~bits/coord slot) at $D{=}1536$ (faster than both TurboQuant-MSE at $1.14$~ms and PolarQuant at $1.73$~ms). Offline single-core Schalkwijk coding (384-bit, $0.000$ overhead) takes $37.9$/$39.1\,\mu$s/vec, whereas GPU Gibbs-rANS packing takes $0.37$~ms ($177.6\text{M}$~vecs/s). On the encode side, exact cyclic Viterbi runs at $4.36\text{M}$~vecs/s ($D{=}128, S{=}64$), while full multi-step boundary bisection runs at $0.42\text{M}$~vecs/s ($28\times$--$288\times$ slower than scalar TurboQuant-MSE). Exact STCQuant therefore targets write-once/read-many retrieval and decode-bound long-context KV caches; for prefill-bound workloads, zero-rANS STCQuant-Turbo eliminates bisection and encodes $2.57\times$--$4.72\times$ faster than KVarN (Table~\ref{tab:flashdecode}).
+Table~\ref{tab:latency} and Figure~\ref{fig:mechanism}(b) compare RTX~3090 encode and decompression throughput at $R{=}3$. Fused 32-bit Gibbs-rANS and $O(D)$ trellis reconstruction makes STCQuant ($S{=}64$) faster to decompress than PolarQuant at $D{=}128$ and faster than both TurboQuant-MSE and PolarQuant at $D{=}1536$, replacing offline big-integer Schalkwijk unranking ($39.1\,\mu$s/vec on CPU) with sub-millisecond GPU unpacking. Because full ball-radius bisection incurs higher encode cost than scalar quantizers, exact STCQuant targets write-once/read-many retrieval and decode-bound long-context KV caches, whereas prefill-bound workloads can switch to zero-rANS STCQuant-Turbo (Table~\ref{tab:flashdecode}).
 
 \begin{table*}[t]
   \centering
@@ -361,7 +368,7 @@ Table~\ref{tab:latency} reports head-to-head RTX~3090 encode and decompression l
 \end{table*}
 
 \subsection{High-Dimensional Retrieval (OpenAI3-1536)}\label{sec:exp_openai}
-Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product retrieval on OpenAI3-1536. Zero-matrix $H_3 \otimes H_{512}$ matches dense Haar $D_{\mathrm{prod}}$ within $0.033\%$ at every rate ($0.009\%$ at $R{=}4$). At $R{=}4.000$~bits/coord, STCQuant ($S{=}64$) sits within $1.049\times$ ($+0.21$~dB) of the unbiased Shannon floor $D_{\mathrm{prod}}^* = 2.553 \times 10^{-6}$. All 1D scalar and polar baselines (Extended RaBitQ, unbiased TurboQuant-MSE, and 9-level PolarQuant) cluster at $2.30\times$--$2.80\times$ above STCQuant, tracking the 1D Panter--Dite gap ($2.72\times$), while rotated 8D Nested $E_8$ sits at $1.80\times$ above STCQuant. Note that $\mathrm{TurboQuant}_{\mathrm{prod}}$ sits $4.8\times$ above STCQuant on isotropic unit queries in Figure~\ref{fig:hero}(a) ($1.285\mathrm{e}{-5}$ vs.\ $2.702\mathrm{e}{-6}$) but $13.1\times$ above STCQuant on OpenAI3-1536 ($3.503\mathrm{e}{-5}$ vs.\ $2.677\mathrm{e}{-6}$), because real semantic queries have large inner products with neighbors, amplifying 1-bit QJL residual variance.
+Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product retrieval on OpenAI3-1536. Zero-matrix $H_3 \otimes H_{512}$ preconditioning matches dense Haar rotations within $0.033\%$ across all rates, and at $R{=}4$ STCQuant ($S{=}64$) sits within $1.05\times$ ($+0.21$~dB) of the unbiased Shannon wall while achieving the highest R@1 and R@10. All scalar and polar baselines cluster $2.3\times$--$2.8\times$ above STCQuant (and rotated Nested $E_8$ sits $1.8\times$ higher), while $\mathrm{TurboQuant}_{\mathrm{prod}}$ degrades further on real semantic queries because large true inner products amplify its 1-bit residual variance.
 
 \begin{table*}[t]
   \centering
@@ -389,7 +396,7 @@ Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product
 \end{table*}
 
 \subsection{Transformer KV-Cache Compression}\label{sec:exp_llm}
-Table~\ref{tab:llms} compares strictly \emph{uniform}, zero-calibration STCQuant ($S{=}64$) against Haar-rotated TurboQuant-MSE, TurboQuant-Outlier, PolarQuant ($L{=}7$), and Rotated Nested $E_8$ across three matched rate tiers ($\approx 3.1$, $3.6$, and $4.1$~bits/coord). On Qwen3-4B, even when baselines receive identical prefix key centering (``+center''), uniform STCQuant cuts WikiText-103 KL by $3.04\times$ below TurboQuant-MSE and $2.24\times$ below PolarQuant at $3.1$b, $3.27\times$ below PolarQuant at $3.6$b, and $3.76\times$ / $3.22\times$ below TurboQuant-MSE / PolarQuant at $4.1$b. On Llama-3.1-8B, uniform STCQuant cuts WikiText-103 KL by $2.83\times$ / $2.92\times$ at $3.1$b, $2.15\times$ below higher-rate $3.75$b TurboQuant-Outlier while using $3.59$b, and $1.57\times$--$1.72\times$ below Rotated Nested $E_8$ across every matched rate. As a separate calibrated ablation, enabling per-layer Fisher water-filling ($p{=}0.5$, Lemma~\ref{lem:waterfilling}) further lowers WikiText-103 KL to $0.03087$ on Qwen3-4B ($3.09$b) and $0.00804$ / $0.00521$ on Llama-3.1-8B ($3.59$b / $4.01$b).
+Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuant ($S{=}64$) across three matched rate tiers on Qwen3-4B and Llama-3.1-8B. Even when baselines receive identical prefix key centering (``+center''), uniform STCQuant cuts WikiText-103 KL $2.2\times$--$3.8\times$ below TurboQuant-MSE and PolarQuant and $1.6\times$--$1.7\times$ below rotated Nested $E_8$, while outperforming higher-rate TurboQuant-Outlier at a lower bit budget. As a separate calibrated ablation, per-layer Fisher water-filling ($p{=}0.5$, Lemma~\ref{lem:waterfilling}) further lowers WikiText-103 KL by up to $10\%$ on selected tiers (e.g., Llama-3.1-8B at $3.59$b).
 
 \begin{table*}[t]
   \centering
@@ -449,16 +456,14 @@ Table~\ref{tab:llms} compares strictly \emph{uniform}, zero-calibration STCQuant
   \centering
   \includegraphics[width=0.99\textwidth]{figures/fig_kvarn_systems.pdf}
   \vspace{-4pt}
-  \caption{\textbf{Head-to-head magnitude control, long-context KL drift, and FlashDecode latency vs.\ KVarN~\cite{muller2026kvarn}.} \textbf{(a)}~Per-token key norm-error density on $552{,}960$ Qwen3-4B keys ($4\text{K}$ WikiText-103): STCQuant 2b ($\mu{=}0$) halves mean absolute norm error below KVarN 2b ($0.516$ vs.\ $1.010$; KIVI $1.969$), while $\mu_{\mathrm{norm}} = 1/a$ (Lemma~\ref{lem:autoregressive}) collapses norm error to exact $0.000$. \textbf{(b)}~1K--16K Qwen3-4B pseudo-decode KL accumulation ($S{=}128, R{=}128$, 1K-token rolling window): exact STCQuant 2b holds cumulative 16K KL to $0.0494$ ($1.50\times$ below KVarN 2b at $0.0741$ and $2.04\times$ below KIVI 2b at $0.1008$). \textbf{(c)}~Idle-GPU RTX~3090 GQA-4 FlashDecode latency ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16): zero-materialization STCQuant (2-Sym exact, $48$~B/vec) and STCQuant-Turbo ($35$~B/vec) surpass both KVarN 2b ($2.44\times$ / $3.35\times$) and native FP16 SDPA ($1.16\times$ / $1.60\times$) at $32\text{K}$ context.}
+  \caption{\textbf{Head-to-head magnitude control, long-context KL drift, and FlashDecode latency vs.\ KVarN~\cite{muller2026kvarn}.} \textbf{(a)}~Per-token key norm-error density on $552{,}960$ Qwen3-4B keys ($4\text{K}$ WikiText-103): affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) hits exact $0.000$ norm error on $99.0\%$ of keys ($p_{99}{=}0.000$, mean $|\Delta|{=}0.004$ vs.\ KVarN $1.010$ and KIVI $1.969$; total MSE $32.25$ vs.\ KVarN $50.22$). \textbf{(b)}~1K--16K Qwen3-4B pseudo-decode KL accumulation ($S{=}128, R{=}128$, 1K-token rolling window): exact STCQuant 2b holds cumulative 16K KL to $0.0494$ ($1.50\times$ below KVarN 2b at $0.0741$ and $2.04\times$ below KIVI 2b at $0.1008$). \textbf{(c)}~Idle-GPU RTX~3090 GQA-4 FlashDecode latency ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16): zero-materialization STCQuant (2-Sym exact, $48$~B/vec) and STCQuant-Turbo ($35$~B/vec) surpass both KVarN 2b ($2.44\times$ / $3.35\times$) and native FP16 SDPA ($1.16\times$ / $1.60\times$) at $32\text{K}$ context.}
   \label{fig:kvarn}
   \vspace{-4pt}
 \end{figure*}
 
-Figure~\ref{fig:kvarn} evaluates STCQuant head-to-head against KVarN's exact 8-iteration log-domain dual-scale normalization and chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. In Panel~(a), across $552{,}960$ real Qwen3-4B keys, STCQuant 2b ($2.125$b effective, $\mu{=}0$) halves mean per-token norm error relative to KVarN 2b ($2.25$b) without Sinkhorn iterations ($0.516$ vs.\ $1.010$; KIVI $1.969$), while setting $\mu_{\mathrm{norm}} = 1/a$ (Lemma~\ref{lem:autoregressive}) eliminates norm error identically ($0.0000$ mean error, $E_M/E_T = 0.0000$ vs.\ KVarN $0.0283$). On heavy-tailed synthetic tiles, STCQuant 2b likewise cuts NMSE $3.33\times$ below KVarN 2b ($0.0654$ vs.\ $0.2179$; KIVI $0.7993$).
+Figure~\ref{fig:kvarn}(a)--(b) compares STCQuant against KVarN's 8-iteration dual-scale normalization and chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. Across $552{,}960$ Qwen3-4B keys, affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) hits exact $0.000$ norm error on $99.03\%$ of tokens ($p_{99}{=}0.000$, mean $|\Delta|{=}0.0041$, $247\times$ below KVarN's $1.010$) while keeping total MSE $1.56\times$ lower than KVarN ($32.25$ vs.\ $50.22$) without Sinkhorn iterations. Over $1\text{K}$--$16\text{K}$ pseudo-decode rollout, exact STCQuant 2b maintains the lowest cumulative KL ($1.50\times$ below KVarN 2b and $2.04\times$ below KIVI 2b), while on 8K WikiText-103 and 4K GSM8K it cuts KL $1.6\times$--$1.9\times$ below KVarN 2b under $S{=}128, R{=}128$ and $1.9\times$--$2.5\times$ when all tokens are quantized.
 
-Panel~(b) tracks 1K--16K pseudo-decode KL accumulation on Qwen3-4B under KVarN's $S{=}128, R{=}128$ layout: exact STCQuant 2b stays uniformly lowest across the full 16K span (cumulative KL $0.0494$ vs.\ $0.0741$ for KVarN 2b and $0.1008$ for KIVI 2b, a $1.50\times$--$2.04\times$ drift reduction), while zero-rANS STCQuant-Turbo ($0.0936$) improves on KIVI 2b at maximum speed. At 8K WikiText-103 / 4K GSM8K, STCQuant ($2.125$b) cuts KL by $1.63\times$ / $1.59\times$ below KVarN 2b on Qwen3-4B ($1.67\times$ / $1.88\times$ on Llama-3.1-8B) under $S{=}128, R{=}128$, widening to $1.90\times$--$2.53\times$ when all tokens are quantized ($S{=}0, R{=}0$).
-
-Panel~(c) and Table~\ref{tab:flashdecode} quantify the explicit rate-latency tradeoff on an idle RTX~3090 ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16). Exact two-symbol warp-tiled STCQuant uses $48$~B/vec ($46$~B payload $+ 2$~B scale $= 3.00$~bpe vs.\ KVarN's $36$~B/vec) to retain zero shaping loss while cutting GQA-4 FlashDecode latency $1.60\times$--$2.44\times$ below KVarN at $8\text{K}$--$32\text{K}$ and beating native FP16 SDPA at $16\text{K}$ ($1.01\times$) and $32\text{K}$ ($1.16\times$). Conversely, zero-rANS STCQuant-Turbo fits in $35$~B/vec ($2.19$~bpe $<$ KVarN's $36$~B/vec) and beats KVarN on both 128-token encode ($2.57\times$--$4.72\times$ faster) and $4\text{K}$--$32\text{K}$ FlashDecode ($1.37\times$--$3.35\times$ faster; $1.60\times$ faster than FP16 SDPA at $32\text{K}$).
+Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} expose the practical rate-latency tradeoff on an idle RTX~3090. Exact two-symbol warp-tiled STCQuant pays a modest fixed-slot overhead ($48$~B/vec vs.\ KVarN's $36$~B/vec) to preserve full spherical shaping while beating KVarN by $1.6\times$--$2.4\times$ at $8\text{K}$--$32\text{K}$ and surpassing native FP16 SDPA at $16\text{K}$--$32\text{K}$ ($1.16\times$ at $32\text{K}$). Conversely, zero-rANS STCQuant-Turbo fits in a smaller $35$~B/vec footprint than KVarN while accelerating both 128-token encoding ($2.6\times$--$4.7\times$) and $4\text{K}$--$32\text{K}$ FlashDecode ($1.4\times$--$3.4\times$; $1.60\times$ faster than FP16 SDPA at $32\text{K}$).
 
 \begin{table*}[t]
   \centering
@@ -605,13 +610,16 @@ Inducting over $t = 0, \dots, D-1$ gives
 For the maximum-entropy Gibbs distribution $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$, $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ uniformly bounds $\prod_t (Q / f_{m_t})$, yielding a deterministic fixed byte-slot ceiling with zero overflow exceptions and strictly 32-bit unsigned integer arithmetic (with $B = 2^8$ for single-byte renorm and $B = 2^{16}$ for two-symbol word renorm).
 \end{proof}
 
+\paragraph{Two-Symbol Word-Renormalized Layout.}
+Setting $Q{=}2048$ and $B{=}L{=}65536$ in Lemma~\ref{lem:gibbs_rans} decodes two symbols per 16-bit word renormalization inside a warp-tiled L1 layout ($48$~B/vec $= 46$~B payload $+ 2$~B scale at $D{=}128, R{=}2$), halving the serial rANS dependency chain while retaining zero shaping loss.
+
 \paragraph{$K{=}8$ $\mathbb{F}_2$-Superposition.}
 Iterating the $\mathbb{F}_2$-affine update~\eqref{eq:affine_recurrence} across $K$ steps from state $s_t$ with input bits $\tau_{t:t+K-1} \in \mathbb{F}_2^K$ separates linearly into homogeneous and forced components:
 \[
   s_{t+K} \;=\; M^K s_t \;\oplus\; \bigoplus_{j=0}^{K-1} \tau_{t+j}\, M^{K-1-j} b_{\mathrm{tap}}
   \;=\; \mathrm{Hom}_{S K}[s_t] \;\oplus\; \mathrm{Hom}_{T K}[\tau_{t:t+K-1}].
 \]
-Similarly, each intermediate parity bit $y_0(s_{t+j}) = e_0^\top s_{t+j}$ is an $\mathbb{F}_2$-linear functional of $(s_t, \tau_{t:t+j-1})$, so the entire $K$-bit output parity mask $y_{0, t:t+K-1}$ factors into a single XOR of two precomputed tables indexed by $s_t$ ($2^\nu$ entries) and $\tau_{t:t+K-1}$ ($2^K$ entries). For $K{=}8$ and $\nu{=}6$, both tables fit in under $1$~KB of L1/register cache and advance 8 coordinates per lookup.
+Similarly, each intermediate parity bit $y_0(s_{t+j}) = e_0^\top s_{t+j}$ is an $\mathbb{F}_2$-linear functional of $(s_t, \tau_{t:t+j-1})$, so the entire $K$-bit output parity mask $y_{0, t:t+K-1}$ factors into a single XOR of two precomputed tables indexed by $s_t$ ($2^\nu$ entries) and $\tau_{t:t+K-1}$ ($2^K$ entries). For $K{=}8$ and $\nu{=}6$, both tables fit in under $1$~KB of L1/register cache and advance 8 coordinates per lookup via $\mathrm{Hom}_{S8}[s_t] \oplus \mathrm{Hom}_{T8}[\tau_{t:t+7}]$.
 
 \paragraph{Offline Absorbed-Hadamard Attention Invariance.}
 Because $H_D = H_D^\top = H_D^{-1}$ is orthogonal, pre-absorbing $H_D$ into value and output projections via $W_v' = (I \otimes H_D) W_v$ and $W_o' = W_o (I \otimes H_D)$ preserves exact multi-head and grouped-query attention output:
@@ -621,7 +629,7 @@ Because $H_D = H_D^\top = H_D^{-1}$ is orthogonal, pre-absorbing $H_D$ into valu
 eliminating the inverse Hadamard transform on values during online FlashDecode.
 
 \paragraph{General-Magnitude Preservation (STCQuant-Turbo).}
-Replacing odd half-integers $\{m_t + \tfrac{1}{2}\}$ by any strictly increasing positive magnitude alphabet $0 < a_0 < \dots < a_{2^R - 1}$ paired with the same Type-A/B parity assignment $\tau(j) = \mathbf{1}[(2j+1) \bmod 8 \in \{3,5\}]$ preserves the bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ on $\{0, \dots, 2^R-1\}^D$ and antipodal disjointness $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ identically because every coordinate magnitude $a_j > 0$ is strictly nonzero.
+Replacing odd half-integers $\{m_t + \tfrac{1}{2}\}$ by any strictly increasing positive magnitude alphabet $0 < a_0 < \dots < a_{2^R - 1}$ paired with the same Type-A/B parity assignment $\tau(j) = \mathbf{1}[(2j+1) \bmod 8 \in \{3,5\}]$ preserves the bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ on $\{0, \dots, 2^R-1\}^D$ and antipodal disjointness $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ identically because every coordinate magnitude $a_j > 0$ is strictly nonzero. Using universal $S^{D-1}$-optimal magnitudes at $D{=}128, R{=}2$ packs directly into $35$~B/vec ($2.1875$~bpe) with zero rANS coding or ball-radius bisection.
 
 % ------------------------------------------------------------------------------
 \subsection{Proof of Lemma~\ref{lem:conformal} (Rational Optimal Scaling \& Joint Pareto Wall)}\label{app:conformal}
@@ -704,7 +712,7 @@ Whenever $a \ge \tfrac{1}{2}$, $(1 + a)^2 \ge \tfrac{9}{4}$ and therefore $E_M /
   \;=\; \frac{a \|y\|_2 \|c\|_2 (1 + 1/a)}{\|c\|_2^2 (1 + a)}
   \;=\; \frac{\|y\|_2}{\|c\|_2},
 \]
-whence $\|\hat{y}\|_2 = s^*(1/a)\|c\|_2 = \|y\|_2$ and $E_M \equiv 0$.
+whence $\|\hat{y}\|_2 = s^*(1/a)\|c\|_2 = \|y\|_2$ and $E_M \equiv 0$. For prefix-centered keys $\hat{K} = c_K + s u$, expanding $\|\hat{K}\|_2^2 - \|K\|_2^2 = A s^2 + 2 B s + C$ with $A = \|u\|_2^2 > 0$, $B = \langle c_K, u\rangle$, and $C = \|c_K\|_2^2 - \|K\|_2^2$ gives exact equality $\|\hat{K}\|_2 = \|K\|_2$ at the roots $s_{\pm} = (-B \pm \sqrt{\Delta})/A$ whenever $\Delta = B^2 - AC \ge 0$ (selecting the root closest to $s_{\mathrm{mse}}$), and completing the square $\|\hat{K}\|_2^2 = A(s + B/A)^2 + \|c_K\|_2^2 - B^2/A$ shows that $s_{\min} = -B/A$ uniquely minimizes $\|\hat{K}\|_2^2$ (and thus $|\|\hat{K}\|_2 - \|K\|_2|$) when $\Delta < 0$.
 
 \emph{Part (iii):} Let $z_i = \langle q, K_i \rangle / \sqrt{D}$ and $\hat{z}_i = \langle q, \hat{K}_i \rangle / \sqrt{D}$ be exact and quantized attention logits, with perturbations $\delta_i := \hat{z}_i - z_i = \langle q, \hat{K}_i - K_i \rangle / \sqrt{D}$. By Cauchy--Schwarz,
 \[
