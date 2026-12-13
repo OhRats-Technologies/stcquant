@@ -1,0 +1,97 @@
+---
+name: academic-paper
+description: Write or revise the SS-TCQ paper (paper/main.tex) as a mathematics paper. Use whenever editing main.tex, the abstract, theorems, or appendix, or when adding any result, number, or claim to the paper.
+license: MIT
+---
+
+# Academic Paper Writing (OPQuant)
+
+The paper is a mathematics paper, not a repository tour. It must read
+correctly to a reader who has never seen the codebase.
+
+## Hard rules
+
+1. **No codebase references in `paper/main.tex`.** Never mention:
+   Lean (or any proof assistant), theorem names in code style
+   (`\texttt{some_theorem_name}`), file paths, module names, script
+   names, `.md`/`.py`/`.sh` files, build commands, or counts of
+   formalised theorems. Verification status lives in `AGENTS.md` and
+   `README.md`, never in the paper.
+2. **Cite results inside the paper by number.** Refer to
+   Theorem/Lemma/Equation labels (`Theorem~\ref{...}`), never to
+   internal identifiers. Every displayed claim needs either a numbered
+   statement in the paper or a proof sketch in the appendix.
+3. **Numbers only from `benchmarks/results/*.json`.** Every quantitative
+   claim in text, tables, and captions must be traceable to a results
+   JSON. Regenerate the JSON first, then update the paper. Run-to-run
+   noise must be stated where it matters.
+4. **Failed experiments do not belong in the paper.** Dead ends go to
+   `docs/DEAD_ENDS.md`. In the paper, at most one compact sentence
+   names an obstructed variant and its proved cause. No tables of
+   failures, no lists of discarded heuristics.
+5. **Prefer cuts.** Target: no page-count growth from additions. When
+   adding a result, remove or compress an equal amount of prose
+   elsewhere (intro bullets, prior work, encoding steps). Current
+   budget: 8 pages.
+6. **Constants discipline.** A constant appears in the paper only if it
+   is proved optimal, quantified over by its theorem, architecture-given
+   (dimensions, budgets), or an explicitly declared operating choice
+   with its tradeoff stated. Hidden defaults are not paper material.
+7. **Build check before landing any paper change:**
+   `cd paper && latexmk -pdf -interaction=nonstopmode main.tex`, then
+   confirm page count, zero undefined references, and no new overfull
+   boxes. Commit `main.tex` and `main.pdf` together in one commit.
+
+## Section map (what belongs where)
+
+- **Abstract** (150–220 words, no exceptions for length): problem in one
+  sentence; prior approaches and the precise gap each leaves (with the
+  comparison quantity named); our method in two sentences; at most three
+  headline numbers, **each with baseline, budget, dataset, and metric
+  context attached**. No theorem lists, no implementation detail, no
+  uncontextualised superlatives ("state of the art" without the baseline
+  named is banned). State each prior gap mechanistically (what structure
+  causes the loss); numeric constants belong where they are defined,
+  never as opening decoration. Headline benchmark numbers are standard
+  in ML abstracts but capped at three, each contextualised;
+  throughput/engineering numbers stay in Experiments. When the
+  contribution is a construction, a first-page overview schematic
+  (Figure 1, labelled schematic/not-to-scale if illustrative) is
+  preferred over packing more numbers into the abstract.
+- **Introduction**: formalise the problem (rate, distortion, constraints);
+  the gap-factorisation equation that organises the paper; contributions
+  as numbered claims, each pointing at its section. No numbers here that
+  are not defined in the experiments section.
+- **Prior Work**: grouped by mechanism, each class credited fairly with
+  what it achieves and the one structural limitation we address. No
+  strawmen: state prior constants only as proved/published values.
+- **Theory sections**: definitions, theorems with equality conditions,
+  proof sketches in appendix. Claims about practice (measured factors)
+  belong in Experiments, labelled as measurements.
+- **Experiments**: setup first (models, data, budgets, baseline
+  definitions, metric definitions, hardware), then results at matched
+  budgets, then noise/regeneration notes. Every table column defined
+  before first use. Ablations that failed go to `docs/DEAD_ENDS.md`,
+  with at most one sentence in the paper. Internal variants of the
+  proposed method (inferior configurations, earlier internal designs)
+  are **not baselines**: once the relevant optimality theorem is stated,
+  real-data tracks present only the deployed configuration against
+  published baselines at matched budgets. Parameter sweeps that verify
+  a theorem's prediction (e.g. the Track-1 state-count law) are
+  verification, not ablation, and may remain.
+- **Conclusion**: what is proved, what is measured, what remains open
+  (named factors, not vague future work). No new numbers.
+- **Appendix**: proof sketches and notation. No inventories of code,
+  modules, or verification status.
+
+## Style
+
+- Concise, objective prose. No emojis. No em dashes in favour of
+  commas or colons where the house style forbids them (see AGENTS.md
+  pitfall 6).
+- Separate measured results from proved bounds. Label estimates as
+  estimates and model-based numbers as model-based.
+- Theorem boxes state the mathematical content only: assumptions,
+  conclusion, equality conditions. Proof sketches go in the appendix.
+- Model and dataset names are plain text; algorithm names (FWHT, TCQ)
+  are text, not code formatting.

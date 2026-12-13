@@ -16,7 +16,7 @@ namespace OPQ.SpectralWaterFilling
 
 open Finset Real Matrix
 
-private lemma prod_rpow_eq {ι : Type*} (s : Finset ι) (f : ι → ℝ) (p : ℝ)
+lemma prod_rpow_eq {ι : Type*} (s : Finset ι) (f : ι → ℝ) (p : ℝ)
     (hf : ∀ i ∈ s, 0 ≤ f i) :
     (∏ i ∈ s, f i) ^ p = ∏ i ∈ s, (f i) ^ p := by
   classical
@@ -838,6 +838,170 @@ theorem cosh_perturbation_and_snapping_law :
       linarith
     linarith
 
+
+/-- **Shrinkage Regret Bound (optimality of the estimator-noise exponent)**:
+Allocating with shrunk offsets `b_l(p) = R + p * (1/2) log2(gammahat_l/GM(gammahat))`
+against true sensitivities `gamma` with ratios `rho = gammahat/gamma` has
+distortion at most `(1-p) * K_iso(gamma) + p * K_iso(1/rho)` times the oracle
+distortion. The bound is linear in `p`: worst-case analysis alone cannot
+justify an interior shrinkage exponent (that requires the estimator variance
+model); `p = 1` is optimal iff `K_iso(1/rho) <= K_iso(gamma)`. -/
+theorem shrinkage_regret_bound {L : ℕ} (hL : 0 < L) (γ ρ γhat : Fin L → ℝ)
+    (hγ : ∀ l, 0 < γ l) (hρ : ∀ l, 0 < ρ l) (hγhat : ∀ l, γhat l = ρ l * γ l)
+    (R : ℝ) {p : ℝ} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) :
+    let GMγ : ℝ := ((∏ l, γ l) ^ ((L : ℝ)⁻¹))
+    let GMρ : ℝ := ((∏ l, ρ l) ^ ((L : ℝ)⁻¹))
+    let GMhat : ℝ := ((∏ l, γhat l) ^ ((L : ℝ)⁻¹))
+    let Dstar : ℝ := ∑ l, γ l * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ)))
+    let Dp : ℝ := ∑ l, γ l * (4 : ℝ) ^ (-(R + p * ((1 / 2 : ℝ) * Real.logb 2 (γhat l / GMhat))))
+    Dp ≤ Dstar * ((1 - p) * isoDefect (fun _ => (L : ℝ)⁻¹) γ
+      + p * isoDefect (fun _ => (L : ℝ)⁻¹) (fun l => (ρ l)⁻¹)) := by
+  intro GMγ GMρ GMhat Dstar Dp
+  have hLpos : (0 : ℝ) < L := by exact_mod_cast hL
+  have hGMγ : 0 < GMγ :=
+    Real.rpow_pos_of_pos (Finset.prod_pos (fun l _ => hγ l)) _
+  have hGMρ : 0 < GMρ :=
+    Real.rpow_pos_of_pos (Finset.prod_pos (fun l _ => hρ l)) _
+  have hGMhat_eq : GMhat = GMγ * GMρ := by
+    show ((∏ l, γhat l) ^ ((L : ℝ)⁻¹))
+      = ((∏ l, γ l) ^ ((L : ℝ)⁻¹)) * ((∏ l, ρ l) ^ ((L : ℝ)⁻¹))
+    rw [← Real.mul_rpow (Finset.prod_nonneg (fun l _ => (hγ l).le))
+      (Finset.prod_nonneg (fun l _ => (hρ l).le)), ← Finset.prod_mul_distrib]
+    congr 1
+    apply Finset.prod_congr rfl
+    intro l _
+    rw [hγhat l]
+    ring
+  have hGMhat : 0 < GMhat := hGMhat_eq.symm ▸ mul_pos hGMγ hGMρ
+  have h4half : ∀ x : ℝ, 0 < x → (4 : ℝ) ^ ((1 / 2 : ℝ) * Real.logb 2 x) = x := by
+    intro x hx
+    have h4eq : (4 : ℝ) = ((2 : ℝ) ^ (2 : ℝ)) := by norm_num
+    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
+    have he : (2 : ℝ) * ((1 / 2 : ℝ) * Real.logb 2 x) = Real.logb 2 x := by ring
+    rw [he, Real.rpow_logb (by norm_num) (by norm_num) hx]
+  have hterm_star : ∀ l, γ l * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ)))
+      = GMγ * (4 : ℝ) ^ (-R) := by
+    intro l
+    have hx : (0 : ℝ) < γ l / GMγ := div_pos (hγ l) hGMγ
+    have hinvγ : γ l * (γ l / GMγ)⁻¹ = GMγ := by
+      field_simp [(hγ l).ne']
+    calc γ l * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ)))
+        = γ l * ((4 : ℝ) ^ (-R) * (γ l / GMγ)⁻¹) := by
+          rw [show -(R + (1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ))
+              = -R + (-((1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ))) by ring,
+            Real.rpow_add (by norm_num : (0 : ℝ) < 4),
+            Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4) ((1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ)),
+            h4half _ hx]
+      _ = GMγ * (4 : ℝ) ^ (-R) := by
+          have e : γ l * ((4 : ℝ) ^ (-R) * (γ l / GMγ)⁻¹)
+              = (γ l * (γ l / GMγ)⁻¹) * (4 : ℝ) ^ (-R) := by ring
+          rw [e, hinvγ]
+  have hDstar : Dstar = (L : ℝ) * (GMγ * (4 : ℝ) ^ (-R)) := by
+    show (∑ l, γ l * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (γ l / GMγ))))
+      = (L : ℝ) * (GMγ * (4 : ℝ) ^ (-R))
+    simp only [hterm_star, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+  have hterm_p : ∀ l, γ l * (4 : ℝ) ^ (-(R + p * ((1 / 2 : ℝ) * Real.logb 2 (γhat l / GMhat))))
+      = (GMγ * (4 : ℝ) ^ (-R)) * ((γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p) := by
+    intro l
+    have ha : (0 : ℝ) < γ l / GMγ := div_pos (hγ l) hGMγ
+    have hb : (0 : ℝ) < ρ l / GMρ := div_pos (hρ l) hGMρ
+    have hx : (0 : ℝ) < γhat l / GMhat :=
+      div_pos (by rw [hγhat l]; exact mul_pos (hρ l) (hγ l)) hGMhat
+    have hxeq : γhat l / GMhat = (γ l / GMγ) * (ρ l / GMρ) := by
+      rw [hGMhat_eq, hγhat l]
+      field_simp
+    have e1 : γ l * (γ l / GMγ) ^ (-p) = GMγ * (γ l / GMγ) ^ (1 - p) := by
+      have hγGM : GMγ * (γ l / GMγ) = γ l := by
+        rw [mul_comm]
+        exact div_mul_cancel₀ _ hGMγ.ne'
+      calc γ l * (γ l / GMγ) ^ (-p) = (GMγ * (γ l / GMγ)) * (γ l / GMγ) ^ (-p) := by
+            rw [hγGM]
+        _ = GMγ * ((γ l / GMγ) ^ (1 : ℝ) * (γ l / GMγ) ^ (-p)) := by
+            rw [Real.rpow_one]; ring
+        _ = GMγ * (γ l / GMγ) ^ (1 - p) := by
+            rw [← Real.rpow_add ha, show (1 : ℝ) + (-p) = 1 - p by ring]
+    have e2 : (ρ l / GMρ) ^ (-p) = (GMρ / ρ l) ^ p := by
+      rw [Real.rpow_neg hb.le, ← Real.inv_rpow hb.le, inv_div]
+    calc γ l * (4 : ℝ) ^ (-(R + p * ((1 / 2 : ℝ) * Real.logb 2 (γhat l / GMhat))))
+        = γ l * ((4 : ℝ) ^ (-R)
+            * (((γ l / GMγ) * (ρ l / GMρ)) ^ (-p))) := by
+          rw [hxeq, show -(R + p * ((1 / 2 : ℝ) * Real.logb 2 ((γ l / GMγ) * (ρ l / GMρ))))
+              = -R + ((1 / 2 : ℝ) * Real.logb 2 ((γ l / GMγ) * (ρ l / GMρ))) * (-p) by ring,
+            Real.rpow_add (by norm_num : (0 : ℝ) < 4),
+            Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 4), h4half _ (mul_pos ha hb)]
+      _ = (GMγ * (4 : ℝ) ^ (-R)) * ((γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p) := by
+          rw [Real.mul_rpow ha.le hb.le, e2]
+          have e3 : γ l * ((4 : ℝ) ^ (-R) * ((γ l / GMγ) ^ (-p) * (GMρ / ρ l) ^ p))
+              = (γ l * (γ l / GMγ) ^ (-p)) * ((4 : ℝ) ^ (-R) * (GMρ / ρ l) ^ p) := by ring
+          rw [e3, e1]
+          ring
+  have hDp : Dp = (GMγ * (4 : ℝ) ^ (-R))
+      * ∑ l, (γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p := by
+    show (∑ l, γ l * (4 : ℝ) ^ (-(R + p * ((1 / 2 : ℝ) * Real.logb 2 (γhat l / GMhat)))))
+      = (GMγ * (4 : ℝ) ^ (-R)) * ∑ l, (γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p
+    rw [Finset.mul_sum]
+    apply Finset.sum_congr rfl
+    intro l _
+    exact hterm_p l
+  set w : Fin L → ℝ := fun _ => (L : ℝ)⁻¹ with hw_def
+  have hw : ∀ i, 0 < w i := fun _ => inv_pos.mpr hLpos
+  have hw_sum : ∑ i : Fin L, w i = 1 := by
+    simp [hw_def, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
+      mul_inv_cancel₀ hLpos.ne']
+  have hKγ : isoDefect w γ = ((∑ l, γ l) / (L : ℝ)) / GMγ := by
+    unfold isoDefect weightedTrace weightedDet
+    have htr : (∑ i, w i * γ i) = (∑ l, γ l) / (L : ℝ) := by
+      rw [← Finset.mul_sum, div_eq_mul_inv, mul_comm]
+    have hdet : (∏ i, (γ i) ^ (w i)) = GMγ := by
+      simp only [hw_def]
+      rw [← prod_rpow_eq Finset.univ γ ((L : ℝ)⁻¹) (fun i _ => (hγ i).le)]
+    rw [htr, hdet]
+  have hKρ : isoDefect w (fun l => (ρ l)⁻¹)
+      = ((∑ l, (ρ l)⁻¹) / (L : ℝ)) * GMρ := by
+    unfold isoDefect weightedTrace weightedDet
+    have htr : (∑ i, w i * (ρ i)⁻¹) = (∑ l, (ρ l)⁻¹) / (L : ℝ) := by
+      rw [← Finset.mul_sum, div_eq_mul_inv, mul_comm]
+    have hdet : (∏ i, ((ρ i)⁻¹) ^ (w i)) = (GMρ)⁻¹ := by
+      simp only [hw_def]
+      rw [← prod_rpow_eq Finset.univ (fun i => (ρ i)⁻¹) ((L : ℝ)⁻¹)
+        (fun i _ => inv_nonneg.mpr (hρ i).le), Finset.prod_inv_distrib,
+        Real.inv_rpow (Finset.prod_nonneg (fun i _ => (hρ i).le))]
+    rw [htr, hdet]
+    field_simp
+  have hsumγ : (∑ l, γ l / GMγ) = (L : ℝ) * isoDefect w γ := by
+    rw [hKγ]
+    have e1 : (∑ l, γ l / GMγ) = (∑ l, γ l) / GMγ := (Finset.sum_div Finset.univ γ GMγ).symm
+    rw [e1]
+    field_simp
+  have hsumρ : (∑ l, GMρ / ρ l) = (L : ℝ) * isoDefect w (fun l => (ρ l)⁻¹) := by
+    rw [hKρ]
+    have e1 : (∑ l, GMρ / ρ l) = GMρ * ∑ l, (ρ l)⁻¹ := by
+      rw [Finset.mul_sum]
+      apply Finset.sum_congr rfl
+      intro l _
+      rw [div_eq_mul_inv]
+    rw [e1]
+    field_simp
+  have hsum_bound : (∑ l, (γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p)
+      ≤ (1 - p) * ((L : ℝ) * isoDefect w γ) + p * ((L : ℝ) * isoDefect w (fun l => (ρ l)⁻¹)) := by
+    rw [← hsumγ, ← hsumρ, Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
+    apply Finset.sum_le_sum
+    intro l _
+    have h := Real.geom_mean_le_arith_mean2_weighted (w₁ := 1 - p) (w₂ := p)
+      (p₁ := γ l / GMγ) (p₂ := GMρ / ρ l)
+      (by linarith) hp0 (div_pos (hγ l) hGMγ).le
+      (div_pos hGMρ (hρ l)).le (by ring)
+    exact h
+  calc Dp = (GMγ * (4 : ℝ) ^ (-R))
+        * ∑ l, (γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p := hDp
+    _ ≤ (GMγ * (4 : ℝ) ^ (-R))
+        * ((1 - p) * ((L : ℝ) * isoDefect w γ)
+          + p * ((L : ℝ) * isoDefect w (fun l => (ρ l)⁻¹))) :=
+        mul_le_mul_of_nonneg_left hsum_bound
+          (mul_nonneg hGMγ.le (Real.rpow_nonneg (by norm_num) _))
+    _ = Dstar * ((1 - p) * isoDefect w γ + p * isoDefect w (fun l => (ρ l)⁻¹)) := by
+        rw [hDstar]
+        ring
 
 /-! ### 1. Key Softmax Perturbation Bounds & Extreme-Value Bit-Width Lower Bound -/
 

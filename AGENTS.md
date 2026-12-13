@@ -34,14 +34,20 @@ This file is the authoritative operational memory for AI agents and engineers wo
 
 ---
 
-## 3. Formal Verification Protocol (61 Lean 4 Theorems, Zero `sorry`s)
+## 3. Formal Verification Protocol (223 Lean 4 Theorems, Zero `sorry`s)
 
-Four Lean 4 modules exported from `OPQ.lean`:
-* `OPQ/AsymmetricVoronoiKV.lean` (14 theorems)
-* `OPQ/AsymmetricDistortionBounds.lean` (15 theorems)
-* `OPQ/DecoupledInvariantBounds.lean` (12 theorems)
-* `OPQ/PlatonicLimits.lean` (9 theorems)
-* `OPQ/UnifiedQuantTheory.lean` (11 theorems)
+Eleven Lean 4 modules exported from `OPQ.lean` (223 theorems by `grep -c '^theorem '`, plus lemmas):
+* `OPQ/SpectralWaterFilling.lean` (19 theorems): spectral AM-GM master, hierarchical water-filling, exact all-rate Pareto surface, cosh snapping law, Q8 indexer bounds + 1M certificate, shrinkage regret bound
+* `OPQ/ConformalSymmetry.lean` (28 theorems): FWHT/H3 incoherence, conformal manifold, rational optimal scale `s*(mu)`, joint Pareto wall `W(R,mu)`
+* `OPQ/LatticePacking.lean` (13 theorems): Zador-Gersho shaping law, lattice tower, SS-TCQ triangular-energy bijection, nested Voronoi cosets, finite-D strict Shannon gap
+* `OPQ/TailBiting.lean` (45 theorems): F2-affine tail-biting closed-loop bijection, universal `2^k` and `3*2^k` invertibility across deployed `nu in {4, 6, 8}`, coset-reversal duality, antipodal disjointness, and Joint Antipodal Dual-Split `(1 + delta)`-certified Pareto pruning
+* `OPQ/MetricTransformCoding.lean` (17 theorems): allocation lower bound, metric whitening, gain factorisation, band factorisation, Hadamard transform defect, wall gauge invariance, scalar defect factorisation
+* `OPQ/BandSSTCQ.lean` (30 theorems): LUT-elimination invariance, band surface dominance/continuity/monotonicity, packed-bpe spectrum, three-mode chain + factorisation + collapse criterion, Pareto segment, token refinement + directory disjointness
+* `OPQ/Shrinkage.lean` (15 theorems): finite-support cosh factorisation, convexity, Wiener surrogate optimum `p*=sigma^2/(sigma^2+tau^2)`
+* `OPQ/TokenWavelet.lean` (17 theorems): Haar pair energy/reconstruction, depth-d tree access `O(log N)`, token gain factorisation
+* `OPQ/MarginLaw.lean` (3 theorems): deterministic top-k preservation under margin `>2eps`
+* `OPQ/ParetoUnify.lean` (28 theorems): wall endpoints/limit, abstract defect factorisations, tightness iff, parameter-space connectedness, exact ranges, IVT attainment
+* `OPQ/DPAlloc.lean` (8 theorems): discrete greedy allocation exact optimality, regret bounds
 
 **Verification command (must pass before any Lean or paper commit):**
 ```bash
@@ -62,8 +68,22 @@ Every theorem must depend strictly on standard axioms `[propext, Classical.choic
 5. **No fabricated numbers:** Every point in `paper/figures/` must be generated programmatically by `paper/scripts/generate_figures.py` directly from `benchmarks/results/*.json`.
 6. **Writing style:** Keep prose concise, objective, and free of em dashes or emojis. Separate benchmark anchors from practitioner guidelines.
 7. **Always commit and push `paper/main.pdf` with `paper/main.tex`:** Every time `paper/main.tex` is updated, recompile `paper/main.pdf` via `latexmk -pdf` and commit and push both `paper/main.tex` and `paper/main.pdf` together in the same commit.
+8. **HF snapshot paths in bench scripts:** verify the exact parquet file exists (`ls`) before launching long GPU runs. A truncated snapshot hash in `bench_canonical_sstcq.py` silently broke track 3 until corrected (full hash: `b08601e04326c79dfdd32d625aee71d232d685c3`).
+9. **Worktree Lean builds:** fresh git worktrees have no olean cache; `lake build` there rebuilds all ~18k Mathlib modules (tens of minutes, many workers). Symlink the main tree's `.lake/packages` or build in the main tree (incremental, seconds). Never launch a cold Mathlib rebuild in a worktree.
+10. **No special constants:** every algorithm constant must be proved optimal, quantified over by its theorem, architecture-given, or an explicit caller-declared parameter with no default. Fisher shrinkage exponent is the canonical example: p=1 is the noiseless theorem optimum, p=0.5 is the KL-validated optimum for the current single-pass estimator (split-half/Wiener + direct validation, `docs/results-pstar.md`); both are now explicit at call sites.
 
 ---
+
+## 4b. Paper Writing Guidelines (see `.agents/skills/academic-paper/SKILL.md`)
+
+The paper is a mathematics paper, not a repository tour. In `paper/main.tex`:
+- **No codebase references:** never mention Lean/proof assistants, theorem code-names (`\texttt{...}` theorem tags), file paths, module names, script names, `.md`/`.py`/`.sh` files, build commands, or formalised-theorem counts. Verification status lives here and in `README.md` only.
+- Cite internal results by Theorem/Lemma/Equation number only. Every displayed claim needs a numbered statement or an appendix proof sketch. Follow the skill's section map: abstract = problem/gap/method/≤3 contextualised numbers; introduction = formalisation + numbered contributions; experiments = setup (baselines/budgets/metrics/hardware) before results; conclusion = proved vs measured vs open, no new numbers.
+- Numbers only from `benchmarks/results/*.json`; regenerate JSON before updating paper numbers; state run-to-run noise where it matters.
+- Failed experiments do not belong in the paper: dead ends go to `docs/DEAD_ENDS.md`, at most one compact sentence in the paper. Internal variants of our own method are not baselines: once optimality is proved, present only the deployed configuration vs published baselines at matched budgets (theorem-verification sweeps such as Track 1 may stay).
+- Prefer cuts: additions must be balanced by compression elsewhere; current budget 8 pages.
+- Constants in the paper must be proved optimal, quantified over, architecture-given, or declared operating choices with tradeoffs stated.
+- Before landing any paper change: rebuild via Section 5 commands, confirm page count, zero undefined references, no new overfull boxes; commit `main.tex` + `main.pdf` together (pitfall 7).
 
 ## 5. Paper Build & Reproducibility Commands
 
@@ -88,12 +108,12 @@ cd paper && latexmk -pdf -interaction=nonstopmode main.tex
   * Final integration of LongBench-E + Axis 3/5/6 numbers into `paper/main.tex`, tightening `\hbox` table margins, and freezing double-blind artifact.
   * Separate follow-up note (kept outside the main LLM KV paper): IBM Quantum Heron QPU shot-complexity comparison of depth-1 $H^{\otimes 8}$ SWAP/Hadamard inner-product estimation vs. classical $b$-bit `OPQuant` $s_{\text{ip}}$.
 
-## Latest Session State (2026-12-11)
-- **Status:** Complete theory-first preprint and canonical unified library (`opq/core.py`). All GPU tracks finished and integrated.
-- **Lean 4:** **70 theorems/lemmas** verified across 6 modules (`./scripts/verify_lean.sh`, zero `sorry`s, standard axioms only), including `OPQ/OptimalAxisTheory.lean` ($O(3)$ minimax $H_3$, Kronecker $H_3 \otimes H_{2^k}$, mixed-radix `13/12` (ratio 3/2), 8D $E_8$ Zador-Gersho `< 1.376x`, Conway-Sloane $\Lambda/q\Lambda$ bijection, and Axis-2/6 KKT decoupling).
-- **Manuscript:** *OPQuant: Online Vector Quantization with Optimal Rate Allocation and Nested $E_8$ Lattices* (Fernando Nogueira, OhRats Technologies | University of Ottawa) — `paper/main.tex` + `paper/main.pdf` (15 pages, single-column with clickable navigation header, 5 figures via `paper/scripts/generate_theory_figures.py`, zero overfull hboxes, zero undefined references).
-- **Key Verified Benchmarks:**
-  - `e8_openai3_10seed_3090.json`: 10-seed Haar-1536 `OpenAI3-1536` (`E8/qE8` beats 1D EDEN and Extended RaBitQ on every metric across $b=1..4$; zero-matrix $H_3 \otimes H_{512}$ matches dense Haar within `0.9%`).
-  - `breakthrough_llm_complete_3090.json`: `Phi-3.5-mini` ($D=96$) $H_3 \otimes H_{32}$ cuts KL `1.18x--1.57x`; `Llama-3.1-8B` progressive stack `0.0507 -> 0.0395 -> 0.0310 -> 0.0278` at `3.12b` and `0.0142` at `3.63b` (`1.57x` below `TurboQuant-Outlier`); `Qwen3-4B` decoupled Axis-2/6 `0.0402` at `3.62b` (`2.75x` below `TurboQuant-Outlier`) and `90%` GSM8K (`R=0`) with $E_8$ Values.
-  - `gamma_verified_test_results_3090.json` (`6882fc9`): 6-architecture zero-shot $\hat{\gamma}$ (`11/12` hit-or-tie, `1.021x` mean / `1.158x` max regret).
-  - `qwen4_35b_ruler_1m_multiseed_opquant_3090.json`: `15/15` exact 1M RULER passes (Wilson 95% CI `[79.6%, 100%]`) on one 24 GB RTX 3090.
+## Latest Session State (2026-12-12)
+- **Status:** All theory tracks integrated and verified; patched Strata engine built and smoke-tested; docs/paper updated. Session changes uncommitted pending landing.
+- **Lean 4:** **223 theorems** across **11 modules** (`lake build OPQ` passes, zero `sorry`s, standard axioms only; `./scripts/verify_lean.sh` confirms 223). New since 2026-12-11: BandSSTCQ (band surface, three-mode chain, Pareto segment, token refinement), Shrinkage (cosh factorisation, Wiener optimum), TokenWavelet (Haar access/gain), MarginLaw (top-k preservation core), ParetoUnify (wall endpoints, defect factorisations, connectedness), DPAlloc (greedy discrete optimality), plus rational optimal scale, joint Pareto wall `W(R,mu)`, finite-D strict Shannon gap, scale-slot perturbation bound, Hadamard transform defect + wall gauge invariance in existing modules, and tail-biting SS-TCQ master theorem (F₂-affine closed-loop bijection, Freshman invertibility criterion at 2^k dims, antipodal disjointness) in new `OPQ/TailBiting.lean` (extracted from LatticePacking §3c).
+- **Manuscript:** *Spherically-Shaped Conformal Trellis Quantization with Continuous Spectral Water-Filling* (SS-TCQ; paper renamed from OPQuant 2026-12-12: "OPQ" collides with Optimized Product Quantization (Ge et al., TPAMI 2014, now cited in prior work) and Optimal Power Quantization (2026 GitHub); repo/package/Lean names retain internal `opq`/`OPQuant`) — `paper/main.tex` + `paper/main.pdf` (8 pages, two-column with clickable navigation header, figures from `paper/scripts/generate_theory_figures.py`). Updated Dec 12: rational scale + joint wall in abstract/Sec.3, band/shrinkage/greedy paragraph in Sec.5, dead-end table removed (failed experiments live in `docs/DEAD_ENDS.md` only), track-3 Fisher rows regenerated (explicit shrinkage p=0.5), Lean inventory appendix removed. Paper-writing rules codified in `.agents/skills/academic-paper/SKILL.md` + Section 4b above: no codebase/Lean/file references in the paper, numbers from results JSON only, prefer cuts.
+- **Key new theoretical results (Dec 12):** joint wall `W(R,mu)=4^{-R}(1+mu)/(1+mu-mu*4^{-R})` with `J*(mu)=(1-alpha)(1+mu)/(1+mu*alpha)`; band surface strict dominance iff `K_between>S(m)/S(D)` (threshold 1.0116 at D=256,m=64); token refinement monotonicity + O(1) directory; three-mode chain `G_all<=G_BK<=G_B<=mu_all` with telescoping factorisation; shrinkage regret bound linear in p (bang-bang worst case; Wiener interior optimum under noise model); greedy discrete allocation exact (DP unnecessary separable case; sharp multi-mode regret envelope derived, not formalized); wall gauge invariance + scalar Hadamard defect factorisation.
+- **Key new measurements (Dec 12):** Qwen3 KV dump spectrum: K-post token Haar K_within median 2.50 @block4 (0.66 bits/elem), V marginal (~1.16, no-go); dim-axis FWHT beats split-half KLT for block-scalar (KLT dead end for deployed quantizers); Gaussian defect <=1.016 (negentropy <=0.008 nats); V2 code redundancy 0.086 bits (Axis-5 prediction confirmed); indexer margin law: exact Q8 top-k preservation dead end at scale (26x shortfall at 1M, near-tie crossings only); Fisher p=1 degrades 12/12 points vs p=0.5 (shrinkage necessary for current estimator); p* split-half/Wiener + KL validation in `docs/results-pstar.md` retains scalar p=0.5 (sampling-only p*=0.49 Qwen / 0.95 Llama, proxy bias dominates Llama).
+- **Patched engine:** `patches/strata_opquant.diff` + `idx_q8.hpp` built (sm_86, q4_lite, CUDA 13) and smoke-tested live at Speed-King 262K config (coherent output, 245.8 tok/s short prompt, 21,170 MiB loaded). Binary at `/tmp/opencode/out-patched/` — NOT yet installed over stock `external/strata-q4-lite/strata` in jepa repo. Estimated filled-context limits (calibrated, reserve-intact, standalone): stock q4_0 ~270-320K, OPQ patch ~408-482K, Tier1 core + OPQ patch -> 1M resident predicted (~23.3 GiB total).
+- **Benchmarks:** `canonical_sstcq_3090.json` Tracks 1 to 4 regenerated on canonical boolean-free `C* = {+1, -1} * C_TB` (`tol_delta = 0.0`, `total_wall_s = 843.0s`); parameter-free API (`make_rht_signs` fixed 2-stage, rational `s*(mu)`, all-rate KKT reverse water-filling, adaptive Theorem-2 bisection) verified via `scripts/test_sstcq.py` (6/6 pass). Older result files cited in prior state (`e8_openai3_10seed_3090.json`, `breakthrough_llm_complete_3090.json`, `gamma_verified_test_results_3090.json`, `qwen4_35b_ruler_1m...json`) are not in the current tree; do not cite without locating them.
+- **Open:** Qwen4 token spectrum via strata KV dump (Qwen3 proxy used); margin measurement during real 256K run; Fisher-proxy bias vs true KL sensitivity (effective τ² beyond sampling; sampling-Wiener p* measured, scalar p=0.5 retained by KL validation, `docs/results-pstar.md`); pack(nu) decay law (best-found curve measured to nu=10 in `docs/results-trellis-search.md`: nu=8 searched taps adopted for synthetic track, nu>=8 deployment blocked by S<=64 Triton kernel — fallback 118x slower at nu=8); K_fwht(M) defect; install patched binary + 5-domain audit gate; K-only token-Haar4 kernel prototype (needs new slot formats).

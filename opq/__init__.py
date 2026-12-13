@@ -14,7 +14,9 @@ from .sstcq import (
     build_trellis_tables,
     exact_ball_log2_card,
     find_kmax_for_rate,
+    trellis_decode_antipodal,
     trellis_decode_magnitudes,
+    tail_biting_inverse_matrix,
     trellis_reconstruct_from_magnitudes,
 )
 
@@ -36,6 +38,8 @@ __all__ = [
     "fwht_power_of_two",
     "make_rht_signs",
     "solve_waterfilling_rates",
+    "trellis_decode_antipodal",
     "trellis_decode_magnitudes",
+    "tail_biting_inverse_matrix",
     "trellis_reconstruct_from_magnitudes",
 ]

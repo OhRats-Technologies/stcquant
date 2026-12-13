@@ -1,22 +1,25 @@
 """
-OPQuant Core: Conformal Symmetry CO(D) & Continuous Spectral Water-Filling
-==========================================================================
+OPQuant Core: Conformal Symmetry CO(D) & Exact Reverse Water-Filling
+====================================================================
 Minimal, zero-LUT, zero-calibration foundation for Platonic OPQuant:
 
-  1. Conformal Symmetry CO(D) = O(D) x R_{>0} (Axes 1 & 3):
+  1. Conformal Symmetry CO(D) = O(D) x R^x (Axes 1 & 3):
      * Zero-storage O(D log D) global orthonormal transforms:
          - D = 2^k:     Fast Walsh-Hadamard Transform (FWHT), max|H_ij| = 1 / sqrt(D).
          - D = 3 * 2^k: Kronecker-Householder H_3 (x) FWHT_{D/3}, max|H_ij| = 2 / sqrt(3D).
-         - 2-stage RHT (H Sigma_2 H Sigma_1): matches dense Haar fourth-moment block-norm
-           variance to 1 + 2/D even on single-channel spike layers.
+         - 2-stage RHT (H Sigma_2 H Sigma_1): provably minimal stage count matching
+           dense Haar fourth-moment block-norm variance to 1 + 2/D on single-channel
+           spikes (`two_stage_rht_spike_fourth_moment`).
      * Affine-conformal Key gauge centering (`center_keys_prefix`, zero extra bits).
-     * Continuous ray-scaling invariant s(lam) = s_mse^(1 - lam) * s_ip^lam for lam in [0, 1]
-       (lam = 0: global MSE optimum; lam = 1/2: norm-preserving; lam = 1: exact zero-bias IP).
+     * Exact rational conformal scale (`apply_scale_invariant`, `optimal_scale_rational`):
+         s*(mu) = <y, c> (1 + mu) / (||c||^2 + mu <y, c>^2 / ||y||^2),   mu in [0, inf],
+       attaining the unique global optimum of NMSE(s) + mu * Bias(s)^2 and the exact
+       Joint Pareto Wall W(R, mu) (mu = 0: s_mse; mu = inf: exact zero-bias s_ip).
 
-  2. Continuous Spectral Water-Filling (Axes 2 & 6):
+  2. Exact All-Rate Spectral Water-Filling (Axes 2 & 6):
      * Exact two-probe global K/V sensitivity estimator (`estimate_gamma_two_probe`).
-     * Exact continuous-rate hierarchical water-filling (`solve_waterfilling_rates`)
-       with zero mixed-radix snapping loss when paired with SS-TCQ (1/D-bit granularity).
+     * Exact O(L log L) all-rate KKT reverse water-filling (`solve_waterfilling_rates`,
+       `exact_all_rate_reverse_waterfilling`) with zero arbitrary rate-clipping bounds.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ import torch
 
 
 # ==============================================================================
-# 1. Conformal Symmetry CO(D) = O(D) x R_{>0} (Axes 1 & 3)
+# 1. Conformal Symmetry CO(D) = O(D) x R^x (Axes 1 & 3)
 # ==============================================================================
 
 def _is_power_of_two(n: int) -> bool:
@@ -50,15 +53,17 @@ def fwht_power_of_two(x: torch.Tensor) -> torch.Tensor:
 
 def make_rht_signs(
     dim: int,
-    stages: int = 2,
     seed: int = 2026,
     device: torch.device | str = "cpu",
 ) -> list[torch.Tensor]:
-    """Generate deterministic Rademacher +/-1 sign vectors for a k-stage RHT (default k=2)."""
+    """
+    Generate deterministic Rademacher +/-1 sign vectors for the provably minimal
+    2-stage RHT (H Sigma_2 H Sigma_1, `two_stage_rht_spike_fourth_moment`).
+    """
     gen = torch.Generator(device=device).manual_seed(seed)
     return [
         torch.where(torch.rand(dim, generator=gen, device=device) < 0.5, -1.0, 1.0)
-        for _ in range(stages)
+        for _ in range(2)
     ]
 
 
@@ -78,7 +83,7 @@ def apply_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None
     """
     Forward Axis-1 global orthonormal transform (zero matrix storage):
       - signs=None: symmetric involutive FWHT (D=2^k) or H_3 (x) FWHT (D=3*2^k).
-      - signs=[s_1, ..., s_k]: k-stage RHT  H Sigma_k ... H Sigma_1.
+      - signs=[s_1, s_2]: 2-stage RHT  H Sigma_2 H Sigma_1.
     """
     if not signs:
         return _apply_base_transform(x)
@@ -89,7 +94,7 @@ def apply_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None
 
 
 def apply_inverse_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | None = None) -> torch.Tensor:
-    """Exact inverse of `apply_transform`: Sigma_1 H ... Sigma_k H."""
+    """Exact inverse of `apply_transform`: Sigma_1 H Sigma_2 H."""
     if not signs:
         return _apply_base_transform(x)
     cur = x
@@ -100,8 +105,8 @@ def apply_inverse_transform(x: torch.Tensor, signs: Sequence[torch.Tensor] | Non
 
 def center_keys_prefix(
     keys: torch.Tensor,
-    skip_sinks: int = 4,
-    window: int = 256,
+    skip_sinks: int,
+    window: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Affine-conformal Key gauge centering (`affine_conformal_key_gauge_symmetry`):
@@ -118,31 +123,34 @@ def center_keys_prefix(
     return keys.float() - c_k, c_k
 
 
-def apply_scale_invariant(target: torch.Tensor, code: torch.Tensor, lam: float = 0.0) -> torch.Tensor:
+def apply_scale_invariant(target: torch.Tensor, code: torch.Tensor, mu: float = 0.0) -> torch.Tensor:
     """
-    Axis-3 continuous conformal ray-scaling invariant (`conformal_test_channel_manifold`):
-      s(lam) = s_mse^(1 - lam) * s_ip^lam,   lam in [0, 1].
-      - lam = 0.0: s_mse = <y, c> / ||c||^2       (unique global MSE minimum)
-      - lam = 0.5: s_norm = ||y|| / ||c||         (exact Euclidean norm preservation)
-      - lam = 1.0: s_ip = ||y||^2 / <y, c>        (unique zero-bias self-IP optimum)
+    Exact rational conformal scale (`optimal_scale_rational`, `joint_pareto_wall`):
+      s*(mu) = argmin_s [ NMSE(y, s c) + mu * Bias(y, s c)^2 ]
+             = <y, c> (1 + mu) / (||c||^2 + mu * <y, c>^2 / ||y||^2),   mu in [0, inf].
+      - mu = 0.0:          s_mse = <y, c> / ||c||^2     (unique global MSE minimum)
+      - 0 < mu < inf:      exact interior Joint Pareto Wall optimum W(R, mu)
+      - mu = float("inf"): s_ip  = ||y||^2 / <y, c>     (unique zero-bias self-IP optimum)
     """
+    if mu < 0.0 or math.isnan(mu):
+        raise ValueError(f"mu must be >= 0.0 (or +inf), got {mu}.")
     inner_prod = (target * code).sum(dim=-1, keepdim=True)
     code_norm_sq = (code * code).sum(dim=-1, keepdim=True).clamp(min=1e-12)
-    if lam == 0.0:
+    if mu == 0.0:
         scale = inner_prod / code_norm_sq
-    elif lam == 1.0:
+    elif math.isinf(mu):
         target_norm_sq = (target * target).sum(dim=-1, keepdim=True)
-        scale = target_norm_sq / inner_prod.clamp(min=1e-12)
+        denom = torch.where(inner_prod >= 0.0, inner_prod.clamp(min=1e-12), inner_prod.clamp(max=-1e-12))
+        scale = target_norm_sq / denom
     else:
-        target_norm_sq = (target * target).sum(dim=-1, keepdim=True)
-        s_mse = (inner_prod / code_norm_sq).clamp(min=1e-12)
-        s_ip = (target_norm_sq / inner_prod.clamp(min=1e-12)).clamp(min=1e-12)
-        scale = (s_mse ** (1.0 - lam)) * (s_ip ** lam)
+        target_norm_sq = (target * target).sum(dim=-1, keepdim=True).clamp(min=1e-12)
+        denom = (code_norm_sq + mu * (inner_prod * inner_prod) / target_norm_sq).clamp(min=1e-12)
+        scale = inner_prod * (1.0 + mu) / denom
     return scale * code
 
 
 # ==============================================================================
-# 2. Continuous Spectral Water-Filling (Axes 2 & 6)
+# 2. Exact All-Rate Spectral Water-Filling (Axes 2 & 6)
 # ==============================================================================
 
 def estimate_gamma_two_probe(
@@ -169,49 +177,67 @@ def estimate_gamma_two_probe(
     return float(ak / av)
 
 
+def _exact_kkt_reverse_waterfilling(log2_lam: np.ndarray, total_bits: float) -> np.ndarray:
+    """
+    Exact O(n log n) KKT solution to `exact_all_rate_reverse_waterfilling`:
+      r_i*(theta) = max(0, (1/2) * (log2(lam_i) - log2(theta))),   sum_i r_i* = total_bits.
+    Zero iterations and zero arbitrary min/max clipping bounds.
+    """
+    n = log2_lam.size
+    if total_bits <= 0.0:
+        return np.zeros(n, dtype=np.float64)
+    order = np.argsort(log2_lam)
+    s_lam = log2_lam[order]
+    # Suffix sums of sorted log2(lam)
+    suffix_sum = np.cumsum(s_lam[::-1])[::-1]
+    log2_theta = float(s_lam[0]) - 2.0 * total_bits / n
+    for k in range(n):
+        m = n - k
+        cand = float(suffix_sum[k] - 2.0 * total_bits) / m
+        if cand < float(s_lam[k]) and (k == 0 or float(s_lam[k - 1]) <= cand + 1e-15):
+            log2_theta = cand
+            break
+    return np.maximum(0.0, 0.5 * (log2_lam - log2_theta))
+
+
 def solve_waterfilling_rates(
     target_avg_bits: float,
-    gamma_global: float = 1.0,
+    gamma_global: float,
     key_sensitivities: Sequence[float] | None = None,
     value_sensitivities: Sequence[float] | None = None,
-    fisher_power: float = 0.5,
-    min_rate: float = 0.75,
-    max_rate: float = 6.0,
+    *,
+    fisher_power: float = 1.0,
 ) -> tuple[list[float], list[float]]:
     """
-    Continuous-rate Meso + Macro Hierarchical Water-Filling (`hierarchical_waterfilling_master`
-    & `exact_all_rate_reverse_waterfilling`):
-      - Decouples global K/V split `b_K - b_V = (1/2) log2(gamma_global)` (Axis 2) from
-        zero-sum per-layer Fisher offsets (Axis 6).
-      - Returns exact continuous per-layer bit rates (r_K, r_V) directly consumable by
-        `find_kmax_for_rate(D, r)` at 1/D-bit granularity (zero mixed-radix snapping loss).
+    Exact all-rate Meso + Macro Hierarchical Reverse Water-Filling
+    (`hierarchical_waterfilling_master` & `exact_all_rate_reverse_waterfilling`):
+      - Decouples global K/V sensitivity ratio `gamma_global` (Axis 2) from normalized
+        per-layer sensitivities (Axis 6), forming effective mode variances:
+          lam_{K,l} = sqrt(gamma_global) * (g_{K,l}^p / GM(g_K^p)),
+          lam_{V,l} = (1 / sqrt(gamma_global)) * (g_{V,l}^p / GM(g_V^p)).
+      - Solves the exact KKT water-level theta in O(L log L) time:
+          r_i*(theta) = max(0, (1/2) log2(lam_i / theta)),   mean(r) = target_avg_bits.
+        Inactive modes naturally prune to 0.0 bits with no arbitrary min/max rate clips.
+      - `fisher_power = 1.0` is the noiseless theorem optimum; pass `fisher_power < 1`
+        for Wiener shrinkage under noisy gradient proxies (`OPQ/Shrinkage.lean`).
     """
+    if target_avg_bits < 0.0:
+        raise ValueError(f"target_avg_bits must be >= 0.0, got {target_avg_bits}.")
+    log2_sqrt_gamma = 0.5 * math.log2(max(gamma_global, 1e-30))
     if key_sensitivities is None or value_sensitivities is None:
-        delta = 0.25 * math.log2(max(gamma_global, 1e-12))
-        rk = float(np.clip(target_avg_bits + delta, min_rate, max_rate))
-        rv = float(np.clip(target_avg_bits - delta, min_rate, max_rate))
-        return [rk], [rv]
+        log2_lam = np.array([log2_sqrt_gamma, -log2_sqrt_gamma], dtype=np.float64)
+        r = _exact_kkt_reverse_waterfilling(log2_lam, 2.0 * float(target_avg_bits))
+        return [float(r[0])], [float(r[1])]
 
     num_layers = len(key_sensitivities)
     if len(value_sensitivities) != num_layers or num_layers == 0:
         raise ValueError("key_sensitivities and value_sensitivities must have the same non-zero length.")
 
-    key_g = np.maximum(np.asarray(key_sensitivities, dtype=np.float64), 1e-30) ** fisher_power
-    val_g = np.maximum(np.asarray(value_sensitivities, dtype=np.float64), 1e-30) ** fisher_power
-    key_gm = math.exp(float(np.mean(np.log(key_g))))
-    val_gm = math.exp(float(np.mean(np.log(val_g))))
+    log2_gK = fisher_power * np.log2(np.maximum(np.asarray(key_sensitivities, dtype=np.float64), 1e-30))
+    log2_gV = fisher_power * np.log2(np.maximum(np.asarray(value_sensitivities, dtype=np.float64), 1e-30))
+    log2_lamK = log2_sqrt_gamma + (log2_gK - float(np.mean(log2_gK)))
+    log2_lamV = -log2_sqrt_gamma + (log2_gV - float(np.mean(log2_gV)))
+    log2_all = np.concatenate([log2_lamK, log2_lamV])
 
-    delta = 0.25 * math.log2(max(gamma_global, 1e-12))
-    rK_bar = target_avg_bits + delta
-    rV_bar = target_avg_bits - delta
-
-    rK = np.clip(rK_bar + 0.5 * np.log2(key_g / key_gm), min_rate, max_rate)
-    rV = np.clip(rV_bar + 0.5 * np.log2(val_g / val_gm), min_rate, max_rate)
-    # Exact budget projection onto mean(rK) + mean(rV) = 2 * target_avg_bits
-    all_r = np.concatenate([rK, rV])
-    for _ in range(16):
-        diff = float(np.mean(all_r)) - target_avg_bits
-        if abs(diff) < 1e-9:
-            break
-        all_r = np.clip(all_r - diff, min_rate, max_rate)
+    all_r = _exact_kkt_reverse_waterfilling(log2_all, float(target_avg_bits) * log2_all.size)
     return all_r[:num_layers].tolist(), all_r[num_layers:].tolist()

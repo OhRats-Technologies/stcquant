@@ -1,4 +1,11 @@
 import OPQ.ConformalSymmetry
 import OPQ.LatticePacking
+import OPQ.TailBiting
 import OPQ.SpectralWaterFilling
 import OPQ.MetricTransformCoding
+import OPQ.BandSSTCQ
+import OPQ.Shrinkage
+import OPQ.TokenWavelet
+import OPQ.MarginLaw
+import OPQ.ParetoUnify
+import OPQ.DPAlloc

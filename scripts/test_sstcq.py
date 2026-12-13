@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""End-to-end verification of opq.sstcq (Triton vs PyTorch, bijection, enumerative codec, scale invariants)."""
+"""End-to-end verification of canonical parameter-free opq (Joint Antipodal Dual-Split
+Triton & PyTorch for S=16/64, exact F_2 tail-biting bijections, EnumerativeBallCodec
+with antipodal sign, (1 + tol_delta) Pareto certificates, exact rational conformal
+scaling s*(mu) on the Joint Pareto Wall, and exact O(L log L) all-rate KKT reverse
+water-filling)."""
 import math
 import sys
 from pathlib import Path
@@ -10,75 +14,118 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from opq import (
     EnumerativeBallCodec,
     SSTCQQuantizer,
+    apply_scale_invariant,
     exact_ball_log2_card,
     find_kmax_for_rate,
     make_rht_signs,
-    trellis_decode_magnitudes,
+    solve_waterfilling_rates,
+    trellis_decode_antipodal,
     trellis_reconstruct_from_magnitudes,
 )
 
 dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-# 1. Verify exact ball cardinality against exact integer DP (EnumerativeBallCodec)
+# 1. Exact ball cardinality vs integer DP
 codec = EnumerativeBallCodec(D=64, K_max=117, nu=6)
 fft_l2 = exact_ball_log2_card(64, 117)
 int_l2 = math.log2(codec.cardinality)
 assert abs(fft_l2 - int_l2) < 1e-8, f"Card mismatch: {fft_l2} vs {int_l2}"
 print(f"[PASS] Exact ball cardinality (D=64, K_max=117): int={int_l2:.10f} bits vs FFT={fft_l2:.10f} bits (err={abs(fft_l2-int_l2):.2e})")
 
-# 2. Verify bit-exact Triton vs PyTorch Viterbi and exact algebraic bijection + enumerative bitstream roundtrip
+# 2. Bit-exact Joint Antipodal Dual-Split Triton vs PyTorch & C* bijection for nu=4 (S=16) and nu=6 (S=64)
 for nu in [4, 6]:
-    q_gpu = SSTCQQuantizer(nu=nu, device=dev)
-    q_cpu = SSTCQQuantizer(nu=nu, device="cpu")
-    g = torch.Generator(device="cpu").manual_seed(1234)
-    Z = torch.randn(256, 64, generator=g) * 2.1
+    q_gpu = SSTCQQuantizer(nu=nu, device=dev, tol_delta=0.0)
+    q_cpu = SSTCQQuantizer(nu=nu, device="cpu", tol_delta=0.0)
+    g = torch.Generator(device="cpu").manual_seed(1234 + nu)
+    Z = torch.randn(128, 64, generator=g) * 2.1
     u_gpu, K_gpu = q_gpu.viterbi(Z.to(dev))
     u_cpu, K_cpu = q_cpu.viterbi(Z)
-    assert torch.equal(u_gpu.cpu(), u_cpu), f"Triton vs CPU mismatch for nu={nu}"
-    assert torch.equal(K_gpu.cpu(), K_cpu), f"K mismatch for nu={nu}"
-    # Verify exact Phi_T(Phi_T^{-1}(u)) == u
-    m = trellis_decode_magnitudes(u_cpu.numpy())
-    u_rec = trellis_reconstruct_from_magnitudes(m, nu=nu)
-    assert np.array_equal(u_cpu.numpy(), u_rec), f"Bijection roundtrip failed for nu={nu}"
-print("[PASS] Bit-exact Triton vs PyTorch Viterbi & exact Phi_T bijection for S=16, 64.")
+    c_gpu = ((Z.to(dev) - u_gpu) ** 2).sum(dim=-1).cpu()
+    c_cpu = ((Z - u_cpu) ** 2).sum(dim=-1)
+    assert (c_gpu - c_cpu).abs().max().item() < 1e-4, f"Cost mismatch nu={nu}"
+    assert torch.equal(u_gpu.cpu(), u_cpu), f"Triton vs PyTorch codeword mismatch nu={nu}"
+    assert torch.equal(K_gpu.cpu(), K_cpu), f"K mismatch nu={nu}"
+    m, sgn = trellis_decode_antipodal(u_cpu.numpy(), nu=nu)
+    u_rec = trellis_reconstruct_from_magnitudes(m, nu=nu) * sgn[:, None]
+    assert np.array_equal(u_cpu.numpy(), u_rec), f"C* antipodal bijection roundtrip failed nu={nu}"
+print("[PASS] Bit-exact Joint Antipodal Dual-Split Triton vs PyTorch & C* bijection for S=16, 64.")
 
-# 3. Verify hard K <= K_max guarantee + bit-exact EnumerativeBallCodec bitstream roundtrip!
-q64 = SSTCQQuantizer(nu=6, device=dev)
-X64 = torch.randn(128, 64, device=dev)
-K_max, ex_r = find_kmax_for_rate(64, 2.0)
-codec64 = EnumerativeBallCodec(D=64, K_max=K_max, nu=6)
-assert codec64.total_bits <= 128, f"Bits exceeded 2.0 bpe: {codec64.total_bits}"
-# Extract raw unscaled u via quantize_rotated internal check
-yn = X64 / torch.linalg.norm(X64, dim=-1, keepdim=True)
-E_max = (64 + 8.0 * K_max) / 4.0
-u_test, K_test = q64.viterbi(yn * math.sqrt(E_max - 0.08 * 64))
-ok_rows = (K_test <= K_max).nonzero(as_tuple=True)[0]
-for idx in ok_rows[:32].tolist():
-    u_row = u_test[idx].cpu().numpy()
-    rank = codec64.encode_codeword(u_row)
-    assert 0 <= rank < codec64.cardinality
-    u_dec = codec64.decode_codeword(rank)
-    assert np.array_equal(u_row, u_dec), "Enumerative bitstream roundtrip failed!"
-print(f"[PASS] Bit-exact EnumerativeBallCodec roundtrip on D=64, R={codec64.exact_rate_bpe:.4f}b ({codec64.total_bits} bits, 0.000 overhead).")
+# 3. Verify (1 + tol_delta) worst-case certificate across continuous delta sweep
+q6 = SSTCQQuantizer(nu=6, device=dev, tol_delta=0.0)
+g = torch.Generator(device=dev).manual_seed(5678)
+Z128 = torch.randn(512, 128, generator=g, device=dev) * 2.1
+u_exact, _ = q6.viterbi(Z128, tol_delta=0.0)
+c_exact = ((Z128 - u_exact) ** 2).sum(dim=-1)
+for delta in [0.005, 0.02, 0.05]:
+    u_d, _ = q6.viterbi(Z128, tol_delta=delta)
+    c_d = ((Z128 - u_d) ** 2).sum(dim=-1)
+    max_ratio = (c_d / c_exact).max().item()
+    assert max_ratio <= 1.0 + delta + 1e-4, f"Certificate violated at delta={delta}: {max_ratio}"
+print("[PASS] Continuous (1 + tol_delta) worst-case certificates verified across delta in {0.005, 0.02, 0.05}.")
 
-# 4. Verify Conformal Scale Invariants (MSE orthogonality & s_ip exact self-IP) + end-to-end RHT
-signs = make_rht_signs(128, stages=2, seed=2026, device=dev)
-X128 = torch.randn(1024, 128, device=dev)
+# 4. Hard K <= K_max guarantee + EnumerativeBallCodec antipodal roundtrip (nu=4, 6)
+K_max, _ = find_kmax_for_rate(64, 2.0)
+for nu in [4, 6]:
+    codec64 = EnumerativeBallCodec(D=64, K_max=K_max, nu=nu)
+    assert codec64.total_bits <= 128
+    q_eng = SSTCQQuantizer(nu=nu, device=dev)
+    X64 = torch.randn(64, 64, device=dev)
+    u_enc = q_eng._encode_ball(X64, K_max, tol_delta=0.0)
+    m_enc, _ = trellis_decode_antipodal(u_enc.cpu().numpy(), nu=nu)
+    K_enc = (m_enc * (m_enc + 1) // 2).sum(axis=-1)
+    assert (K_enc <= K_max).all(), f"Hard ball energy violated nu={nu}"
+    for idx in range(16):
+        u_row = u_enc[idx].cpu().numpy()
+        rank, sign = codec64.encode_antipodal(u_row)
+        assert 0 <= rank < codec64.cardinality and sign in (-1, 1)
+        u_dec = codec64.decode_antipodal(rank, sign)
+        assert np.array_equal(u_row, u_dec), f"Antipodal codec roundtrip failed nu={nu}"
+print(f"[PASS] Bit-exact EnumerativeBallCodec antipodal roundtrip for nu=4, 6 (R={codec64.exact_rate_bpe:.4f}b, 0.000 overhead).")
+
+# 5. End-to-end 2-stage RHT + exact rational conformal scale s*(mu) (mu=0, mu=2, mu=inf) on canonical C*
+signs = make_rht_signs(128, seed=2026, device=dev)
+g128 = torch.Generator(device=dev).manual_seed(999)
+X128 = torch.randn(1024, 128, generator=g128, device=dev)
 X128 = X128 / torch.sqrt((X128 ** 2).mean(dim=-1, keepdim=True))
-X_mse = q64.quantize(X128, rate_bpe=3.0, scale_lam=0.0, signs=signs)
-X_ip = q64.quantize(X128, rate_bpe=3.0, scale_lam=1.0, signs=signs)
+X_mse = q6.quantize(X128, 3.0, mu=0.0, signs=signs)
+X_mid = q6.quantize(X128, 3.0, mu=2.0, signs=signs)
+X_ip = q6.quantize(X128, 3.0, mu=float("inf"), signs=signs)
 orth_err = ((X128 - X_mse) * X_mse).sum(dim=-1).abs().max().item()
 self_ip_err = ((X128 * X_ip).sum(dim=-1) - (X128 * X128).sum(dim=-1)).abs().max().item()
-mse = ((X128 - X_mse) ** 2).mean().item()
-C_mse = mse * (4.0 ** 3.0)
-assert orth_err < 1e-4, f"MSE orthogonality failed: {orth_err}"
-assert self_ip_err < 1e-3, f"s_ip self-IP failed: {self_ip_err}"
-assert C_mse < 1.08, f"Unexpectedly high C_mse={C_mse}"
-print(f"[PASS] End-to-end RHT + SS-TCQ-64 (D=128, R=3.0b): C={C_mse:.4f} (+{10*math.log10(C_mse):.2f} dB), orth_err={orth_err:.2e}, self_ip_err={self_ip_err:.2e}")
+# Verify exact Joint Pareto Wall identity: NMSE(s*(mu)) + mu * Bias(s*(mu))^2 == (1-alpha)*(1+mu)/(1+mu*alpha)
+u_raw = q6._encode_ball(X128, find_kmax_for_rate(128, 3.0)[0], tol_delta=0.0)
+for mu_val in [0.5, 2.0, 10.0]:
+    y_s = apply_scale_invariant(X128, u_raw, mu=mu_val)
+    y2 = (X128 * X128).sum(dim=-1)
+    u2 = (u_raw * u_raw).sum(dim=-1)
+    alpha_c = ((X128 * u_raw).sum(dim=-1) ** 2) / (y2 * u2)
+    nmse = ((y_s - X128) ** 2).sum(dim=-1) / y2
+    bias = ((X128 * y_s).sum(dim=-1) - y2) / y2
+    wall = (1.0 - alpha_c) * (1.0 + mu_val) / (1.0 + mu_val * alpha_c)
+    assert ((nmse + mu_val * bias ** 2) - wall).abs().max().item() < 1e-5, f"Pareto wall mismatch mu={mu_val}"
+C_mse = ((X128 - X_mse) ** 2).mean().item() * (4.0 ** 3.0)
+assert orth_err < 1e-4 and self_ip_err < 1e-3 and C_mse < 1.03
+print(f"[PASS] End-to-end 2-stage RHT + s*(mu) Joint Pareto Wall (D=128, R=3.0b): +{10*math.log10(C_mse):.3f} dB, orth={orth_err:.2e}, self_ip={self_ip_err:.2e}.")
 
-# 5. Verify fast_radius=True analytical single-pass mode
-X_fast = q64.quantize(X128, rate_bpe=3.0, scale_lam=0.0, signs=signs, fast_radius=True)
-mse_fast = ((X128 - X_fast) ** 2).mean().item()
-C_fast = mse_fast * (4.0 ** 3.0)
-assert C_fast < 1.12, f"fast_radius C too high: {C_fast}"
-print(f"[PASS] fast_radius=True mode (D=128, R=3.0b): C={C_fast:.4f} (+{10*math.log10(C_fast):.2f} dB)")
+# 6. Exact O(L log L) all-rate KKT reverse water-filling (including natural mode pruning at low rates)
+rng = np.random.default_rng(7)
+gK = np.exp(rng.normal(0.0, 2.5, size=36))
+gV = np.exp(rng.normal(0.0, 2.5, size=36))
+for target in [0.25, 1.2, 2.5, 3.5, 5.2]:
+    rK, rV = solve_waterfilling_rates(
+        target, gamma_global=8.0, key_sensitivities=gK, value_sensitivities=gV, fisher_power=0.5
+    )
+    arr = np.array(rK + rV)
+    assert abs(arr.mean() - target) < 1e-12, f"Water-filling budget mismatch: {arr.mean()} vs {target}"
+    assert arr.min() >= 0.0
+    # Verify KKT stationarity: active modes share a single water-level theta >= all inactive lam_i
+    log2_sg = 0.5 * math.log2(8.0)
+    lK = log2_sg + 0.5 * (np.log2(gK) - np.mean(np.log2(gK)))
+    lV = -log2_sg + 0.5 * (np.log2(gV) - np.mean(np.log2(gV)))
+    lam_all = np.concatenate([lK, lV])
+    active = arr > 1e-12
+    thetas = lam_all[active] - 2.0 * arr[active]
+    assert np.ptp(thetas) < 1e-12, f"KKT water-level spread: {np.ptp(thetas)}"
+    if (~active).any():
+        assert lam_all[~active].max() <= thetas.mean() + 1e-12, "Inactive mode above water-level"
+print("[PASS] Exact O(L log L) all-rate KKT reverse water-filling (<1e-12 budget & KKT stationarity, zero rate clips).")

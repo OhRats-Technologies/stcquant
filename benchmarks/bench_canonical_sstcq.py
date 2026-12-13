@@ -25,6 +25,7 @@ from pathlib import Path
 os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
 
 import numpy as np
+from scipy import special
 import pyarrow.parquet as pq
 import torch
 import torch.nn.functional as F
@@ -49,7 +50,7 @@ dev = torch.device("cuda:0")
 
 QWEN3_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 LLAMA31_MODEL_ID = "unsloth/Meta-Llama-3.1-8B-Instruct"
-WIKITEXT_PARQUET = "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/b08601e04326c79dfdd32d685c3/wikitext-103-raw-v1/test-00000-of-00001.parquet"
+WIKITEXT_PARQUET = "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-103-raw-v1/test-00000-of-00001.parquet"
 GSM8K_PARQUET = "/home/fer/.cache/huggingface/hub/datasets--openai--gsm8k/snapshots/740312add88f781978c0658806c59bc2815b9866/main/test-00000-of-00001.parquet"
 
 
@@ -149,6 +150,36 @@ def compute_single_pass_fisher_gamma(model, val_ids: torch.Tensor, num_layers: i
 # ==============================================================================
 # TRACK 1: Synthetic N(0, I_D) Shannon Gap & Triton Throughput
 # ==============================================================================
+def sphere_cap_lb2(D: int, R: float) -> float:
+    """Exact finite-D antipodal spherical-cap NMSE lower bound for 2 * 2^(R*D) directions on S^{D-1}."""
+    log_target = -R * D * math.log(2.0) - math.log(2.0)
+    a = (D - 1) / 2.0
+    rhs = log_target + math.log(2.0) + float(special.betaln(a, 0.5))
+
+    def log_Bx(x: float, alpha: float) -> float:
+        acc, term = 0.0, 1.0
+        for k in range(200):
+            add = term / (alpha + k)
+            acc += add
+            if add < 1e-16 * acc:
+                break
+            term *= (k + 0.5) / (k + 1.0) * x
+        return alpha * math.log(x) + math.log(acc)
+
+    log_lo = (rhs + math.log(a)) / a - 2.0
+    log_hi = -1e-15
+    if log_hi < log_lo:
+        log_lo = log_hi - 50.0
+    for _ in range(100):
+        mid = 0.5 * (log_lo + log_hi)
+        if log_Bx(math.exp(mid), a) < rhs:
+            log_lo = mid
+        else:
+            log_hi = mid
+    x = math.exp(0.5 * (log_lo + log_hi))
+    return math.exp(log_Bx(x, a + 1.0) - log_Bx(x, a))
+
+
 @torch.no_grad()
 def run_track1() -> dict:
     print("=== [TRACK 1] Synthetic N(0, I_D): SS-TCQ Gap to Shannon + Triton Speed ===", flush=True)
@@ -170,16 +201,19 @@ def run_track1() -> dict:
             s_res = {}
             for R in rates:
                 K_max, ex_R = find_kmax_for_rate(D, R)
-                rec = eng.quantize_rotated(X, K_max=K_max, scale_lam=0.0, chunk=4096)
+                _ = eng.quantize_rotated(X[:64], R, mu=0.0)
                 torch.cuda.synchronize()
                 t0 = time.time()
-                rec = eng.quantize_rotated(X, K_max=K_max, scale_lam=0.0, chunk=4096)
+                rec = eng.quantize_rotated(X, R, mu=0.0)
                 torch.cuda.synchronize()
                 dt_ms = (time.time() - t0) * 1000.0
                 mse = ((X - rec) ** 2).mean().item()
                 C = mse * (4.0 ** ex_R)
                 gap_db = 10.0 * math.log10(C)
-                rec_ip = eng.quantize_rotated(X, K_max=K_max, scale_lam=1.0, chunk=4096)
+                lb2 = sphere_cap_lb2(D, ex_R)
+                gap_sph_db = 10.0 * math.log10(mse / lb2)
+                sph_lb2_vs_4mR_db = 10.0 * math.log10(lb2 * (4.0 ** ex_R))
+                rec_ip = eng.quantize_rotated(X, R, mu=float('inf'))
                 mse_ip = ((X - rec_ip) ** 2).mean().item()
                 shan_ip = 1.0 / (4.0 ** ex_R - 1.0)
                 gap_ip_db = 10.0 * math.log10(mse_ip / shan_ip)
@@ -189,9 +223,12 @@ def run_track1() -> dict:
                     "mse": round(mse, 6),
                     "C_mse": round(C, 4),
                     "gap_db": round(gap_db, 3),
+                    "gap_sph_db": round(gap_sph_db, 3),
+                    "sph_lb2_vs_4mR_db": round(sph_lb2_vs_4mR_db, 3),
                     "gap_ip_db": round(gap_ip_db, 3),
                     "ms": round(dt_ms, 2),
                 }
+                print(f"  D={D:4d} {sname:4s} R={int(R)}: vs 4^-R={gap_db:+.3f} dB | vs SphLB2={gap_sph_db:+.3f} dB ({dt_ms:.1f} ms)", flush=True)
             d_res[sname] = s_res
         scaling[f"D{D}"] = d_res
 
@@ -200,17 +237,35 @@ def run_track1() -> dict:
         X_tp = torch.randn(N, D, device=dev)
         K_max, _ = find_kmax_for_rate(D, R)
         tp[label] = {}
+        Z_tp = X_tp * (math.sqrt(2.0 * K_max) / torch.linalg.norm(X_tp, dim=-1, keepdim=True).clamp(min=1e-12))
+        chunk_tp = 65536 if D <= 256 else 25000
         for sname, eng in [("S16", q16), ("S64", q64)]:
-            for mode_name, fast_flag in [("exact", False), ("fast_radius", True)]:
-                _ = eng.quantize_rotated(X_tp, K_max=K_max, scale_lam=0.0, chunk=65536, fast_radius=fast_flag)
-                torch.cuda.synchronize()
-                reps = 5 if N == 65536 else 3
-                t0 = time.time()
-                for _ in range(reps):
-                    _ = eng.quantize_rotated(X_tp, K_max=K_max, scale_lam=0.0, chunk=65536, fast_radius=fast_flag)
-                torch.cuda.synchronize()
-                ms = (time.time() - t0) * 1000.0 / reps
-                tp[label][f"{sname}_{mode_name}"] = {"ms": round(ms, 2), "M_vecs_per_s": round(N / (ms / 1000.0) / 1e6, 2)}
+            _ = eng.quantize_rotated(X_tp, R, mu=0.0)
+            torch.cuda.synchronize()
+            reps = 5 if N == 65536 else 3
+            t0 = time.time()
+            for _ in range(reps):
+                _ = eng.quantize_rotated(X_tp, R, mu=0.0)
+            torch.cuda.synchronize()
+            ms = (time.time() - t0) * 1000.0 / reps
+            # Raw single-pass Joint Antipodal Dual-Split Viterbi
+            for st in range(0, N, chunk_tp):
+                _ = eng.viterbi(Z_tp[st : st + chunk_tp])
+            torch.cuda.synchronize()
+            t0 = time.time()
+            for _ in range(reps):
+                for st in range(0, N, chunk_tp):
+                    _ = eng.viterbi(Z_tp[st : st + chunk_tp])
+            torch.cuda.synchronize()
+            ms_vit = (time.time() - t0) * 1000.0 / reps
+            tp[label][sname] = {
+                "ms": round(ms, 2),
+                "M_vecs_per_s": round(N / (ms / 1000.0) / 1e6, 2),
+                "viterbi_ms": round(ms_vit, 2),
+                "viterbi_M_vecs_per_s": round(N / (ms_vit / 1000.0) / 1e6, 2),
+            }
+            print(f"  TP {label} {sname}: full={ms:.2f} ms ({tp[label][sname]['M_vecs_per_s']:.2f}M/s), viterbi={ms_vit:.2f} ms ({tp[label][sname]['viterbi_M_vecs_per_s']:.2f}M/s)", flush=True)
+        del Z_tp
         del X_tp
     torch.cuda.empty_cache()
     out["scaling"] = scaling
@@ -262,7 +317,7 @@ def run_track2() -> dict:
         for S, eng in [(16, q16), (64, q64)]:
             for R in [1, 2, 3, 4]:
                 K_max, _ = kmax_map[R]
-                XH = eng.quantize_rotated(XR, K_max=K_max, scale_lam=1.0, chunk=50000)
+                XH = eng.quantize_rotated(XR, R, mu=float('inf'))
                 dp, r1, r10, bi = eval_ip(QR, XH)
                 m = f"sstcq{S}_{R}b"
                 haar_raw[m]["dprod"].append(dp); haar_raw[m]["r1"].append(r1); haar_raw[m]["r10"].append(r10); haar_raw[m]["bias"].append(bi)
@@ -286,9 +341,9 @@ def run_track2() -> dict:
             K_max, ex_R = kmax_map[R]
             dps, r1s, r10s, bis = [], [], [], []
             for kseed in [101, 102, 103]:
-                signs = make_rht_signs(1536, stages=2, seed=kseed * 17, device=dev)
+                signs = make_rht_signs(1536, seed=kseed * 17, device=dev)
                 XK, QK = apply_transform(X, signs=signs), apply_transform(Q, signs=signs)
-                XH = eng.quantize_rotated(XK, K_max=K_max, scale_lam=1.0, chunk=50000)
+                XH = eng.quantize_rotated(XK, R, mu=float('inf'))
                 dp, r1, r10, bi = eval_ip(QK, XH)
                 dps.append(dp); r1s.append(r1); r10s.append(r10); bis.append(bi)
             kron_summary[m] = {
@@ -321,11 +376,11 @@ class SSTCQKVLayer(DynamicLayer):
     def update(self, key_states, value_states, *a, **kw):
         kf, vf = key_states.float(), value_states.float()
         if self.c_k is None:
-            kc, self.c_k = center_keys_prefix(kf)
+            kc, self.c_k = center_keys_prefix(kf, skip_sinks=4, window=256)
         else:
             kc = kf - self.c_k
-        kq = self.eng.quantize(kc, K_max=self.kmax_k, scale_lam=0.0, signs=self.signs, chunk=65536).to(key_states.dtype)
-        vq = self.eng.quantize(vf, K_max=self.kmax_v, scale_lam=0.0, signs=self.signs, chunk=65536).to(value_states.dtype)
+        kq = self.eng.quantize(kc, self.rate_k, mu=0.0, signs=self.signs).to(key_states.dtype)
+        vq = self.eng.quantize(vf, self.rate_v, mu=0.0, signs=self.signs).to(value_states.dtype)
         if not self.is_initialized:
             self.lazy_initialization(kq, vq)
             self.keys = None
@@ -365,7 +420,7 @@ def run_track3() -> dict:
         gsm_ids = torch.tensor([tok.encode("\n\n".join(r["question"] + "\n" + r["answer"] for r in gsm), add_special_tokens=False)[:4097]], dtype=torch.long, device=dev)
         bf16_wt, ref_wt = get_ref_lp(model, wt_ids)
         bf16_gsm, ref_gsm = get_ref_lp(model, gsm_ids)
-        signs_per_layer = [make_rht_signs(128, stages=2, seed=2026 + i, device=dev) if use_2rht else None for i in range(nl)]
+        signs_per_layer = [make_rht_signs(128, seed=2026 + i, device=dev) if use_2rht else None for i in range(nl)]
 
         val_ids = torch.tensor([load_wikitext_tokens(tok, 16384, 1025)], dtype=torch.long, device=dev)
         torch.manual_seed(2026)
@@ -380,8 +435,8 @@ def run_track3() -> dict:
             KV, exV = find_kmax_for_rate(128, rV)
             bpe_u = 0.5 * (exK + exV) + 0.125
             for sname, eng in [("sstcq16_unif", q16), ("sstcq64_unif", q64)]:
-                def mk_c(KK=KK, KV=KV, eng=eng):
-                    return SSTCQKVCache([SSTCQKVLayer(KK, KV, eng, signs_per_layer[i]) for i in range(nl)])
+                def mk_c(rK=rK, rV=rV, eng=eng):
+                    return SSTCQKVCache([SSTCQKVLayer(rK, rV, eng, signs_per_layer[i]) for i in range(nl)])
                 rw = eval_wt_kl(model, wt_ids, ref_wt, mk_c)
                 rg = eval_wt_kl(model, gsm_ids, ref_gsm, mk_c)
                 m_evals[f"{sname}_{tag}"] = {
@@ -391,13 +446,13 @@ def run_track3() -> dict:
                 }
             # Continuous-rate layer Fisher water-filling (zero snapping loss)
             gamma_kv = 4.0 ** (rK - rV)
-            rK_list, rV_list = solve_waterfilling_rates(0.5 * (rK + rV), gamma_global=gamma_kv, key_sensitivities=gK, value_sensitivities=gV)
+            rK_list, rV_list = solve_waterfilling_rates(0.5 * (rK + rV), gamma_global=gamma_kv, key_sensitivities=gK, value_sensitivities=gV, fisher_power=0.5)
             kK_f = [find_kmax_for_rate(128, r)[0] for r in rK_list]
             kV_f = [find_kmax_for_rate(128, r)[0] for r in rV_list]
             avgK_f = float(np.mean([find_kmax_for_rate(128, r)[1] for r in rK_list]))
             avgV_f = float(np.mean([find_kmax_for_rate(128, r)[1] for r in rV_list]))
-            def mk_f(kK_f=kK_f, kV_f=kV_f):
-                return SSTCQKVCache([SSTCQKVLayer(kK_f[i], kV_f[i], q64, signs_per_layer[i]) for i in range(nl)])
+            def mk_f(rK_list=rK_list, rV_list=rV_list):
+                return SSTCQKVCache([SSTCQKVLayer(rK_list[i], rV_list[i], q64, signs_per_layer[i]) for i in range(nl)])
             rw = eval_wt_kl(model, wt_ids, ref_wt, mk_f)
             rg = eval_wt_kl(model, gsm_ids, ref_gsm, mk_f)
             m_evals[f"sstcq64_fisher_{tag}"] = {
@@ -427,7 +482,7 @@ def run_track4_1m() -> dict:
     d_head = 128
     print(f"\n=== [TRACK 4] 1M-Token ({n_tokens:,}) SS-TCQ Memory, Speed & Retrieval ===", flush=True)
     q64 = SSTCQQuantizer(nu=6, device=dev)
-    signs = make_rht_signs(d_head, stages=2, seed=2026, device=dev)
+    signs = make_rht_signs(d_head, seed=2026, device=dev)
 
     # Asymmetric KV rates (e.g., K at 3.50 bpe, V at 2.00 bpe -> 2.75 bpe average payload)
     rK_target, rV_target = 3.50, 2.00
@@ -453,7 +508,7 @@ def run_track4_1m() -> dict:
     savings_vs_bf16_pct = (1.0 - sstcq_packed_gib / bf16_kv_gib) * 100.0
     fits_full_in_24gib = sstcq_packed_gib < 24.0
 
-    # Quantize 1,048,576 vectors (N = 1,048,576, D = 128) in 65,536-token chunks using fast_radius=True
+    # Quantize 1,048,576 vectors (N = 1,048,576, D = 128) in 65,536-token chunks
     g = torch.Generator(device=dev).manual_seed(42)
     X_1m = torch.randn(n_tokens, d_head, generator=g, device=dev)
     X_1m = X_1m / torch.sqrt((X_1m ** 2).mean(dim=-1, keepdim=True))
@@ -462,7 +517,7 @@ def run_track4_1m() -> dict:
     needles = X_1m[needle_positions].clone()
 
     # Warmup on first chunk
-    _ = q64.quantize(X_1m[:65536], K_max=kmax_k, scale_lam=0.0, signs=signs, chunk=65536, fast_radius=True)
+    _ = q64.quantize(X_1m[:65536], 3.5, mu=0.0, signs=signs)
     torch.cuda.synchronize()
 
     t_q0 = time.time()
@@ -470,7 +525,7 @@ def run_track4_1m() -> dict:
     for st in range(0, n_tokens, 65536):
         en = min(st + 65536, n_tokens)
         Q_1m[st:en] = q64.quantize(
-            X_1m[st:en], K_max=kmax_k, scale_lam=0.0, signs=signs, chunk=65536, fast_radius=True
+            X_1m[st:en], 3.5, mu=0.0, signs=signs
         )
     torch.cuda.synchronize()
     quant_1m_s = time.time() - t_q0

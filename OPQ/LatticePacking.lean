@@ -708,4 +708,19 @@ theorem gaussian_lloyd_int8_gap_bound :
 
 
 
+/-- **Finite-Dimensional Shannon Strict Gap (supremum not attained)**:
+At every finite dimension `D > 0` and every rate `R`, the shaped distortion
+`4^{-R} * S(D)` strictly exceeds the Shannon bound `4^{-R}`, because the
+Zador-Gersho shaping gap satisfies `S(D) > 1` for all finite `D`. The Pareto
+wall is an infimum approached as `D -> infinity`, never attained at finite D. -/
+theorem finite_dim_shannon_strict_gap {D : ℕ} (hD : 0 < D) (R : ℝ) :
+    (4 : ℝ) ^ (-R) < (4 : ℝ) ^ (-R) * zadorShaping (D : ℝ) := by
+  have hDpos : (0 : ℝ) < D := by exact_mod_cast hD
+  have hS : 1 < zadorShaping (D : ℝ) :=
+    (zador_shaping_continuous_law).1 (D : ℝ) hDpos |>.1
+  have hpos : (0 : ℝ) < (4 : ℝ) ^ (-R) := Real.rpow_pos_of_pos (by norm_num) _
+  calc (4 : ℝ) ^ (-R) = (4 : ℝ) ^ (-R) * 1 := (mul_one _).symm
+    _ < (4 : ℝ) ^ (-R) * zadorShaping (D : ℝ) :=
+        mul_lt_mul_of_pos_left hS hpos
+
 end OPQ.LatticePacking

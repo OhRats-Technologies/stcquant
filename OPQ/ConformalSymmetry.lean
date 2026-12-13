@@ -248,6 +248,17 @@ lemma normSq_nonneg {D : ℕ} (v : Fin D → ℝ) : 0 ≤ normSq v := by
   unfold normSq dotProduct
   exact Finset.sum_nonneg (fun d _ => mul_self_nonneg (v d))
 
+lemma normSq_smul_sub {D : ℕ} (y c : Fin D → ℝ) (t : ℝ) :
+    normSq (t • c - y) = t ^ 2 * normSq c - 2 * t * dotProduct y c + normSq y := by
+  simp only [normSq, sub_dotProduct, dotProduct_sub, smul_dotProduct, dotProduct_smul,
+    smul_eq_mul, dotProduct_comm c y]
+  ring
+
+lemma dotProduct_sq_le_normSq_mul {D : ℕ} (y c : Fin D → ℝ) :
+    (dotProduct y c) ^ 2 ≤ normSq y * normSq c := by
+  unfold normSq dotProduct
+  simpa [pow_two] using Finset.sum_mul_sq_le_sq_mul_sq Finset.univ y c
+
 /-- Cosine-squared alignment `α(y, c) = ⟨y, c⟩² / (‖y‖₂² ‖c‖₂²)`. -/
 noncomputable def cosSqAlign {D : ℕ} (y c : Fin D → ℝ) : ℝ :=
   (dotProduct y c) ^ 2 / (normSq y * normSq c)
@@ -299,9 +310,7 @@ theorem conformal_test_channel_manifold {D : ℕ} (y c : Fin D → ℝ)
     (Real.sqrt (normSq (s_mse • c)) * Real.sqrt (normSq (s_ip • c)) = normSq y) := by
   intro α s_mse s_norm s_ip
   have hy_nn : 0 ≤ normSq y := normSq_nonneg y
-  have hcs : (dotProduct y c) ^ 2 ≤ normSq y * normSq c := by
-    unfold normSq dotProduct
-    simpa [pow_two] using Finset.sum_mul_sq_le_sq_mul_sq Finset.univ y c
+  have hcs := dotProduct_sq_le_normSq_mul y c
   have hy : 0 < normSq y := by
     have h1 : 0 < (dotProduct y c) ^ 2 := sq_pos_of_pos hdot
     nlinarith
@@ -311,12 +320,7 @@ theorem conformal_test_channel_manifold {D : ℕ} (y c : Fin D → ℝ)
   have hα_pos : 0 < α := div_pos (sq_pos_of_pos hdot) (mul_pos hy hc)
   have hsc_pos : 0 < Real.sqrt (normSq c) := Real.sqrt_pos.mpr hc
   have hsy_pos : 0 < Real.sqrt (normSq y) := Real.sqrt_pos.mpr hy
-  have hexpand : ∀ t : ℝ, normSq (t • c - y) = t ^ 2 * normSq c - 2 * t * dotProduct y c + normSq y := by
-    intro t; unfold normSq
-    rw [sub_dotProduct, dotProduct_sub, dotProduct_sub, smul_dotProduct, dotProduct_smul,
-        smul_dotProduct, dotProduct_smul, smul_eq_mul, smul_eq_mul, smul_eq_mul, smul_eq_mul,
-        dotProduct_comm c y]
-    ring
+  have hexpand := normSq_smul_sub y c
   have hexpand_rev : ∀ t : ℝ, normSq (y - t • c) = normSq (t • c - y) := by
     intro t; unfold normSq
     rw [sub_dotProduct, dotProduct_sub, dotProduct_sub,
@@ -392,6 +396,341 @@ theorem conformal_test_channel_manifold {D : ℕ} (y c : Fin D → ℝ)
         = (s_mse * s_ip) * (Real.sqrt (normSq c) * Real.sqrt (normSq c)) := by ring
       _ = (s_mse * s_ip) * normSq c := by rw [hsqc]
       _ = normSq y := by dsimp only [s_mse, s_ip]; field_simp
+
+/-- **Exact Rational Optimal Scale (decoupled optimum of the `lambda` ray)**:
+For the combined objective `J_mu(s) = normMSE y c s + mu * (relSelfBias y c s)^2`
+with trade-off weight `mu >= 0`, the unique global minimiser is the *rational*
+interpolation `s*(mu) = A (1 + mu) / (C + mu * A^2 / N)` (equivalently
+`s_mse * (1 + mu) / (1 + mu * alpha)`), not the geometric ray
+`s_mse^{1-lambda} s_ip^lambda`. It satisfies `s_mse <= s*(mu) <= s_ip`, equals
+`s_mse` at `mu = 0`, is nondecreasing in `mu`, and tends to `s_ip` as
+`mu -> infinity`, with exact quadratic defect
+`J_mu(s) - J_mu(s*) = (C/N + mu A^2/N^2) (s - s*)^2`. -/
+theorem optimal_scale_rational {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c)
+    (μ : ℝ) (hμ : 0 ≤ μ) :
+    let sStar : ℝ := dotProduct y c * (1 + μ)
+      / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y)
+    (∀ s : ℝ, normMSE y c sStar + μ * (relSelfBias y c sStar) ^ 2
+      ≤ normMSE y c s + μ * (relSelfBias y c s) ^ 2) ∧
+    (∀ s : ℝ, (normMSE y c s + μ * (relSelfBias y c s) ^ 2
+      = normMSE y c sStar + μ * (relSelfBias y c sStar) ^ 2) ↔ s = sStar) ∧
+    dotProduct y c / normSq c ≤ sStar ∧ sStar ≤ normSq y / dotProduct y c ∧
+    (μ = 0 → sStar = dotProduct y c / normSq c) := by
+  intro sStar
+  have hexpand := normSq_smul_sub y c
+  have hcs := dotProduct_sq_le_normSq_mul y c
+  set A := dotProduct y c with hAdef
+  set N := normSq y with hNdef
+  set C := normSq c with hCdef
+  have hA : 0 < A := hAdef.symm ▸ hdot
+  have hN : 0 < N := hNdef.symm ▸ hy
+  have hC : 0 < C := hCdef.symm ▸ hc
+  have hcs' : A ^ 2 ≤ N * C := by
+    rw [hAdef, hNdef, hCdef]; exact hcs
+  have hsStar : sStar = A * (1 + μ) / (C + μ * A ^ 2 / N) := rfl
+  have hden : (0 : ℝ) < C + μ * A ^ 2 / N :=
+    add_pos_of_pos_of_nonneg hC
+      (div_nonneg (mul_nonneg hμ (sq_nonneg A)) hN.le)
+  have hK : (0 : ℝ) < C / N + μ * A ^ 2 / N ^ 2 :=
+    add_pos_of_pos_of_nonneg (div_pos hC hN)
+      (div_nonneg (mul_nonneg hμ (sq_nonneg A)) (sq_nonneg N))
+  have hJ : ∀ s : ℝ, normMSE y c s + μ * (relSelfBias y c s) ^ 2
+      = (s ^ 2 * C - 2 * s * A + N) / N + μ * (s * A - N) ^ 2 / N ^ 2 := by
+    intro s
+    unfold normMSE relSelfBias
+    rw [hexpand s, dotProduct_smul, smul_eq_mul, ← hAdef, ← hNdef]
+    ring
+  have hId : ∀ s : ℝ,
+      (normMSE y c s + μ * (relSelfBias y c s) ^ 2)
+        - (normMSE y c sStar + μ * (relSelfBias y c sStar) ^ 2)
+      = (C / N + μ * A ^ 2 / N ^ 2) * (s - sStar) ^ 2 := by
+    intro s
+    rw [hJ s, hJ sStar, hsStar]
+    field_simp [hN.ne', hden.ne']
+    ring
+  refine ⟨fun s => by
+    have hnn : (0 : ℝ) ≤ (C / N + μ * A ^ 2 / N ^ 2) * (s - sStar) ^ 2 :=
+      mul_nonneg hK.le (sq_nonneg _)
+    linarith [hId s], fun s => by
+    constructor
+    · intro heq
+      have hzero : (C / N + μ * A ^ 2 / N ^ 2) * (s - sStar) ^ 2 = 0 := by
+        have hId' := hId s
+        linarith [heq]
+      have hsq : (s - sStar) ^ 2 = 0 :=
+        (mul_eq_zero.mp hzero).resolve_left hK.ne'
+      have hsub : s - sStar = 0 :=
+        (pow_eq_zero_iff (show (2 : ℕ) ≠ 0 by norm_num)).mp hsq
+      linarith
+    · intro hseq
+      rw [hseq], by
+    rw [hsStar, div_le_div_iff₀ hC hden]
+    have key : μ * (A ^ 3 / N) ≤ μ * (A * C) := by
+      apply mul_le_mul_of_nonneg_left _ hμ
+      rw [div_le_iff₀ hN]
+      have hmul := mul_le_mul_of_nonneg_left hcs' hA.le
+      nlinarith [hmul]
+    have e1 : A * (C + μ * A ^ 2 / N) = A * C + μ * (A ^ 3 / N) := by
+      field_simp
+    have e2 : A * (1 + μ) * C = A * C + μ * (A * C) := by ring
+    rw [e1, e2]
+    linarith [key], by
+    rw [hsStar, div_le_div_iff₀ hden hA]
+    have e1 : A * (1 + μ) * A = A ^ 2 + μ * A ^ 2 := by ring
+    have e2 : N * (C + μ * A ^ 2 / N) = N * C + μ * A ^ 2 := by
+      field_simp
+    rw [e1, e2]
+    linarith [hcs'], fun hμ0 => by rw [hsStar, hμ0]; simp⟩
+
+/-- **Rational Optimal Scale Monotonicity**: `s*(mu)` is nondecreasing in the
+trade-off weight `mu`, travelling from `s_mse` (`mu = 0`) toward `s_ip`. -/
+theorem optimal_scale_rational_mono {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c)
+    {μ₁ μ₂ : ℝ} (hμ₁ : 0 ≤ μ₁) (h12 : μ₁ ≤ μ₂) :
+    dotProduct y c * (1 + μ₁) / (normSq c + μ₁ * (dotProduct y c) ^ 2 / normSq y)
+      ≤ dotProduct y c * (1 + μ₂) / (normSq c + μ₂ * (dotProduct y c) ^ 2 / normSq y) := by
+  have hcs := dotProduct_sq_le_normSq_mul y c
+  set A := dotProduct y c with hAdef
+  set N := normSq y with hNdef
+  set C := normSq c with hCdef
+  have hA : 0 < A := hAdef.symm ▸ hdot
+  have hN : 0 < N := hNdef.symm ▸ hy
+  have hC : 0 < C := hCdef.symm ▸ hc
+  have hcs' : A ^ 2 ≤ N * C := by rw [hAdef, hNdef, hCdef]; exact hcs
+  have hα1 : A ^ 2 / (N * C) ≤ 1 := by
+    rw [div_le_one (mul_pos hN hC)]
+    exact hcs'
+  have hform : ∀ μ : ℝ, 0 ≤ μ →
+      A * (1 + μ) / (C + μ * A ^ 2 / N) = (A / C) * ((1 + μ) / (1 + μ * (A ^ 2 / (N * C)))) := by
+    intro μ hμ
+    have hden : (0 : ℝ) < C + μ * A ^ 2 / N :=
+      add_pos_of_pos_of_nonneg hC (div_nonneg (mul_nonneg hμ (sq_nonneg A)) hN.le)
+    have hden2 : (0 : ℝ) < 1 + μ * (A ^ 2 / (N * C)) := by
+      have : (0 : ℝ) ≤ μ * (A ^ 2 / (N * C)) :=
+        mul_nonneg hμ (div_nonneg (sq_nonneg A) (mul_pos hN hC).le)
+      linarith
+    field_simp
+  have hμ₂ : 0 ≤ μ₂ := le_trans hμ₁ h12
+  rw [hform μ₁ hμ₁, hform μ₂ hμ₂]
+  apply mul_le_mul_of_nonneg_left _ (div_pos hA hC).le
+  have hden1 : (0 : ℝ) < 1 + μ₁ * (A ^ 2 / (N * C)) := by
+    have : (0 : ℝ) ≤ μ₁ * (A ^ 2 / (N * C)) :=
+      mul_nonneg hμ₁ (div_nonneg (sq_nonneg A) (mul_pos hN hC).le)
+    linarith
+  have hden2 : (0 : ℝ) < 1 + μ₂ * (A ^ 2 / (N * C)) := by
+    have : (0 : ℝ) ≤ μ₂ * (A ^ 2 / (N * C)) :=
+      mul_nonneg hμ₂ (div_nonneg (sq_nonneg A) (mul_pos hN hC).le)
+    linarith
+  rw [div_le_div_iff₀ hden1 hden2]
+  nlinarith [mul_nonneg (sub_nonneg.mpr h12) (show (0 : ℝ) ≤ 1 - A ^ 2 / (N * C) by linarith [hα1]),
+    hμ₁, hμ₂]
+
+/-- **Rational Optimal Scale Limit**: `s*(mu) -> s_ip` as the bias weight
+`mu -> infinity`, with the exact endpoint values of `optimal_scale_rational`. -/
+theorem optimal_scale_rational_tendsto {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c) :
+    Filter.Tendsto
+      (fun t : ℝ => dotProduct y c * (1 + t)
+        / (normSq c + t * (dotProduct y c) ^ 2 / normSq y))
+      Filter.atTop (nhds (normSq y / dotProduct y c)) := by
+  set A := dotProduct y c with hAdef
+  set N := normSq y with hNdef
+  set C := normSq c with hCdef
+  have hA : 0 < A := hAdef.symm ▸ hdot
+  have hN : 0 < N := hNdef.symm ▸ hy
+  have hC : 0 < C := hCdef.symm ▸ hc
+  have hform : ∀ t : ℝ, 1 ≤ t →
+      A * (1 + t⁻¹) / (C * t⁻¹ + A ^ 2 / N) = A * (1 + t) / (C + t * A ^ 2 / N) := by
+    intro t ht
+    have ht0 : t ≠ 0 := ne_of_gt (lt_of_lt_of_le one_pos ht)
+    have hden : (0 : ℝ) < C + t * A ^ 2 / N :=
+      add_pos_of_pos_of_nonneg hC
+        (div_nonneg (mul_nonneg (le_trans zero_le_one ht) (sq_nonneg A)) hN.le)
+    field_simp
+    ring
+  have hev : (fun t : ℝ => A * (1 + t⁻¹) / (C * t⁻¹ + A ^ 2 / N))
+      =ᶠ[Filter.atTop] (fun t : ℝ => A * (1 + t) / (C + t * A ^ 2 / N)) :=
+    Filter.eventually_atTop.mpr ⟨1, fun t ht => hform t ht⟩
+  have hinv : Filter.Tendsto (fun t : ℝ => t⁻¹) Filter.atTop (nhds 0) :=
+    tendsto_inv_atTop_zero
+  have hnum : Filter.Tendsto (fun t : ℝ => A * (1 + t⁻¹)) Filter.atTop
+      (nhds (A * (1 + 0))) :=
+    (tendsto_const_nhds.add hinv).const_mul A
+  have hden' : Filter.Tendsto (fun t : ℝ => C * t⁻¹ + A ^ 2 / N) Filter.atTop
+      (nhds (C * 0 + A ^ 2 / N)) :=
+    (hinv.const_mul C).add tendsto_const_nhds
+  have hdiv := hnum.div hden' (by
+    have : (0 : ℝ) < A ^ 2 / N := div_pos (pow_pos hA 2) hN
+    simp [this.ne'])
+  have hval : A * (1 + 0) / (C * 0 + A ^ 2 / N) = N / A := by
+    field_simp
+    ring
+  rw [hval] at hdiv
+  exact Filter.Tendsto.congr' hev hdiv
+
+/-- **Quadratic Expansion of Normalized MSE around `s_mse`**:
+`NMSE(s) = (1 - alpha) + (C/N) (s - s_mse)^2` exactly, for every scale `s`. -/
+theorem normMSE_quadratic_expansion {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (s : ℝ) :
+    normMSE y c s = (1 - cosSqAlign y c)
+      + (normSq c / normSq y) * (s - dotProduct y c / normSq c) ^ 2 := by
+  have hexpand := normSq_smul_sub y c
+  unfold normMSE cosSqAlign
+  rw [hexpand s]
+  field_simp
+  ring
+
+/-- **Scale-Slot Perturbation (exact)**: storing the MSE-optimal scale with
+relative error `delta` (e.g. FP16 rounding, `|delta| <= 2^{-11}`) inflates
+NMSE by exactly `alpha * delta^2`, and by at most `delta^2` unconditionally. -/
+theorem normMSE_scaled_perturbation {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (δ : ℝ) :
+    normMSE y c ((dotProduct y c / normSq c) * (1 + δ))
+      = (1 - cosSqAlign y c) + cosSqAlign y c * δ ^ 2 := by
+  rw [normMSE_quadratic_expansion y c hc hy]
+  unfold cosSqAlign
+  field_simp
+  ring
+
+theorem scale_slot_perturbation_bound {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) {δ ε : ℝ} (hδ : |δ| ≤ ε) (hε : 0 ≤ ε) :
+    normMSE y c ((dotProduct y c / normSq c) * (1 + δ))
+      ≤ (1 - cosSqAlign y c) + ε ^ 2 := by
+  have hcs := dotProduct_sq_le_normSq_mul y c
+  have hα1 : cosSqAlign y c ≤ 1 := by
+    unfold cosSqAlign
+    rw [div_le_one (mul_pos hy hc)]
+    exact hcs
+  have hα0 : (0 : ℝ) ≤ cosSqAlign y c := by
+    unfold cosSqAlign
+    exact div_nonneg (sq_nonneg _) (mul_pos hy hc).le
+  have hδ2 : δ ^ 2 ≤ ε ^ 2 := by
+    have h := pow_le_pow_left₀ (abs_nonneg δ) hδ 2
+    rwa [sq_abs] at h
+  rw [normMSE_scaled_perturbation y c hc hy δ]
+  have hmul : cosSqAlign y c * δ ^ 2 ≤ 1 * ε ^ 2 :=
+    mul_le_mul hα1 hδ2 (sq_nonneg δ) (by norm_num)
+  linarith [hmul]
+
+/-- **Joint Optimal Value (exact)**: at the rational minimiser `s*(mu)`, the
+combined objective has the closed form
+`J*(mu) = (1 - alpha) (1 + mu) / (1 + alpha * mu)`, interpolating the MSE
+optimum `1 - alpha` (`mu = 0`) and the unbiased optimum `(1 - alpha)/alpha`
+(`mu -> infinity`). -/
+theorem joint_optimal_value {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c)
+    (μ : ℝ) (hμ : 0 ≤ μ) :
+    normMSE y c (dotProduct y c * (1 + μ)
+        / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))
+      + μ * (relSelfBias y c (dotProduct y c * (1 + μ)
+        / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))) ^ 2
+    = (1 - cosSqAlign y c) * (1 + μ) / (1 + μ * cosSqAlign y c) := by
+  have hexpand := normSq_smul_sub y c
+  have hden : (0 : ℝ) < normSq c + μ * (dotProduct y c) ^ 2 / normSq y :=
+    add_pos_of_pos_of_nonneg hc
+      (div_nonneg (mul_nonneg hμ (sq_nonneg _)) hy.le)
+  have hden2 : (0 : ℝ) < normSq y * normSq c + μ * (dotProduct y c) ^ 2 :=
+    add_pos_of_pos_of_nonneg (mul_pos hy hc) (mul_nonneg hμ (sq_nonneg _))
+  unfold normMSE relSelfBias cosSqAlign
+  rw [hexpand, dotProduct_smul, smul_eq_mul]
+  field_simp [hy.ne', hc.ne', hdot.ne', hden.ne', hden2.ne']
+  ring
+
+/-- **Joint Pareto Wall (rate × bias-tradeoff unification)**:
+For every scale `s` and trade-off weight `mu >= 0`, the combined objective at
+rate `R` (Shannon hypothesis `4^{-R} <= 1 - alpha`) is bounded below by
+`W(R, mu) = 4^{-R} (1 + mu) / (1 + mu - mu * 4^{-R})`, attained at `s*(mu)`
+when the code is Shannon-tight (`alpha = 1 - 4^{-R}`). Endpoints: `mu = 0`
+gives the Shannon MSE bound `4^{-R}`; `mu -> infinity` gives the unbiased
+wall `1 / (4^R - 1)` of `finite_rate_unbiased_shannon_bound`. -/
+theorem joint_pareto_wall {D : ℕ} (y c : Fin D → ℝ)
+    (hc : 0 < normSq c) (hy : 0 < normSq y) (hdot : 0 < dotProduct y c)
+    (μ : ℝ) (hμ : 0 ≤ μ) (R : ℝ)
+    (hshannon : (4 : ℝ) ^ (-R) ≤ 1 - cosSqAlign y c) :
+    (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R))
+      ≤ normMSE y c (dotProduct y c * (1 + μ)
+          / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))
+        + μ * (relSelfBias y c (dotProduct y c * (1 + μ)
+          / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))) ^ 2 ∧
+    (∀ s : ℝ, normMSE y c (dotProduct y c * (1 + μ)
+          / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))
+        + μ * (relSelfBias y c (dotProduct y c * (1 + μ)
+          / (normSq c + μ * (dotProduct y c) ^ 2 / normSq y))) ^ 2
+      ≤ normMSE y c s + μ * (relSelfBias y c s) ^ 2) := by
+  have hα0 : (0 : ℝ) ≤ cosSqAlign y c := by
+    unfold cosSqAlign
+    exact div_nonneg (sq_nonneg _) (mul_pos hy hc).le
+  have h4pos : (0 : ℝ) < (4 : ℝ) ^ (-R) := Real.rpow_pos_of_pos (by norm_num) _
+  have hαle : cosSqAlign y c ≤ 1 - (4 : ℝ) ^ (-R) := by linarith [hshannon]
+  have hanti : (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) / (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
+      ≤ (1 - cosSqAlign y c) * (1 + μ) / (1 + cosSqAlign y c * μ) := by
+    have hd1 : (0 : ℝ) < 1 + cosSqAlign y c * μ := by
+      have := mul_nonneg hα0 hμ
+      linarith
+    have hα2ge : (0 : ℝ) ≤ 1 - (4 : ℝ) ^ (-R) := le_trans hα0 hαle
+    have hd2 : (0 : ℝ) < 1 + (1 - (4 : ℝ) ^ (-R)) * μ := by
+      have := mul_nonneg hα2ge hμ
+      linarith
+    rw [div_le_div_iff₀ hd2 hd1]
+    have hdiff : (0 : ℝ) ≤ ((1 - (4 : ℝ) ^ (-R)) - cosSqAlign y c) * ((1 + μ) * (1 + μ)) :=
+      mul_nonneg (by linarith [hαle]) (mul_nonneg (by linarith [hμ]) (by linarith [hμ]))
+    have e : (1 - cosSqAlign y c) * (1 + μ) * (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
+        - (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) * (1 + cosSqAlign y c * μ)
+        = ((1 - (4 : ℝ) ^ (-R)) - cosSqAlign y c) * ((1 + μ) * (1 + μ)) := by ring
+    linarith [hdiff]
+  refine ⟨?_, fun s => (optimal_scale_rational y c hc hy hdot μ hμ).1 s⟩
+  rw [joint_optimal_value y c hc hy hdot μ hμ]
+  have e : (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) / (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
+      = (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R)) := by ring
+  rw [e] at hanti
+  have e2 : (1 : ℝ) + cosSqAlign y c * μ = 1 + μ * cosSqAlign y c := by ring
+  rw [e2] at hanti
+  exact hanti
+
+/-- **Joint Wall Endpoint Limit**: as `mu -> infinity` the joint wall tends to
+the unbiased Shannon wall `1 / (4^R - 1)` (for `4^{-R} < 1`). -/
+theorem joint_pareto_wall_tendsto {R : ℝ} (hR : (4 : ℝ) ^ (-R) < 1) :
+    Filter.Tendsto (fun μ : ℝ => (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R)))
+      Filter.atTop (nhds (1 / ((4 : ℝ) ^ R - 1))) := by
+  have h4pos : (0 : ℝ) < (4 : ℝ) ^ (-R) := Real.rpow_pos_of_pos (by norm_num) _
+  have hform : ∀ μ : ℝ, 1 ≤ μ →
+      (4 : ℝ) ^ (-R) * (1 + μ⁻¹) / ((1 - (4 : ℝ) ^ (-R)) + μ⁻¹)
+        = (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R)) := by
+    intro μ hμ
+    have hμ0 : μ ≠ 0 := ne_of_gt (lt_of_lt_of_le one_pos hμ)
+    have hden : (0 : ℝ) < 1 + μ - μ * (4 : ℝ) ^ (-R) := by
+      have h1 : μ * (4 : ℝ) ^ (-R) < μ * 1 :=
+        mul_lt_mul_of_pos_left hR (lt_of_lt_of_le one_pos hμ)
+      linarith [h1]
+    have hden2 : (0 : ℝ) < (1 - (4 : ℝ) ^ (-R)) + μ⁻¹ :=
+      add_pos_of_pos_of_nonneg (by linarith [hR])
+        (inv_nonneg.mpr (le_trans zero_le_one hμ))
+    rw [div_eq_div_iff hden2.ne' hden.ne']
+    field_simp [hμ0]
+    ring
+  have hev : (fun μ : ℝ => (4 : ℝ) ^ (-R) * (1 + μ⁻¹) / ((1 - (4 : ℝ) ^ (-R)) + μ⁻¹))
+      =ᶠ[Filter.atTop] (fun μ : ℝ => (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R))) :=
+    Filter.eventually_atTop.mpr ⟨1, fun μ hμ => hform μ hμ⟩
+  have hinv : Filter.Tendsto (fun μ : ℝ => μ⁻¹) Filter.atTop (nhds 0) :=
+    tendsto_inv_atTop_zero
+  have hnum : Filter.Tendsto (fun μ : ℝ => (4 : ℝ) ^ (-R) * (1 + μ⁻¹)) Filter.atTop
+      (nhds ((4 : ℝ) ^ (-R) * (1 + 0))) :=
+    (tendsto_const_nhds.add hinv).const_mul _
+  have hden' : Filter.Tendsto (fun μ : ℝ => (1 - (4 : ℝ) ^ (-R)) + μ⁻¹) Filter.atTop
+      (nhds ((1 - (4 : ℝ) ^ (-R)) + 0)) :=
+    tendsto_const_nhds.add hinv
+  have hdiv := hnum.div hden' (by
+    have : (0 : ℝ) < 1 - (4 : ℝ) ^ (-R) := by linarith [hR]
+    simp [this.ne'])
+  have hval : (4 : ℝ) ^ (-R) * (1 + 0) / ((1 - (4 : ℝ) ^ (-R)) + 0)
+      = 1 / ((4 : ℝ) ^ R - 1) := by
+    rw [Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4)]
+    have h4 : ((4 : ℝ) ^ R) ≠ 0 := (Real.rpow_pos_of_pos (by norm_num) R).ne'
+    field_simp
+    ring
+  rw [hval] at hdiv
+  exact Filter.Tendsto.congr' hev hdiv
 
 /-- **Exact Finite-Rate Unbiased Inner-Product Shannon Wall (`NMSE_ip ≥ 1 / (4^R - 1)`)**:
 Combining Shannon's Gaussian MSE rate-distortion lower bound `1 - α ≥ 4^(-R)` (`R > 0`) with
