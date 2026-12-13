@@ -16,7 +16,7 @@ export const SCRIPT = [
     "dur": 7.552
    },
    {
-    "text": "In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it surpasses the state of the art, including TurboQuant.",
+    "text": "In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about three bits per number, it surpasses the state of the art, including TurboQuant.",
     "play": false,
     "audio": null,
     "dur": 0
@@ -837,7 +837,7 @@ export const SCRIPT = [
     "dur": 7.772
    },
    {
-    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.",
+    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On a GPU, this decodes at very high speed. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.",
     "play": false,
     "audio": null,
     "dur": 0
@@ -907,10 +907,10 @@ export const SCRIPT = [
     "dur": 0
    },
    {
-    "text": "On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.",
+    "text": "On OpenAI embeddings at 4 bits, the unbiased version lands close to the theoretical floor.",
     "play": false,
-    "audio": "audio/ca6bcc9ee6d7.mp3",
-    "dur": 6.332
+    "audio": null,
+    "dur": 0
    }
   ]
  },
@@ -994,16 +994,16 @@ export const SCRIPT = [
     "dur": 8.122
    },
    {
-    "text": "STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.",
+    "text": "STCQuant at 128 dimensions, with 5 bits and 256 states, lands essentially on the exact bound. It even dips below the asymptotic floor, which is possible at a finite dimension.",
     "play": false,
-    "audio": "audio/012a6770b037.mp3",
-    "dur": 17.062
+    "audio": null,
+    "dur": 0
    },
    {
-    "text": "On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about 3.1 bits, the KL divergence is 0.031.",
+    "text": "On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about three bits, we measure the KL divergence to the original model.",
     "play": false,
-    "audio": "audio/5b1f9faa6738.mp3",
-    "dur": 10.029
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "With the same key centering, that is lower than PolarQuant, TurboQuant, and the E8 lattice, so we surpass all three. And at 2 bits, we also surpass KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.",
@@ -1012,13 +1012,13 @@ export const SCRIPT = [
     "dur": 0
    },
    {
-    "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.",
+    "text": "On embeddings with 1536 dimensions at 4 bits, the inner product error sits right at the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.",
     "play": false,
     "audio": null,
     "dur": 0
    },
    {
-    "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.",
+    "text": "At 1536 dimensions, STCQuant decodes faster than both TurboQuant and PolarQuant.",
     "play": false,
     "audio": null,
     "dur": 0

@@ -5,7 +5,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 ## 00 signal
 1. When a language model reads a sequence of tokens, every token leaves behind a key vector and a value vector in every layer, and the model keeps all of them around until the end.
 2. Here each dot is one of those vectors. Once we rotate them and fix their scale, they end up lying close to the surface of a sphere.
-3. In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about 3.1 bits per number, it surpasses the state of the art, including TurboQuant.
+3. In this video, we build STCQuant, a quantizer for exactly these vectors. On Qwen3-4B at about three bits per number, it surpasses the state of the art, including TurboQuant.
 4. We will start from a single number and work our way up to that sphere. But first, why does this memory matter at all?
 
 ## 01 the cache remembers everything
@@ -164,7 +164,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 4. Its table of probabilities falls off with the triangle numbers, which matches how much energy each integer costs.
 5. We push each integer into the register, and then whenever the register gets too large, a byte comes out at the bottom.
 6. We proved a bound on the total size for every codeword in the ball. So each vector fits in a fixed slot, and nothing ever overflows.
-7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.
+7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On a GPU, this decodes at very high speed. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.
 
 ## 20 our vector in bytes
 1. To turn our integers into bytes, we use a probability table. Small values of m are common, so they get big shares. Each step up in triangle size makes a value rarer.
@@ -178,7 +178,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 3. But attention works with inner products. And this projection always comes out a bit too short, so the inner products are too small on average.
 4. To remove this bias, we stretch the scale a little. Now it becomes the squared length of y, divided by the dot product of y and c.
 5. A single formula, s-star of mu, gives every tradeoff between these two choices. It even includes a third choice, where the stored vector has exactly the right length, so the magnitude error is zero. And it costs no extra bits.
-6. On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.
+6. On OpenAI embeddings at 4 bits, the unbiased version lands close to the theoretical floor.
 
 ## 22 our vector, scaled
 1. Now the length. Here is the rotated vector in cyan, and our codeword in amber. The codeword lives on the integer scale, so it's a bit too big.
@@ -196,11 +196,11 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 ## 24 what it buys
 1. So how well does all of this work? This chart shows how far each method sits above Shannon's floor for Gaussian vectors, in decibels.
 2. A scalar quantizer sits at 4.35. The E8 lattice gets down to 1.38, and the Leech lattice to 0.68.
-3. STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.
-4. On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about 3.1 bits, the KL divergence is 0.031.
+3. STCQuant at 128 dimensions, with 5 bits and 256 states, lands essentially on the exact bound. It even dips below the asymptotic floor, which is possible at a finite dimension.
+4. On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about three bits, we measure the KL divergence to the original model.
 5. With the same key centering, that is lower than PolarQuant, TurboQuant, and the E8 lattice, so we surpass all three. And at 2 bits, we also surpass KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.
-6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.
-7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.
+6. On embeddings with 1536 dimensions at 4 bits, the inner product error sits right at the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.
+7. At 1536 dimensions, STCQuant decodes faster than both TurboQuant and PolarQuant.
 8. Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.
 9. On an RTX 3090, both modes surpass KVarN. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin. Turbo also encodes faster than KVarN.
 
