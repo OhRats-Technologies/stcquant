@@ -18,7 +18,7 @@ Zero-LUT, zero-calibration, continuous-rate online vector quantization built on 
 3. **Exact All-Rate KKT Reverse Water-Filling (`stcquant/conformal.py`):**
    * Exact `O(L log L)` all-rate KKT reverse water-filling (`solve_waterfilling_rates`) with natural zero-bit pruning and zero arbitrary rate-clipping bounds, plus exact two-probe global K/V sensitivity recovery (`estimate_gamma_two_probe`).
 
-All analytical bounds, bijections, `F_2` invertibility certificates, coset-reversal duality, and Joint Antipodal Dual-Split `(1 + delta)`-pruning theorems are machine-checked in Lean 4 across **11 modules (223 theorems, zero `sorry`s, standard axioms only)**.
+All analytical bounds, bijections, `F_2` invertibility certificates, coset-reversal duality, and Joint Antipodal Dual-Split `(1 + delta)`-pruning theorems are machine-checked in Lean 4 across **12 modules (253 theorems, zero `sorry`s, standard axioms only)**.
 
 ## Verified RTX 3090 Results
 
@@ -86,7 +86,25 @@ x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs)  # Unbiase
   * `stcquant/ball_codec.py` - Tilted-FFT ball cardinality, `find_kmax_for_rate`, `EnumerativeBallCodec`.
   * `stcquant/triton_kernels.py` - Isolated dimension-generic Dual-Split Triton kernels (`S = 16, 64`).
   * `stcquant/quantizer.py` - `SphericalTrellisQuantizer` driver & ball-boundary encoder.
-* `STCQuant/` - 223 verified Lean 4 theorems across 11 modules (`./scripts/verify_lean.sh`).
+* `STCQuant/` - 253 verified Lean 4 theorems across 12 modules (`./scripts/verify_lean.sh`).
 * `benchmarks/` - `bench_canonical_sstcq.py` (Tracks 1 to 4) and `bench_modern_baselines.py` (exact TurboQuant ICLR 2026 & PolarQuant AISTATS 2026 reference implementations).
 * `paper/` - 8-page LaTeX manuscript (`paper/main.tex`, `paper/main.pdf`, `paper/scripts/generate_figures.py`).
 * `scripts/test_sstcq.py` & `scripts/verify_lean.sh` - End-to-end Python/Triton (7 suites, including brute-force `2S` exactness) and Lean 4 verification suites.
+
+
+### 4. Head-to-Head vs. KVarN (`arXiv:2606.03458v1`, Pseudo-Decode `chunk=128`, `Qwen3-4B`)
+
+| Layout Policy | Method | Eff. Bits/coord | 8K WikiText KL | 8K WikiText PPL | 4K GSM8K KL | 4K GSM8K PPL |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| KVarN Appendix D (`S=128, R=128` FP16) | KIVI 2b | `2.30` | `0.082131` | `10.836` | `0.044378` | `2.863` |
+| KVarN Appendix D (`S=128, R=128` FP16) | QuaRot 2b | `2.30` | `0.190517` | `11.741` | `0.062666` | `2.891` |
+| KVarN Appendix D (`S=128, R=128` FP16) | KVarN 2b | `2.25` | `0.061113` | `10.891` | `0.047452` | `2.877` |
+| KVarN Appendix D (`S=128, R=128` FP16) | **STCQuant (`S=64`, 2.00b)** | **`2.125`** | **`0.037462`** | **`10.636`** | **`0.029783`** | **`2.955`** |
+| KVarN Appendix D (`S=128, R=128` FP16) | **STCQuant (`S=64`, 2.25b)** | **`2.375`** | **`0.019945`** | **`10.506`** | **`0.011307`** | **`2.902`** |
+| KVarN Appendix D (`S=128, R=128` FP16) | KVarN 3b | `3.25` | `0.006785` | `10.438` | `0.005593` | `2.906` |
+| KVarN Appendix D (`S=128, R=128` FP16) | **STCQuant (`S=64`, 3.00b)** | **`3.125`** | **`0.004699`** | **`10.396`** | **`0.003584`** | **`2.919`** |
+| All Tokens Quantized (`S=0, R=0`) | KVarN 2b | `2.25` | `0.343099` | `13.034` | `0.267983` | `2.984` |
+| All Tokens Quantized (`S=0, R=0`) | **STCQuant (`S=64`, 2.00b)** | **`2.125`** | **`0.180151`** | **`11.287`** | **`0.132025`** | **`2.730`** |
+| All Tokens Quantized (`S=0, R=0`) | **STCQuant (`S=64`, 2.25b)** | **`2.375`** | **`0.100420`** | **`10.878`** | **`0.079153`** | **`2.784`** |
+| All Tokens Quantized (`S=0, R=0`) | KVarN 3b | `3.25` | `0.041152` | `10.820` | `0.044831` | `2.928` |
+| All Tokens Quantized (`S=0, R=0`) | **STCQuant (`S=64`, 3.00b)** | **`3.125`** | **`0.031960`** | **`10.439`** | **`0.026558`** | **`2.844`** |
