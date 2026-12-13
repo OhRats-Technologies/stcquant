@@ -1030,7 +1030,7 @@ export const SCRIPT = [
     "dur": 0
    },
    {
-    "text": "On an RTX 3090, both modes surpass KVarN. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin. Turbo also encodes faster than KVarN.",
+    "text": "On an RTX 3090, both modes surpass KVarN in speed. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin at a small accuracy tradeoff. Turbo also encodes faster than KVarN.",
     "play": false,
     "audio": null,
     "dur": 0

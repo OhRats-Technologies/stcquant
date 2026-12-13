@@ -202,7 +202,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 6. On embeddings with 1536 dimensions at 4 bits, the inner product error sits right at the floor. Every other method, including RaBitQ, TurboQuant, PolarQuant, and the E8 lattice, sits further from it.
 7. At 1536 dimensions, STCQuant decodes faster than both TurboQuant and PolarQuant.
 8. Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.
-9. On an RTX 3090, both modes surpass KVarN. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin. Turbo also encodes faster than KVarN.
+9. On an RTX 3090, both modes surpass KVarN in speed. The exact mode even beats uncompressed FP16 attention, and the Turbo mode beats it by an even wider margin at a small accuracy tradeoff. Turbo also encodes faster than KVarN.
 
 ## 25 closed
 1. So, let's recap. First, we rotate each vector so that it looks Gaussian.
