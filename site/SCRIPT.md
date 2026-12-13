@@ -164,7 +164,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 4. Its table of probabilities falls off with the triangle numbers, which matches how much energy each integer costs.
 5. We push each integer into the register, and then whenever the register gets too large, a byte comes out at the bottom.
 6. We proved a bound on the total size for every codeword in the ball. So each vector fits in a fixed slot, and nothing ever overflows.
-7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk—fused directly into FlashDecode attention on the GPU, with zero intermediate decompression in memory.
+7. To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.
 
 ## 20 our vector in bytes
 1. To turn our integers into bytes, we use a probability table. Small values of m are common, so they get big shares. Each step up in triangle size makes a value rarer.
@@ -177,7 +177,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. To get the smallest squared error, we project y onto the codeword. So the scale is the dot product of y and c, divided by the squared length of c.
 3. But attention works with inner products. And this projection always comes out a bit too short, so the inner products are too small on average.
 4. To remove this bias, we stretch the scale a little. Now it becomes the squared length of y, divided by the dot product of y and c.
-5. A single formula, s-star of mu, gives every tradeoff between these two choices—including exact zero magnitude error, which halves the norm error of KVarN on real Qwen3-4B keys—and it costs no extra bits.
+5. A single formula, s-star of mu, gives every tradeoff between these two choices. It even includes a third choice, where the stored vector has exactly the right length, so the magnitude error is zero. And it costs no extra bits.
 6. On OpenAI embeddings at 4 bits, the unbiased version lands within 5% of the theoretical floor.
 
 ## 22 our vector, scaled
@@ -187,9 +187,9 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 
 ## 23 decoding it back
 1. Decoding runs everything backwards. The rANS decoder reads the bytes and hands back the integers in order. 2, 1, 0, 1, 1, 2, 1, 1.
-2. From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign.
+2. From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign. On the GPU, we simply keep the start state in a small header, which skips the solve, and then fold eight steps of the walk into a single XOR.
 3. Then it multiplies by the scale.
-4. And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips.
+4. And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips. Inside attention, we skip this step entirely, by folding the rotation into the value and output weights ahead of time.
 5. Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid spent 2 bits per number and got 1.124. Ours spends fewer bits and gets 8 times less error.
 6. And that's one vector. The real system does this for every key and value in the cache, millions of times, in parallel.
 
@@ -198,9 +198,11 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. A scalar quantizer sits at 4.35. The E8 lattice gets down to 1.38, and the Leech lattice to 0.68.
 3. STCQuant at 128 dimensions, with 5 bits and 256 states, reaches minus 0.038. This is below the asymptotic floor, which is possible at a finite dimension, and only 0.086 decibels from the exact bound.
 4. On Qwen3-4B, we quantize every key and value over 8,192 tokens of WikiText. At about 3.1 bits, the KL divergence is 0.031.
-5. With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice—and at 2 bits, it cuts KL up to 2.5 times below KVarN on Qwen3-4B and Llama-3.1-8B.
+5. With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice. And at 2 bits, it cuts KL by up to 2.5 times below KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.
 6. On embeddings with 1536 dimensions at 4 bits, the inner product error is 1.05 times the floor. The other methods sit between 1.9 and 2.9 times.
-7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant. And fused into 32K FlashDecode on an RTX 3090, exact STCQuant beats uncompressed FP16 SDPA by 1.16 times and runs 2.4 times faster than KVarN—while our Turbo codec hits 1.6 times FP16 and 3.4 times KVarN, and encodes 2.6 to 4.7 times faster.
+7. At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.
+8. Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.
+9. On an RTX 3090, the exact mode is 1.16 times faster than uncompressed FP16 attention, and 2.4 times faster than KVarN. The Turbo mode is 1.6 times faster than FP16, 3.4 times faster than KVarN, and it encodes up to 4.7 times faster.
 
 ## 25 closed
 1. So, let's recap. First, we rotate each vector so that it looks Gaussian.

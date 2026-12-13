@@ -837,7 +837,7 @@ export const SCRIPT = [
     "dur": 7.772
    },
    {
-    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk—fused directly into FlashDecode attention on the GPU, with zero intermediate decompression in memory.",
+    "text": "To decode, we run the same steps backwards and feed the integers straight into the trellis walk. On one RTX 3090, this decodes 56.5 million vectors of 128 dimensions per second. And inside attention, the same steps run in the kernel itself, so we never expand the cache back to 16 bits in memory.",
     "play": false,
     "audio": null,
     "dur": 0
@@ -901,7 +901,7 @@ export const SCRIPT = [
     "dur": 7.122
    },
    {
-    "text": "A single formula, s-star of mu, gives every tradeoff between these two choices—including exact zero magnitude error, which halves the norm error of KVarN on real Qwen3-4B keys—and it costs no extra bits.",
+    "text": "A single formula, s-star of mu, gives every tradeoff between these two choices. It even includes a third choice, where the stored vector has exactly the right length, so the magnitude error is zero. And it costs no extra bits.",
     "play": false,
     "audio": null,
     "dur": 0
@@ -947,10 +947,10 @@ export const SCRIPT = [
     "dur": 10.422
    },
    {
-    "text": "From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign.",
+    "text": "From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign. On the GPU, we simply keep the start state in a small header, which skips the solve, and then fold eight steps of the walk into a single XOR.",
     "play": false,
-    "audio": "audio/0d663ea5173d.mp3",
-    "dur": 7.832
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "Then it multiplies by the scale.",
@@ -959,10 +959,10 @@ export const SCRIPT = [
     "dur": 1.523
    },
    {
-    "text": "And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips.",
+    "text": "And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips. Inside attention, we skip this step entirely, by folding the rotation into the value and output weights ahead of time.",
     "play": false,
-    "audio": "audio/8cfe7c736029.mp3",
-    "dur": 8.06
+    "audio": null,
+    "dur": 0
    },
    {
     "text": "Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid spent 2 bits per number and got 1.124. Ours spends fewer bits and gets 8 times less error.",
@@ -1006,7 +1006,7 @@ export const SCRIPT = [
     "dur": 10.029
    },
    {
-    "text": "With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice—and at 2 bits, it cuts KL up to 2.5 times below KVarN on Qwen3-4B and Llama-3.1-8B.",
+    "text": "With the same key centering, that is 2.3 times lower than PolarQuant, 3.1 times lower than TurboQuant, and 1.6 times lower than the E8 lattice. And at 2 bits, it cuts KL by up to 2.5 times below KVarN, a recent two-bit cache quantizer, on both Qwen3-4B and Llama-3.1-8B.",
     "play": false,
     "audio": null,
     "dur": 0
@@ -1018,7 +1018,19 @@ export const SCRIPT = [
     "dur": 11.692
    },
    {
-    "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant. And fused into 32K FlashDecode on an RTX 3090, exact STCQuant beats uncompressed FP16 SDPA by 1.16 times and runs 2.4 times faster than KVarN—while our Turbo codec hits 1.6 times FP16 and 3.4 times KVarN, and encodes 2.6 to 4.7 times faster.",
+    "text": "At 1536 dimensions, STCQuant decodes 4.04 million vectors per second, beating both TurboQuant and PolarQuant.",
+    "play": false,
+    "audio": null,
+    "dur": 0
+   },
+   {
+    "text": "Now we put it inside a real attention kernel, at 32 thousand tokens of context. We have two GPU modes. The exact mode packs two integers at a time into 16-bit words, and it is called two-symbol. The Turbo mode of STCQuant, which has no relation to TurboQuant, skips entropy coding and uses four fixed magnitudes on the same trellis.",
+    "play": false,
+    "audio": null,
+    "dur": 0
+   },
+   {
+    "text": "On an RTX 3090, the exact mode is 1.16 times faster than uncompressed FP16 attention, and 2.4 times faster than KVarN. The Turbo mode is 1.6 times faster than FP16, 3.4 times faster than KVarN, and it encodes up to 4.7 times faster.",
     "play": false,
     "audio": null,
     "dur": 0

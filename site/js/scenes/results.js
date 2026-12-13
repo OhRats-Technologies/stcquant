@@ -38,7 +38,7 @@ export class Results extends Scene {
   constructor(app) {
     super(app);
     this.title = 'what it buys';
-    this.p = [0, 1, 2, 3].map(() => this.tw(0));
+    this.p = [0, 1, 2, 3, 4].map(() => this.tw(0));
     this.drop = this.tw(0);
     this.grow = this.tw(0);
   }
@@ -49,7 +49,8 @@ export class Results extends Scene {
     if (this.p[0].v > 0.01) this.drawLadder(g, this.p[0].v, t);
     if (this.p[1].v > 0.01) this.drawKV(g, this.p[1].v);
     if (this.p[2].v > 0.01) this.drawBars(g, this.p[2].v, RET, false, v => v.toFixed(v < 1.1 ? 3 : 2) + 'x');
-    if (this.p[3].v > 0.01) { this.drawBars(g, this.p[3].v, GPU, true, v => v.toFixed(2) + 'M/s', 0, 0.42); this.drawFlash(g, this.p[3].v); }
+    if (this.p[3].v > 0.01) this.drawBars(g, this.p[3].v, GPU, true, v => v.toFixed(2) + 'M/s');
+    if (this.p[4].v > 0.01) this.drawFlash(g, this.p[4].v);
   }
   drawLadder(g, a, t) {
     const A = this.A, x0 = A.x0 + (A.x1 - A.x0) * 0.32, x1 = A.x1 - 40;
@@ -114,16 +115,15 @@ export class Results extends Scene {
     });
   }
   drawFlash(g, a) {
-    const A = this.A, gx = this.grow.v, y0 = A.y0 + (A.y1 - A.y0) * 0.47;
-    g.line(A.x0 + 10, y0 - 14, A.x1 - 10, y0 - 14, C.dim, 1, 0.4 * a);
+    const A = this.A, gx = this.grow.v, y0 = A.y0 + 10;
     g.label(FD.title, A.x0 + 10, y0, { a });
     const mx = Math.max(...FD.rows.map(r => r[1]));
     const lx = A.x0 + 10, bx = A.x0 + Math.max((A.x1 - A.x0) * 0.3, 260), bw = (A.x1 - bx) * 0.4;
-    const rowH = Math.min(46, (A.y1 - y0 - 30) / FD.rows.length);
+    const rowH = Math.min(70, (A.y1 - y0 - 60) / FD.rows.length);
     const ref = bx + (349.2 / mx) * bw;
     g.line(ref, y0 + 14, ref, y0 + 14 + rowH * FD.rows.length - 14, C.dim, 1, 0.6 * a * gx, [3, 4]);
     FD.rows.forEach(([lab, v, ck, txt, hero], i) => {
-      const y = y0 + 38 + i * rowH, col = C[ck], len = (v / mx) * bw * gx;
+      const y = y0 + 60 + i * rowH, col = C[ck], len = (v / mx) * bw * gx;
       g.beam(bx, y - 5, bx + len, y - 5, col, ck === 'phos' ? 3 : 2, a * (ck === 'dim' ? 0.6 : 0.9));
       if (hero) g.glow(bx + len, y - 5, 26, col, 0.8 * a);
       g.text(lab, lx, y, { size: 13, color: ck === 'phos' ? C.paper : C.dim, a });
@@ -137,6 +137,8 @@ export class Results extends Scene {
     { cut: true, run: s => s.show(1) },
     {},
     { cut: true, run: s => s.show(2) },
-    { cut: true, run: s => s.show(3), hold: 1 },
+    { cut: true, run: s => s.show(3) },
+    { cut: true, run: s => s.show(4) },
+    { hold: 1 },
   ];
 }
