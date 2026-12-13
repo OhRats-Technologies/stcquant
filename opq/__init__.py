@@ -1,4 +1,6 @@
-from .core import (
+"""Spherical Tail-Biting Trellis Quantization (`opq`)."""
+from .ball_codec import EnumerativeBallCodec, exact_ball_log2_card, find_kmax_for_rate
+from .conformal import (
     apply_inverse_transform,
     apply_scale_invariant,
     apply_transform,
@@ -8,25 +10,24 @@ from .core import (
     make_rht_signs,
     solve_waterfilling_rates,
 )
-from .sstcq import (
-    EnumerativeBallCodec,
-    SSTCQQuantizer,
+from .quantizer import SSTCQQuantizer, SphericalTrellisQuantizer
+from .trellis import (
+    UNGERBOECK_POLYS,
     build_trellis_tables,
-    exact_ball_log2_card,
-    find_kmax_for_rate,
+    tail_biting_inverse_matrix,
     trellis_decode_antipodal,
     trellis_decode_magnitudes,
-    tail_biting_inverse_matrix,
     trellis_reconstruct_from_magnitudes,
 )
 
-# Primary canonical quantizer alias
-OPQuantizer = SSTCQQuantizer
+OPQuantizer = SphericalTrellisQuantizer
 
 __all__ = [
     "EnumerativeBallCodec",
     "OPQuantizer",
     "SSTCQQuantizer",
+    "SphericalTrellisQuantizer",
+    "UNGERBOECK_POLYS",
     "apply_inverse_transform",
     "apply_scale_invariant",
     "apply_transform",
@@ -38,8 +39,8 @@ __all__ = [
     "fwht_power_of_two",
     "make_rht_signs",
     "solve_waterfilling_rates",
+    "tail_biting_inverse_matrix",
     "trellis_decode_antipodal",
     "trellis_decode_magnitudes",
-    "tail_biting_inverse_matrix",
     "trellis_reconstruct_from_magnitudes",
 ]

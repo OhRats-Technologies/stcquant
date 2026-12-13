@@ -1,6 +1,6 @@
 \documentclass[10pt,twocolumn]{article}
 
-\usepackage[margin=0.75in,top=0.98in,bottom=0.80in,headheight=28pt,headsep=12pt,columnsep=0.26in]{geometry}
+\usepackage[margin=0.75in,top=0.96in,bottom=0.78in,headheight=26pt,headsep=11pt,columnsep=0.26in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{microtype}
@@ -16,15 +16,13 @@
 \tcbuselibrary{breakable}
 \usepackage{hyperref}
 \usepackage{caption}
-\usepackage{subcaption}
 \usepackage{placeins}
 \usepackage{titlesec}
 \usepackage{enumitem}
 \usepackage{fancyhdr}
 \usepackage[numbers,sort&compress]{natbib}
-\setlength{\bibsep}{0.5pt}
+\setlength{\bibsep}{0.6pt}
 
-\definecolor{opqblue}{HTML}{0072B2}
 \definecolor{opqdark}{HTML}{004C78}
 \definecolor{ruleblue}{HTML}{3B82F6}
 \definecolor{lemmanavy}{HTML}{0E2252}
@@ -42,13 +40,12 @@
 \captionsetup{font=small,labelfont=bf}
 \titleformat{\section}{\large\bfseries}{\thesection}{0.65em}{}
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.55em}{}
-\titlespacing*{\section}{0pt}{10pt}{4pt}
-\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+\titlespacing*{\section}{0pt}{9pt}{3.5pt}
+\titlespacing*{\subsection}{0pt}{7pt}{2.5pt}
 \setlist{nosep,leftmargin=1.35em}
 
 \newcounter{lemmacnt}
 \newcounter{thmcnt}
-\newcounter{propcnt}
 
 \newenvironment{lemmabox}[2]{%
   \refstepcounter{lemmacnt}%
@@ -56,23 +53,10 @@
   \begin{tcolorbox}[
     colback=lemmabg, colframe=lemmanavy, coltitle=white,
     fonttitle=\bfseries\footnotesize, title={Lemma~\thelemmacnt: #1},
-    boxrule=0.75pt, breakable, arc=2pt,
+    boxrule=0.7pt, breakable, arc=2pt,
     left=6pt,right=6pt,top=4pt,bottom=4pt,
     toptitle=2.5pt,bottomtitle=2.5pt,
-    before skip=6pt,after skip=6pt
-  ]\footnotesize
-}{\end{tcolorbox}}
-
-\newenvironment{propbox}[2]{%
-  \refstepcounter{propcnt}%
-  \label{#2}%
-  \begin{tcolorbox}[
-    colback=lemmabg, colframe=opqdark, coltitle=white,
-    fonttitle=\bfseries\footnotesize, title={Proposition~\thepropcnt: #1},
-    boxrule=0.75pt, breakable, arc=2pt,
-    left=6pt,right=6pt,top=4pt,bottom=4pt,
-    toptitle=2.5pt,bottomtitle=2.5pt,
-    before skip=6pt,after skip=6pt
+    before skip=5pt,after skip=5pt
   ]\footnotesize
 }{\end{tcolorbox}}
 
@@ -82,10 +66,10 @@
   \begin{tcolorbox}[
     colback=thmbg, colframe=thmcrimson, coltitle=white,
     fonttitle=\bfseries\footnotesize, title={Theorem~\thethmcnt: #1},
-    boxrule=0.75pt, breakable, arc=2pt,
-    left=6pt,right=6pt,top=4pt,bottom=4pt,
-    toptitle=2.5pt,bottomtitle=2.5pt,
-    before skip=6pt,after skip=6pt
+    boxrule=0.8pt, breakable, arc=2pt,
+    left=7pt,right=7pt,top=5pt,bottom=5pt,
+    toptitle=3pt,bottomtitle=3pt,
+    before skip=5pt,after skip=5pt
   ]\footnotesize
 }{\end{tcolorbox}}
 
@@ -104,17 +88,16 @@
 }
 \pagestyle{fancy}
 \fancyhf{}
-\renewcommand{\headrulewidth}{0.8pt}
+\renewcommand{\headrulewidth}{0.75pt}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{ruleblue}\leaders\hrule height \headrulewidth\hfill}}
 \fancyhead[C]{%
   \scriptsize
-  \textbf{SS-TCQ:}\\[1.5pt]
-  \navitem{1}{sec:intro}{Sec 1: Intro}\;\textbar\;%
-  \navitem{2}{sec:prior}{Sec 2: Prior Work}\;\textbar\;%
-  \navitem{3}{sec:conformal}{Sec 3: Conformal Symmetry}\;\textbar\;%
-  \navitem{4}{sec:sstcq}{Sec 4: SS-TCQ}\;\textbar\;%
-  \navitem{5}{sec:waterfill}{Sec 5: Water-Filling \& Obstructions}\;\textbar\;%
-  \navitem{6}{sec:experiments}{Sec 6: Experiments}%
+  \navitem{1}{sec:intro}{1.\ Intro}\;\textbar\;%
+  \navitem{2}{sec:prior}{2.\ Related Work}\;\textbar\;%
+  \navitem{3}{sec:main}{3.\ Main Theorem}\;\textbar\;%
+  \navitem{4}{sec:scaling}{4.\ Scaling \& Allocation}\;\textbar\;%
+  \navitem{5}{sec:experiments}{5.\ Experiments}\;\textbar\;%
+  \navitem{6}{sec:conclusion}{6.\ Conclusion}%
 }
 \fancyfoot[C]{\small\thepage}
 
@@ -123,192 +106,183 @@
 
 \twocolumn[{%
   \begin{center}
-    {\Large\bfseries Spherically-Shaped Conformal Trellis Quantization\\[3pt] with Continuous Spectral Water-Filling\par}
-    \vspace{10pt}
+    {\Large\bfseries Exact Spherical Shaping of Tail-Biting Trellis Codes\par}
+    \vspace{8pt}
     {\normalsize\textbf{Fernando Nogueira}\par}
     \vspace{2pt}
     {\small OhRats Technologies \quad\textbar\quad University of Ottawa\par}
     {\small\texttt{abert036@uottawa.ca}\par}
-    \vspace{2pt}
   \end{center}
   \vspace{6pt}
   \begin{quote}
     \small
     \noindent\textbf{Abstract.}\;
-    Online vector quantization compresses embeddings and Transformer key-value (KV) caches at inference time under fixed bit budgets, without retraining the model. The codebook geometry is fixed in advance, and existing designs trade off two properties. Low-dimensional lattice codes ($E_8$, $\Lambda_{16}$) pack efficiently only at fixed block dimension, so $D$-dimensional vectors are tiled into blocks whose outer boundary is faceted, not spherical. Trellis-coded quantization packs at full dimension, but its codebook factors into one-dimensional marginals, so the spherical shaping of the $D$-dimensional ball is lost and its excess above Shannon's bound grows at high rates. We propose spherically-shaped conformal TCQ (\textsc{SS-TCQ}): half-integer Ungerboeck cosets over $\mathbb{F}_2$-invertible tail-biting trellises admit an exact closed-loop bijection between nonnegative integer vectors and cyclic trellis paths preserving Euclidean ball energy, paired with free antipodal doubling $\mathcal{C}^* = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$ carried in the stored scale sign, so spherical codebook size depends only on $K_{\max}(D,R)$ and not on trellis state count. Combined with zero-storage orthogonal transforms, rational optimal scaling unifying MSE-optimal and unbiased inner-product estimation in a joint wall $W(R,\mu)$, exact Dual-Split cyclic Viterbi with a continuous $(1+\delta)$-certified compute--distortion flow, and exact all-rate reverse water-filling, \textsc{SS-TCQ} operates at any real-valued rate with zero lookup tables, zero calibration, and zero heuristic modes. On synthetic Gaussian vectors at $D{=}128, R{=}5$, $\mathcal{C}^*$ reaches $+0.017$~dB ($S{=}64$) and $-0.038$~dB ($S{=}256$) relative to $4^{-R}$, within $+0.086$~dB of the finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2$ (vs.\ $+0.68$~dB for the 24D Leech lattice). On OpenAI3-1536 retrieval (100K database, 1K queries, 4~bpe, unbiased scaling), it cuts inner-product MSE $2.80\times$ below Extended RaBitQ ($13.1\times$ below TurboQuant$_{\mathrm{prod}}$). On 8K WikiText-103 / 4K GSM8K KV-cache compression, it cuts next-token KL $4.1\times$ (Qwen3-4B) and $8.2\times$ (Llama-3.1-8B) below official KIVI at matched $\sim$3.1~bpe.
+    Online fixed-rate vector quantization compresses $D$-dimensional embeddings and Transformer key-value (KV) caches at inference time without dataset-specific codebook training or lookup tables. Existing algebraic constructions leave a structural gap between packing and shaping: low-dimensional lattice codes ($E_8$, $\Lambda_{16}$) tile $\mathbb{R}^D$ into fixed blocks with faceted outer boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but factors into one-dimensional marginals, forfeiting $D$-dimensional spherical shaping at high rates. We resolve both limitations via a single algebraic construction: half-integer Ungerboeck cosets on $\mathbb{F}_2$-invertible tail-biting trellises admit an exact bijection between nonnegative integer sequences and closed-loop trellis paths that preserves exact Euclidean ball energy, yielding an antipodally disjoint spherical codebook $\mathcal{C}^*(D, K_{\max}) = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$ whose cardinality depends only on an integer energy budget $K_{\max}$ and is independent of trellis state count $S$. Paired with a certified Dual-Split cyclic decoder, rational optimal scaling unifying MSE-optimal and unbiased inner-product estimation, and continuous all-rate reverse water-filling, $\mathcal{C}^*$ operates at any real rate with zero lookup tables or calibration. On standard Gaussian vectors at $D{=}128, R{=}5$~bits/coord, $\mathcal{C}^*$ ($S{=}256$) reaches within $+0.086$~dB of the finite-$D$ antipodal spherical-cap lower bound (vs.\ $+0.68$~dB for the 24D Leech lattice). On OpenAI3-1536 inner-product retrieval ($100\text{K}$ database, $1\text{K}$ queries, $4$~bits/coord, unbiased scaling), $\mathcal{C}^*$ ($S{=}64$) lowers inner-product MSE $2.80\times$ below Extended RaBitQ, $2.30\times$ below unbiased TurboQuant-MSE and PolarQuant, and $1.80\times$ below rotated Nested $E_8$. On 8K-context WikiText-103 KV-cache compression, $\mathcal{C}^*$ ($S{=}64$) cuts next-token KL divergence $2.5\times$--$3.8\times$ below TurboQuant-MSE / PolarQuant and $1.6\times$--$1.9\times$ below rotated Nested $E_8$ across Qwen3-4B and Llama-3.1-8B at matched $3.1$--$4.1$~bits/coord.
   \end{quote}
-  \vspace{2pt}
-  {\centering\includegraphics[width=0.94\textwidth]{figures/fig_overview.pdf}\par}
-  \vspace{5pt}
-  \captionof{figure}{\textbf{Overview.} Existing online quantizers either tile vectors into fixed-dimension blocks with a faceted outer boundary (a), or use a trellis codebook that factors into one-dimensional marginals (b). \textsc{SS-TCQ} (c) makes the trellis codebook exactly a $D$-dimensional Euclidean ball: nonnegative integer vectors $m$ correspond bijectively to trellis paths of ball energy $D/4 + 2\sum_t \mathrm{tri}(m_t)$, so codebook size is set by one energy budget $K_{\max}(D,R)$. Scalar quantization lands at $+4.35$~dB above Shannon (Lemma~\ref{lem:zador_tower}); on real data, TurboQuant$_{\mathrm{prod}}$ and KIVI land $13.1\times$ and $4.1$--$8.2\times$ above \textsc{SS-TCQ} at matched rates (Section~\ref{sec:experiments}). Schematic, not to scale.}\label{fig:overview}
   \vspace{4pt}
 }]
 \thispagestyle{plain}
-\clearpage
 
 % ==============================================================================
 \section{Introduction}\label{sec:intro}
 % ==============================================================================
-Compressing high-dimensional embeddings for inner-product retrieval and Transformer KV caches at inference time requires \emph{online} vector quantization: every vector $x \in \mathbb{R}^D$ must be encoded in a single pass with fixed-rate bit budgets, negligible metadata, and no dataset-specific codebook training. Figure~\ref{fig:overview} summarizes the three codebook geometries.
+Compressing high-dimensional vectors at inference time for nearest-neighbor retrieval or Transformer KV-cache storage requires \emph{online} fixed-rate quantization: each vector $x \in \mathbb{R}^D$ is mapped in a single pass to a fixed-length code of $R$ bits per coordinate, with minimal metadata and no offline codebook training.
 
-By classical Zador-Gersho high-rate theory~\cite{shannon1959coding,zador1963development,gersho1979asymptotically}, the excess mean-squared error (MSE) of any fixed-rate $m$-dimensional lattice quantizer above Shannon's Gaussian lower bound $D^*(R) = \sigma^2 4^{-R}$ factors into two independent terms:
+By high-rate Zador--Gersho theory~\cite{shannon1959coding,zador1963development,gersho1979asymptotically}, the excess mean-squared error (MSE) of an $m$-dimensional lattice quantizer above Shannon's Gaussian rate-distortion bound $\sigma^2 4^{-R}$ factors into two independent terms:
 \begin{equation}\label{eq:gap_factorization}
-  \frac{D(R)}{4^{-R}}
+  \frac{\mathrm{MSE}(R)}{\sigma^2 4^{-R}}
   \;=\;
-  \underbrace{2\pi e\, G(\Lambda)}_{\text{Packing (granular cell)}}
+  \underbrace{2\pi e\, G(\Lambda)}_{\text{packing}}
   \;\cdot\;
-  \underbrace{S(m)}_{\text{Shaping (outer boundary)}},
+  \underbrace{S(m)}_{\text{shaping}},
 \end{equation}
-where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell and $S(m) = (1 + 2/m)^{(m+2)/2}/e$ is the $m$-dimensional spherical shaping factor. Every existing online quantizer leaves substantial gap in at least one factor:
+where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell and $S(m) := (1 + 2/m)^{(m+2)/2}/e$ is the $m$-dimensional spherical shaping factor (Lemma~\ref{lem:shaping}, Appendix~\ref{app:proofs}). Existing online quantizers leave substantial excess distortion in at least one factor:
 \begin{itemize}
-  \item \textbf{Scalar quantizers ($m=1$)} pay $+4.35$~dB total (packing $+$ shaping, Panter-Dite~\cite{panter1951quantization}).
-  \item \textbf{Fixed-dimension nested lattices ($m \in \{8, 16\}$)} reach $+0.93$--$+1.38$~dB but require $m \mid D$ and suffer mixed-radix snapping.
-  \item \textbf{Standard TCQ}~\cite{ungerboeck1982channel,marcellin1990trellis} packs near-optimally but its 1D marginal shaping gap grows toward $+2.81$~dB at high rates.
+  \item \textbf{Scalar quantizers ($m{=}1$)} incur $+4.35$~dB total excess above $4^{-R}$ (packing $+1.53$~dB, shaping $+2.82$~dB)~\cite{panter1951quantization}.
+  \item \textbf{Block lattices ($m \in \{8, 16, 24\}$)} reduce the gap to $+1.38$~dB ($E_8$), $+0.93$~dB ($\Lambda_{16}$), and $+0.68$~dB ($\Lambda_{24}$), but require $m \mid D$ and retain a low-dimensional shaping loss $S(m)$.
+  \item \textbf{Standard trellis-coded quantization (TCQ)}~\cite{ungerboeck1982channel,marcellin1990trellis} packs across all $D$ coordinates via a finite-state trellis, yet its codebook is a Cartesian product of one-dimensional marginal levels whose shaping loss approaches $+2.82$~dB at high rates.
 \end{itemize}
 
-\paragraph{Contributions.} We eliminate all frozen constants (fixed $m$, discrete radices, lookup tables, and offline calibration) and unify online quantization into three decoupled operators on $(V, M, \mu)$:
+\paragraph{Contributions.} We close both factors in~\eqref{eq:gap_factorization} simultaneously at full dimension $D$ without lookup tables or offline calibration:
 \begin{enumerate}
-  \item \textbf{Canonical Antipodal Tail-Biting \textsc{SS-TCQ} (Section~\ref{sec:sstcq}):} Half-integer Ungerboeck cosets on $\mathbb{F}_2$-invertible tail-biting trellises ($1+M$ and $1+M+M^2$ units over $\mathbb{F}_2$ for $\nu \in \{4,6,8\}$, $D \in \{2^k, 3\cdot 2^k\}$) yield an exact closed-loop bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$ preserving ball energy $\|u\|_2^2 = \frac{D}{4} + 2\sum_t \mathrm{tri}(m_t)$ and antipodal disjointness $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ (Theorem~\ref{thm:sstcq_master}). On $\mathcal{C}^* = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}$, codebook size is independent of $S=2^\nu$, reaching \textbf{$+0.017$/$-0.038$~dB} ($S{=}64/256$, $+0.086$~dB above $\mathrm{SphLB}_2$) at $D{=}128, R{=}5$ and \textbf{$+0.253$~dB} at $D{=}1536, R{=}4$, with zero LUTs and exact Schalkwijk coding~\cite{schalkwijk1972algorithm}.
-  \item \textbf{Conformal Symmetry $\mathrm{CO}(D)$ \& Joint Wall (Section~\ref{sec:conformal}):} Zero-storage transforms (Fast Walsh-Hadamard Transform (FWHT), $O(3)$-minimax $H_3 \otimes H_{2^k}$, 2-stage randomized Hadamard transform (RHT)), zero-bit prefix Key centering, and the ray $s(\lambda) = s_{\mathrm{mse}}^{1-\lambda} s_{\mathrm{ip}}^\lambda$ are unified with the unbiased wall $\mathrm{NMSE}_{\mathrm{ip}} \ge 1/(4^R - 1)$. For $\mathrm{NMSE} + \mu\,\mathrm{Bias}^2$ the exact minimiser is $s^*(\mu) = s_{\mathrm{mse}}(1+\mu)/(1+\mu\alpha)$, giving the joint wall $W(R,\mu) = 4^{-R}(1+\mu)/(1+\mu-\mu4^{-R})$.
-  \item \textbf{Continuous Spectral Water-Filling \& Verified Obstructions (Section~\ref{sec:waterfill}):} Exact all-rate reverse water-filling $\theta \mapsto (R(\theta), D(\theta))$ (no high-rate approximation) paired with $1/D$-bit allocation, plus proved band-surface dominance, token-refinement monotonicity with $O(1)$ directory access, three-mode factorisation, exact greedy discrete allocation, and a shrinkage regret bound; obstructions for natural variants are proved.
-  \item \textbf{Joint Antipodal Dual-Split GPU Kernels \& Benchmarks (Section~\ref{sec:experiments}):} Dual Midpoint Potential Split kernels certify exact global cyclic optimality across all $2S$ antipodal loops (with continuous $(1+\delta)$-certified tolerance $\delta \ge 0$ and zero fast-mode heuristics), reaching $4.65$--$6.20\text{M}$ raw cyclic vecs/s at $D{=}128$, $2.80\times$ lower $D_{\mathrm{prod}}$ than Extended \textsc{RaBitQ}, and $4.1\times$--$8.2\times$ lower KL than official KIVI at $\sim$3.1~bpe.
+  \item \textbf{Spherical tail-biting trellis codebook (Section~\ref{sec:main}):} We construct an exact energy-preserving bijection between nonnegative integer sequences and closed-loop paths of an $\mathbb{F}_2$-invertible tail-biting trellis over half-integer Ungerboeck cosets (Theorem~\ref{thm:main}). This turns the trellis codebook into an exact $D$-dimensional Euclidean ball whose cardinality is independent of state count $S$, eliminates the $t{=}0$ boundary distortion spike of pinned-state trellises, and doubles the codebook via free antipodal sign symmetry.
+  \item \textbf{Certified Dual-Split cyclic decoding and optimal scaling (Sections~\ref{sec:main}--\ref{sec:scaling}):} We introduce a midpoint-potential Dual-Split decoder that certifies exact global cyclic optimality across all $2S$ antipodal loops and exposes a continuous $(1+\delta)$-certified compute--distortion trade-off ($\delta \ge 0$). Combined with zero-storage orthonormal transforms, rational optimal scaling (Lemma~\ref{lem:conformal}), and continuous all-rate reverse water-filling (Lemma~\ref{lem:waterfilling}), the encoder supports arbitrary real rates and interpolates smoothly between MSE-optimal and unbiased inner-product estimation.
+  \item \textbf{Empirical validation (Section~\ref{sec:experiments}):} Across Gaussian vectors ($D \in \{64, 128, 256, 1536\}$), OpenAI3-1536 retrieval, and 8K-context Qwen3-4B and Llama-3.1-8B KV caches, the canonical codebook $\mathcal{C}^*$ tracks finite-$D$ spherical-cap limits within $+0.086$~dB and outperforms published online quantizers at matched bit budgets.
 \end{enumerate}
 
 % ==============================================================================
-\section{Prior Work}\label{sec:prior}
+\section{Related Work}\label{sec:prior}
 % ==============================================================================
-\paragraph{Classical Quantization \& Trellis Coding.} Rate-distortion limits for Gaussian sources originate with Shannon~\cite{shannon1959coding}; high-rate scalar/lattice constants follow Zador~\cite{zador1963development,zador1982asymptotic}, Gish-Pierce~\cite{gish1968asymptotically}, and Gersho~\cite{gersho1979asymptotically,gersho1992vector}. Nested Voronoi codes $\Lambda/q\Lambda$~\cite{conway1982fast,conway1983fast} and Ungerboeck trellises~\cite{ungerboeck1982channel,marcellin1990trellis} supply the packing machinery; trained 1D marginals limit classical TCQ shaping. \textsc{SS-TCQ} replaces them with an exact triangular-energy bijection onto the $D$-dimensional ball, enumerated at fixed rate~\cite{schalkwijk1972algorithm}.
+Rate-distortion bounds for Gaussian sources originate with Shannon~\cite{shannon1959coding}; high-rate quantizer constants were established by Zador~\cite{zador1963development,zador1982asymptotic}, Gish and Pierce~\cite{gish1968asymptotically}, and Gersho~\cite{gersho1979asymptotically,gersho1992vector}. Nested Voronoi codes $\Lambda/q\Lambda$~\cite{conway1982fast,conway1983fast} and trellis-coded quantization~\cite{ungerboeck1982channel,marcellin1990trellis} provide algebraic packing, while enumerative sphere coding~\cite{schalkwijk1972algorithm} indexes fixed-energy integer sequences at zero rate overhead.
 
-\paragraph{Online Vector \& KV-Cache Quantization.} Random orthogonal preconditioning appears in \textsc{QuaRot}~\cite{ashkboos2024quarot}, \textsc{QuIP\#}~\cite{tseng2024quipsharp}, \textsc{RaBitQ}~\cite{gao2024rabitq,gao2025extendedrabitq}, \textsc{TurboQuant}~\cite{zandieh2025turboquant,benbasat2026turboquant}, and \textsc{RHT}~\cite{benbasat2026rht}; unbiased scaling $s_{\mathrm{ip}}$ in \textsc{EDEN}~\cite{vargaftik2022eden}. Optimized product quantization~\cite{ge2014optimized} is the standard ANN baseline family. \textsc{KIVI}~\cite{liu2024kivi}, \textsc{KVQuant}~\cite{hooper2024kvquant}, \textsc{AsymKV}~\cite{tao2025asymkv}, \textsc{PolyKV}~\cite{patel2026polykv}, and nested $E_8$~\cite{savkin2025nestquant} exploit KV-cache asymmetry. \textsc{SS-TCQ} unifies these mechanisms without lookup tables, calibration, or fixed blocks.
-
-% ==============================================================================
-\section{Conformal Symmetry $\mathrm{CO}(D)$ (Axes 1 \& 3)}\label{sec:conformal}
-% ==============================================================================
-\subsection{Zero-Storage Global Orthonormal Transforms}
-For $D = 2^k$, the normalized FWHT $H_D$ achieves optimal incoherence $\max_{i,j}|(H_D)_{ij}| = 1/\sqrt{D}$ in $O(D \log D)$ operations with zero stored parameters. For $D = 3\cdot 2^k$ (e.g.\ $D=96$, $1536$), $Q_D = H_3 \otimes H_{D/3}$ with $H_3 = I_3 - \frac{2}{3}\mathbf{1}\mathbf{1}^\top \in O(3)$ attaining $\min_{Q \in O(3)} \max_{i,j} |Q_{ij}| = 2/3$ gives $\max_{i,j}|(Q_D)_{ij}| = 2/\sqrt{3D}$ at zero storage.
-
-Single-stage $H_D \Sigma_1$ fails on 1-sparse spikes (all coordinates receive magnitude $1/\sqrt{D}$); a second stage $H_D \Sigma_2 H_D \Sigma_1$ restores Haar fourth moments to within $1 + 2/D$ at zero calibration cost. Subtracting a per-head prefix mean $c_K$ from Keys leaves softmax weights invariant while removing DC energy at zero bits.
-
-\subsection{Conformal Test-Channel Manifold \& Unbiased Wall}
-Given a rotated vector $y \in \mathbb{R}^D$ and unscaled codeword $c \in \mathbb{R}^D$ with $\langle y, c\rangle > 0$ and alignment $\alpha = \langle y, c\rangle^2 / (\|y\|_2^2 \|c\|_2^2)$, define $\mathrm{NMSE}(s) = \|s c - y\|_2^2 / \|y\|_2^2$ and $\mathrm{Bias}(s) = (\langle y, sc\rangle - \|y\|_2^2)/\|y\|_2^2$.
-
-\begin{theorembox}{Conformal Test-Channel Manifold \& Finite-Rate Unbiased Wall}{thm:conformal_manifold}
-Let $s_{\mathrm{mse}} = \frac{\langle y, c\rangle}{\|c\|_2^2}$, $s_{\mathrm{norm}} = \frac{\|y\|_2}{\|c\|_2}$, and $s_{\mathrm{ip}} = \frac{\|y\|_2^2}{\langle y, c\rangle}$ generate the 1-parameter ray family $s(\lambda) = s_{\mathrm{mse}}^{1-\lambda} s_{\mathrm{ip}}^\lambda$. Then:
-\begin{enumerate}
-  \item \textbf{Exact Bias-MSE Parabola:} For every $s \in \mathbb{R}$, $\mathrm{NMSE}(s) = (1-\alpha) + (\mathrm{Bias}(s) + 1 - \alpha)^2/\alpha$.
-  \item \textbf{Three Canonical Points:} $s_{\mathrm{mse}}$ ($\lambda=0$) uniquely minimizes MSE at $1-\alpha$ with $\langle y - s_{\mathrm{mse}} c, c\rangle = 0$; $s_{\mathrm{norm}}$ ($\lambda=\frac{1}{2}$) preserves $\|s_{\mathrm{norm}} c\|_2 = \|y\|_2$ with $s_{\mathrm{mse}} s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$ and $0 < s_{\mathrm{mse}} \le s_{\mathrm{norm}} \le s_{\mathrm{ip}}$; $s_{\mathrm{ip}}$ ($\lambda=1$) is the unique zero-bias scale with $\mathrm{NMSE}(s_{\mathrm{ip}}) = (1-\alpha)/\alpha$.
-  \item \textbf{Spherical Inversion Duality:} $\|s_{\mathrm{mse}} c\|_2 \cdot \|s_{\mathrm{ip}} c\|_2 = \|y\|_2^2$ across the sphere $S_{\|y\|}^{D-1}$.
-  \item \textbf{Exact Finite-Rate Unbiased Shannon Wall:} For any rate $R > 0$ satisfying Shannon's MSE bound $1 - \alpha \ge 4^{-R}$,
-  \begin{equation}\label{eq:unbiased_wall}
-    \mathrm{NMSE}(s_{\mathrm{ip}}) = \frac{1-\alpha}{\alpha} \;\ge\; \frac{1}{4^R - 1} \;>\; 4^{-R},
-  \end{equation}
-  with equality iff $1 - \alpha = 4^{-R}$.
-  \item \textbf{Joint Pareto Wall:} For $\mu \ge 0$, $J_\mu(s) = \mathrm{NMSE}(s) + \mu\,\mathrm{Bias}(s)^2$ is uniquely minimised at $s^*(\mu) = s_{\mathrm{mse}}(1+\mu)/(1+\mu\alpha)$ with value $J^*(\mu) = (1-\alpha)(1+\mu)/(1+\alpha\mu)$. Substituting $1-\alpha \ge 4^{-R}$ gives, for every $s$,
-  \begin{equation}\label{eq:joint_wall}
-    J_\mu(s) \;\ge\; W(R,\mu) \;=\; \frac{4^{-R}(1+\mu)}{1+\mu-\mu4^{-R}},
-  \end{equation}
-  with equality at $s^*(\mu)$ for Shannon-tight codes; $\mu\to0$ and $\mu\to\infty$ recover $4^{-R}$ and $1/(4^R-1)$.
-\end{enumerate}
-\end{theorembox}
-
-Under isotropic rotation, $s_{\mathrm{ip}}$ is exactly unbiased for all queries via Householder antithetic symmetry, and minimizing unbiased inner-product variance $D_{\mathrm{prod}}$ is strictly equivalent to maximizing cosine alignment $\alpha$.
+In modern online vector and KV-cache compression, random orthogonal preconditioning appears in QuaRot~\cite{ashkboos2024quarot}, QuIP\#~\cite{tseng2024quipsharp}, RaBitQ~\cite{gao2024rabitq,gao2025extendedrabitq}, PolarQuant~\cite{han2025polarquant}, TurboQuant~\cite{zandieh2025turboquant,benbasat2026turboquant}, and randomized Hadamard transforms~\cite{benbasat2026rht}; unbiased inner-product scaling appears in EDEN~\cite{vargaftik2022eden}. Classical offline vector quantization for search uses optimized product quantization~\cite{ge2014optimized}, while KV-cache systems such as KIVI~\cite{liu2024kivi}, KVQuant~\cite{hooper2024kvquant}, AsymKV~\cite{tao2025asymkv}, PolyKV~\cite{patel2026polykv}, and nested-$E_8$ schemes~\cite{savkin2025nestquant} exploit key-value sensitivity asymmetry. Our construction unifies full-$D$ spherical shaping, cyclic trellis packing, rational scaling, and continuous rate allocation in a single zero-LUT codebook.
 
 % ==============================================================================
-\section{\textsc{SS-TCQ}}\label{sec:sstcq}
+\section{Spherical Tail-Biting Trellis Codes}\label{sec:main}
 % ==============================================================================
-\subsection{Continuous Shaping Law \& The Lattice Tower}
-\begin{lemmabox}{Continuous Zador-Gersho Shaping Law \& Packing Tower}{lem:zador_tower}
-For every real dimension $x > 0$, define $S(x) = (1 + 2/x)^{(x+2)/2}/e$. Then:
-\begin{enumerate}
-  \item $1 < S(x) < \exp(1/x)$ for all $x > 0$, $S$ is strictly decreasing on $(0,\infty)$, and $\lim_{x\to\infty} S(x) = 1$.
-  \item Across the canonical lattice tower $m \in \{1, 8, 16, 24\}$ ($\mathbb{Z}, E_8, \Lambda_{16}, \Lambda_{24}$), the Zador-Gersho constant $C_m = 2\pi e G(\Lambda_m) S(m)$ descends strictly:
-  $C_{24} < 1.170\ (+0.68\text{ dB}) < C_{16} < 1.240\ (+0.93\text{ dB}) < C_8 < 1.376\ (+1.38\text{ dB}) < C_1 \in (2.71, 2.73)\ (+4.35\text{ dB})$.
-\end{enumerate}
-\end{lemmabox}
-
-Lemma~\ref{lem:zador_tower} shows that shaping error vanishes automatically ($S(128) < +0.034$~dB, $S(1536) < +0.0028$~dB) if and only if the outer codebook boundary is a full $D$-dimensional Euclidean ball rather than a product of low-dimensional cells.
-
-\subsection{Exact Triangular-Energy Trellis Bijection}
-To combine full $D$-dimensional spherical shaping with trellis packing at zero LUT cost, we quantize onto the shifted half-integer grid $\mathbb{Z} + \frac{1}{2}$ (equivalently odd integers $v_t = 2 u_t \in 2\mathbb{Z} + 1$) partitioned into four Ungerboeck cosets $c \in \{0, 1, 2, 3\}$:
-\begin{equation}
-  \mathcal{A}_c \;=\; \{ v \in \mathbb{Z} : v \equiv 2c + 1 \pmod{8} \}, \qquad u_t = v_t / 2.
+\subsection{Algebraic Definitions}\label{sec:defs}
+Fix a vector dimension $D \ge 2$ and trellis memory $\nu \ge 1$ with state space $\mathbb{F}_2^\nu$ of size $S = 2^\nu$. We quantize coordinates onto the shifted half-integer grid $\mathbb{Z} + \tfrac{1}{2}$, equivalently odd integers $v_t = 2 u_t \in 2\mathbb{Z} + 1$, partitioned into four Ungerboeck cosets indexed by $c \in \{0, 1, 2, 3\}$:
+\begin{equation}\label{eq:cosets}
+  \mathcal{A}_c := \{v \in \mathbb{Z} : v \equiv 2c + 1 \pmod{8}\},
+  \qquad u_t = v_t / 2.
 \end{equation}
-Cosets $\{0, 3\}$ (Type A) have $|v| \equiv 1, 7 \pmod 8$; cosets $\{1, 2\}$ (Type B) have $|v| \equiv 3, 5 \pmod 8$. In any rate-$1/2$ systematic feedback Ungerboeck trellis with $S = 2^\nu$ states and parity bit $y_0(s) = s \bmod 2$, the two outgoing branches from every state $s$ emit one Type-A coset and one Type-B coset. Thus, from every state $s$ and for every non-negative index $m \in \mathbb{Z}_{\ge 0}$, there is a \emph{unique} outgoing branch bit $b(y_0, m) \in \{0,1\}$ and a \emph{unique} sign producing an odd integer $v \in \mathcal{A}_{c(y_0, b)}$ of magnitude $|v| = 2m + 1$.
-
-Moreover, every odd integer satisfies the exact triangular-energy identity
+Call cosets $\{0, 3\}$ \emph{Type~A} ($|v| \equiv 1, 7 \pmod 8$) and cosets $\{1, 2\}$ \emph{Type~B} ($|v| \equiv 3, 5 \pmod 8$). Every odd integer $v$ of magnitude $|v| = 2m + 1$ ($m \in \mathbb{Z}_{\ge 0}$) satisfies the exact \emph{triangular-energy identity}
 \begin{equation}\label{eq:tri_energy}
-  u^2 = (v/2)^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m), \quad \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
+  u^2 = (v/2)^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m),
+  \quad
+  \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
 \end{equation}
 
-\begin{theorembox}{Platonic SS-TCQ Master Theorem}{thm:sstcq_master}
-For any dimension $D \in \mathbb{N}$, any rate-$1/2$ Ungerboeck trellis $(\mathsf{State}, \mathsf{parity}, \mathsf{nextState})$ with fixed initial state $s_0$, and any integer energy budget $K_{\max} \in \mathbb{N}$, let $\Phi_{\mathcal{T}} : \mathbb{Z}_{\ge 0}^D \to \mathbb{Z}^D$ map $m = (m_0, \dots, m_{D-1})$ sequentially from $s_0$ to its unique valid signed odd trellis path $v = \Phi_{\mathcal{T}}(m)$, and let $\Phi_{\mathcal{T}}^{-1}(v)_t = (|v_t| - 1)/2$. Then:
-\begin{enumerate}
-  \item \textbf{Global Bijection:} $\Phi_{\mathcal{T}}$ is a bijection between $\mathbb{Z}_{\ge 0}^D$ and all valid trellis paths $\mathcal{T}(s_0)$ starting at $s_0$, with exact algebraic inverse $\Phi_{\mathcal{T}}^{-1}$.
-  \item \textbf{Exact Euclidean Ball Equivalence:} For every $m \in \mathbb{Z}_{\ge 0}^D$,
-  \begin{equation}
-    \sum_{t=0}^{D-1} \mathrm{tri}(m_t) \le K_{\max}
-    \;\Longleftrightarrow\;
-    \left\|\frac{\Phi_{\mathcal{T}}(m)}{2}\right\|_2^2 \le \frac{D + 8 K_{\max}}{4}.
-  \end{equation}
-  \item \textbf{State-Count Independence:} The spherical codebook
-  $\mathcal{C}(D, K_{\max}) = \{u \in \mathcal{T}(s_0) : \|u\|_2^2 \le (D + 8K_{\max})/4\}$
-  has exact cardinality
-  $|\mathcal{C}(D, K_{\max})| = \bigl|\{m \in \mathbb{Z}_{\ge 0}^D : \sum_t \mathrm{tri}(m_t) \le K_{\max}\}\bigr|$,
-  which is \textbf{strictly independent of the trellis state space $\mathsf{State}$}.
-  \item \textbf{Tail-Biting \& Free Antipodal Doubling:} When $1 + M$ and $1 + M + M^2$ are units over $\mathbb{F}_2$ (verified for deployed $\nu \in \{4, 6, 8\}$), $1 + M^D$ is invertible for all $D \in \{2^k, 3\cdot 2^k\}$, so $s_0 = (1+M^D)^{-1} s_{\mathrm{zero}}(m)$ yields a closed-loop bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ with $|\mathcal{C}_{\mathrm{TB}}| = |\mathcal{C}|$ and $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$. Carrying the sign in the stored scale yields $\mathcal{C}^* = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}$ at zero extra bits.
-\end{enumerate}
-\end{theorembox}
+Consider a rate-$1/2$ systematic feedback Ungerboeck trellis~\cite{ungerboeck1982channel} specified by feedback masks $(a, b_{\mathrm{tap}}) \in \mathbb{F}_2^\nu \times \mathbb{F}_2^\nu$ (octal polynomials $h_0 = 2a + 1$, $h_1 = 2b_{\mathrm{tap}}$). From state $s \in \mathbb{F}_2^\nu$ with parity bit $y_0(s) := s \bmod 2 \in \mathbb{F}_2$, an input bit $b \in \{0, 1\}$ emits coset $c(s, b) = 2b + y_0(s)$ and transitions to
+\begin{equation}\label{eq:trellis_step}
+  s' \;=\; \mathsf{shift}(s) \oplus y_0(s)\, a \oplus b\, b_{\mathrm{tap}} \;\in\; \mathbb{F}_2^\nu,
+\end{equation}
+where $\mathsf{shift}$ shifts bits right by one position. Because the two outgoing cosets $\{y_0(s), 2 + y_0(s)\}$ contain exactly one Type-A coset and one Type-B coset, any nonnegative integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$ determines a type indicator $\tau(m_t) := \mathbf{1}[(2m_t + 1) \bmod 8 \in \{3, 5\}] \in \mathbb{F}_2$, which uniquely selects the branch bit $b_t = y_0(s_t) \oplus \tau(m_t)$ and the unique sign placing $v_t \in \mathcal{A}_{c(s_t, b_t)}$ with $|v_t| = 2m_t + 1$.
+
+Substituting $b_t = y_0(s_t) \oplus \tau(m_t)$ into~\eqref{eq:trellis_step} makes the magnitude-driven state evolution strictly affine over $\mathbb{F}_2$:
+\begin{equation}\label{eq:affine_recurrence}
+  s_{t+1} \;=\; M s_t \oplus \tau(m_t)\, b_{\mathrm{tap}},
+  \qquad M \in \mathbb{F}_2^{\nu \times \nu},
+\end{equation}
+where $M$ is the linear map $s \mapsto \mathsf{shift}(s) \oplus y_0(s)(a \oplus b_{\mathrm{tap}})$. Let $s_{\mathrm{zero}}(m) \in \mathbb{F}_2^\nu$ denote the state reached after $D$ steps of~\eqref{eq:affine_recurrence} from $s_0 = 0$. A path $u = v/2 \in (\mathbb{Z} + \tfrac{1}{2})^D$ is \emph{tail-biting} if its valid trellis trajectory satisfies $s_D = s_0$; let $\mathcal{T}_{\mathrm{TB}} \subset (\mathbb{Z} + \tfrac{1}{2})^D$ denote the set of all tail-biting paths. For any integer energy budget $K_{\max} \in \mathbb{Z}_{\ge 0}$, define the spherical tail-biting codebook and its antipodal double:
+\begin{align}
+  \mathcal{C}_{\mathrm{TB}}(D, K_{\max}) &:= \Bigl\{u \in \mathcal{T}_{\mathrm{TB}} : \|u\|_2^2 \le \frac{D + 8 K_{\max}}{4}\Bigr\}, \label{eq:ctb}\\
+  \mathcal{C}^*(D, K_{\max}) &:= \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max}). \label{eq:cstar}
+\end{align}
+
+Finally, to decode nearest-neighbor closed loops on $\mathcal{C}^*$ without running $S$ full dynamic programs, split the $D$-step trellis at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$. For sign $\sigma \in \{\pm 1\}$ and target $z \in \mathbb{R}^D$, let $d_1(\sigma, s, u)$ and $d_2(\sigma, u, s)$ be the minimum squared distances of valid trellis segments from $s$ to $u$ over $t \in [0, M_{\mathrm{mid}})$ and from $u$ to $s$ over $t \in [M_{\mathrm{mid}}, D)$ relative to $\sigma z$. Let $C(\sigma, s) := \min_u \bigl(d_1(\sigma, s, u) + d_2(\sigma, u, s)\bigr)$ be the exact closed-loop cost for $(\sigma, s)$. For any midpoint potential $\phi : \{\pm 1\} \times \mathbb{F}_2^\nu \to \mathbb{R}$, define the \emph{Dual-Split lower bound}:
+\begin{equation}\label{eq:dualsplit_lb}
+\begin{aligned}
+  L_\phi(\sigma, s) :={}& \min_{u}\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) \\
+  &+ \min_{v}\bigl(d_2(\sigma, v, s) - \phi(\sigma, v)\bigr).
+\end{aligned}
+\end{equation}
+
+\begin{figure*}[t]
+  \begin{theorembox}{Canonical Spherical Tail-Biting Trellis Codebook and Certified Dual-Split Decoding}{thm:main}
+  Let $\mathcal{T}$ be a rate-$1/2$ systematic feedback Ungerboeck trellis of memory $\nu$ ($S = 2^\nu$) with $\mathbb{F}_2$-affine transition matrix $M \in \mathbb{F}_2^{\nu \times \nu}$ in~\eqref{eq:affine_recurrence}. Assume both $I + M$ and $I + M + M^2$ are invertible over $\mathbb{F}_2$. Then for every dimension $D \in \{2^k, 3 \cdot 2^k : k \ge 1\}$ and every integer energy budget $K_{\max} \in \mathbb{Z}_{\ge 0}$:
+  \begin{enumerate}
+    \item \textbf{Exact Closed-Loop Energy-Preserving Bijection:} The matrix $I + M^D$ is invertible over $\mathbb{F}_2$. Setting $s_0(m) := (I + M^D)^{-1} s_{\mathrm{zero}}(m)$ defines a bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$ with exact algebraic left- and right-inverse $u \mapsto (|2u| - 1)/2$ and exact Euclidean norm identity
+    \[
+      \bigl\|\Phi_{\mathcal{T}}^{\mathrm{TB}}(m)\bigr\|_2^2 \;=\; \frac{D}{4} + 2 \sum_{t=0}^{D-1} \mathrm{tri}(m_t)
+      \quad\Longleftrightarrow\quad
+      \Bigl(\Phi_{\mathcal{T}}^{\mathrm{TB}}(m) \in \mathcal{C}_{\mathrm{TB}}(D, K_{\max}) \iff \sum_{t=0}^{D-1} \mathrm{tri}(m_t) \le K_{\max}\Bigr).
+    \]
+    \item \textbf{State-Count-Independent Cardinality \& Free Antipodal Doubling:} The spherical codebook size
+    \[
+      \bigl|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})\bigr| \;=\; \Bigl|\Bigl\{m \in \mathbb{Z}_{\ge 0}^D : \sum_{t=0}^{D-1} \mathrm{tri}(m_t) \le K_{\max}\Bigr\}\Bigr|
+    \]
+    is strictly independent of the trellis state count $S = 2^\nu$. Moreover, $\mathcal{C}_{\mathrm{TB}}(D, K_{\max}) \cap \bigl(-\mathcal{C}_{\mathrm{TB}}(D, K_{\max})\bigr) = \emptyset$, so absorbing the antipodal sign $\sigma \in \{\pm 1\}$ into the stored floating-point scale yields $\mathcal{C}^*(D, K_{\max}) = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$ with $|\mathcal{C}^*| = 2|\mathcal{C}_{\mathrm{TB}}|$ at zero additional bitstream bits.
+    \item \textbf{Coset-Reversal Duality \& $(1+\delta)$-Certified Dual-Split Decoding:} Negating $z \mapsto -z$ maps coset distances bijectively via $c \mapsto 3 - c$. For every midpoint potential $\phi$ and every $(\sigma, s) \in \{\pm 1\} \times \mathbb{F}_2^\nu$, $L_\phi(\sigma, s) \le C(\sigma, s)$. Whenever the two minimizers in~\eqref{eq:dualsplit_lb} agree ($u^* = v^*$), equality holds and the concatenated path is exact for $(\sigma, s)$. Furthermore, for any tolerance $\delta \ge 0$, if a feasible upper bound $U$ satisfies $U \le C(\sigma, s)$ on every evaluated pair $(\sigma, s) \in E$ and $U \le (1 + \delta) L_\phi(\sigma, s)$ on every unevaluated pair $(\sigma, s) \notin E$, then
+    \[
+      U \;\le\; (1 + \delta) \min_{(\sigma, s) \in \{\pm 1\} \times \mathbb{F}_2^\nu} C(\sigma, s).
+    \]
+    Setting $\delta = 0$ certifies exact global optimality across all $2S$ antipodal closed loops.
+  \end{enumerate}
+  \end{theorembox}
+\end{figure*}
+
+\subsection{Main Theorem, Polynomials, and Encoding Algorithm}\label{sec:algo}
+Theorem~\ref{thm:main} (proof in Appendix~\ref{app:proofs}) unifies the algebraic structure of $\mathcal{C}^*$. Three consequences follow directly:
+\begin{itemize}
+  \item \emph{Zero-rate-overhead packing gain:} Because $|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})|$ depends only on $(D, K_{\max})$, increasing trellis states $S = 2^\nu$ improves the granular packing factor $2\pi e\,G$ at identically zero bit-rate penalty.
+  \item \emph{Cyclic translation symmetry:} Removing the $s_0 = 0$ boundary constraint eliminates the $1.65\times$ coordinate-$0$ MSE spike of pinned-state trellises (Figure~\ref{fig:geom}(a)) at identical codebook cardinality.
+  \item \emph{Universal invertibility for deployed trellises:} Both $I + M$ and $I + M + M^2$ are invertible over $\mathbb{F}_2$ for our deployed polynomials: $\nu{=}4$ ($S{=}16$, octal $(027, 016)$), $\nu{=}6$ ($S{=}64$, standard Ungerboeck $(0103, 024)$), and $\nu{=}8$ ($S{=}256$, $(0503, 064)$). Hence Theorem~\ref{thm:main} holds across all dimensions $D \in \{2^k, 3 \cdot 2^k\}$.
+\end{itemize}
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.86\textwidth]{figures/fig_sstcq_shannon_tower.pdf}
-  \caption{\textbf{Breaking the lattice packing and shaping walls on $\mathcal{N}(0, I_D)$.} \textbf{(a)}~Exact fixed-rate gap relative to $4^{-R}$ for zero-LUT canonical $\mathcal{C}^* = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}$ across $S \in \{16, 64, 256\}$ and $D \in \{128, 1536\}$, beating the asymptotic limits of $E_8$ ($+1.38$~dB), Barnes-Wall $\Lambda_{16}$ ($+0.93$~dB), and the 24D Leech lattice $\Lambda_{24}$ ($+0.68$~dB), and tracking the finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2$ to within $+0.086$~dB at $D{=}128, R{=}5, S{=}256$. \textbf{(b)}~Exact packing $\times$ shaping decomposition across the dimensional tower.}
-  \label{fig:shannon_tower}
+  \includegraphics[width=0.92\textwidth]{figures/fig_geometry_and_symmetry.pdf}
+  \caption{\textbf{Geometric symmetry and certified decoding ($D{=}128, R{=}3, S{=}64, N{=}4096$).} \textbf{(a)}~Per-coordinate MSE across $t \in \{0, \dots, 127\}$: pinning $s_0{=}0$ creates a $1.65\times$ distortion spike at $t{=}0$, whereas cyclic antipodal $\mathcal{C}^*$ is uniform across all coordinates. \textbf{(b)}~Measured worst-case relative cost ratio $\max_i (C_i / C_i^* - 1)$ stays strictly beneath the proved certificate $\delta$, while surviving Stage-2b refinement passes per vector drop from $2.46$ (out of $128$ closed loops) at exact $\delta{=}0$ to $0.03$ at $\delta{=}0.05$.}
+  \label{fig:geom}
 \end{figure*}
 
-\paragraph{Dual-Split Cyclic Viterbi \& Exact Ball Encoding.}
-For rate $R$, take the largest $K_{\max}$ with $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$ (FFT, $<10^{-10}$~bit error). Dual Midpoint Potential Splitting uses $\phi = \frac{1}{2}(B_{D/2} - F_{D/2})$ to compute exact lower bounds $L_\phi(\sigma, s) \le C(\sigma, s)$ across all $2S$ antipodal loops in two half-passes; matching midpoints certify optimality directly, and pruning unevaluated $(\sigma, s)$ with $(1+\delta) L_\phi(\sigma, s) \ge U$ guarantees $(1+\delta)$-optimality ($\delta{=}0$ exact). Each sign bisects $[0, R_{\max}/\|y\|_2]$ from $R_{\max} = \sqrt{(D + 8 K_{\max})/4}$ to half-grid/BF16 half-ULP precision, selects $\arg\max\alpha$, applies $s^*(\mu)$, and packs via Schalkwijk coding~\cite{schalkwijk1972algorithm} ($0.000$ overhead).
+\paragraph{Encoding and Bitstream Indexing.}
+Given a target rate $R > 0$, we choose the largest $K_{\max}$ satisfying $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$, computed to $< 10^{-10}$~bit precision by exponentially tilted FFT polynomial exponentiation. This gives exact $1/D$-bit continuous rate granularity.
+
+To encode a rotated vector $y \in \mathbb{R}^D$ onto $\mathcal{C}^*(D, K_{\max})$, we solve the unconstrained Dual-Split problem with midpoint potential $\phi(\sigma, u) = \tfrac{1}{2}\bigl(B_{\mathrm{mid}}(\sigma, u) - F_{\mathrm{mid}}(\sigma, u)\bigr)$ (half the difference of open-boundary backward and forward pass costs at $M_{\mathrm{mid}}$), which equilibrates the two halves and maximizes midpoint matches. For ball-constrained encoding at radius $R_{\max} := \sqrt{(D + 8 K_{\max})/4}$, each sign $\sigma \in \{\pm 1\}$ evaluates the trellis at radial scale $\alpha_0 = R_{\max} / \|y\|_2$; any overflowing sign ($K(u) > K_{\max}$) bisects $\alpha \in [0, \alpha_0]$ to resolve the ball boundary and retains the highest cosine-alignment valid codeword $u_\sigma \in \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$. We then pick the better of $\{u_+, -u_-\}$ by cosine alignment and apply the optimal scalar gain from Section~\ref{sec:scaling}. Finally, $m = (|2u| - 1)/2$ is ranked into an integer in $\{0, \dots, |\mathcal{C}_{\mathrm{TB}}| - 1\}$ via Schalkwijk enumerative coding~\cite{schalkwijk1972algorithm} at zero bitstream overhead, while the antipodal sign is stored in the sign bit of the floating-point scale.
 
 % ==============================================================================
-\section{Continuous Water-Filling \& Verified Obstructions}\label{sec:waterfill}
+\section{Preconditioning, Scaling, and Rate Allocation}\label{sec:scaling}
 % ==============================================================================
-\subsection{All-Rate Reverse Water-Filling \& Flat-Basin Law}
-Because \textsc{SS-TCQ} supports continuous $1/D$-bit granularity via $K_{\max}(D, R)$, it eliminates the $13/12$ mixed-radix snapping penalty of discrete lattice radices and realizes exact continuous water-filling across Key/Value tensors and layers:
+To apply $\mathcal{C}^*$ to arbitrary non-Gaussian vectors and heterogeneous Transformer layers, we combine three parameter-free mathematical operators whose formal statements and proofs are collected in Appendix~\ref{app:proofs}.
 
-\begin{theorembox}{Exact All-Rate Reverse Water-Filling Manifold}{thm:all_rate_wf}
-For any positive spectrum $\lambda_1, \dots, \lambda_M > 0$ and any water level $\theta > 0$, let $d_i^*(\theta) = \min(\lambda_i, \theta)$ and $r_i^*(\theta) = \frac{1}{2}\log_2(\lambda_i / d_i^*(\theta))$. Then:
-\begin{enumerate}
-  \item Every mode with $\lambda_i \le \theta$ is pruned ($r_i^* = 0, d_i^* = \lambda_i$), while active modes $\lambda_i > \theta$ receive strictly isotropic error $d_i^*(\theta) = \theta$.
-  \item For EVERY feasible distortion $0 < d_i \le \lambda_i$ with $\sum_i \frac{1}{2}\log_2(\lambda_i/d_i) \le \sum_i r_i^*(\theta)$, we have $\sum_i d_i^*(\theta) \le \sum_i d_i$, with equality iff $d = d^*(\theta)$.
-  \item Along the Pareto surface $\theta \mapsto (R(\theta), D(\theta))$, $D(\theta)$ is non-decreasing and $R(\theta)$ is non-increasing.
-\end{enumerate}
-\end{theorembox}
+\paragraph{Zero-Storage Orthonormal Preconditioning.}
+For $D = 2^k$, the normalized Fast Walsh--Hadamard Transform (FWHT) $H_D$ achieves optimal incoherence $\max_{i,j}|(H_D)_{ij}| = 1/\sqrt{D}$ in $O(D \log D)$ time with zero stored matrices. For $D = 3 \cdot 2^k$ (e.g.\ $D{=}1536$), the Kronecker reflector $Q_D = H_3 \otimes H_{D/3}$ with $H_3 = I_3 - \tfrac{2}{3}\mathbf{1}\mathbf{1}^\top \in O(3)$ attains $\max_{i,j}|(Q_D)_{ij}| = 2/\sqrt{3D}$ at zero storage. Because a single randomized Hadamard stage $H_D \Sigma_1$ fails on 1-sparse spikes, we use a two-stage randomized Hadamard transform $H_D \Sigma_2 H_D \Sigma_1$, which matches Haar fourth moments to within $1 + 2/D$. For Transformer key vectors, subtracting a constant per-head prefix mean $c_K$ before quantization leaves softmax attention weights strictly invariant while removing common-mode DC energy at zero extra bits.
 
-For global Key/Value sensitivity $\gamma = A_K / A_V$ estimated from two validation probes, our unified hyperbolic-cosine perturbation law proves that a $2\times$ estimation error ($\hat{\gamma} \in [\gamma/2, 2\gamma]$) inflates distortion by at most $(\sqrt{2} + 1/\sqrt{2})/2 < 1.061\times$.
+\paragraph{Rational Optimal Scaling.}
+Given a rotated vector $y \in \mathbb{R}^D$ and unscaled codeword $c \in \mathcal{C}^*$ with $\langle y, c\rangle > 0$ and squared cosine alignment $\rho := \langle y, c\rangle^2 / (\|y\|_2^2 \|c\|_2^2)$, define normalized MSE $\mathrm{NMSE}(s) := \|sc - y\|_2^2 / \|y\|_2^2$ and relative self-inner-product bias $\mathrm{Bias}(s) := (\langle y, sc\rangle - \|y\|_2^2)/\|y\|_2^2$. For any bias weight $\mu \in [0, \infty]$, minimizing $J_\mu(s) := \mathrm{NMSE}(s) + \mu\,\mathrm{Bias}(s)^2$ has the unique rational solution (Lemma~\ref{lem:conformal}, Appendix~\ref{app:proofs}):
+\begin{equation}\label{eq:s_star}
+  s^*(\mu) \;=\; \frac{\langle y, c\rangle (1 + \mu)}{\|c\|_2^2 + \mu\,\langle y, c\rangle^2 / \|y\|_2^2},
+\end{equation}
+which attains the exact \emph{Joint Pareto Wall} $W(R, \mu) = \frac{4^{-R}(1+\mu)}{1 + \mu - \mu 4^{-R}}$. Setting $\mu = 0$ recovers the MSE-optimal scale $s_{\mathrm{mse}} = \langle y, c\rangle / \|c\|_2^2$ (wall $4^{-R}$); letting $\mu \to \infty$ recovers the unique zero-bias inner-product scale $s_{\mathrm{ip}} = \|y\|_2^2 / \langle y, c\rangle$ with exact finite-rate unbiased Shannon floor $1/(4^R - 1)$.
 
-\paragraph{Band surfaces, shrinkage, and discrete allocation.}
-Per-band allocation strictly dominates flat allocation iff $K_{\mathrm{between}} > S(m)/S(D)$ (threshold $1.0116$ at $D{=}256$, $m{=}64$), on a surface continuous and monotone in the water level; token refinement likewise never worsens the factor, with $O(1)$ directory access. Fisher shrinkage $p$ has noiseless optimum $p{=}1$; for the deployed 1024-token estimator, split-half/Wiener analysis gives sampling-only $p^* = \sigma^2/(\sigma^2+\tau^2) \approx 0.49$ (Qwen3-4B) and $0.95$ (Llama-3.1-8B), but direct KL validation over scalar and per-tensor powers retains $p{=}0.5$ for both models, because Fisher-proxy bias against true KL sensitivities dominates sampling noise (Section~\ref{sec:experiments}). For discrete rate quanta, greedy marginal-gain allocation is exactly optimal for separable geometric distortion, so no DP table is needed.
-
-\subsection{Verified Obstructions}
-Natural variants are obstructed: radial companding in dimension $\ge 2$, single-stage RHT on sparse spikes, static metric-whitened $E_8$, KLT for block-scalar coding ($1.24$--$3.4\times$ worse than FWHT held-out), and exact top-$k$ Q8 preservation (margin $\sim 1/\sqrt{\ln M}$). None is part of the deployed procedure.
+\paragraph{Continuous All-Rate Reverse Water-Filling.}
+For a collection of $n$ components (e.g.\ keys and values across Transformer layers) with distortion sensitivities $\lambda_1, \dots, \lambda_n > 0$ and total bit budget $B$, Lemma~\ref{lem:waterfilling} (Appendix~\ref{app:proofs}) gives the exact all-rate KKT allocation $r_i^*(\theta) = \tfrac{1}{2}\log_2\bigl(\lambda_i / \min(\lambda_i, \theta)\bigr)$ solved in $O(n \log n)$ time without high-rate approximations or arbitrary rate clips; continuous $1/D$-bit rates on $\mathcal{C}^*$ realize $r_i^*$ directly. For global key-to-value sensitivity ratio $\gamma = A_K / A_V$ under $D(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$, two validation probes recover $\gamma$ in closed form. When per-layer sensitivities $\hat{g}_l$ are estimated from single-pass gradients, we raise $\hat{g}_l$ to a shrinkage power $p = 0.5$ to damp estimator bias relative to the noiseless optimum $p = 1$.
 
 % ==============================================================================
 \section{Experiments}\label{sec:experiments}
 % ==============================================================================
-All canonical experiments were run from scratch on a single NVIDIA GeForce RTX~3090 (24~GB) (zero lookup tables, zero calibration data, zero exact attention sinks).
+\subsection{Experimental Setup}\label{sec:setup}
+All experiments were run on a single NVIDIA RTX~3090 (24~GB) using our exact spherical tail-biting codebook $\mathcal{C}^*$ at $\delta = 0$ unless varied explicitly, with zero lookup tables and zero dataset calibration.
+\begin{itemize}
+  \item \textbf{Synthetic Gaussian benchmark:} $N{=}4096$ unit-RMS vectors $x \sim \mathcal{N}(0, I_D)$ for $D \in \{64, 128, 256\}$ ($N{=}512$ for $S{=}256$; $N{=}1024$ for $D{=}1536$), evaluated under MSE-optimal scaling $s^*(0)$. We report excess distortion $10\log_{10}(\mathrm{MSE}/4^{-R})$ in dB alongside the exact finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2(D, R)$ (Lemma~\ref{lem:sphlb}, Appendix~\ref{app:proofs}).
+  \item \textbf{High-dimensional retrieval:} OpenAI text-embedding-3-large ($D{=}1536$, $100\text{K}$ database / $1\text{K}$ query vectors) under unbiased scaling $s^*(\infty)$, averaged over 10 dense Haar rotations and 3 zero-matrix two-stage Kronecker $H_3 \otimes H_{512}$ rotations. Metrics are inner-product MSE $D_{\mathrm{prod}} = \mathbb{E}[(\langle q, \hat{x}\rangle - \langle q, x\rangle)^2]$, top-$k$ recall ($\mathrm{R}@1$, $\mathrm{R}@10$), and mean high-IP bias, compared on identical rotations against Extended RaBitQ~\cite{gao2025extendedrabitq}, TurboQuant~\cite{zandieh2025turboquant} (both $\mathrm{TurboQuant}_{\mathrm{prod}}$ and unbiased $\mathrm{TurboQuant}_{\mathrm{mse}} + s_{\mathrm{ip}}$), PolarQuant~\cite{han2025polarquant} ($L{=}4$ and $L{=}9$ recursive polar trees), and rotated Nested $E_8$ lattice quantization.
+  \item \textbf{LLM KV-cache compression:} Qwen3-4B-Instruct (two-stage RHT + prefix key centering) and Llama-3.1-8B-Instruct (FWHT + prefix key centering) on 8,192-token WikiText-103 and 4,096-token GSM8K prompts with every token quantized. Packed rate includes all stored FP16 norms/radii ($+0.125$~bits/coord per 128D vector). Metrics are mean next-token KL divergence against BF16 logits and perplexity (PPL), compared at matched bit budgets against Haar-rotated TurboQuant-MSE, TurboQuant-Outlier (32 high-energy channels at $4$/$5$-bit, 96 at $3$-bit, $+0.250$ norm bits)~\cite{zandieh2025turboquant}, PolarQuant ($L{=}7$ full-tree and $L{=}4$ 4-level)~\cite{han2025polarquant}, and rotated Nested $E_8$ (with identical key centering).
+\end{itemize}
 
-\subsection{Track 1: Synthetic Shannon Gap \& Triton Throughput}
-Table~\ref{tab:synth_gap} and Figure~\ref{fig:shannon_tower} report exact fixed-rate gaps relative to $4^{-R}$ for canonical $\mathcal{C}^* = \{\pm 1\}\cdot\mathcal{C}_{\mathrm{TB}}$ across $D \in \{64, 128, 256, 1536\}$ and $S \in \{16, 64, 256\}$ ($\delta{=}0$, zero heuristic modes). At $D{=}1536, S{=}64$ the gap drops to \textbf{$+0.253$~dB} (shaping $< +0.0028$~dB); at $D{=}128, R{=}5$b, $S{=}64/256$ reach \textbf{$+0.017$/$-0.038$~dB} vs.\ $4^{-R}$, staying strictly above the exact finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2$ ($-0.124$~dB vs.\ $4^{-R}$) by $+0.141$/$+0.086$~dB. At $D{=}64, R{=}5$b, $S{=}64$ reaches $-0.169$~dB vs.\ $4^{-R}$ ($+0.127$~dB above $\mathrm{SphLB}_2$).
+\subsection{Synthetic Gaussian Rate-Distortion \& Speed}\label{sec:exp_synth}
+Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) summarize fixed-rate distortion across $D \in \{64, 128, 256, 1536\}$ and $S \in \{16, 64, 256\}$. All entries surpass the asymptotic Zador--Gersho limits of $E_8$ ($+1.38$~dB), $\Lambda_{16}$ ($+0.93$~dB), and the 24D Leech lattice $\Lambda_{24}$ ($+0.68$~dB). Because $\mathcal{C}^*$ operates at finite $D$ with antipodal doubling, its distortion can fall below the asymptotic curve $4^{-R}$ while remaining strictly above the exact non-tiling spherical-cap lower bound $\mathrm{SphLB}_2$: at $D{=}128, R{=}5$, $S{=}64$ and $S{=}256$ reach $+0.017$~dB and $-0.038$~dB relative to $4^{-R}$, placing them $+0.141$~dB and $+0.086$~dB ($1.020\times$) above $\mathrm{SphLB}_2$ ($-0.124$~dB vs.\ $4^{-R}$). At $D{=}1536, R{=}4$, $S{=}64$ achieves $+0.253$~dB ($<0.003$~dB shaping loss).
 
 \begin{table}[t]
   \centering
   \scriptsize
-  \setlength{\tabcolsep}{4pt}
-  \caption{Synthetic $\mathcal{N}(0, I_D)$ exact fixed-rate gap relative to $4^{-R}$ (dB) for zero-LUT canonical $\mathcal{C}^*$ \textsc{SS-TCQ} ($\delta{=}0$). Negative values reflect finite-$D$ antipodal sphere-cap tightening below asymptotic $4^{-R}$; all entries lie strictly above $\mathrm{SphLB}_2$.}
+  \setlength{\tabcolsep}{4.2pt}
+  \caption{Synthetic $\mathcal{N}(0, I_D)$ exact fixed-rate distortion relative to $4^{-R}$ (dB) for $\mathcal{C}^*$ ($\delta{=}0$). Negative values reflect finite-$D$ antipodal sphere-cap tightening below asymptotic $4^{-R}$; all entries lie strictly above $\mathrm{SphLB}_2$ (e.g.\ $-0.124$~dB at $D{=}128, R{=}5$ and $-0.296$~dB at $D{=}64, R{=}5$).}
   \label{tab:synth_gap}
   \begin{tabular}{@{}ccrrrrr@{}}
     \toprule
-    $D$ & $S$ & $R=1$b & $R=2$b & $R=3$b & $R=4$b & $R=5$b \\
+    $D$ & $S$ & $R{=}1$ & $R{=}2$ & $R{=}3$ & $R{=}4$ & $R{=}5$ \\
     \midrule
     $64$   & $64$  & $+0.287$ & $+0.140$ & $-0.002$ & $-0.095$ & $-0.169$ \\
     $128$  & $16$  & $+0.364$ & $+0.269$ & $+0.189$ & $+0.141$ & $+0.101$ \\
@@ -320,90 +294,102 @@ Table~\ref{tab:synth_gap} and Figure~\ref{fig:shannon_tower} report exact fixed-
   \end{tabular}
 \end{table}
 
-\paragraph{Dual-Split GPU Speed.}
-Dual-Split kernels (64 backpointers in two 32-bit masks, zero LUTs, $\delta{=}0$ exact over all $2S$ antipodal loops) run raw cyclic Viterbi on $65{,}536 \times 128$ in $10.57$/$14.10$~ms ($6.20$/$4.65$M vecs/s for $S{=}16/64$) and $100{,}000 \times 1536$ in $237.5$/$269.1$~ms ($0.42$/$0.37$M vecs/s; $1.37$M at $\delta{=}\infty$). Full exact Theorem~\ref{thm:sstcq_master} ball encoding ($K \le K_{\max}$, zero fast-mode heuristics) runs $65{,}536 \times 128$ in $104.5$/$138.0$~ms and $1{,}048{,}576 \times 128$ in $2.21$~s ($16/16$ needle recall, $0.9960$ mean cosine).
-
-\subsection{Track 2: Vector Search on OpenAI3-1536}
-We evaluate 100K database and 1K query vectors from text-embedding-3-large ($D=1536$) across 10 matched dense Haar seeds and 3 zero-matrix 2-stage Kronecker $H_3 \otimes H_{512}$ seeds (Table~\ref{tab:openai3}, Figure~\ref{fig:openai3}).
-
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.86\textwidth]{figures/fig_sstcq_openai3.pdf}
-  \caption{\textbf{Vector search on OpenAI3-1536 (100K train / 1K query, unbiased $s_{\mathrm{ip}}$).} \textbf{(a)}~Inner-product MSE $D_{\mathrm{prod}}$ across 10 dense Haar seeds and 3 zero-matrix $H_3 \otimes H_{512}$ seeds (matching Haar within $0.033\%$), approaching the exact finite-rate unbiased Shannon wall $\frac{1}{D(4^R-1)}$ within $1.05\times$ ($+0.21$~dB). \textbf{(b)}~Top-1 retrieval recall.}
-  \label{fig:openai3}
+  \includegraphics[width=0.92\textwidth]{figures/fig_rate_distortion_limits.pdf}
+  \caption{\textbf{Finite-$D$ rate-distortion and retrieval efficiency.} \textbf{(a)}~Fixed-rate distortion of $\mathcal{C}^*$ relative to $4^{-R}$ on $\mathcal{N}(0, I_D)$, surpassing $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$ and approaching $\mathrm{SphLB}_2$ to $+0.086$~dB at $D{=}128, R{=}5, S{=}256$. \textbf{(b)}~Ratio $D_{\mathrm{prod}} / D_{\mathrm{prod}}^*$ on OpenAI3-1536 relative to the unbiased Shannon floor $D_{\mathrm{prod}}^* = \frac{1}{D(4^R-1)}$: $\mathcal{C}^*$ ($S{=}64$) stays within $1.05\times$--$1.08\times$ under both Haar and $H_3 \otimes H_{512}$, strictly below rotated Nested $E_8$ ($1.88\times$), unbiased TurboQuant-MSE / PolarQuant ($2.41\times$), and Extended RaBitQ ($2.94\times$).}
+  \label{fig:rd}
 \end{figure*}
+
+On a single RTX~3090, our exact ($\delta{=}0$) Joint Antipodal Dual-Split cyclic Viterbi kernel ($S{=}64$, searching all $128$ closed loops) runs at $4.67\text{M}$ vectors/s for $D{=}128$ ($14.0$~ms for $65{,}536$ vectors) and $0.88\text{M}$ vectors/s for $D{=}1536$ ($4.6$~ms for $4{,}096$ vectors). End-to-end ball-constrained encoding (including boundary bisection) runs at $0.47\text{M}$ vectors/s for $D{=}128$ ($S{=}64$).
+
+\subsection{High-Dimensional Retrieval (OpenAI3-1536)}\label{sec:exp_openai}
+Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product retrieval on OpenAI3-1536. Zero-matrix $H_3 \otimes H_{512}$ matches dense Haar $D_{\mathrm{prod}}$ within $0.033\%$ at every rate ($0.009\%$ at $R{=}4$). At $R{=}4.000$~bits/coord, $\mathcal{C}^*$ ($S{=}64$) sits within $1.049\times$ ($+0.21$~dB) of the finite-rate unbiased Shannon floor $D_{\mathrm{prod}}^* = \frac{1}{1536(4^4 - 1)} = 2.553 \times 10^{-6}$. All 1D scalar and polar baselines (Extended RaBitQ, unbiased TurboQuant-MSE, and 9-level PolarQuant) cluster at $2.30\times$--$2.80\times$ above $\mathcal{C}^*$, closely matching the 1D Panter--Dite gap ($2.72\times$), while rotated 8D Nested $E_8$ sits at $1.80\times$ above $\mathcal{C}^*$.
 
 \begin{table*}[t]
   \centering
   \scriptsize
-  \setlength{\tabcolsep}{4.5pt}
-  \caption{OpenAI3-1536 unbiased inner-product retrieval (100K train / 1K query). \textsc{SS-TCQ} uses zero LUTs and zero calibration.}
+  \setlength{\tabcolsep}{4.8pt}
+  \caption{OpenAI3-1536 unbiased inner-product retrieval ($100\text{K}$ database / $1\text{K}$ queries, scale $s^*(\infty)$). $\mathcal{C}^*$ uses zero lookup tables and zero calibration.}
   \label{tab:openai3}
   \begin{tabular}{@{}lccccccc@{}}
     \toprule
     \textbf{Method} & \textbf{Exact $R$} & \textbf{$K_{\max}$} & \textbf{10-Seed Haar $D_{\mathrm{prod}}$} & \textbf{Haar R@1} & \textbf{Haar R@10} & \textbf{High-IP Bias} & \textbf{$H_3 \otimes H_{512}$ $D_{\mathrm{prod}}$} \\
     \midrule
-    \textbf{\textsc{SS-TCQ-64} $+ s_{\mathrm{ip}}$} & $\mathbf{0.9993}$b & $530$ & $\mathbf{2.340\mathrm{e}{-4} \pm 8.0\mathrm{e}{-8}}$ & $\mathbf{80.63\%}$ & $99.92\%$ & $-2.23\mathrm{e}{-6}$ & $\mathbf{2.341\mathrm{e}{-4}}$ \\
+    $\mathcal{C}^*$ ($S{=}64$) & $0.9993$ & $530$ & $\mathbf{2.340\mathrm{e}{-4} \pm 8.0\mathrm{e}{-8}}$ & $\mathbf{80.63\%}$ & $99.92\%$ & $-2.23\mathrm{e}{-6}$ & $\mathbf{2.341\mathrm{e}{-4}}$ \\
+    $\mathcal{C}^*$ ($S{=}64$) & $2.0000$ & $2{,}701$ & $\mathbf{4.582\mathrm{e}{-5} \pm 1.6\mathrm{e}{-8}}$ & $\mathbf{91.06\%}$ & $\mathbf{100.0\%}$ & $+5.25\mathrm{e}{-6}$ & $\mathbf{4.583\mathrm{e}{-5}}$ \\
+    $\mathcal{C}^*$ ($S{=}64$) & $3.0000$ & $11{,}382$ & $\mathbf{1.086\mathrm{e}{-5} \pm 6.9\mathrm{e}{-9}}$ & $\mathbf{95.56\%}$ & $\mathbf{100.0\%}$ & $-2.17\mathrm{e}{-6}$ & $\mathbf{1.086\mathrm{e}{-5}}$ \\
     \midrule
-    \textbf{\textsc{SS-TCQ-64} $+ s_{\mathrm{ip}}$} & $\mathbf{2.0000}$b & $2{,}701$ & $\mathbf{4.582\mathrm{e}{-5} \pm 1.6\mathrm{e}{-8}}$ & $\mathbf{91.06\%}$ & $\mathbf{100.0\%}$ & $+5.25\mathrm{e}{-6}$ & $\mathbf{4.583\mathrm{e}{-5}}$ \\
-    \midrule
-    \textbf{\textsc{SS-TCQ-64} $+ s_{\mathrm{ip}}$} & $\mathbf{3.0000}$b & $11{,}382$ & $\mathbf{1.086\mathrm{e}{-5} \pm 6.9\mathrm{e}{-9}}$ & $\mathbf{95.56\%}$ & $\mathbf{100.0\%}$ & $-2.17\mathrm{e}{-6}$ & $\mathbf{1.086\mathrm{e}{-5}}$ \\
-    \midrule
-    $\text{TurboQuant}_{\text{prod}}$ & $4.0000$b & --- & $3.503\mathrm{e}{-5}$ & --- & --- & $\approx 0$ & --- \\
-    Extended \textsc{RaBitQ} & $4.0000$b & --- & $7.502\mathrm{e}{-6}$ & $96.14\%$ & $96.47\%$ & $\approx 0$ & --- \\
-    \textbf{\textsc{SS-TCQ-64} $+ s_{\mathrm{ip}}$} & $\mathbf{4.0000}$b & $46{,}107$ & $\mathbf{2.677\mathrm{e}{-6} \pm 1.6\mathrm{e}{-9}}$ & $\mathbf{97.36\%}$ & $\mathbf{100.0\%}$ & $-7.29\mathrm{e}{-7}$ & $\mathbf{2.677\mathrm{e}{-6}}$ \\
+    $\text{TurboQuant}_{\text{prod}}$ & $4.0000$ & --- & $3.503\mathrm{e}{-5}$ & $91.70\%$ & $99.90\%$ & $-2.71\mathrm{e}{-5}$ & --- \\
+    PolarQuant ($L{=}4, +s_{\mathrm{ip}}$) & $3.8750$ & --- & $2.117\mathrm{e}{-5} \pm 2.3\mathrm{e}{-8}$ & $93.81\%$ & $100.0\%$ & $-2.42\mathrm{e}{-6}$ & --- \\
+    Extended RaBitQ & $4.0000$ & --- & $7.502\mathrm{e}{-6} \pm 2.7\mathrm{e}{-9}$ & $96.14\%$ & $96.47\%$ & $\approx 0$ & --- \\
+    PolarQuant ($L{=}9, +s_{\mathrm{ip}}$) & $4.0254$ & --- & $6.183\mathrm{e}{-6} \pm 3.9\mathrm{e}{-9}$ & $96.34\%$ & $100.0\%$ & $+7.96\mathrm{e}{-7}$ & --- \\
+    TurboQuant-MSE ($+s_{\mathrm{ip}}$) & $4.0104$ & --- & $6.154\mathrm{e}{-6} \pm 5.5\mathrm{e}{-9}$ & $96.47\%$ & $100.0\%$ & $+6.34\mathrm{e}{-6}$ & --- \\
+    Rotated Nested $E_8$ ($+s_{\mathrm{ip}}$) & $4.0000$ & --- & $4.807\mathrm{e}{-6} \pm 2.5\mathrm{e}{-9}$ & $96.99\%$ & $97.14\%$ & $\approx 0$ & --- \\
+    $\mathcal{C}^*$ ($S{=}64$) & $4.0000$ & $46{,}107$ & $\mathbf{2.677\mathrm{e}{-6} \pm 1.6\mathrm{e}{-9}}$ & $\mathbf{97.36\%}$ & $\mathbf{100.0\%}$ & $-7.29\mathrm{e}{-7}$ & $\mathbf{2.677\mathrm{e}{-6}}$ \\
     \bottomrule
   \end{tabular}
 \end{table*}
 
-$H_3 \otimes H_{512}$ matches dense Haar within $0.033\%$ at every rate ($0.009\%$ at $4$b). At $4.000$~bpe, \textsc{SS-TCQ-64} is within $1.05\times$ ($+0.21$~dB) of the unbiased Shannon floor ($2.553\times10^{-6}$), cutting $D_{\mathrm{prod}}$ $2.80\times$ below Extended \textsc{RaBitQ} and $13.1\times$ below $\text{TurboQuant}_{\text{prod}}$.
-
-\subsection{Track 3: Paired 0-Exact-Sink Dense LLMs}
-We evaluate paired 0-exact-sink KV-cache quantization on Qwen3-4B-Instruct-2507 (2-stage RHT + prefix Key centering) and Llama-3.1-8B-Instruct (FWHT + prefix Key centering) over 8K WikiText-103 and 4K GSM8K at strictly matched or lower packed bit-widths (Table~\ref{tab:llms}, Figure~\ref{fig:llms}).
-
-\begin{figure*}[t]
-  \centering
-  \includegraphics[width=0.86\textwidth]{figures/fig_sstcq_llms.pdf}
-  \caption{\textbf{Paired 0-exact-sink dense LLM KV-cache frontier (8K WikiText-103).} \textsc{SS-TCQ-64} + Fisher frontier ($p{=}0.5$, both models) against official KIVI and PolyKV-style reference points under the same protocol (Table~\ref{tab:llms}).}
-  \label{fig:llms}
-\end{figure*}
+\subsection{Transformer KV-Cache Compression}\label{sec:exp_llm}
+Table~\ref{tab:llms} compares $\mathcal{C}^*$ ($S{=}64$) against Haar-rotated TurboQuant-MSE, TurboQuant-Outlier, PolarQuant, and Rotated Nested $E_8$ across three matched rate tiers ($\approx 3.1$, $3.6$, and $4.1$~bits/coord). On Qwen3-4B, large key DC offsets degrade raw TurboQuant-MSE ($0.931$ KL at $3.13$b) and PolarQuant ($0.759$ KL at $3.11$b); even when TurboQuant-MSE is given our identical prefix key centering, $\mathcal{C}^*$ still reduces WikiText-103 KL by $3.15\times$ at $3.1$b ($0.0309$ vs.\ $0.0971$) and $3.76\times$ at $4.1$b ($0.0061$ vs.\ $0.0230$). On Llama-3.1-8B (where key offsets are negligible and centering slightly hurts scalar quantization), $\mathcal{C}^*$ cuts WikiText-103 KL by $2.83\times$ below TurboQuant-MSE and $2.92\times$ below PolarQuant at $3.1$b, and by $2.39\times$ below higher-rate $3.75$b TurboQuant-Outlier (32@5b+96@3b) while using $3.59$b. Relative to Rotated Nested $E_8$ under identical preconditioning, $\mathcal{C}^*$ reduces KL by $1.56\times$--$1.91\times$ across every matched rate on both models. On Qwen3-4B, uniform layer rates slightly outperform single-pass Fisher allocation ($p{=}0.5$) at $3.55$ and $4.10$b due to gradient-proxy bias.
 
 \begin{table*}[t]
   \centering
   \scriptsize
-  \setlength{\tabcolsep}{4.5pt}
-  \caption{Paired 0-exact-sink LLM KV-cache evaluation on 8K WikiText-103 and 4K GSM8K (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). KIVI and PolyKV rows report WT8K only (GSM4K not measured under this protocol).}
+  \setlength{\tabcolsep}{3.8pt}
+  \renewcommand{\arraystretch}{0.96}
+  \caption{LLM KV-cache compression on 8,192-token WikiText-103 and 4,096-token GSM8K with all tokens quantized (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). All baselines use Haar rotation; ``+center'' applies identical prefix key centering. Rotated Nested $E_8$ was evaluated on WikiText-103 only.}
   \label{tab:llms}
   \begin{tabular}{@{}llccccc@{}}
     \toprule
-    \textbf{Model} & \textbf{Method} & \textbf{Packed bpe} & \textbf{WT8K KL} & \textbf{WT8K PPL} & \textbf{GSM4K KL} & \textbf{GSM4K PPL} \\
+    \textbf{Model} & \textbf{Method} & \textbf{Bits/coord} & \textbf{WikiText KL} & \textbf{WikiText PPL} & \textbf{GSM8K KL} & \textbf{GSM8K PPL} \\
     \midrule
-    \multirow{5}{*}{Qwen3-4B}
-      & \textbf{\textsc{SS-TCQ-64} + Fisher} & $3.091$ & $0.03087$ & $10.473$ & $0.02197$ & $2.666$ \\
-      & \textbf{\textsc{SS-TCQ-64} (unif / Fisher)} & $3.551$ & $0.01153 / 0.01389$ & $10.410$ & $0.00897 / 0.00993$ & $2.698$ \\
-      & \textbf{\textsc{SS-TCQ-64} (unif / Fisher)} & $4.101$ & $0.00611 / 0.00663$ & $10.343$ & $0.00487 / 0.00519$ & $2.685$ \\
+    \multirow{15}{*}{Qwen3-4B}
+      & TurboQuant-MSE (3b) & $3.125$ & $0.93057$ & $21.760$ & $0.44755$ & $3.613$ \\
+      & TurboQuant-MSE (3b, +center) & $3.125$ & $0.09714$ & $10.685$ & $0.06013$ & $2.708$ \\
+      & PolarQuant ($L{=}7$) & $3.109$ & $0.75898$ & $19.099$ & $0.32497$ & $3.227$ \\
+      & Rotated Nested $E_8$ (+center) & $3.098$ & $0.05056$ & $10.490$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, Fisher $p{=}0.5$) & $3.091$ & $\mathbf{0.03087}$ & $10.473$ & $\mathbf{0.02197}$ & $2.666$ \\
       \cmidrule(lr){2-7}
-      & KIVI official (2b) & $3.219$ & $0.12774$ & $11.486$ & --- & --- \\
-      & PolyKV K8/V3 & $5.500$ & $0.01129$ & $10.432$ & --- & --- \\
+      & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.17006$ & $11.642$ & $0.12284$ & $2.755$ \\
+      & TurboQuant-Outlier (32@5b+96@3b) & $3.750$ & $0.03989$ & $10.528$ & $0.02746$ & $2.699$ \\
+      & PolarQuant ($L{=}7$) & $3.602$ & $0.19579$ & $11.498$ & $0.10481$ & $2.786$ \\
+      & Rotated Nested $E_8$ (+center) & $3.556$ & $0.01802$ & $10.426$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, uniform) & $3.551$ & $\mathbf{0.01153}$ & $10.410$ & $\mathbf{0.00897}$ & $2.698$ \\
+      \cmidrule(lr){2-7}
+      & TurboQuant-MSE (4b) & $4.125$ & $0.07017$ & $10.477$ & $0.03954$ & $2.668$ \\
+      & TurboQuant-MSE (4b, +center) & $4.125$ & $0.02296$ & $10.421$ & $0.01513$ & $2.737$ \\
+      & PolarQuant ($L{=}7$) & $4.102$ & $0.07100$ & $10.617$ & $0.04350$ & $2.712$ \\
+      & Rotated Nested $E_8$ (+center) & $4.107$ & $0.01087$ & $10.437$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, uniform) & $4.102$ & $\mathbf{0.00611}$ & $10.343$ & $\mathbf{0.00487}$ & $2.685$ \\
     \midrule
-    \multirow{5}{*}{Llama-3.1-8B}
-      & \textbf{\textsc{SS-TCQ-64} + Fisher} & $3.066$ & $0.02268$ & $7.921$ & $0.01718$ & $2.868$ \\
-      & \textbf{\textsc{SS-TCQ-64} + Fisher} & $3.591$ & $0.00804$ & $7.722$ & $0.00836$ & $2.858$ \\
-      & \textbf{\textsc{SS-TCQ-64} + Fisher} & $4.006$ & $0.00521$ & $7.714$ & $0.00509$ & $2.857$ \\
+    \multirow{13}{*}{Llama-3.1-8B}
+      & TurboQuant-MSE (3b) & $3.125$ & $0.05925$ & $8.204$ & $0.05048$ & $2.947$ \\
+      & PolarQuant ($L{=}7$) & $3.109$ & $0.06126$ & $8.234$ & $0.05370$ & $2.958$ \\
+      & Rotated Nested $E_8$ (+center) & $3.070$ & $0.03559$ & $7.932$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, uniform) & $3.066$ & $\mathbf{0.02096}$ & $7.832$ & $\mathbf{0.01703}$ & $2.866$ \\
       \cmidrule(lr){2-7}
-      & KIVI official (2b) & $3.219$ & $0.18558$ & $9.464$ & --- & --- \\
-      & PolyKV K8/V3 & $5.500$ & $0.00831$ & $7.741$ & --- & --- \\
+      & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.03320$ & $7.960$ & $0.02851$ & $2.910$ \\
+      & TurboQuant-Outlier (32@5b+96@3b) & $3.750$ & $0.01922$ & $7.810$ & $0.01813$ & $2.880$ \\
+      & PolarQuant ($L{=}7$) & $3.602$ & $0.02988$ & $7.926$ & $0.02764$ & $2.914$ \\
+      & Rotated Nested $E_8$ (+center) & $3.607$ & $0.01533$ & $7.792$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, Fisher $p{=}0.5$) & $3.591$ & $\mathbf{0.00804}$ & $7.722$ & $\mathbf{0.00836}$ & $2.858$ \\
+      \cmidrule(lr){2-7}
+      & TurboQuant-MSE (4b) & $4.125$ & $0.01354$ & $7.774$ & $0.01260$ & $2.875$ \\
+      & PolarQuant ($L{=}7$) & $4.102$ & $0.01394$ & $7.767$ & $0.01248$ & $2.867$ \\
+      & Rotated Nested $E_8$ (+center) & $4.010$ & $0.00839$ & $7.726$ & --- & --- \\
+      & $\mathcal{C}^*$ ($S{=}64$, Fisher $p{=}0.5$) & $4.006$ & $\mathbf{0.00521}$ & $7.714$ & $\mathbf{0.00509}$ & $2.857$ \\
     \bottomrule
   \end{tabular}
 \end{table*}
 
-Fisher rows use explicit shrinkage $p{=}0.5$ for the single-pass estimator (Section~\ref{sec:waterfill}); split-half analysis gives sampling-only Wiener $p^* \approx 0.49$/$0.95$ (Qwen3-4B/Llama-3.1-8B), but direct KL validation over $p \in \{0.5, 0.65, 0.8, 0.95, 1.0\}$ and per-tensor powers retains $p{=}0.5$, since Fisher-proxy bias dominates sampling noise. Official KIVI ($3.219$~bpe; WT8K KL $0.12774$/$0.18558$) is $4.14\times$/$8.18\times$ above canonical $\mathcal{C}^*$ \textsc{SS-TCQ-64} + Fisher at matched budgets ($3.091$~bpe, KL $0.03087$; $3.066$~bpe, KL $0.02268$, with uniform KL $0.02096$ at $3.066$~bpe). A PolyKV-style K8/V3 baseline at $5.5$~bpe (KL $0.01129$/$0.00831$) is matched within $2.1\%$ by uniform \textsc{SS-TCQ-64} on Qwen3-4B ($3.551$~bpe, KL $0.01153$) and beaten outright by \textsc{SS-TCQ-64} + Fisher on Llama-3.1-8B ($3.591$~bpe, KL $0.00804$), saving $1.91$~bpe.
-
 % ==============================================================================
 \section{Conclusion}\label{sec:conclusion}
 % ==============================================================================
-Conformal symmetry, canonical antipodal tail-biting \textsc{SS-TCQ} ($\mathcal{C}^* = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}$), Joint Antipodal Dual-Split $(1+\delta)$-certified decoding, and exact all-rate reverse water-filling collapse the packing and shaping walls to within $+0.086$~dB of $\mathrm{SphLB}_2$ at $D{=}128$ ($+0.253$~dB vs.\ $4^{-R}$ at $D{=}1536$), with zero lookup tables, zero calibration, zero heuristic modes, and fused cyclic kernels up to $6.2$M vectors/s. The transform is gauge freedom: the wall is determinant-based and orthogonally invariant, with scalar defect exactly the Hadamard ratio, so FWHT/Haar are optimal choices, not approximations. Measured token-axis Haar gain on stored Keys ($2.5\times$ at block 4 conditional on FWHT) is the largest remaining lever.
+We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises, proving that $\mathcal{C}^*(D, K_{\max}) = \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max})$ achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling at zero lookup-table or calibration cost. Paired with certified $(1+\delta)$-optimal Dual-Split cyclic decoding, rational conformal scaling, and continuous all-rate reverse water-filling, the resulting quantizer approaches finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$ and matches the finite-rate unbiased inner-product wall within $1.05\times$ on 1536-dimensional embeddings. Two open directions remain: reducing the remaining trellis packing gap at $D \ge 1536$ with higher-memory cyclic codes, and exploiting cross-token temporal correlation along KV sequences beyond per-vector coding.
 
+\FloatBarrier
 {\small
 \bibliographystyle{plainnat}
 \bibliography{references}
@@ -414,20 +400,50 @@ Conformal symmetry, canonical antipodal tail-biting \textsc{SS-TCQ} ($\mathcal{C
 \inappendixtrue
 
 % ==============================================================================
-\section{Proof Sketches}\label{app:proofs}
+\section{Supporting Lemmas and Proofs}\label{app:proofs}
 % ==============================================================================
-We summarize the key steps of the three main theorems.
+\paragraph{Proof of Theorem~\ref{thm:main}.}
+\emph{(1)} Over $\mathbb{F}_2$, the Frobenius endomorphism satisfies $(I + X)^2 = I + X^2$, so by induction $(I + M)^{2^k} = I + M^{2^k}$ is a unit iff $I + M$ is a unit. For $D = 3 \cdot 2^k$, the identity $(I + X)(I + X + X^2) = I + X^3$ in characteristic $2$ gives $I + M^{3 \cdot 2^k} = (I + M^3)^{2^k} = \bigl((I + M)(I + M + M^2)\bigr)^{2^k}$, which is a unit whenever $I + M$ and $I + M + M^2$ are units. Iterating~\eqref{eq:affine_recurrence} yields $s_D = M^D s_0 \oplus s_{\mathrm{zero}}(m)$, so the tail-biting condition $s_D = s_0$ holds iff $(I + M^D) s_0 = s_{\mathrm{zero}}(m)$, uniquely fixing $s_0(m) = (I + M^D)^{-1} s_{\mathrm{zero}}(m)$. At each coordinate $t$, $|v_t| = 2m_t + 1$ lies in exactly one of Type~A ($\{1, 7\} \bmod 8$) or Type~B ($\{3, 5\} \bmod 8$), selecting a unique branch bit $b_t$ and sign for $v_t \in \mathcal{A}_{c(s_t, b_t)}$, hence $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ is a bijection with inverse $u \mapsto (|2u|-1)/2$. Summing~\eqref{eq:tri_energy} over $t$ gives $\|\Phi_{\mathcal{T}}^{\mathrm{TB}}(m)\|_2^2 = D/4 + 2 \sum_t \mathrm{tri}(m_t)$.
 
-\paragraph{Theorem~\ref{thm:conformal_manifold} (Conformal Test-Channel Manifold \& Unbiased Wall).}
-Expanding $\|sc-y\|_2^2$ and substituting $\mathrm{Bias}(s)$ gives $\mathrm{NMSE}(s) = (1-\alpha) + (\mathrm{Bias}(s)+1-\alpha)^2/\alpha$ identically. Completing the square gives the unique MSE minimiser $s_{\mathrm{mse}}$ at $1-\alpha$; $\mathrm{Bias}(s)=0 \iff s=s_{\mathrm{ip}}$ gives $(1-\alpha)/\alpha$. Cauchy--Schwarz gives $s_{\mathrm{mse}} \le s_{\mathrm{norm}} \le s_{\mathrm{ip}}$, $s_{\mathrm{mse}}s_{\mathrm{ip}} = s_{\mathrm{norm}}^2$, and $\|s_{\mathrm{mse}}c\|_2\|s_{\mathrm{ip}}c\|_2 = \|y\|_2^2$. Finally $1-\alpha \ge 4^{-R}$ gives $(1-\alpha)/\alpha \ge 1/(4^R-1) > 4^{-R}$.
+\emph{(2)} Bijectivity and norm preservation imply $|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| = |\{m \in \mathbb{Z}_{\ge 0}^D : \sum_t \mathrm{tri}(m_t) \le K_{\max}\}|$, independent of $S$. For antipodal disjointness, if $u \in \mathcal{C}_{\mathrm{TB}}$ and $-u \in \mathcal{C}_{\mathrm{TB}}$, both paths share identical magnitudes $m = (|2u|-1)/2$, so by uniqueness of $\Phi_{\mathcal{T}}^{\mathrm{TB}}$ we must have $u = -u$, impossible since $2u_t$ is odd and hence nonzero.
 
-\paragraph{Joint Pareto Wall (Eq.~\ref{eq:joint_wall}).}
-Completing the square via the parabola gives $J_\mu(s)-J_\mu(s^*(\mu)) = K(s-s^*(\mu))^2$ with $K>0$, hence the unique minimiser $s^*(\mu)$ and $J^*(\mu) = (1-\alpha)(1+\mu)/(1+\alpha\mu)$, decreasing in $\alpha$; substituting $\alpha \le 1-4^{-R}$ gives $W(R,\mu)$, and $\mu\to\infty$ gives $1/(4^R-1)$.
+\emph{(3)} Negating any coset point $4k + c + \tfrac{1}{2}$ yields $4(-k - 1) + (3 - c) + \tfrac{1}{2}$, mapping coset $c$ bijectively onto $3 - c$ and giving $(-z - u)^2 = (z - (-u))^2$. For every $(\sigma, s)$ and every midpoint state $u$, $\min_{u'}(d_1(\sigma, s, u') + \phi(\sigma, u')) \le d_1(\sigma, s, u) + \phi(\sigma, u)$ and $\min_{v'}(d_2(\sigma, v', s) - \phi(\sigma, v')) \le d_2(\sigma, u, s) - \phi(\sigma, u)$; summing cancels $\phi(\sigma, u)$ and taking $\min_u$ gives $L_\phi(\sigma, s) \le C(\sigma, s)$, with equality if both minima occur at a common $u^*$. Finally, for any $(\sigma, s)$: if $(\sigma, s) \in E$, then $U \le C(\sigma, s) \le (1+\delta)C(\sigma, s)$ since $\delta \ge 0$ and $C \ge 0$; if $(\sigma, s) \notin E$, then $U \le (1+\delta)L_\phi(\sigma, s) \le (1+\delta)C(\sigma, s)$. \hfill$\square$
 
-\paragraph{Theorem~\ref{thm:sstcq_master} (Platonic SS-TCQ Master Theorem).}
-For $v_{\mathrm{abs}} = 2m+1$, $v_{\mathrm{abs}} \bmod 8 \in \{1,3,5,7\}$ lies in exactly one of Type A $\{1,7\}$ or Type B $\{3,5\}$, selecting a unique branch bit and coset $c = 2b + y_0(s)$; choosing the sign placing $v$ in $8\mathbb{Z}+(2c+1)$ gives $|v| = 2m+1$ and $v^2 = 8\,\mathrm{tri}(m)+1$. Induction from $s_0$ gives $\Phi_{\mathcal{T}}$ with inverse $v \mapsto (|v|-1)/2$ and $\sum_t (v_t/2)^2 = D/4 + 2\sum_t\mathrm{tri}(m_t)$. Under the $\mathbb{F}_2$-affine state recursion $s_{t+1} = M s_t + \tau_t b$, Freshman's dream $(1+M)^{2^k} = 1+M^{2^k}$ and $(1+X)(1+X+X^2) = 1+X^3$ make $1+M^D$ invertible for all $D \in \{2^k, 3\cdot 2^k\}$, uniquely fixing $s_0 = (1+M^D)^{-1} s_{\mathrm{zero}}(m)$; antipodal negation flips cosets $c \mapsto 3-c$ and parity, giving $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$. For Dual-Split, $L_\phi(\sigma,s) = \min_u(d_1(\sigma,s,u)+\phi(\sigma,u)) + \min_v(d_2(\sigma,v,s)-\phi(\sigma,v)) \le C(\sigma,s)$ pointwise, so pruning unevaluated $(\sigma,s)$ with $U \le (1+\delta) L_\phi(\sigma,s)$ yields $U \le (1+\delta)\min C$.
+\begin{lemmabox}{Conformal Bias--MSE Parabola and Joint Pareto Wall}{lem:conformal}
+For $y, c \in \mathbb{R}^D$ with $\langle y, c\rangle > 0$ and $\rho = \langle y, c\rangle^2 / (\|y\|_2^2 \|c\|_2^2) \in (0, 1]$:
+\begin{enumerate}
+  \item $\mathrm{NMSE}(s) = (1-\rho) + (\mathrm{Bias}(s) + 1 - \rho)^2 / \rho$ for every $s \in \mathbb{R}$.
+  \item For every $\mu \ge 0$, $J_\mu(s) = \mathrm{NMSE}(s) + \mu\,\mathrm{Bias}(s)^2$ is uniquely minimized at $s^*(\mu)$ in~\eqref{eq:s_star} with value $J^*(\mu) = (1-\rho)(1+\mu)/(1+\mu\rho)$.
+  \item For any code satisfying Shannon's bound $1 - \rho \ge 4^{-R}$, $J_\mu(s) \ge W(R, \mu) := \frac{4^{-R}(1+\mu)}{1 + \mu - \mu 4^{-R}}$ for all $s \in \mathbb{R}$. As $\mu \to 0$ and $\mu \to \infty$, $s^*(\mu)$ and $W(R, \mu)$ recover $s_{\mathrm{mse}}$ ($4^{-R}$) and $s_{\mathrm{ip}}$ ($1/(4^R - 1)$), satisfying spherical inversion $\|s_{\mathrm{mse}} c\|_2 \|s_{\mathrm{ip}} c\|_2 = \|y\|_2^2$.
+\end{enumerate}
+\end{lemmabox}
 
-\paragraph{Theorem~\ref{thm:all_rate_wf} (Exact All-Rate Reverse Water-Filling).}
-For $z = d_i/d_i^*(\theta) > 0$, $\ln z \le z-1$ (strict unless $z=1$) gives $\theta\ln(d_i/d_i^*(\theta)) \le d_i - d_i^*(\theta)$ on active and pruned modes. Summing and using $\sum_i \ln(d_i/d_i^*(\theta)) \ge 0$ yields $\sum_i d_i^*(\theta) \le \sum_i d_i$, with equality iff $d=d^*(\theta)$.
+\paragraph{Proof Sketch of Lemma~\ref{lem:conformal}.}
+Expanding $\|sc - y\|_2^2 / \|y\|_2^2$ and substituting $s \langle y, c\rangle / \|y\|_2^2 = 1 + \mathrm{Bias}(s)$ yields (1) identically. Substituting (1) into $J_\mu(s)$ yields a strictly convex quadratic in $s$ whose unique stationary point is $s^*(\mu)$ with value $J^*(\mu)$, proving (2). Since $J^*(\mu)$ is strictly decreasing in $\rho$, substituting $\rho \le 1 - 4^{-R}$ yields $W(R, \mu)$ and its limits $\mu \to 0, \infty$. \hfill$\square$
+
+\begin{lemmabox}{Continuous Zador--Gersho Shaping Law}{lem:shaping}
+For every real $x > 0$, $S(x) := (1 + 2/x)^{(x+2)/2} / e$ satisfies $1 < S(x) < e^{1/x}$, is strictly decreasing on $(0, \infty)$, and $\lim_{x \to \infty} S(x) = 1$. Across $m \in \{1, 8, 16, 24\}$, $C_m = 2\pi e G(\Lambda_m) S(m)$ descends strictly: $C_{24} < 1.170\ (+0.68\text{ dB}) < C_{16} < 1.240\ (+0.93\text{ dB}) < C_8 < 1.376\ (+1.38\text{ dB}) < C_1 \in (2.71, 2.73)\ (+4.35\text{ dB})$.
+\end{lemmabox}
+
+\paragraph{Proof Sketch of Lemma~\ref{lem:shaping}.}
+Writing $\ln S(x) = \tfrac{x+2}{2}\ln(1 + 2/x) - 1$ and letting $u = 2/x > 0$, the elementary bounds $\tfrac{2u}{2+u} < \ln(1+u) < \tfrac{u(2+u/2)}{2+u}$ (from the series of $\ln\frac{1+t}{1-t}$) give $0 < \ln S(x) < 1/x$ and $\tfrac{d}{dx}\ln S(x) < 0$. \hfill$\square$
+
+\begin{lemmabox}{Exact All-Rate Reverse Water-Filling}{lem:waterfilling}
+For $\lambda_1, \dots, \lambda_n > 0$ and water level $\theta > 0$, let $d_i^*(\theta) = \min(\lambda_i, \theta)$ and $r_i^*(\theta) = \tfrac{1}{2}\log_2(\lambda_i / d_i^*(\theta))$. Then for every feasible distortion vector $0 < d_i \le \lambda_i$ with $\sum_i \tfrac{1}{2}\log_2(\lambda_i / d_i) \le \sum_i r_i^*(\theta)$, we have $\sum_i d_i^*(\theta) \le \sum_i d_i$, with equality iff $d = d^*(\theta)$.
+\end{lemmabox}
+
+\paragraph{Proof Sketch of Lemma~\ref{lem:waterfilling}.}
+For $z = d_i / d_i^*(\theta) > 0$, $\ln z \le z - 1$ (strict unless $z = 1$) gives $\theta \ln(d_i / d_i^*(\theta)) \le d_i - d_i^*(\theta)$ on both active ($\lambda_i > \theta$) and pruned ($\lambda_i \le \theta$) modes. Summing over $i$ and applying the rate constraint $\sum_i \ln(d_i / d_i^*(\theta)) \ge 0$ completes the proof. \hfill$\square$
+
+\begin{lemmabox}{Finite-$D$ Antipodal Spherical-Cap Lower Bound ($\mathrm{SphLB}_2$)}{lem:sphlb}
+Any set of $2 \cdot 2^{RD}$ unit directions on $S^{D-1}$ (paired antipodally) achieves normalized MSE at least
+\[
+  \mathrm{SphLB}_2(D, R) \;=\; \frac{B_{x^*}\!\bigl(\tfrac{D+1}{2}, \tfrac{1}{2}\bigr)}{B_{x^*}\!\bigl(\tfrac{D-1}{2}, \tfrac{1}{2}\bigr)},
+\]
+where $B_x(a, b) := \int_0^x t^{a-1}(1-t)^{b-1}\,dt$ is the incomplete Beta function and $x^* \in (0, 1)$ uniquely solves $\tfrac{1}{2} I_{x^*}\!\bigl(\tfrac{D-1}{2}, \tfrac{1}{2}\bigr) = 2^{-(RD + 1)}$ with $I_x(a,b) = B_x(a,b)/B_1(a,b)$.
+\end{lemmabox}
+
+\paragraph{Proof Sketch of Lemma~\ref{lem:sphlb}.}
+Under optimal MSE scaling $s_{\mathrm{mse}}$, a point $y \in S^{D-1}$ at geodesic angle $\psi$ from its nearest codeword incurs squared error $\sin^2\psi$. By spherical rearrangement, the minimum expected $\sin^2\psi$ over $2^{RD+1}$ Voronoi cells of total area $|S^{D-1}|$ is bounded below by replacing each cell with an equal-area spherical cap of angular radius $\psi^*$, whose area fraction is $\tfrac{1}{2} I_{\sin^2\psi^*}(\tfrac{D-1}{2}, \tfrac{1}{2}) = 2^{-(RD+1)}$ and conditional expectation $\mathbb{E}[\sin^2\psi \mid \psi \le \psi^*] = B_{x^*}(\tfrac{D+1}{2}, \tfrac{1}{2}) / B_{x^*}(\tfrac{D-1}{2}, \tfrac{1}{2})$ with $x^* = \sin^2\psi^*$. \hfill$\square$
 
 \end{document}

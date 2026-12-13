@@ -49,6 +49,23 @@ for nu in [4, 6]:
     u_rec = trellis_reconstruct_from_magnitudes(m, nu=nu) * sgn[:, None]
     assert np.array_equal(u_cpu.numpy(), u_rec), f"C* antipodal bijection roundtrip failed nu={nu}"
 print("[PASS] Bit-exact Joint Antipodal Dual-Split Triton vs PyTorch & C* bijection for S=16, 64.")
+# 2b. Verify viterbi(tol_delta=0.0) against exhaustive brute-force over all 2*S closed loops (S=16, 64)
+for nu in [4, 6]:
+    q_bf = SSTCQQuantizer(nu=nu, device=dev, tol_delta=0.0)
+    S = 1 << nu
+    g = torch.Generator(device=dev).manual_seed(4242 + nu)
+    Z_bf = torch.randn(64, 128, generator=g, device=dev) * 2.1
+    u_fast, _ = q_bf.viterbi(Z_bf, tol_delta=0.0)
+    c_fast = ((Z_bf - u_fast) ** 2).sum(dim=-1)
+    Z2_bf = torch.cat([Z_bf, -Z_bf], dim=0).contiguous()
+    src = torch.arange(128, device=dev).repeat_interleave(S)
+    s0 = torch.arange(S, device=dev).repeat(128)
+    all_c = q_bf._eval_cost_triton(Z2_bf, src, s0).view(2, 64, S)
+    c_brute = all_c.permute(1, 0, 2).reshape(64, 2 * S).min(dim=1).values
+    max_err = (c_fast - c_brute).abs().max().item()
+    assert max_err < 1e-4, f"Brute-force mismatch nu={nu}: max_err={max_err}"
+print("[PASS] Exhaustive brute-force 2*S closed-loop exactness verified for S=16, 64 (max_err < 1e-4).")
+
 
 # 3. Verify (1 + tol_delta) worst-case certificate across continuous delta sweep
 q6 = SSTCQQuantizer(nu=6, device=dev, tol_delta=0.0)

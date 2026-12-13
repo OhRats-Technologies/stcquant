@@ -362,9 +362,9 @@ def run_track2() -> dict:
 # TRACK 3: Paired 0-Exact-Sink Dense LLMs (Qwen3-4B & Llama-3.1-8B)
 # ==============================================================================
 class SSTCQKVLayer(DynamicLayer):
-    def __init__(self, kmax_k: int, kmax_v: int, eng: SSTCQQuantizer, signs):
+    def __init__(self, rate_k: float, rate_v: float, eng: SSTCQQuantizer, signs):
         super().__init__()
-        self.kmax_k, self.kmax_v = kmax_k, kmax_v
+        self.rate_k, self.rate_v = rate_k, rate_v
         self.eng, self.signs = eng, signs
         self.c_k = None
         self.q_k = None
