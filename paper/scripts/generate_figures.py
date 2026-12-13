@@ -17,11 +17,11 @@ OUT.mkdir(parents=True, exist_ok=True)
 plt.rcParams.update({
     "font.family": "serif",
     "font.size": 8.5,
-    "axes.titlesize": 9.2,
-    "axes.labelsize": 8.3,
+    "axes.titlesize": 9.3,
+    "axes.labelsize": 8.4,
     "xtick.labelsize": 7.8,
     "ytick.labelsize": 7.8,
-    "legend.fontsize": 6.8,
+    "legend.fontsize": 6.6,
     "axes.spines.top": False,
     "axes.spines.right": False,
     "axes.grid": True,
@@ -33,6 +33,8 @@ canon = json.loads((RES / "canonical_sstcq_3090.json").read_text())
 comp = json.loads((RES / "competitor_baselines_3090.json").read_text())
 modern = json.loads((RES / "modern_baselines_3090.json").read_text())
 prof = json.loads((RES / "coord_mse_profile_3090.json").read_text())
+hero = json.loads((RES / "hero_comparison_3090.json").read_text())
+sysres = json.loads((RES / "systems_and_downstream_3090.json").read_text())
 
 
 def sphere_cap_lb2_db(D: int, R: float) -> float:
@@ -66,70 +68,196 @@ def sphere_cap_lb2_db(D: int, R: float) -> float:
 
 
 # ==============================================================================
-# Figure 1 (Single-Column): Cyclic Symmetry Eliminates Boundary Spike
+# Figure 1 (Page-1 Hero, Two-Column): Direct Comparison vs Theoretical Bounds
 # ==============================================================================
-fig, ax = plt.subplots(figsize=(3.35, 2.25), dpi=300)
+f3 = hero["turboquant_fig3_d1536"]
+D_f3 = f3["d"]
+bs = np.array(f3["bits"], dtype=float)
+m3 = f3["methods"]
+
+lb_mse = 4.0 ** (-bs)
+ub_mse = math.sqrt(3.0) * (math.pi / 2.0) * (4.0 ** (-bs))
+lb_ip = lb_mse / D_f3
+ub_ip = math.sqrt(3.0) * (math.pi ** 2 / D_f3) * (4.0 ** (-bs))
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.05, 2.52), dpi=300)
+
+# --- Panel (a): Inner-Product Error ---
+ax1.semilogy(bs, ub_ip, "--", color="#DC2626", lw=1.15, alpha=0.85,
+             label="TQ upper: $\\sqrt{3}\\frac{\\pi^2}{d} 4^{-b}$")
+ax1.semilogy(bs, m3["turboquant_prod"]["dprod_iso"], "s-", color="#9333EA", lw=1.25, ms=3.8, alpha=0.72,
+             label="$\\mathrm{TurboQuant}_{\\mathrm{prod}}$ (unbiased)")
+ax1.semilogy(bs, m3["polarquant"]["dprod_iso"], "^:", color="#F97316", lw=1.15, ms=3.6, alpha=0.68,
+             label="PolarQuant ($L{=}9$)")
+ax1.semilogy(bs, m3["turboquant_mse"]["dprod_iso"], "v--", color="#64748B", lw=1.15, ms=3.6, alpha=0.72,
+             label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$ (biased)")
+ax1.semilogy(bs, m3["nested_e8"]["dprod_iso"], "D-.", color="#0D9488", lw=1.15, ms=3.5, alpha=0.72,
+             label="Rotated Nested $E_8$")
+ax1.semilogy(bs, lb_ip, "--", color="#15803D", lw=1.25, alpha=0.92,
+             label="Shannon bound: $\\frac{1}{d} 4^{-b}$")
+ax1.semilogy(bs, m3["cstar_s64_unbiased"]["dprod_iso"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
+             label="$\\mathcal{C}^*$ ($S{=}64$, unbiased)")
+
+r4_ip = m3["turboquant_prod"]["dprod_iso"][3] / m3["cstar_s64_unbiased"]["dprod_iso"][3]
+r4_sh = m3["cstar_s64_unbiased"]["dprod_iso"][3] / lb_ip[3]
+ax1.annotate(
+    f"{r4_ip:.1f}$\\times$ below $\\mathrm{{TQ}}_{{\\mathrm{{prod}}}}$\n({r4_sh:.2f}$\\times$ Shannon)",
+    xy=(4.0, m3["cstar_s64_unbiased"]["dprod_iso"][3]),
+    xytext=(2.20, 1.35e-6),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.95, connectionstyle="arc3,rad=0.14"),
+    fontsize=6.8, color="#1D4ED8", fontweight="bold", ha="center",
+)
+
+ax1.set_title("(a) Inner-Product Error ($d = 1536$)", fontweight="bold")
+ax1.set_xlabel("Bitwidth ($b$ bits / coord)")
+ax1.set_ylabel("Inner-Product Error ($D_{\\mathrm{prod}}$)")
+ax1.set_xticks([1, 2, 3, 4, 5])
+ax1.set_xlim(0.82, 5.18)
+ax1.set_ylim(3.8e-7, 5.5e-3)
+ax1.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=5.8, handlelength=1.7)
+
+# --- Panel (b): Mean Squared Error ---
+ax2.semilogy(bs, ub_mse, "--", color="#DC2626", lw=1.15, alpha=0.85,
+             label="Panter--Dite: $\\sqrt{3}\\frac{\\pi}{2} 4^{-b}$")
+ax2.semilogy(bs, m3["polarquant"]["mse"], "^:", color="#F97316", lw=1.15, ms=3.6, alpha=0.68,
+             label="PolarQuant ($L{=}9$)")
+ax2.semilogy(bs, m3["turboquant_mse"]["mse"], "v--", color="#64748B", lw=1.25, ms=3.8, alpha=0.78,
+             label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
+ax2.semilogy(bs, m3["nested_e8"]["mse"], "D-.", color="#0D9488", lw=1.15, ms=3.5, alpha=0.72,
+             label="Rotated Nested $E_8$")
+ax2.semilogy(bs, lb_mse, "--", color="#15803D", lw=1.25, alpha=0.92,
+             label="Shannon bound: $4^{-b}$")
+ax2.semilogy(bs, m3["cstar_s64_mse"]["mse"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
+             label="$\\mathcal{C}^*$ ($S{=}64$)")
+
+r5_mse = m3["turboquant_mse"]["mse"][4] / m3["cstar_s64_mse"]["mse"][4]
+ax2.annotate(
+    f"{r5_mse:.1f}$\\times$ below $\\mathrm{{TQ}}_{{\\mathrm{{mse}}}}$\n(1.06$\\times$ Shannon)",
+    xy=(5.0, m3["cstar_s64_mse"]["mse"][4]),
+    xytext=(2.90, 1.35e-3),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.95, connectionstyle="arc3,rad=0.14"),
+    fontsize=6.8, color="#1D4ED8", fontweight="bold", ha="center",
+)
+
+ax2.set_title("(b) Mean Squared Error ($d = 1536$)", fontweight="bold")
+ax2.set_xlabel("Bitwidth ($b$ bits / coord)")
+ax2.set_ylabel("Mean Squared Error ($D_{\\mathrm{mse}}$)")
+ax2.set_xticks([1, 2, 3, 4, 5])
+ax2.set_xlim(0.82, 5.18)
+ax2.set_ylim(5.5e-4, 1.3)
+ax2.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=5.8, handlelength=1.7)
+
+fig.tight_layout(w_pad=1.5)
+fig.savefig(OUT / "fig_hero_bounds.pdf", bbox_inches="tight")
+plt.close(fig)
+
+# ==============================================================================
+# Figure 2 (Two-Column, Section 3):
+#   (a) Per-Coordinate MSE Profile vs Baselines (D=128, R=3)
+#   (b) GPU Decompression Speed vs Distortion Pareto (D=1536, R=3, RTX 3090)
+# ==============================================================================
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.05, 2.50), dpi=300)
+
+# --- Panel (a): Per-coordinate MSE ---
 coords = np.arange(prof["D"])
 pin_mse = np.array(prof["pinned_per_coord_mse"]) * 1e3
 tb_mse = np.array(prof["tb_per_coord_mse"]) * 1e3
+pc_b = hero["per_coord_d128_r3"]
+tq_mse_c = np.array(pc_b["tq_mse_3b"]) * 1e3
+pq_mse_c = np.array(pc_b["polarquant_3b"]) * 1e3
+e8_mse_c = np.array(pc_b["nested_e8_3b"]) * 1e3
 
-ax.plot(coords, pin_mse, color="#B91C1C", lw=1.15, alpha=0.88, label="Pinned $s_0=0$")
-ax.plot(coords, tb_mse, color="#1D4ED8", lw=1.35, label="Cyclic antipodal $\\mathcal{C}^*$")
-ax.axhline(4.0 ** (-3.0) * 1e3, color="#111111", lw=0.9, ls="--", label="Asymptotic $4^{-R}$")
+ax1.plot(coords, pq_mse_c, color="#F97316", lw=0.9, alpha=0.45, label="PolarQuant (3.1b)")
+ax1.plot(coords, tq_mse_c, color="#64748B", lw=0.9, alpha=0.50, label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$ (3b)")
+ax1.plot(coords, e8_mse_c, color="#0D9488", lw=0.9, alpha=0.52, label="Rotated Nested $E_8$ (3b)")
+ax1.plot(coords, pin_mse, color="#B91C1C", lw=1.20, alpha=0.88, label="Pinned TCQ ($s_0=0$)")
+ax1.axhline(4.0 ** (-3.0) * 1e3, color="#15803D", lw=0.95, ls="--", label="Shannon $4^{-R}$")
+ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.60, zorder=5, label="Cyclic $\\mathcal{C}^*$ ($S{=}64$)")
 
-# Place annotation cleanly below the legend with zero overlap
-ax.annotate(
+ax1.annotate(
     f"{prof['pinned_c0_mse']/prof['pinned_mid_mse']:.2f}$\\times$ spike",
-    xy=(0.5, pin_mse[0]), xytext=(16, 25.0),
-    arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=0.9, connectionstyle="arc3,rad=0.12"),
-    fontsize=7.3, color="#B91C1C", fontweight="bold",
+    xy=(0.8, pin_mse[0]), xytext=(24, 21.0),
+    arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=0.9, connectionstyle="arc3,rad=-0.16"),
+    fontsize=6.9, color="#B91C1C", fontweight="bold",
 )
-ax.set_xlabel("Coordinate index $t \\in \\{0, \\dots, 127\\}$")
-ax.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
-ax.set_xlim(-3, 130)
-ax.set_ylim(10.8, 30.0)
-ax.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=6.8)
-fig.tight_layout()
-fig.savefig(OUT / "fig_cyclic_symmetry.pdf", bbox_inches="tight")
-fig.savefig("/tmp/fig1_cyclic.png", bbox_inches="tight")
+ax1.set_title("(a) Per-Coordinate MSE ($D = 128, R = 3$)", fontweight="bold")
+ax1.set_xlabel("Coordinate index $t \\in \\{0, \\dots, 127\\}$")
+ax1.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
+ax1.set_xlim(-3, 130)
+ax1.set_ylim(10.5, 50.5)
+ax1.legend(loc="upper right", frameon=True, framealpha=0.95, ncol=2, fontsize=5.7, columnspacing=0.6, handlelength=1.4)
+
+# --- Panel (b): GPU Decompression Speed vs Distortion Pareto (D=1536, R=3) ---
+lat1536 = sysres["part_b_latency"]["D1536_N4096_R3"]
+lb3 = 4.0 ** (-3.0)
+x_cstar = m3["cstar_s64_mse"]["mse"][2] / lb3
+x_e8 = m3["nested_e8"]["mse"][2] / lb3
+x_tq = m3["turboquant_mse"]["mse"][2] / lb3
+x_pq = m3["polarquant"]["mse"][2] / lb3
+
+y_cstar_rans = lat1536["cstar_S64"]["reconstruct_gibbs_rans_plus_2rht"]["M_vecs_s"]
+y_cstar_trel = lat1536["cstar_S64"]["reconstruct_trellis_plus_2rht"]["M_vecs_s"]
+y_e8 = lat1536["rotated_nested_e8_2rht"]["reconstruct"]["M_vecs_s"]
+y_tq = lat1536["turboquant_mse_haar"]["reconstruct"]["M_vecs_s"]
+y_pq = lat1536["polarquant_haar"]["reconstruct"]["M_vecs_s"]
+
+ax2.axvline(1.0, color="#15803D", lw=1.15, ls="--", zorder=2)
+ax2.text(1.025, 1.35, "Shannon\n$1.00\\times$", color="#15803D", fontsize=6.4, fontweight="bold", va="bottom")
+
+# Plot Pareto frontier connecting C* (fused trellis) -> Nested E8
+ax2.plot([x_cstar, x_e8], [y_cstar_trel, y_e8], ":", color="#94A3B8", lw=1.0, zorder=2)
+
+# Baseline points
+ax2.scatter([x_pq], [y_pq], s=52, marker="^", color="#F97316", edgecolor="#7C2D12", lw=0.6, zorder=4)
+ax2.scatter([x_tq], [y_tq], s=54, marker="v", color="#64748B", edgecolor="#1E293B", lw=0.6, zorder=4)
+ax2.scatter([x_e8], [y_e8], s=54, marker="D", color="#0D9488", edgecolor="#134E4A", lw=0.6, zorder=4)
+
+# Our points (bold blue)
+ax2.scatter([x_cstar], [y_cstar_rans], s=76, marker="o", color="#1D4ED8", edgecolor="#0F172A", lw=0.8, zorder=6)
+ax2.scatter([x_cstar], [y_cstar_trel], s=62, marker="s", color="#60A5FA", edgecolor="#1D4ED8", lw=0.9, zorder=5)
+
+# Clean non-overlapping labels directly beside points
+ax2.annotate(f"$\\mathcal{{C}}^*$ (32-bit Gibbs-rANS)\n{x_cstar:.2f}$\\times$, {y_cstar_rans:.2f}M/s",
+             xy=(x_cstar, y_cstar_rans), xytext=(1.17, 2.75),
+             arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85),
+             fontsize=6.4, fontweight="bold", color="#1D4ED8", va="center")
+ax2.annotate(f"$\\mathcal{{C}}^*$ (trellis+2RHT)\n{y_cstar_trel:.2f}M/s",
+             xy=(x_cstar, y_cstar_trel), xytext=(1.17, 7.6),
+             arrowprops=dict(arrowstyle="->", color="#2563EB", lw=0.75),
+             fontsize=6.1, color="#1E40AF", va="center")
+ax2.annotate(f"Nested $E_8$\n{x_e8:.2f}$\\times$, {y_e8:.1f}M/s",
+             xy=(x_e8, y_e8), xytext=(1.86, 17.5),
+             fontsize=6.3, color="#0F766E", va="center")
+ax2.annotate(f"$\\mathrm{{TurboQuant}}_{{\\mathrm{{mse}}}}$\n{x_tq:.2f}$\\times$, {y_tq:.2f}M/s",
+             xy=(x_tq, y_tq), xytext=(1.88, 5.2),
+             arrowprops=dict(arrowstyle="->", color="#475569", lw=0.75),
+             fontsize=6.2, color="#334155", va="center")
+ax2.annotate(f"PolarQuant ($L{{=}}9$)\n{x_pq:.2f}$\\times$, {y_pq:.2f}M/s",
+             xy=(x_pq, y_pq), xytext=(1.82, 1.55),
+             arrowprops=dict(arrowstyle="->", color="#C2410C", lw=0.75),
+             fontsize=6.2, color="#9A3412", va="center")
+
+# Direction indicator in top-left
+ax2.text(1.06, 26.5, "$\\nwarrow$ Better (faster & closer to $1\\times$)", fontsize=6.4,
+         color="#0F172A", fontweight="bold", ha="left", va="top",
+         bbox=dict(boxstyle="round,pad=0.22", fc="#F8FAFC", ec="#CBD5E1", lw=0.6))
+
+ax2.set_yscale("log")
+ax2.set_title("(b) GPU Decompression Pareto ($D = 1536, R = 3$)", fontweight="bold")
+ax2.set_xlabel("MSE relative to Shannon $4^{-R}$ ($\\times$, lower is better)")
+ax2.set_ylabel("GPU Decompression (M vecs/s, log)")
+ax2.set_xlim(0.95, 2.48)
+ax2.set_ylim(1.2, 34.0)
+ax2.set_yticks([2, 4, 8, 16, 32])
+ax2.get_yaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
+
+fig.tight_layout(w_pad=1.5)
+fig.savefig(OUT / "fig_mechanism_pareto.pdf", bbox_inches="tight")
+fig.savefig("/tmp/fig_mechanism_pareto.png", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
-# Figure 2 (Single-Column): Dual-Bound Cyclic Pruning Trade-Off
-# ==============================================================================
-fig, ax = plt.subplots(figsize=(3.35, 2.25), dpi=300)
-finite_pts = [p for p in prof["delta_sweep"] if p["delta"] != "inf"]
-deltas = np.array([p["delta"] for p in finite_pts])
-verified_loops = np.array([p["avg_stage2b_passes"] for p in finite_pts])
-wc_gap = np.array([p["max_ratio"] - 1.0 for p in finite_pts])
-
-ax_r = ax.twinx()
-ax_r.spines["top"].set_visible(False)
-
-l1 = ax.plot(deltas, wc_gap, "o-", color="#1D4ED8", lw=1.45, ms=4.0, label="Measured $\\max_i (C_i / C_i^* - 1)$")
-l2 = ax.plot(deltas, deltas, "k--", lw=1.0, label="Certified bound $\\delta$")
-l3 = ax_r.plot(deltas, verified_loops, "s-", color="#059669", lw=1.35, ms=3.8, label="Unpruned loops verified / vec")
-
-ax.set_xlabel("Optimality tolerance $\\delta$")
-ax.set_ylabel("Worst-case relative gap", color="#1D4ED8")
-ax.tick_params(axis="y", labelcolor="#1D4ED8")
-ax_r.set_ylabel("Verified loops / vec (of 128)", color="#059669")
-ax_r.tick_params(axis="y", labelcolor="#059669")
-ax_r.grid(False)
-ax.set_xlim(-0.002, 0.083)
-ax.set_ylim(-0.004, 0.118)
-ax_r.set_ylim(-0.12, 3.80)
-
-lines = l1 + l2 + l3
-labels = [ln.get_label() for ln in lines]
-ax.legend(lines, labels, loc="upper left", frameon=True, framealpha=0.95, fontsize=6.4)
-fig.tight_layout()
-fig.savefig(OUT / "fig_dual_pruning.pdf", bbox_inches="tight")
-fig.savefig("/tmp/fig2_pruning.png", bbox_inches="tight")
-plt.close(fig)
-
-# ==============================================================================
-# Figure 3 (Two-Column): Finite-D Rate-Distortion Limits & High-D Retrieval Ladder
+# Figure 3 (Two-Column, Section 5): Finite-D Rate-Distortion & Retrieval Ladder
 # ==============================================================================
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.55), dpi=300)
 
@@ -153,7 +281,7 @@ ax1.plot([1, 2, 3, 4], s64_1536, "D--", color="#059669", lw=1.35, ms=4.0, label=
 
 ax1.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax1.set_ylabel("Distortion relative to $4^{-R}$ (dB)")
-ax1.set_title("(a) Gaussian Rate-Distortion Gap")
+ax1.set_title("(a) Gaussian Rate-Distortion Gap", fontweight="bold")
 ax1.set_xticks(rates)
 ax1.set_ylim(-0.22, 1.98)
 ax1.legend(loc="upper right", frameon=True, framealpha=0.94, ncol=2, fontsize=5.8, columnspacing=0.8, handlelength=1.6)
@@ -184,7 +312,7 @@ ax2.semilogy(rs, ratio_ss64_k, "D", color="#059669", ms=4.3, fillstyle="none", m
 
 ax2.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax2.set_ylabel("Excess factor $D_{\\mathrm{prod}} / D_{\\mathrm{prod}}^*$ (log)")
-ax2.set_title("(b) OpenAI3-1536 Unbiased IP Efficiency")
+ax2.set_title("(b) OpenAI3-1536 Unbiased IP Efficiency", fontweight="bold")
 ax2.set_xticks(rs)
 ax2.set_yticks([1, 2, 4, 8, 16])
 ax2.get_yaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
@@ -194,4 +322,4 @@ ax2.legend(loc="upper left", frameon=True, framealpha=0.94, ncol=2, fontsize=5.3
 fig.tight_layout(w_pad=1.6)
 fig.savefig(OUT / "fig_rate_distortion_limits.pdf", bbox_inches="tight")
 plt.close(fig)
-print("Generated 3 clean figures (2 single-column + 1 two-column)!")
+print("Generated all 3 two-column figures cleanly!")
