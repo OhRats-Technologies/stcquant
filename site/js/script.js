@@ -866,10 +866,10 @@ export const SCRIPT = [
     "dur": 4.618
    },
    {
-    "text": "The integers themselves only cost about 15 bits, under 2 bits per number. The rest is the flush, a fixed cost that a head with 128 numbers spreads thin.",
+    "text": "The integers themselves cost about 15 bits, under 2 bits per number. The rest is the register flush, paid once per head.",
     "play": false,
-    "audio": "audio/01d19d3fb217.mp3",
-    "dur": 10.402
+    "audio": "audio/9f03eb9d51b3.mp3",
+    "dur": 7.782
    }
   ]
  },
@@ -965,10 +965,10 @@ export const SCRIPT = [
     "dur": 8.06
    },
    {
-    "text": "Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid gave 1.124, about 8 times more, at a similar number of bits.",
+    "text": "Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid spent 2 bits per number and got 1.124. Ours spends fewer bits and gets 8 times less error.",
     "play": false,
-    "audio": "audio/bbb9d63464d8.mp3",
-    "dur": 13.312
+    "audio": "audio/6582922770b6.mp3",
+    "dur": 15.742
    },
    {
     "text": "And that's one vector. The real system does this for every key and value in the cache, millions of times, in parallel.",

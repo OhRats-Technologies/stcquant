@@ -170,7 +170,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 1. To turn our integers into bytes, we use a probability table. Small values of m are common, so they get big shares. Each step up in triangle size makes a value rarer.
 2. The rANS coder takes the integers from last to first. Each one grows the 32-bit register a little. Common values grow it less, rare ones more. When it gets too big, a byte drops out the bottom.
 3. At the end, the register itself is flushed out. Our vector fits in 5 bytes.
-4. The integers themselves only cost about 15 bits, under 2 bits per number. The rest is the flush, a fixed cost that a head with 128 numbers spreads thin.
+4. The integers themselves cost about 15 bits, under 2 bits per number. The rest is the register flush, paid once per head.
 
 ## 21 one number for length
 1. Each vector also stores a single scale. The codeword gives us a direction, and the scale tells us how far to go along it.
@@ -190,7 +190,7 @@ One line per beat. `[play]` marks the interactive pauses. Everything else plays 
 2. From those integers alone, the decoder solves for the start state, which is 4, and walks the trellis. Each step tells it the coset, so it knows every sign.
 3. Then it multiplies by the scale.
 4. And it runs the butterfly backwards. The Hadamard transform is its own inverse, so it's the same three stages, then the same sign flips.
-5. Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid gave 1.124, about 8 times more, at a similar number of bits.
+5. Here is the result over the original. The mean squared error is 0.141, about 6.5 percent of the vector's energy. The naive 4-level grid spent 2 bits per number and got 1.124. Ours spends fewer bits and gets 8 times less error.
 6. And that's one vector. The real system does this for every key and value in the cache, millions of times, in parallel.
 
 ## 24 what it buys

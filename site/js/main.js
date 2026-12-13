@@ -32,6 +32,7 @@ class App {
   constructor() {
     this.canvas = document.getElementById('stage');
     this.ctx = this.canvas.getContext('2d');
+    this.texEl = document.getElementById('tex');
     this.g = new Draw(this.ctx);
     this.ambient = new Ambient();
     this.narr = new Narrator(document.getElementById('narr'));
@@ -124,13 +125,14 @@ class App {
     const s = this.scene, beat = s.beats[this.bi];
     if (!beat) return this.nextChapter();
     if (rerun && beat.run) beat.run(s);
+    this._drift = { k: (this._drift?.k || 0) + 1, play: !!beat.play };
     if (rerun && beat.cut) this.glitch.snap(0.55).set(0, 0.35);
     this.preload(this.bi + 1);
     this.narr.setState(beat.play ? 'interactive' : '');
     const my = (this._beatToken = (this._beatToken || 0) + 1);
     // Pacing: let a cut land before speaking, then after the line wait for the
     // scene's animations to settle and hold so the viewer can look at the result.
-    const lead = rerun ? (beat.lead ?? (beat.cut ? 1.1 : 0.45)) : 0;
+    const lead = rerun ? (beat.lead ?? (beat.cut ? 0.7 : 0.25)) : 0;
     const settle = () => {
       if (my !== this._beatToken || !this.playing) return;
       if (s.tweens.some(tw => tw.busy)) return setTimeout(settle, 120);
@@ -138,7 +140,7 @@ class App {
         if (my !== this._beatToken || !this.playing) return;
         if (beat.play) this.setWaiting(true);
         else this.next();
-      }, (beat.hold ?? 0.9) * 1000);
+      }, Math.min(beat.hold ?? 0.5, 0.8) * 1000);
     };
     setTimeout(() => {
       if (my !== this._beatToken || !this.playing) return;
@@ -261,6 +263,7 @@ class App {
   // with each other, with formulas, with the narrator, or with the viewport edge.
   async audit() {
     const out = [], g = this.g, W = this.W, H = this.H;
+    this._auditing = true; this._cam = { z: 1, x: 0 }; if (this.texEl) this.texEl.style.transform = '';
     const dom = sel => [...document.querySelectorAll(sel)].map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
     const hit = (a, b) => a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 - 1 && b.y0 < a.y1 - 1;
     for (let ci = 0; ci < this.scenes.length; ci++) for (let bi = 0; bi < this.scenes[ci].beats.length; bi++) {
@@ -289,6 +292,7 @@ class App {
       }
       if (issues.length) out.push({ ci, bi, title: s.title, issues: [...new Set(issues)] });
     }
+    this._auditing = false;
     return out;
   }
   // ---------- frame ----------
@@ -303,7 +307,17 @@ class App {
     if (s) {
       s.tick(dt, this.t);
       g.norm(); g.alpha(1);
+      // slow continuous camera drift so no frame is ever static; off for interactive beats
+      // (pointer hit tests) and while paused or auditing (layout measurement)
+      const d = this._drift, live = d && !d.play && this.playing && !this._auditing;
+      const tz = live ? (d.k % 2 ? 1.035 : 1.0) : 1, tx = live ? ((d.k % 3) - 1) * 10 : 0;
+      const cm = (this._cam = this._cam || { z: 1, x: 0 }), r = clamp(dt * 0.35);
+      cm.z += (tz - cm.z) * r; cm.x += (tx - cm.x) * r;
+      const ctx = this.ctx, ox = W / 2, oy = H * 0.45;
+      ctx.save(); ctx.translate(ox + cm.x, oy); ctx.scale(cm.z, cm.z); ctx.translate(-ox, -oy);
+      if (this.texEl) this.texEl.style.transform = `translate(${cm.x}px,0) scale(${cm.z})`;
       s.draw(g, this.t, dt);
+      ctx.restore();
       for (const w of s.widgets) {
         if (w.hover !== undefined && this.mouse) {
           const h = w.hit && w.hit(this.mouse[0], this.mouse[1], g);
