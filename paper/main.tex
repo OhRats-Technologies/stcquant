@@ -37,10 +37,10 @@
   urlcolor=opqdark
 }
 
-\captionsetup{font=small,labelfont=bf}
-\setlength{\dblfloatsep}{6pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{10pt plus 2pt minus 2pt}
-\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\setlength{\dblfloatsep}{5pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
 \titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
 \titlespacing*{\section}{0pt}{8pt}{3pt}
@@ -163,6 +163,9 @@
     \]
     with cardinality independent of state count $S$, shift-invariant coordinate distortion, and certified $(1+\delta)$-optimal cyclic decoding for all $\delta \ge 0$.
   \end{theorembox}
+  \vfill
+  \noindent\rule{2.2in}{0.4pt}\par\vspace{3pt}
+  {\footnotesize\noindent\textbf{Code:} \url{https://github.com/OhRats-Technologies/stcquant} \;\textbar\; \textbf{Interactive walkthrough:} \url{https://stcquant.ohrats.party}\par}
 \clearpage
 \twocolumn
 \pagestyle{fancy}
@@ -341,7 +344,8 @@ Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) evaluate fixed-rate Gaussia
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.92\textwidth]{figures/fig_rate_distortion_limits.pdf}
+  \includegraphics[width=0.90\textwidth]{figures/fig_rate_distortion_limits.pdf}
+  \vspace{-4pt}
   \caption{\textbf{Finite-$D$ rate-distortion and retrieval efficiency.} \textbf{(a)}~Fixed-rate distortion of STCQuant relative to $4^{-R}$ on $\mathcal{N}(0, I_D)$, surpassing $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$ and tracking $\mathrm{SphLB}_2$ to $+0.086$~dB at $D{=}128, R{=}5, S{=}256$. \textbf{(b)}~Ratio $D_{\mathrm{prod}} / D_{\mathrm{prod}}^*$ on OpenAI3-1536 relative to $D_{\mathrm{prod}}^* = \frac{1}{D(4^R-1)}$: STCQuant ($S{=}64$) stays within $1.05\times$--$1.08\times$ under both Haar and $H_3 \otimes H_{512}$, strictly below rotated Nested $E_8$ ($1.88\times$), unbiased TurboQuant-MSE / PolarQuant ($2.41\times$), and Extended RaBitQ ($2.94\times$).}
   \label{fig:rd}
 \end{figure*}
@@ -352,6 +356,7 @@ Table~\ref{tab:latency} and Figure~\ref{fig:mechanism}(b) compare RTX~3090 encod
   \centering
   \scriptsize
   \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{0.90}
   \caption{Head-to-head RTX~3090 GPU encode and decompression latency at $R{=}3$ (warm clocks, FP32 output). STCQuant decompression reads packed 32-bit fixed-slot Gibbs-rANS bytes ($3.438$b at $D{=}128$, $3.094$b at $D{=}1536$), reconstructs $\Phi_{\mathcal{T}}^{\mathrm{TB}}(m)$ in $O(D)$, and applies the fused inverse two-stage RHT / $H_3 \otimes H_{512}$.}
   \label{tab:latency}
   \begin{tabular}{@{}lcccc@{}}
@@ -374,6 +379,7 @@ Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product
   \centering
   \scriptsize
   \setlength{\tabcolsep}{4.5pt}
+  \renewcommand{\arraystretch}{0.88}
   \caption{OpenAI3-1536 unbiased inner-product retrieval ($100\text{K}$ database / $1\text{K}$ queries, scale $s^*(\infty)$). STCQuant uses zero lookup tables and zero calibration.}
   \label{tab:openai3}
   \begin{tabular}{@{}lccccccc@{}}
@@ -402,7 +408,9 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
   \centering
   \scriptsize
   \setlength{\tabcolsep}{3.8pt}
-  \renewcommand{\arraystretch}{0.88}
+  \renewcommand{\arraystretch}{0.84}
+  \setlength{\aboverulesep}{1.2pt}
+  \setlength{\belowrulesep}{1.5pt}
   \caption{LLM KV-cache compression on 8,192-token WikiText-103 and 4,096-token GSM8K with all tokens quantized (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). All baselines except KVarN (Hadamard + VarN) use Haar rotation; ``+center'' applies identical prefix key centering.}
   \label{tab:llms}
   \begin{tabular}{@{}llccccc@{}}
@@ -458,7 +466,7 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
 \paragraph{Autoregressive Drift and Zero-Materialization FlashDecode vs.\ KVarN.}\label{sec:exp_kvarn}
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.99\textwidth]{figures/fig_kvarn_systems.pdf}
+  \includegraphics[width=0.95\textwidth]{figures/fig_kvarn_systems.pdf}
   \vspace{-4pt}
   \caption{\textbf{Head-to-head magnitude control, long-context KL drift, and FlashDecode latency vs.\ KVarN~\cite{muller2026kvarn}.} \textbf{(a)}~Per-token key norm-error density on $552{,}960$ Qwen3-4B keys ($4\text{K}$ WikiText-103): affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) hits exact $0.000$ norm error on $99.0\%$ of keys ($p_{99}{=}0.000$, mean $|\Delta|{=}0.004$ vs.\ KVarN $1.010$ and KIVI $1.969$; total MSE $32.25$ vs.\ KVarN $50.22$). \textbf{(b)}~1K--16K Qwen3-4B pseudo-decode KL accumulation ($S{=}128, R{=}128$, 1K-token rolling window): exact STCQuant 2b holds cumulative 16K KL to $0.0494$ ($1.50\times$ below KVarN 2b at $0.0741$ and $2.04\times$ below KIVI 2b at $0.1008$). \textbf{(c)}~Idle-GPU RTX~3090 GQA-4 FlashDecode latency ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16): zero-materialization STCQuant (2-Sym exact, $48$~B/vec) and STCQuant-Turbo ($35$~B/vec) surpass both KVarN 2b ($2.44\times$ / $3.35\times$) and native FP16 SDPA ($1.16\times$ / $1.60\times$) at $32\text{K}$ context.}
   \label{fig:kvarn}
@@ -473,6 +481,7 @@ Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} expose the practical r
   \centering
   \scriptsize
   \setlength{\tabcolsep}{4.0pt}
+  \renewcommand{\arraystretch}{0.88}
   \caption{Idle-GPU RTX~3090 end-to-end GQA-4 FlashDecode ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16, median $\mu$s) and $128$-token encode latency ($2{,}048$ vectors, ms). Both STCQuant modes decode K and V directly into registers with zero HBM materialization.}
   \label{tab:flashdecode}
   \begin{tabular}{@{}lcccccc@{}}
@@ -491,7 +500,7 @@ Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} expose the practical r
 % ==============================================================================
 \section{Conclusion}\label{sec:conclusion}
 % ==============================================================================
-We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises (Theorem~\ref{thm:main}, Appendix~\ref{app:thm1}): STCQuant achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling at zero lookup-table or calibration cost. Paired with 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), rational conformal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}), STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$, stays within $1.05\times$ of the unbiased Shannon wall on 1536D retrieval, and surpasses PolarQuant and TurboQuant-MSE in both distortion and high-dimensional GPU decompression speed. With two-symbol word-renormalized warp-tiled decoding and $K{=}8$ $\mathbb{F}_2$-superposition, exact STCQuant surpasses both KVarN and native FP16 SDPA in $16\text{K}$--$32\text{K}$ GQA-4 attention latency, while zero-rANS STCQuant-Turbo surpasses KVarN on both encode and decode latency at a smaller $35$~B/vec footprint. Exploiting cross-token temporal correlation along KV sequences remains open.
+We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises (Theorem~\ref{thm:main}, Appendix~\ref{app:thm1}): STCQuant achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling at zero lookup-table or calibration cost. Paired with 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), rational conformal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}), STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$, stays within $1.05\times$ of the unbiased Shannon wall on 1536D retrieval, and surpasses PolarQuant and TurboQuant-MSE in both distortion and high-dimensional GPU decompression speed. With two-symbol word-renormalized warp-tiled decoding and $K{=}8$ $\mathbb{F}_2$-superposition, exact STCQuant surpasses both KVarN and native FP16 SDPA in $16\text{K}$--$32\text{K}$ GQA-4 attention latency, while zero-rANS STCQuant-Turbo surpasses KVarN on both encode and decode latency at a smaller $35$~B/vec footprint. Three directions remain open for future work: (i)~head-to-head kernel comparisons against fused KVarN and fused Nested~$E_8$ FlashDecode implementations, (ii)~full generative long-context reasoning evaluations (e.g., LongEval, GSM8K, and MATH500), and (iii)~exploiting cross-token temporal correlation along KV sequences.
 
 {\footnotesize
 \bibliographystyle{plainnat}
