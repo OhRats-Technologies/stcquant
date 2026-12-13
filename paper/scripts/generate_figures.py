@@ -357,23 +357,23 @@ exact_pct = norm_hist.get("affine_exact_root_pct", 99.0)
 
 plot_log_density(ax1, "kivi_2b", f"KIVI 2b ($\\bar{{e}}={m_kivi:.2f}$)", "#D97706", lw=1.15, ls=":", zorder=2)
 plot_log_density(ax1, "kvarn_2b", f"KVarN 2b ($\\bar{{e}}={m_kvarn:.2f}$)", "#9333EA", lw=1.35, ls="--", zorder=3)
-plot_log_density(ax1, "stcquant_exact_2b_aff", f"STCQuant 2b ($s_{{\\mathrm{{aff}}}}$, $\\bar{{e}}={m_aff:.3f}$)", "#1D4ED8", lw=1.75, ls="-", zorder=6)
+plot_log_density(ax1, "stcquant_exact_2b_aff", f"STCQuant ($\\bar{{e}}={m_aff:.3f}$)", "#1D4ED8", lw=1.75, ls="-", zorder=6)
 
 ax1.axvline(0.0, color="#1D4ED8", lw=0.9, ls="-.", zorder=4, alpha=0.55)
 ax1.annotate(
     f"{exact_pct:.1f}% exact $0.000$\n($p_{{99}} = 0.000$)",
-    xy=(0.5, 1.85), xytext=(15.2, 0.55),
-    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.16"),
-    fontsize=5.3, color="#1D4ED8", fontweight="bold", ha="center",
+    xy=(0.7, 1.55), xytext=(16.0, 0.16),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.18"),
+    fontsize=5.2, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
 ax1.set_title("(a) Key Norm-Error Density", fontweight="bold", fontsize=8.4)
 ax1.set_xlabel("$\\|\\hat{K}_t\\|_2 - \\|K_t\\|_2$")
 ax1.set_ylabel("Density (log)")
 ax1.set_xlim(-28.0, 28.0)
-ax1.set_ylim(2.0e-6, 25.0)
+ax1.set_ylim(2.0e-6, 75.0)
 ax1.set_xticks([-20, -10, 0, 10, 20])
-ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=4.65, handlelength=1.1, borderpad=0.22, labelspacing=0.20)
+ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=4.6, handlelength=1.1, borderpad=0.20, labelspacing=0.18)
 
 # --- Panel (b): 1K--16K KL Accumulation (1K-token rolling window) ---
 chunk_size = 128

@@ -403,18 +403,19 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
   \scriptsize
   \setlength{\tabcolsep}{3.8pt}
   \renewcommand{\arraystretch}{0.88}
-  \caption{LLM KV-cache compression on 8,192-token WikiText-103 and 4,096-token GSM8K with all tokens quantized (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). All baselines use Haar rotation; ``+center'' applies identical prefix key centering.}
+  \caption{LLM KV-cache compression on 8,192-token WikiText-103 and 4,096-token GSM8K with all tokens quantized (BF16 PPL: $10.399$ / $2.708$ for Qwen3-4B; $7.668$ / $2.849$ for Llama-3.1-8B). All baselines except KVarN (Hadamard + VarN) use Haar rotation; ``+center'' applies identical prefix key centering.}
   \label{tab:llms}
   \begin{tabular}{@{}llccccc@{}}
     \toprule
     \textbf{Model} & \textbf{Method} & \textbf{Bits/coord} & \textbf{WikiText KL} & \textbf{WikiText PPL} & \textbf{GSM8K KL} & \textbf{GSM8K PPL} \\
     \midrule
-    \multirow{18}{*}{Qwen3-4B}
+    \multirow{20}{*}{Qwen3-4B}
       & TurboQuant-MSE (3b) & $3.125$ & $0.93057$ & $21.760$ & $0.44755$ & $3.613$ \\
       & TurboQuant-MSE (3b, +center) & $3.125$ & $0.09714$ & $10.685$ & $0.06013$ & $2.708$ \\
       & PolarQuant ($L{=}7$) & $3.109$ & $0.75898$ & $19.099$ & $0.32497$ & $3.227$ \\
       & PolarQuant ($L{=}7$, +center) & $3.109$ & $0.07163$ & $10.867$ & $0.04937$ & $2.702$ \\
       & Rotated Nested $E_8$ (+center) & $3.098$ & $0.05056$ & $10.490$ & --- & --- \\
+      & KVarN (3b) & $3.250$ & $0.04087$ & $10.645$ & $0.03494$ & $2.724$ \\
       & STCQuant ($S{=}64$, uniform) & $3.090$ & $\mathbf{0.03194}$ & $10.279$ & $\mathbf{0.02196}$ & $2.642$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.17006$ & $11.642$ & $0.12284$ & $2.755$ \\
@@ -429,12 +430,14 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
       & PolarQuant ($L{=}7$) & $4.102$ & $0.07100$ & $10.617$ & $0.04350$ & $2.712$ \\
       & PolarQuant ($L{=}7$, +center) & $4.102$ & $0.01966$ & $10.573$ & $0.01380$ & $2.730$ \\
       & Rotated Nested $E_8$ (+center) & $4.107$ & $0.01087$ & $10.437$ & --- & --- \\
+      & KVarN (4b) & $4.250$ & $0.01056$ & $10.394$ & $0.00678$ & $2.693$ \\
       & STCQuant ($S{=}64$, uniform) & $4.102$ & $\mathbf{0.00611}$ & $10.343$ & $\mathbf{0.00487}$ & $2.685$ \\
     \midrule
-    \multirow{13}{*}{Llama-3.1-8B}
+    \multirow{15}{*}{Llama-3.1-8B}
       & TurboQuant-MSE (3b) & $3.125$ & $0.05925$ & $8.204$ & $0.05048$ & $2.947$ \\
       & PolarQuant ($L{=}7$) & $3.109$ & $0.06126$ & $8.234$ & $0.05370$ & $2.958$ \\
       & Rotated Nested $E_8$ (+center) & $3.070$ & $0.03559$ & $7.932$ & --- & --- \\
+      & KVarN (3b) & $3.250$ & $0.02947$ & $7.899$ & $0.02734$ & $2.879$ \\
       & STCQuant ($S{=}64$, uniform) & $3.066$ & $\mathbf{0.02096}$ & $7.832$ & $\mathbf{0.01703}$ & $2.866$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.03320$ & $7.960$ & $0.02851$ & $2.910$ \\
@@ -446,6 +449,7 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
       & TurboQuant-MSE (4b) & $4.125$ & $0.01354$ & $7.774$ & $0.01260$ & $2.875$ \\
       & PolarQuant ($L{=}7$) & $4.102$ & $0.01394$ & $7.767$ & $0.01248$ & $2.867$ \\
       & Rotated Nested $E_8$ (+center) & $4.010$ & $0.00839$ & $7.726$ & --- & --- \\
+      & KVarN (4b) & $4.250$ & $0.00643$ & $7.708$ & $0.00642$ & $2.859$ \\
       & STCQuant ($S{=}64$, uniform) & $4.004$ & $\mathbf{0.00534}$ & $7.706$ & $\mathbf{0.00495}$ & $2.849$ \\
     \bottomrule
   \end{tabular}
