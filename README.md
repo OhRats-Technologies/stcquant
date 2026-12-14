@@ -3,7 +3,7 @@
 **Exact Quantization with Spherical Tail-Biting Trellis Codes**
 
 **Author:** Fernando Nogueira (OhRats Technologies | University of Ottawa)  
-**Paper:** [`paper/main.pdf`](paper/main.pdf)
+**Preprint (work in progress):** [`paper/main.pdf`](paper/main.pdf)
 
 Zero-LUT, zero-calibration, continuous-rate online vector quantization built on three parameter-free mathematical operators:
 
@@ -88,7 +88,7 @@ x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs)  # Unbiase
   * `stcquant/quantizer.py` - `SphericalTrellisQuantizer` driver & ball-boundary encoder.
 * `STCQuant/` - 266 verified Lean 4 theorems across 13 modules (`./scripts/verify_lean.sh`).
 * `benchmarks/` - `bench_canonical_sstcq.py` (Tracks 1 to 4) and `bench_modern_baselines.py` (exact TurboQuant ICLR 2026 & PolarQuant AISTATS 2026 reference implementations).
-* `paper/` - 8-page LaTeX manuscript (`paper/main.tex`, `paper/main.pdf`, `paper/scripts/generate_figures.py`).
+* `paper/` - LaTeX preprint (`paper/main.tex`, `paper/main.pdf`, `paper/scripts/generate_figures.py`).
 * `scripts/test_sstcq.py` & `scripts/verify_lean.sh` - End-to-end Python/Triton (9 suites, including brute-force `2S` exactness, SoA Gibbs-rANS, and absorbed-Hadamard attention) and Lean 4 verification suites.
 
 
