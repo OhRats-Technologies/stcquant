@@ -44,20 +44,11 @@ correctly to a reader who has never seen the codebase.
 
 ## Section map (what belongs where)
 
-- **Abstract** (150–220 words, no exceptions for length): problem in one
-  sentence; prior approaches and the precise gap each leaves (with the
-  comparison quantity named); our method in two sentences; at most three
-  headline numbers, **each with baseline, budget, dataset, and metric
-  context attached**. No theorem lists, no implementation detail, no
-  uncontextualised superlatives ("state of the art" without the baseline
-  named is banned). State each prior gap mechanistically (what structure
-  causes the loss); numeric constants belong where they are defined,
-  never as opening decoration. Headline benchmark numbers are standard
-  in ML abstracts but capped at three, each contextualised;
-  throughput/engineering numbers stay in Experiments. When the
-  contribution is a construction, a first-page overview schematic
-  (Figure 1, labelled schematic/not-to-scale if illustrative) is
-  preferred over packing more numbers into the abstract.
+- **Abstract** (150–200 words, calm and authoritative):
+  1. **Problem & gap** (1–2 sentences): what problem we solve and the structural limitation of prior approaches (mechanistic, not numeric).
+  2. **Method** (2 sentences): the core construction and how it resolves both limits.
+  3. **Theory anchor** (1 sentence, at most 1 surgical number): closeness to the information-theoretic bound (e.g. within `+0.086 dB` of the finite-$D$ spherical-cap lower bound).
+  4. **Empirical takeaway** (1–2 calm sentences, zero number diarrhea): state clearly where the method outperforms prior baselines (retrieval, KV-cache quality, GPU decode faster than FP16) without listing parenthetical baseline names, `"up to Xx"` hype, or reciting table cells. Detailed numbers belong in Figures and Tables, not the Abstract.
 - **Introduction**: formalise the problem (rate, distortion, constraints);
   the gap-factorisation equation that organises the paper; contributions
   as numbered claims, each pointing at its section. No numbers here that
@@ -108,4 +99,17 @@ correctly to a reader who has never seen the codebase.
     - Keep the main theory sections intuitive (explain *why* each mechanism exists before writing the equation) with clean Lemma boxes; move heavy derivations, bit-level tap formulas, and full proofs into a spacious `\onecolumn` Appendix (one clear subsection per Theorem/Lemma).
     - Separate GPU systems/kernel architecture into its own concise subsection rather than interleaving hardware constants (`Q, B, L`, byte layouts) inside core coding theory.
 12. **Page 1 fit & layout audit:**
-    - Visually verify Page 1 so Title + Authors + Abstract + Hero Figure + Main Theorem fit cleanly on Page 1 with zero lines spilling onto Page 2, and verify zero duplicate QED boxes in the Appendix.
+    - Visually verify Page 1 so Title + Authors + Abstract + Hero Figure + Main Theorem fit cleanly on Page 1 with zero lines spilling onto Page 2, verify zero orphan 2–3 line spills at the end of References before the Appendix, and verify zero duplicate QED boxes in the Appendix.
+13. **No repeated branding or defensive negatives:**
+    - State each structural property (lookup-table-free, uncalibrated, single-pass, etc.) once where it belongs. Never repeat `"zero extra bits"`, `"zero-LUT"`, or `"zero calibration"` as a catchphrase across sections.
+    - Prefer direct positive statements over defensive negatives (`"without X"`, `"rather than Y"`, `"with no Viterbi search"`) whenever omitting the negative loses no mathematical meaning.
+14. **Strict academic register:**
+    - Never use informal or marketing phrasing such as `"head-to-head"`, `"warm clocks"`, `"idle"`, `"beats"`, `"hits"`, or overuse `"certified"`. Use `"direct comparison"`, `"outperforms"`, `"achieves"`, `"matches"`, and `"exact"` / `"$(1+\delta)$-optimal"`.
+    - Keep benchmark measurements strictly inside Section 5 (Experiments); never drop stray benchmark numbers into Method prose.
+15. **Figure locality, intuition, and zero clutter:**
+    - Motivate mechanisms visually and intuitively (explain *why* a reader would arrive at the idea before introducing equations).
+    - Prefer standalone single-column figures placed inline right next to their paragraph over wide multi-panel floats that drift onto other pages.
+    - Omit redundant titles inside figures when the LaTeX caption already names the figure. Strip redundant inline coordinates, method config tags (`L=9`, `S=64`, `+s_ip`), and promotional `up to Xx` multipliers from legends and captions.
+16. **Clean table hierarchy:**
+    - Highlight our method's rows with a subtle light tint (`\rowcolor` / `\cellcolor`) and bold method name; bold **only** the best number per metric column (never bold an entire row).
+    - Do not include uncompared single-method rows inside a multi-baseline comparison table.
