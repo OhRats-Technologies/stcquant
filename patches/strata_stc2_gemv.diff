@@ -1,0 +1,480 @@
+diff --git a/engine/cmake/strata_gpu_engine.cmake b/engine/cmake/strata_gpu_engine.cmake
+index cce8af6..191589a 100644
+--- a/engine/cmake/strata_gpu_engine.cmake
++++ b/engine/cmake/strata_gpu_engine.cmake
+@@ -61,6 +61,7 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
+                           src/kernels/cuda/rope.cu
+                           src/kernels/cuda/sampler.cu
+                           src/kernels/cuda/s2_gemv_q8.cu
++                          src/kernels/cuda/stc2_gemv.cu
+     src/kernels/cuda/s2_expert_grouped.cu
+                           src/kernels/cuda/shared_expert.cu
+                           src/kernels/cuda/gr.cu
+@@ -758,6 +759,11 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
+   target_link_libraries(s2_gemv_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+   add_test(NAME s2_gemv_parity COMMAND s2_gemv_parity --selftest)
+ 
++  add_executable(stc2_gemv_parity src/kernels/stc2_gemv_parity.cpp)
++  target_include_directories(stc2_gemv_parity PRIVATE ${_strata_gpu_include_directories})
++  target_link_libraries(stc2_gemv_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
++  add_test(NAME stc2_gemv_parity COMMAND stc2_gemv_parity --selftest)
++
+   add_executable(iq_parity src/kernels/iq_parity.cpp)
+   target_include_directories(iq_parity PRIVATE ${_strata_gpu_include_directories})
+   target_link_libraries(iq_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+diff --git a/engine/include/strata/kernels/stc2_gemv.hpp b/engine/include/strata/kernels/stc2_gemv.hpp
+new file mode 100644
+index 0000000..84d9c7a
+--- /dev/null
++++ b/engine/include/strata/kernels/stc2_gemv.hpp
+@@ -0,0 +1,45 @@
++// include/strata/kernels/stc2_gemv.hpp - STC2 plane-SoA Walsh-LUT GEMV (STCQuant).
++//
++// STC2 packs a weight matrix as 2-bit tail-biting trellis codes (nu=4 Ungerboeck,
++// universal mags {0.1767, 0.6035, 1.0558, 1.8525}) in block-128 RHT basis, more
++// precisely: each row's 128-weight block stores one fp16 scale + closing trellis
++// state (HDR_u32), and the mag bit0/bit1 planes as bytes (A_u32/B_u32, one byte =
++// 8 weights' plane bits). 36 bytes per 128 weights = 2.25 bpw. Layout is
++// coalesced along n_out: A/B/HDR are [n_in/128][plane][n_out] / [n_in/128][n_out],
++// so adjacent threads (adjacent output rows) read adjacent words.
++//
++// The kernel never materializes float weights: each 128-block of activations is
++// expanded once into a 32x16 signed-sum LUT in shared memory, and every weight
++// contributes through 4 binary sign planes (s, s^a, s^b, s^a^b) selected by the
++// F2-superposition hom tables - zero float multiplies in the weight loop.
++// Correctness and traffic dominance over dequantize-then-GEMM are formalized in
++// STCQuant/EnergyFlowMorphisms.lean Sec. 8 (`walsh_batched_gemm_eq`,
++// `dot_sum_split`, `packed_traffic_dominance`); the RHT-folding variant is
++// certified by `orthogonal_dot_invariance` (Sec. 8) and the speculative
++// cost/acceptance model by Sec. 9.
++#pragma once
++
++#include <cstdint>
++
++namespace strata::kernels {
++
++/// Upload the K=8 F2-superposition tables (hom_s8: 16 entries, hom_t8: 256
++/// entries, both packed (sign_mask << 8) | next_state) and the 4 codebook
++/// magnitudes (converted to Walsh coefficients on device). Call once at load.
++void stc2_init_tables(const uint16_t* hom_s8, const uint16_t* hom_t8, const float* mags);
++
++/// y[o] = sum_i W[o,i] * fp16(x[i]), x already in block-128 RHT basis.
++/// A/B: plane words [n_in/128][4][n_out]; hdr: [n_in/128][n_out]
++/// (bits[15:0] fp16 scale, bits[19:16] closing state). n_in multiple of 128.
++/// split_k <= 0 selects the tuned heuristic (target ~512 blocks, cap 16).
++void stc2_gemv(const uint16_t* x, const uint32_t* A, const uint32_t* B, const uint32_t* hdr,
++               float* y, int64_t n_in, int64_t n_out, int64_t split_k);
++
++/// Same, but x is the RAW activation: the kernel applies the 2-stage block-128
++/// RHT (H S2 H S1, orthonormal) to each 128-block during LUT staging, removing
++/// the separate transform pass on the decode path. s1/s2 are 128 floats each.
++void stc2_gemv_rht(const uint16_t* x, const float* s1, const float* s2, const uint32_t* A,
++                   const uint32_t* B, const uint32_t* hdr, float* y, int64_t n_in, int64_t n_out,
++                   int64_t split_k);
++
++}  // namespace strata::kernels
+diff --git a/engine/src/kernels/cuda/stc2_gemv.cu b/engine/src/kernels/cuda/stc2_gemv.cu
+new file mode 100644
+index 0000000..3dc5322
+--- /dev/null
++++ b/engine/src/kernels/cuda/stc2_gemv.cu
+@@ -0,0 +1,181 @@
++// src/kernels/cuda/stc2_gemv.cu - STC2 plane-SoA Walsh-LUT GEMV (see
++// include/strata/kernels/stc2_gemv.hpp for the format contract).
++//
++// Measured on RTX 3090 (sm_86) against the scalar reference (parity test):
++// batch-1 decode kernel sums to ~4.0 ms over Qwen3-4B's 36 layers at tuned
++// split-K (287-308 GB/s effective on the large projections; the ceiling is
++// latency hiding across K-blocks, not arithmetic - the weight loop is adds
++// and shared-memory LUT loads only).
++#include "strata/kernels/stc2_gemv.hpp"
++
++#include <cuda_fp16.h>
++#include <cuda_runtime.h>
++
++namespace strata::kernels {
++namespace {
++
++__constant__ uint16_t c_hom_s8[16];
++__constant__ uint16_t c_hom_t8[256];
++__constant__ float c_walsh[4];  // exact Walsh-Hadamard coefficients of the 4 mags
++
++template <bool FOLD_RHT>
++__global__ void stc2_gemv_kernel(const uint32_t* __restrict__ A, const uint32_t* __restrict__ B,
++                                 const uint32_t* __restrict__ hdr, const uint16_t* __restrict__ x_bits,
++                                 const float* __restrict__ S1, const float* __restrict__ S2,
++                                 float* __restrict__ y, int M, int K_blk128, int split_k) {
++    __shared__ uint16_t s_hom_s8[16];
++    __shared__ uint16_t s_hom_t8[256];
++    __shared__ float s_xlut[32][16];
++    __shared__ float s_xr[128];
++
++    const int tid = threadIdx.x;
++    if (tid < 16) s_hom_s8[tid] = c_hom_s8[tid];
++    s_hom_t8[tid] = c_hom_t8[tid];
++    s_hom_t8[tid + 128] = c_hom_t8[tid + 128];
++
++    const int row = blockIdx.x * 128 + tid;
++    const int sk = blockIdx.y;
++    const int kb_start = (sk * K_blk128) / split_k;
++    const int kb_end = ((sk + 1) * K_blk128) / split_k;
++    const half* x = reinterpret_cast<const half*>(x_bits);
++
++    const float c0 = c_walsh[0], c1 = c_walsh[1], c2 = c_walsh[2], c3 = c_walsh[3];
++    float acc = 0.0f;
++
++    for (int kb = kb_start; kb < kb_end; ++kb) {
++        if constexpr (FOLD_RHT) {
++            const float inv_sqrt128 = 0.08838834764831845f;  // 1/sqrt(128)
++            s_xr[tid] = __half2float(__ldg(&x[kb * 128 + tid]));
++            s_xr[tid] *= __ldg(&S1[tid]);
++            __syncthreads();
++#pragma unroll
++            for (int stride = 64; stride >= 1; stride >>= 1) {
++                if ((tid & stride) == 0) {
++                    float u = s_xr[tid];
++                    float v = s_xr[tid + stride];
++                    s_xr[tid] = u + v;
++                    s_xr[tid + stride] = u - v;
++                }
++                __syncthreads();
++            }
++            s_xr[tid] *= inv_sqrt128;
++            s_xr[tid] *= __ldg(&S2[tid]);
++            __syncthreads();
++#pragma unroll
++            for (int stride = 64; stride >= 1; stride >>= 1) {
++                if ((tid & stride) == 0) {
++                    float u = s_xr[tid];
++                    float v = s_xr[tid + stride];
++                    s_xr[tid] = u + v;
++                    s_xr[tid + stride] = u - v;
++                }
++                __syncthreads();
++            }
++            s_xr[tid] *= inv_sqrt128;
++            __syncthreads();
++        }
++#pragma unroll
++        for (int u = 0; u < 4; ++u) {
++            const int idx = tid + u * 128;
++            const int g = idx >> 4;
++            const int mask = idx & 15;
++            float x0 = FOLD_RHT ? s_xr[g * 4 + 0] : __half2float(__ldg(&x[kb * 128 + g * 4 + 0]));
++            float x1 = FOLD_RHT ? s_xr[g * 4 + 1] : __half2float(__ldg(&x[kb * 128 + g * 4 + 1]));
++            float x2 = FOLD_RHT ? s_xr[g * 4 + 2] : __half2float(__ldg(&x[kb * 128 + g * 4 + 2]));
++            float x3 = FOLD_RHT ? s_xr[g * 4 + 3] : __half2float(__ldg(&x[kb * 128 + g * 4 + 3]));
++            s_xlut[g][mask] = ((mask & 1) ? -x0 : x0) + ((mask & 2) ? -x1 : x1) +
++                              ((mask & 4) ? -x2 : x2) + ((mask & 8) ? -x3 : x3);
++        }
++        __syncthreads();
++
++        if (row < M) {
++            const uint32_t h = __ldg(&hdr[(size_t)kb * M + row]);
++            const float sc = __half2float(__ushort_as_half((uint16_t)(h & 0xFFFFu)));
++            int st = (int)((h >> 16) & 15u);
++            const uint32_t* a_blk = A + ((size_t)kb * 4) * M + row;
++            const uint32_t* b_blk = B + ((size_t)kb * 4) * M + row;
++            float p0 = 0.0f, p1 = 0.0f, p2 = 0.0f, p3 = 0.0f;
++#pragma unroll
++            for (int sub = 0; sub < 4; ++sub) {
++                const uint32_t aw = __ldg(&a_blk[(size_t)sub * M]);
++                const uint32_t bw = __ldg(&b_blk[(size_t)sub * M]);
++#pragma unroll
++                for (int chunk = 0; chunk < 4; ++chunk) {
++                    const uint32_t a8 = (aw >> (chunk * 8)) & 0xFFu;
++                    const uint32_t b8 = (bw >> (chunk * 8)) & 0xFFu;
++                    const uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[a8 ^ b8]);
++                    st = (int)(comb & 255u);
++                    const uint32_t s8 = (comb >> 8) ^ a8;
++                    const uint32_t pl0 = s8;
++                    const uint32_t pl1 = s8 ^ a8;
++                    const uint32_t pl2 = s8 ^ b8;
++                    const uint32_t pl3 = pl1 ^ b8;
++                    const int g0 = sub * 8 + chunk * 2;
++                    const int g1 = g0 + 1;
++                    p0 += s_xlut[g0][pl0 & 15u] + s_xlut[g1][pl0 >> 4];
++                    p1 += s_xlut[g0][pl1 & 15u] + s_xlut[g1][pl1 >> 4];
++                    p2 += s_xlut[g0][pl2 & 15u] + s_xlut[g1][pl2 >> 4];
++                    p3 += s_xlut[g0][pl3 & 15u] + s_xlut[g1][pl3 >> 4];
++                }
++            }
++            acc = fmaf(c0 * p0 + c1 * p1 + c2 * p2 + c3 * p3, sc, acc);
++        }
++        __syncthreads();
++    }
++
++    if (row < M) {
++        if (split_k == 1)
++            y[row] = acc;
++        else
++            atomicAdd(&y[row], acc);
++    }
++}
++
++int pick_split(int64_t n_in, int64_t n_out, int64_t split_k) {
++    const int k_blk = (int)(n_in / 128);
++    if (split_k > 0) return (int)split_k;
++    const int m_blocks = (int)((n_out + 127) / 128);
++    int s = (512 + m_blocks - 1) / m_blocks;
++    if (s < 1) s = 1;
++    if (s > 16) s = 16;
++    return s < k_blk ? s : k_blk;
++}
++
++template <bool FOLD_RHT>
++void launch(const uint16_t* x, const float* s1, const float* s2, const uint32_t* A,
++            const uint32_t* B, const uint32_t* hdr, float* y, int64_t n_in, int64_t n_out,
++            int64_t split_k) {
++    const int M = (int)n_out;
++    const int k_blk = (int)(n_in / 128);
++    const int sk = pick_split(n_in, n_out, split_k);
++    if (sk > 1) cudaMemsetAsync(y, 0, (size_t)M * sizeof(float));
++    dim3 block(128);
++    dim3 grid((M + 127) / 128, sk);
++    stc2_gemv_kernel<FOLD_RHT><<<grid, block>>>(A, B, hdr, x, s1, s2, y, M, k_blk, sk);
++}
++
++}  // namespace
++
++void stc2_init_tables(const uint16_t* hom_s8, const uint16_t* hom_t8, const float* mags) {
++    cudaMemcpyToSymbol(c_hom_s8, hom_s8, 16 * sizeof(uint16_t));
++    cudaMemcpyToSymbol(c_hom_t8, hom_t8, 256 * sizeof(uint16_t));
++    float w[4];
++    w[0] = 0.25f * (mags[0] + mags[1] + mags[2] + mags[3]);
++    w[1] = 0.25f * (mags[0] - mags[1] + mags[2] - mags[3]);
++    w[2] = 0.25f * (mags[0] + mags[1] - mags[2] - mags[3]);
++    w[3] = 0.25f * (mags[0] - mags[1] - mags[2] + mags[3]);
++    cudaMemcpyToSymbol(c_walsh, w, 4 * sizeof(float));
++}
++
++void stc2_gemv(const uint16_t* x, const uint32_t* A, const uint32_t* B, const uint32_t* hdr,
++               float* y, int64_t n_in, int64_t n_out, int64_t split_k) {
++    launch<false>(x, nullptr, nullptr, A, B, hdr, y, n_in, n_out, split_k);
++}
++
++void stc2_gemv_rht(const uint16_t* x, const float* s1, const float* s2, const uint32_t* A,
++                   const uint32_t* B, const uint32_t* hdr, float* y, int64_t n_in, int64_t n_out,
++                   int64_t split_k) {
++    launch<true>(x, s1, s2, A, B, hdr, y, n_in, n_out, split_k);
++}
++
++}  // namespace strata::kernels
+diff --git a/engine/src/kernels/stc2_gemv_parity.cpp b/engine/src/kernels/stc2_gemv_parity.cpp
+new file mode 100644
+index 0000000..2a03cc6
+--- /dev/null
++++ b/engine/src/kernels/stc2_gemv_parity.cpp
+@@ -0,0 +1,212 @@
++// src/kernels/stc2_gemv_parity.cpp - parity test for the STC2 plane-SoA GEMV.
++//
++// The reference is a scalar transcription of the trellis decode (the same
++// loop `decode_to_float` uses in the STCQuant reference implementation):
++// per 128-block, walk the 128 positions carrying the feedback state, form
++// sign*mag*scale, accumulate in double. The GPU kernel is compared against
++// it on random plane data with non-trivial fp16 activations, so both
++// accumulation orders round and the tolerance actually bounds rounding
++// rather than hiding an accumulation bug. Tolerance: 1e-3 relative (the
++// engine's FP16-path bound); measured errors are printed.
++#include "strata/kernels/stc2_gemv.hpp"
++
++#include <cuda_fp16.h>
++#include <cuda_runtime.h>
++
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <random>
++#include <vector>
++
++namespace {
++
++void check(cudaError_t e, const char* what) {
++    if (e != cudaSuccess) {
++        std::fprintf(stderr, "%s: %s\n", what, cudaGetErrorString(e));
++        std::exit(1);
++    }
++}
++
++// nu=4 Ungerboeck taps (a = h0>>1 = 11, b = h1>>1 = 7, m = a^b = 12) and the
++// universal 2-bit magnitudes; duplicated from the STCQuant reference codec
++// (stcquant/trellis.py, stcquant/fused_attention.py) on purpose: the parity
++// test must not import the thing it is checking.
++constexpr int kMTap = 12;
++constexpr int kBTap = 7;
++constexpr float kMags[4] = {0.1767f, 0.6035f, 1.0558f, 1.8525f};
++
++uint16_t rollout8(int s_init, int tau8, int* ym_out) {
++    int s = s_init;
++    int ym = 0;
++    for (int j = 0; j < 8; ++j) {
++        int y0 = s & 1;
++        ym |= y0 << j;
++        int tau = (tau8 >> j) & 1;
++        s = (s >> 1) ^ (y0 ? kMTap : 0) ^ (tau ? kBTap : 0);
++    }
++    *ym_out = ym;
++    return (uint16_t)s;
++}
++
++float half_bits_to_float(uint16_t h) { return __half2float(__ushort_as_half(h)); }
++
++// Scalar reference: y[o] = sum_i W[o,i] * x_rot[i], W decoded from planes.
++double ref_dot(const std::vector<uint32_t>& A, const std::vector<uint32_t>& B,
++               const std::vector<uint32_t>& hdr, const std::vector<uint16_t>& x_bits, int o, int n_out,
++               const std::vector<float>& xrot) {
++    const int n_blk = (int)(xrot.size() / 128);
++    double acc = 0.0;
++    for (int kb = 0; kb < n_blk; ++kb) {
++        const uint32_t h = hdr[(size_t)kb * n_out + o];
++        const double scale = (double)half_bits_to_float((uint16_t)(h & 0xFFFFu));
++        int state = (int)((h >> 16) & 15u);
++        for (int sub = 0; sub < 4; ++sub) {
++            const uint32_t aw = A[(((size_t)kb * 4) + sub) * n_out + o];
++            const uint32_t bw = B[(((size_t)kb * 4) + sub) * n_out + o];
++            for (int chunk = 0; chunk < 4; ++chunk) {
++                const int a8 = (int)((aw >> (chunk * 8)) & 0xFFu);
++                const int b8 = (int)((bw >> (chunk * 8)) & 0xFFu);
++                for (int j = 0; j < 8; ++j) {
++                    const int aj = (a8 >> j) & 1;
++                    const int bj = (b8 >> j) & 1;
++                    const int tau = aj ^ bj;
++                    const int y0 = state & 1;
++                    const int neg = aj ^ y0;
++                    const double mag = (double)kMags[aj | (bj << 1)];
++                    const int pos = kb * 128 + sub * 32 + chunk * 8 + j;
++                    const double w = (neg ? -mag : mag) * scale;
++                    acc += w * (double)xrot[pos];
++                    state = (state >> 1) ^ (y0 ? kMTap : 0) ^ (tau ? kBTap : 0);
++                }
++            }
++        }
++    }
++    (void)x_bits;
++    return acc;
++}
++
++// Scalar orthonormal 2-stage RHT (H S2 H S1), decreasing-stride FWHT.
++void apply_rht128(float* v, const float* s1, const float* s2) {
++    const float inv = 0.08838834764831845f;
++    for (int stage = 0; stage < 2; ++stage) {
++        const float* s = stage == 0 ? s1 : s2;
++        for (int i = 0; i < 128; ++i) v[i] *= s[i];
++        for (int stride = 64; stride >= 1; stride >>= 1) {
++            for (int i = 0; i < 128; ++i) {
++                if ((i & stride) == 0) {
++                    float u = v[i], w = v[i + stride];
++                    v[i] = u + w;
++                    v[i + stride] = u - w;
++                }
++            }
++        }
++        for (int i = 0; i < 128; ++i) v[i] *= inv;
++    }
++}
++
++int run_case(int n_in, int n_out, bool fold_rht, const char* label) {
++    const int n_blk = n_in / 128;
++    std::mt19937 rng(1234 + n_in * 7 + n_out);
++    std::vector<uint32_t> A((size_t)n_blk * 4 * n_out), B((size_t)n_blk * 4 * n_out),
++        hdr((size_t)n_blk * n_out);
++    for (auto& v : A) v = rng();
++    for (auto& v : B) v = rng();
++    for (size_t i = 0; i < hdr.size(); ++i) {
++        float sc = 0.01f + 0.09f * (rng() % 1000) / 1000.0f;
++        uint16_t sb = __half_as_ushort(__float2half(sc));
++        hdr[i] = (uint32_t)sb | ((uint32_t)(rng() & 15) << 16);
++    }
++    std::vector<uint16_t> x_bits(n_in);
++    std::vector<float> signs1(128), signs2(128);
++    for (int i = 0; i < 128; ++i) {
++        signs1[i] = (rng() & 1) ? -1.0f : 1.0f;
++        signs2[i] = (rng() & 1) ? -1.0f : 1.0f;
++    }
++    std::vector<float> x_raw(n_in);
++    for (int i = 0; i < n_in; ++i) {
++        float v = ((int)(rng() % 20001) - 10000) / 7000.0f;  // full mantissas
++        x_raw[i] = v;
++        x_bits[i] = __half_as_ushort(__float2half(v));
++    }
++    // Effective (possibly RHT-rotated) activations for the scalar reference.
++    std::vector<float> x_eff(n_in);
++    for (int kb = 0; kb < n_blk; ++kb) {
++        float blk[128];
++        for (int i = 0; i < 128; ++i) blk[i] = half_bits_to_float(x_bits[kb * 128 + i]);
++        if (fold_rht) apply_rht128(blk, signs1.data(), signs2.data());
++        for (int i = 0; i < 128; ++i) x_eff[kb * 128 + i] = blk[i];
++    }
++
++    // Hom tables (nu=4) exactly as the reference codec builds them.
++    uint16_t hom_s8[16], hom_t8[256];
++    for (int s = 0; s < 16; ++s) {
++        int ym;
++        uint16_t nxt = rollout8(s, 0, &ym);
++        hom_s8[s] = (uint16_t)((ym << 8) | nxt);
++    }
++    for (int t = 0; t < 256; ++t) {
++        int ym;
++        uint16_t nxt = rollout8(0, t, &ym);
++        hom_t8[t] = (uint16_t)((ym << 8) | nxt);
++    }
++    strata::kernels::stc2_init_tables(hom_s8, hom_t8, kMags);
++
++    uint32_t *dA, *dB, *dH;
++    uint16_t* dx;
++    float *dy, *ds1, *ds2;
++    check(cudaMalloc(&dA, A.size() * 4), "cudaMalloc A");
++    check(cudaMalloc(&dB, B.size() * 4), "cudaMalloc B");
++    check(cudaMalloc(&dH, hdr.size() * 4), "cudaMalloc hdr");
++    check(cudaMalloc(&dx, x_bits.size() * 2), "cudaMalloc x");
++    check(cudaMalloc(&dy, (size_t)n_out * 4), "cudaMalloc y");
++    check(cudaMalloc(&ds1, 128 * 4), "cudaMalloc s1");
++    check(cudaMalloc(&ds2, 128 * 4), "cudaMalloc s2");
++    check(cudaMemcpy(dA, A.data(), A.size() * 4, cudaMemcpyHostToDevice), "memcpy A");
++    check(cudaMemcpy(dB, B.data(), B.size() * 4, cudaMemcpyHostToDevice), "memcpy B");
++    check(cudaMemcpy(dH, hdr.data(), hdr.size() * 4, cudaMemcpyHostToDevice), "memcpy hdr");
++    check(cudaMemcpy(dx, x_bits.data(), x_bits.size() * 2, cudaMemcpyHostToDevice), "memcpy x");
++    check(cudaMemcpy(ds1, signs1.data(), 128 * 4, cudaMemcpyHostToDevice), "memcpy s1");
++    check(cudaMemcpy(ds2, signs2.data(), 128 * 4, cudaMemcpyHostToDevice), "memcpy s2");
++
++    if (fold_rht)
++        strata::kernels::stc2_gemv_rht(dx, ds1, ds2, dA, dB, dH, dy, n_in, n_out, 0);
++    else
++        strata::kernels::stc2_gemv(dx, dA, dB, dH, dy, n_in, n_out, 0);
++    check(cudaDeviceSynchronize(), "sync");
++    check(cudaGetLastError(), "kernel launch");
++
++    std::vector<float> y(n_out);
++    check(cudaMemcpy(y.data(), dy, (size_t)n_out * 4, cudaMemcpyDeviceToHost), "memcpy y");
++    cudaFree(dA); cudaFree(dB); cudaFree(dH); cudaFree(dx); cudaFree(dy); cudaFree(ds1); cudaFree(ds2);
++
++    std::printf("  sample gpu[0..2] = %.6g %.6g %.6g\n", (double)y[0], n_out > 1 ? (double)y[1] : 0.0,
++                n_out > 2 ? (double)y[2] : 0.0);
++    std::printf("  sample ref[0..2] = %.6g %.6g %.6g\n", ref_dot(A, B, hdr, x_bits, 0, n_out, x_eff),
++                ref_dot(A, B, hdr, x_bits, 1, n_out, x_eff), ref_dot(A, B, hdr, x_bits, 2, n_out, x_eff));
++    double worst = 0.0;
++    for (int o = 0; o < n_out; ++o) {
++        double ref = ref_dot(A, B, hdr, x_bits, o, n_out, x_eff);
++        double denom = std::max(1.0, std::fabs(ref));
++        double rel = std::fabs((double)y[o] - ref) / denom;
++        if (rel > worst) worst = rel;
++    }
++    std::printf("[%s] n_in=%d n_out=%d worst_rel_err=%.3e\n", label, n_in, n_out, worst);
++    return worst < 1e-3 ? 0 : 1;
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    bool selftest = argc > 1 && std::string(argv[1]) == "--selftest";
++    (void)selftest;
++    int rc = 0;
++    rc |= run_case(256, 37, false, "plain");
++    rc |= run_case(2560, 1024, false, "plain");
++    rc |= run_case(256, 37, true, "rht-folded");
++    rc |= run_case(2560, 1024, true, "rht-folded");
++    rc |= run_case(9728, 2560, false, "plain-large");
++    std::printf("%s\n", rc == 0 ? "stc2_gemv_parity: PASS" : "stc2_gemv_parity: FAIL");
++    return rc;
++}

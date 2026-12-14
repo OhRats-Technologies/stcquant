@@ -70,6 +70,11 @@ def _get_walsh_cuda_lib(device: torch.device) -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
         ]
+        lib.launch_stc2_walsh_v2_rht.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ]
         _WALSH_LIB = lib
     if not _WALSH_INITIALIZED:
         codec = STCQuantTurboCodec(D=128, device=device)
@@ -139,6 +144,89 @@ def _butterfly_signs(block_b: int, seed: int, device: torch.device):
         )
         _BUTTERFLY_SIGNS_CACHE[key] = hit
     return hit
+
+
+def _mags_to_planes(M_T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Convert one block's `(8, N)` int32 mag words to v2 plane layout.
+
+    Returns `(A, B)` uint32 `(4, N)`: word `sub` packs four plane bytes
+    (two mag words x two halves); byte `c` holds bit0 (A) / bit1 (B) of
+    8 consecutive weights. Same total bits as the interleaved v1 layout.
+    """
+    x = M_T.view(torch.uint32).to(torch.int64)
+    planes_a, planes_b = [], []
+    for wi in range(8):
+        w = x[wi]
+        for half in range(2):
+            h = (w >> (16 * half)) & 0xFFFF
+            ba = torch.zeros_like(h)
+            bb = torch.zeros_like(h)
+            for j in range(8):
+                ba |= ((h >> (2 * j)) & 1) << j
+                bb |= ((h >> (2 * j + 1)) & 1) << j
+            planes_a.append(ba)
+            planes_b.append(bb)
+
+    def pack4(planes):
+        out = torch.stack([
+            planes[4 * s] | (planes[4 * s + 1] << 8) | (planes[4 * s + 2] << 16) | (planes[4 * s + 3] << 24)
+            for s in range(4)
+        ])
+        return out.to(torch.uint32).contiguous()
+
+    return pack4(planes_a), pack4(planes_b)
+
+
+def _planes_to_mags(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
+    """Inverse of `_mags_to_planes` for all blocks: `(nb,4,M)` planes -> `(nb,8,M)` mag words."""
+    nb = A.shape[0]
+    a = A.to(torch.int64)
+    b = B.to(torch.int64)
+    W = torch.zeros((nb, 8, A.shape[2]), dtype=torch.int64, device=A.device)
+    for wi in range(8):
+        sub, half = wi // 2, wi % 2
+        for h in range(2):
+            chunk = 2 * half + h
+            abyte = (a[:, sub] >> (8 * chunk)) & 0xFF
+            bbyte = (b[:, sub] >> (8 * chunk)) & 0xFF
+            for j in range(8):
+                W[:, wi] |= ((abyte >> j) & 1) << (2 * j + 16 * h)
+                W[:, wi] |= ((bbyte >> j) & 1) << (2 * j + 1 + 16 * h)
+    return W.to(torch.uint32).contiguous()
+
+
+def _decode_v2_block_vectorized(
+    codec: STCQuantTurboCodec,
+    A_blk: torch.Tensor,
+    B_blk: torch.Tensor,
+    scales: torch.Tensor,
+    s0: torch.Tensor,
+) -> torch.Tensor:
+    """Vectorized decode of one v2 plane-layout block `(4,N)` -> `(N,128)` float32."""
+    N = scales.shape[0]
+    a_all = A_blk.to(torch.int64)
+    b_all = B_blk.to(torch.int64)
+    out = torch.empty((N, codec.D), dtype=torch.float32, device=A_blk.device)
+    s = s0.to(torch.int64)
+    sc = scales.float().unsqueeze(1)
+    jj = torch.arange(8, device=A_blk.device)
+    for sub in range(4):
+        aw = a_all[sub]
+        bw = b_all[sub]
+        for chunk in range(4):
+            a8 = (aw >> (8 * chunk)) & 0xFF
+            b8 = (bw >> (8 * chunk)) & 0xFF
+            comb = codec.hom_s8_t[s] ^ codec.hom_t8_t[a8 ^ b8]
+            s = comb & 255
+            ym = (comb >> 8).to(torch.int64)
+            abit = (a8.unsqueeze(1) >> jj.unsqueeze(0)) & 1
+            bbit = (b8.unsqueeze(1) >> jj.unsqueeze(0)) & 1
+            mag = codec.mags_t[(abit | (bbit << 1)).long()]
+            neg = abit ^ ((ym.unsqueeze(1) >> jj.unsqueeze(0)) & 1)
+            vals = torch.where(neg != 0, -mag, mag) * sc
+            off = sub * 32 + chunk * 8
+            out[:, off:off + 8] = vals
+    return out
 
 
 @torch.no_grad()
@@ -255,39 +343,59 @@ def solve_global_kl_waterfilling(
 class STC2WalshLinear(nn.Module):
     """
     Drop-in replacement for `nn.Linear` storing weights in coalesced 2.25-bpw `STC2-ALU`
-    format (`W_u32 (K_blk128, 8, M)` + `HDR_u32 (K_blk128, M)` = 36 bytes / 128 weights,
-    7.1x smaller than BF16) and executing batch=1 decode via the zero-multiply 4-plane
-    Walsh-LUT CUDA GEMV kernel (`patches/stc2_walsh_gemv.cu`).
+    format (36 bytes / 128 weights, 7.1x smaller than BF16) and executing batch=1 decode
+    via the zero-multiply 4-plane Walsh-LUT CUDA GEMV kernel (`patches/stc2_walsh_gemv.cu`).
+
+    Layouts (same bit count and same trellis code, different packing):
+      - `v1`: interleaved mag words `W_u32 (K_blk128, 8, M)`.
+      - `v2`: plane-SoA `A_u32/B_u32 (K_blk128, 4, M)` bit0/bit1 planes as bytes;
+        decode kernel needs no per-word bit gather (hyper-optimized path).
     """
 
     def __init__(
         self,
         in_features: int,
         out_features: int,
-        W_u32: torch.Tensor,
-        HDR_u32: torch.Tensor,
+        W_u32: torch.Tensor | None = None,
+        HDR_u32: torch.Tensor | None = None,
         *,
+        A_u32: torch.Tensor | None = None,
+        B_u32: torch.Tensor | None = None,
+        layout: str = "v1",
         rht128_seed: int = 500,
         input_butterfly_seed: int | None = None,
         input_butterfly_block: int = 512,
         bias: torch.Tensor | None = None,
     ):
         super().__init__()
+        assert layout in ("v1", "v2")
+        self.layout = layout
         self.in_features = in_features
         self.out_features = out_features
         self.k_blk128 = in_features // 128
         self.rht128_seed = rht128_seed
         self.input_butterfly_seed = input_butterfly_seed
         self.input_butterfly_block = input_butterfly_block
-        self.register_buffer("W_u32", W_u32.contiguous())
+        if layout == "v2":
+            assert A_u32 is not None and B_u32 is not None and HDR_u32 is not None
+            self.register_buffer("A_u32", A_u32.contiguous())
+            self.register_buffer("B_u32", B_u32.contiguous())
+            self.W_u32 = None
+        else:
+            assert W_u32 is not None and HDR_u32 is not None
+            self.register_buffer("W_u32", W_u32.contiguous())
+            self.A_u32 = None
+            self.B_u32 = None
         self.register_buffer("HDR_u32", HDR_u32.contiguous())
         if bias is not None:
             self.register_buffer("bias", bias.contiguous())
         else:
             self.bias = None
-        # Choose optimal split_k for RTX 3090 (82 SMs)
         m_blocks = (out_features + 127) // 128
-        if m_blocks <= 16:
+        if layout == "v2":
+            # Tuned splits (measured): target ~512 blocks for latency hiding, cap 16.
+            self.split_k = min(self.k_blk128, max(1, min(16, (512 + m_blocks - 1) // m_blocks)))
+        elif m_blocks <= 16:
             self.split_k = min(10, self.k_blk128)
         elif m_blocks <= 32:
             self.split_k = min(8, self.k_blk128)
@@ -296,6 +404,14 @@ class STC2WalshLinear(nn.Module):
         self._rht_signs: tuple[torch.Tensor, ...] | None = None
         self._codec: STCQuantTurboCodec | None = None
 
+    def packed_bytes(self) -> int:
+        n = self.HDR_u32.numel() * 4
+        if self.layout == "v2":
+            n += self.A_u32.numel() * 4 + self.B_u32.numel() * 4
+        else:
+            n += self.W_u32.numel() * 4
+        return int(n)
+
     def _get_rht_signs(self, device: torch.device):
         if self._rht_signs is None or self._rht_signs[0].device != device:
             self._rht_signs = make_rht_signs(128, seed=self.rht128_seed, device=device)
@@ -303,7 +419,7 @@ class STC2WalshLinear(nn.Module):
 
     def _dequantize_weight(self) -> torch.Tensor:
         """Reconstruct FP16/BF16 weight matrix (M, K) for prefill (batch/seq > 1)."""
-        device = self.W_u32.device
+        device = self.HDR_u32.device
         if self._codec is None or self._codec.device != device:
             self._codec = STCQuantTurboCodec(D=128, device=device)
         M = self.out_features
@@ -313,7 +429,10 @@ class STC2WalshLinear(nn.Module):
             hdr = self.HDR_u32[b].to(torch.int64)
             sc = (hdr & 0xFFFF).to(torch.uint16).view(torch.float16)
             s0 = ((hdr >> 16) & 255).to(torch.uint8)
-            W_out[:, b, :] = _decode_stc2_block_vectorized(self._codec, self.W_u32[b], sc, s0)
+            if self.layout == "v2":
+                W_out[:, b, :] = _decode_v2_block_vectorized(self._codec, self.A_u32[b], self.B_u32[b], sc, s0)
+            else:
+                W_out[:, b, :] = _decode_stc2_block_vectorized(self._codec, self.W_u32[b], sc, s0)
         return W_out.reshape(M, self.in_features)
 
     @torch.no_grad()
@@ -334,12 +453,20 @@ class STC2WalshLinear(nn.Module):
             lib = _get_walsh_cuda_lib(x.device)
             x_f16 = x2d[0].to(torch.float16).contiguous()
             y_f32 = torch.empty(self.out_features, dtype=torch.float32, device=x.device)
-            lib.launch_stc2_walsh_lut_rht(
-                self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
-                x_f16.data_ptr(), signs[0].data_ptr(), signs[1].data_ptr(),
-                y_f32.data_ptr(),
-                self.out_features, self.k_blk128, self.split_k,
-            )
+            if self.layout == "v2":
+                lib.launch_stc2_walsh_v2_rht(
+                    self.A_u32.data_ptr(), self.B_u32.data_ptr(), self.HDR_u32.data_ptr(),
+                    x_f16.data_ptr(), signs[0].data_ptr(), signs[1].data_ptr(),
+                    y_f32.data_ptr(),
+                    self.out_features, self.k_blk128, self.split_k,
+                )
+            else:
+                lib.launch_stc2_walsh_lut_rht(
+                    self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
+                    x_f16.data_ptr(), signs[0].data_ptr(), signs[1].data_ptr(),
+                    y_f32.data_ptr(),
+                    self.out_features, self.k_blk128, self.split_k,
+                )
             out = y_f32.unsqueeze(0)
         else:
             # Absorbed block-128 RHT on activation x (eliminates weight-side inverse RHT!)
@@ -352,11 +479,19 @@ class STC2WalshLinear(nn.Module):
                 x_f16 = x_rot.to(torch.float16).contiguous()
                 y_f32 = torch.empty((S_rows, self.out_features), dtype=torch.float32, device=x.device)
                 split_eff = 1 if S_rows >= 8 else self.split_k
-                lib.launch_stc2_walsh_lut_batched(
-                    self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
-                    x_f16.data_ptr(), y_f32.data_ptr(),
-                    self.out_features, self.k_blk128, split_eff, S_rows,
-                )
+                if self.layout == "v2":
+                    W1 = _planes_to_mags(self.A_u32, self.B_u32)
+                    lib.launch_stc2_walsh_lut_batched(
+                        W1.data_ptr(), self.HDR_u32.data_ptr(),
+                        x_f16.data_ptr(), y_f32.data_ptr(),
+                        self.out_features, self.k_blk128, split_eff, S_rows,
+                    )
+                else:
+                    lib.launch_stc2_walsh_lut_batched(
+                        self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
+                        x_f16.data_ptr(), y_f32.data_ptr(),
+                        self.out_features, self.k_blk128, split_eff, S_rows,
+                    )
                 out = y_f32
             else:
                 W_f = self._dequantize_weight()
@@ -378,6 +513,7 @@ def ldlq_pack_stc2_walsh(
     input_butterfly_block: int = 512,
     antipodal: bool = True,
     bias: torch.Tensor | None = None,
+    layout: str = "v1",
 ) -> STC2WalshLinear:
     """
     Quantize a single linear weight matrix `W` (already in the rotated basis of `C`) using
@@ -391,7 +527,9 @@ def ldlq_pack_stc2_walsh(
 
     W_f = W.float()
     Wh = torch.zeros_like(W_f)
-    W_u32 = torch.empty((nb, 8, m), dtype=torch.uint32, device=device)
+    W_u32 = torch.empty((nb, 8, m), dtype=torch.uint32, device=device) if layout == "v1" else None
+    A_u32 = torch.empty((nb, 4, m), dtype=torch.uint32, device=device) if layout == "v2" else None
+    B_u32 = torch.empty((nb, 4, m), dtype=torch.uint32, device=device) if layout == "v2" else None
     HDR_u32 = torch.empty((nb, m), dtype=torch.uint32, device=device)
 
     for b in range(nb - 1, -1, -1):
@@ -404,7 +542,10 @@ def ldlq_pack_stc2_walsh(
         # Forward block-128 RHT -> encode directly into packed STC2-ALU format!
         y_rot = apply_transform(tgt, signs128)
         M_T, sc_f16, s0_u8 = codec.encode_rotated(y_rot, antipodal=antipodal)
-        W_u32[b] = M_T.view(torch.uint32)
+        if layout == "v2":
+            A_u32[b], B_u32[b] = _mags_to_planes(M_T)
+        else:
+            W_u32[b] = M_T.view(torch.uint32)
         sc_u16 = sc_f16.view(torch.uint16).to(torch.int64)
         HDR_u32[b] = (sc_u16 | (s0_u8.to(torch.int64) << 16)).to(torch.uint32)
         # Reconstruct in original (post-Q_butterfly) basis for exact LDLQ feedback to earlier blocks
@@ -416,6 +557,9 @@ def ldlq_pack_stc2_walsh(
         out_features=m,
         W_u32=W_u32,
         HDR_u32=HDR_u32,
+        A_u32=A_u32,
+        B_u32=B_u32,
+        layout=layout,
         rht128_seed=rht128_seed,
         input_butterfly_seed=input_butterfly_seed,
         input_butterfly_block=input_butterfly_block,
@@ -554,8 +698,9 @@ def auto_compress_causal_lm(
                     input_butterfly_block=block_b,
                     antipodal=antipodal,
                     bias=bias,
+                    layout="v2",
                 )
-                total_packed_bytes += stc_mod.W_u32.numel() * 4 + stc_mod.HDR_u32.numel() * 4
+                total_packed_bytes += stc_mod.packed_bytes()
                 setattr(parent, pname, stc_mod)
                 del W, W_rot, orig_lin
             del C

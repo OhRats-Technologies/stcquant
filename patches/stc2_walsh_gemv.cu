@@ -561,17 +561,21 @@ extern "C" void launch_stc2_walsh_lut_batched(
 //    decode (v1 measured ~176 GB/s effective vs ~900 GB/s HBM peak).
 //    X_f16 is in the block-128 RHT basis (same contract as the v1 kernels).
 // ============================================================================
+template<bool FOLD_RHT>
 __global__ void stc2_walsh_lut_v2_kernel(
     const uint32_t * __restrict__ A_u32,
     const uint32_t * __restrict__ B_u32,
     const uint32_t * __restrict__ HDR_u32,
     const half     * __restrict__ X_f16,
+    const float    * __restrict__ S1,
+    const float    * __restrict__ S2,
     float          * __restrict__ Y_f32,
     int M, int K_blk128, int split_k
 ) {
     __shared__ uint16_t s_hom_s8[16];
     __shared__ uint16_t s_hom_t8[256];
     __shared__ float    s_xlut[32][16];
+    __shared__ float    s_xr[128];
 
     int tid = threadIdx.x;
     if (tid < 16) s_hom_s8[tid] = c_hom_s8[tid];
@@ -587,15 +591,46 @@ __global__ void stc2_walsh_lut_v2_kernel(
     float acc = 0.0f;
 
     for (int kb = kb_start; kb < kb_end; ++kb) {
+        if constexpr (FOLD_RHT) {
+            const float inv_sqrt128 = 0.08838834764831845f;
+            s_xr[tid] = __half2float(__ldg(&X_f16[kb * 128 + tid]));
+            s_xr[tid] *= __ldg(&S1[tid]);
+            __syncthreads();
+            #pragma unroll
+            for (int stride = 64; stride >= 1; stride >>= 1) {
+                if ((tid & stride) == 0) {
+                    float u = s_xr[tid];
+                    float v = s_xr[tid + stride];
+                    s_xr[tid] = u + v;
+                    s_xr[tid + stride] = u - v;
+                }
+                __syncthreads();
+            }
+            s_xr[tid] *= inv_sqrt128;
+            s_xr[tid] *= __ldg(&S2[tid]);
+            __syncthreads();
+            #pragma unroll
+            for (int stride = 64; stride >= 1; stride >>= 1) {
+                if ((tid & stride) == 0) {
+                    float u = s_xr[tid];
+                    float v = s_xr[tid + stride];
+                    s_xr[tid] = u + v;
+                    s_xr[tid + stride] = u - v;
+                }
+                __syncthreads();
+            }
+            s_xr[tid] *= inv_sqrt128;
+            __syncthreads();
+        }
         #pragma unroll
         for (int u = 0; u < 4; ++u) {
             int idx = tid + u * 128;
             int g = idx >> 4;
             int mask = idx & 15;
-            float x0 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 0]));
-            float x1 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 1]));
-            float x2 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 2]));
-            float x3 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 3]));
+            float x0 = FOLD_RHT ? s_xr[g * 4 + 0] : __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 0]));
+            float x1 = FOLD_RHT ? s_xr[g * 4 + 1] : __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 1]));
+            float x2 = FOLD_RHT ? s_xr[g * 4 + 2] : __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 2]));
+            float x3 = FOLD_RHT ? s_xr[g * 4 + 3] : __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 3]));
             float s = ((mask & 1) ? -x0 : x0)
                     + ((mask & 2) ? -x1 : x1)
                     + ((mask & 4) ? -x2 : x2)
@@ -656,9 +691,22 @@ extern "C" void launch_stc2_walsh_v2(
     if (split_k > 1) cudaMemsetAsync(Y_f32, 0, (size_t)M * sizeof(float));
     dim3 block(128);
     dim3 grid((M + 127) / 128, split_k);
-    stc2_walsh_lut_v2_kernel<<<grid, block>>>(
+    stc2_walsh_lut_v2_kernel<false><<<grid, block>>>(
         (const uint32_t *)A_u32, (const uint32_t *)B_u32, (const uint32_t *)HDR_u32,
-        (const half *)X_f16, (float *)Y_f32, M, K_blk128, split_k);
+        (const half *)X_f16, nullptr, nullptr, (float *)Y_f32, M, K_blk128, split_k);
+}
+
+extern "C" void launch_stc2_walsh_v2_rht(
+    const void * A_u32, const void * B_u32, const void * HDR_u32,
+    const void * X_f16, const void * S1, const void * S2, void * Y_f32,
+    int M, int K_blk128, int split_k) {
+    if (split_k > 1) cudaMemsetAsync(Y_f32, 0, (size_t)M * sizeof(float));
+    dim3 block(128);
+    dim3 grid((M + 127) / 128, split_k);
+    stc2_walsh_lut_v2_kernel<true><<<grid, block>>>(
+        (const uint32_t *)A_u32, (const uint32_t *)B_u32, (const uint32_t *)HDR_u32,
+        (const half *)X_f16, (const float *)S1, (const float *)S2,
+        (float *)Y_f32, M, K_blk128, split_k);
 }
 
 extern "C" void launch_stc2_walsh_lut_rht(
