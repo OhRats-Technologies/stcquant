@@ -187,7 +187,7 @@ By high-rate Zador--Gersho theory~\cite{shannon1959coding,zador1963development,g
 \end{equation}
 where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell and $S(m) := (1 + 2/m)^{(m+2)/2}/e$ is the $m$-dimensional spherical shaping factor ($1 < S(m) < e^{1/m}$, Appendix~\ref{app:aux}). As Figure~\ref{fig:gap_decomp} illustrates, existing online quantizers leave substantial excess distortion in at least one factor: scalar quantizers~\cite{panter1951quantization} incur both packing and shaping losses, block lattices ($E_8$, $\Lambda_{16}$, $\Lambda_{24}$) retain low-dimensional shaping loss $S(m)$ and require $m \mid D$, and standard trellis-coded quantization (TCQ)~\cite{ungerboeck1982channel,marcellin1990trellis} packs across all $D$ coordinates yet factors into 1D marginals that forfeit spherical shaping.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_gap_decomposition.pdf}
   \vspace{-4pt}
