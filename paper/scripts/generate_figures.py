@@ -499,4 +499,63 @@ ax.legend(loc="lower right", frameon=True, framealpha=0.94, fontsize=5.8, handle
 fig.tight_layout()
 fig.savefig(OUT / "fig_gap_decomposition.pdf", bbox_inches="tight")
 plt.close(fig)
-print("Generated all 7 publication figures cleanly!")
+
+# ==============================================================================
+# Figure (Single-Column, Section 3.1): Spherical Shaping Geometric Motivation
+# ==============================================================================
+fig, (ax_g, ax_v) = plt.subplots(
+    1, 2, figsize=(3.42, 1.56), dpi=300,
+    gridspec_kw={"width_ratios": [1.0, 1.35], "wspace": 0.42},
+)
+
+# Panel (a): 2D Cartesian half-integer grid inside [-1, 1]^2 vs inscribed ball
+coords = np.linspace(-0.875, 0.875, 8)
+gx, gy = np.meshgrid(coords, coords)
+gx, gy = gx.ravel(), gy.ravel()
+inside = (gx ** 2 + gy ** 2) <= 1.0001
+
+theta = np.linspace(0.0, 2.0 * np.pi, 240)
+ax_g.fill(np.cos(theta), np.sin(theta), color="#1D4ED8", alpha=0.09, zorder=1)
+ax_g.plot(np.cos(theta), np.sin(theta), color="#1D4ED8", lw=1.25, zorder=3)
+ax_g.plot([-1, 1, 1, -1, -1], [-1, -1, 1, 1, -1], color="#334155", lw=0.95, zorder=2)
+ax_g.scatter(gx[inside], gy[inside], s=7.5, color="#1D4ED8", alpha=0.82, edgecolors="none", zorder=4)
+ax_g.scatter(gx[~inside], gy[~inside], s=8.5, color="#EA580C", alpha=0.92, edgecolors="none", zorder=4)
+ax_g.set_xlim(-1.08, 1.08)
+ax_g.set_ylim(-1.08, 1.08)
+ax_g.set_box_aspect(1.0)
+ax_g.set_xticks([])
+ax_g.set_yticks([])
+for sp in ax_g.spines.values():
+    sp.set_visible(False)
+ax_g.grid(False)
+ax_g.set_title("(a) Cube vs. Ball", fontweight="bold", fontsize=8.0, pad=6)
+
+# Panel (b): Exact Vol(B_D) / Vol([-1, 1]^D) = pi^(D/2) / (2^D Gamma(D/2 + 1))
+dims = np.arange(2, 129)
+log10_ratio = np.array([
+    (0.5 * d) * math.log10(math.pi) - d * math.log10(2.0) - math.lgamma(0.5 * d + 1.0) / math.log(10.0)
+    for d in dims
+])
+ax_v.plot(dims, log10_ratio, color="#EA580C", lw=1.65, zorder=3)
+ax_v.scatter([128], [log10_ratio[-1]], s=18, color="#EA580C", zorder=4)
+ax_v.annotate(
+    "$10^{-96}$",
+    xy=(128, log10_ratio[-1]),
+    xytext=(92, -88),
+    fontsize=6.8,
+    fontweight="bold",
+    color="#EA580C",
+    ha="center",
+)
+ax_v.set_xticks([2, 32, 64, 96, 128])
+ax_v.set_yticks([0, -24, -48, -72, -96])
+ax_v.set_yticklabels(["$10^0$", "$10^{-24}$", "$10^{-48}$", "$10^{-72}$", "$10^{-96}$"], fontsize=6.6)
+ax_v.tick_params(axis="x", labelsize=6.6)
+ax_v.set_xlim(0, 134)
+ax_v.set_ylim(-104, 6)
+ax_v.set_xlabel("Dimension $D$", fontsize=7.0)
+ax_v.set_title("(b) Inscribed Ball Share", fontweight="bold", fontsize=8.0, pad=6)
+
+fig.savefig(OUT / "fig_spherical_motivation.pdf", bbox_inches="tight")
+plt.close(fig)
+print("Generated all 8 publication figures cleanly!")

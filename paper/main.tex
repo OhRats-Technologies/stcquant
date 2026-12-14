@@ -223,7 +223,16 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
 \end{figure*}
 
 \subsection{Cosets, Tail-Biting Closure, and Triangular Energy}\label{sec:defs}
-In high dimensions, random vectors concentrate on a thin spherical shell while the corners of a Cartesian grid sit empty. To pack trellis paths inside a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
+Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: the volume share of an inscribed $D$-dimensional Euclidean ball inside its bounding hypercube collapses to $10^{-96}$ at $D{=}128$, leaving almost all grid points in empty corners. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_spherical_motivation.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Why spherical shaping matters in high dimensions.} \textbf{(a)} A Cartesian grid places codewords in hypercube corners (orange) outside the inscribed ball (blue). \textbf{(b)} The volume ratio $\mathrm{Vol}(B_D)/\mathrm{Vol}([-1,1]^D)$ collapses to $10^{-96}$ by $D{=}128$, motivating codebooks restricted directly to a $D$-dimensional ball.}
+  \label{fig:spherical_motivation}
+  \vspace{-4pt}
+\end{figure}
 
 Quantizing each coordinate onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd) partitions odd integers modulo $8$ into four Ungerboeck cosets grouped by magnitude into \emph{Type~A} ($|v| \equiv 1,7 \pmod 8$) and \emph{Type~B} ($|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) expresses coordinate energy purely in terms of $m_t$ via the \emph{triangular-energy identity}:
 \begin{equation}\label{eq:tri_energy}
