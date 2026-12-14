@@ -218,45 +218,40 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_spherical_motivation.pdf}
   \vspace{-4pt}
-  \caption{\textbf{Why spherical shaping matters in high dimensions.} \textbf{(a)} A Cartesian grid places codewords in hypercube corners (orange) outside the inscribed ball (blue). \textbf{(b)} The volume ratio $\mathrm{Vol}(B_D)/\mathrm{Vol}([-1,1]^D)$ collapses to $10^{-96}$ by $D{=}128$, motivating codebooks restricted directly to a $D$-dimensional ball.}
+  \caption{\textbf{Why spherical shaping matters in high dimensions.} \textbf{(a)} A Cartesian grid places codewords in hypercube corners (orange) outside the inscribed ball (blue). \textbf{(b)} The fraction of the hypercube filled by its inscribed ball collapses to $10^{-96}$ by $D{=}128$, motivating codebooks restricted directly to a $D$-dimensional ball.}
   \label{fig:spherical_motivation}
   \vspace{-4pt}
 \end{figure}
 
-Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: the volume share of an inscribed $D$-dimensional Euclidean ball inside its bounding hypercube collapses to $10^{-96}$ at $D{=}128$, leaving almost all grid points in empty corners. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
+Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: almost all grid volume sits in empty corners outside the inscribed ball. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
 
-Quantizing each coordinate onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd) partitions odd integers modulo $8$ into four Ungerboeck cosets grouped by magnitude into \emph{Type~A} ($|v| \equiv 1,7 \pmod 8$) and \emph{Type~B} ($|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) expresses coordinate energy purely in terms of $m_t$ via the \emph{triangular-energy identity}:
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_coset_rulers.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Two-ruler coset alignment (one trellis state).} Every state offers one Type-A and one Type-B shifted half-integer ruler, so each integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$ uniquely selects both the ruler (trellis branch) and the coordinate sign.}
+  \label{fig:coset_rulers}
+  \vspace{-4pt}
+\end{figure}
+
+Each coordinate is quantized onto the shifted half-integer grid $u_t = \pm(m_t + \tfrac{1}{2})$ with integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$, whose squared energy depends only on $m_t$:
 \begin{equation}\label{eq:tri_energy}
   u_t^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m_t),
   \quad
   \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
 \end{equation}
+In a rate-$1/2$ Ungerboeck trellis~\cite{ungerboeck1982channel} with $S = 2^\nu$ states, each state offers two interleaved half-integer rulers: one \emph{Type~A} and one \emph{Type~B} (Figure~\ref{fig:coset_rulers}). Because every magnitude $m_t$ belongs to exactly one ruler with a unique sign, choosing $m = (m_0, \dots, m_{D-1})$ automatically fixes every branch transition and sign along the trellis (explicit $\mathbb{F}_2$-affine recursion and octal taps for $\nu \in \{4,6,8\}$ in Appendix~\ref{app:thm1}).
 
-In a rate-$1/2$ systematic feedback Ungerboeck trellis~\cite{ungerboeck1982channel} with $S = 2^\nu$ states in $\mathbb{F}_2^\nu$, every state emits one Type-A and one Type-B coset. Because $m_t$ determines its Type-A/B parity bit $\tau(m_t) \in \mathbb{F}_2$, it uniquely selects both the branch bit and the sign of $v_t$, reducing trellis evolution to the $\mathbb{F}_2$-affine recursion
-\begin{equation}\label{eq:affine_recurrence}
-  s_{t+1} \;=\; M s_t \oplus \tau(m_t)\, b_{\mathrm{tap}},
-  \qquad M \in \mathbb{F}_2^{\nu \times \nu},
-\end{equation}
-whose bit-level matrices and deployed octal taps for $\nu \in \{4,6,8\}$ appear in Appendix~\ref{app:thm1}.
-
-Standard trellises start at a pinned state $s_0 = 0$, restricting early coordinates and causing a $1.65\times$ boundary distortion spike (Figure~\ref{fig:mechanism}(a)). Instead, we require \emph{tail-biting} (closed-loop) paths $\mathcal{T}_{\mathrm{TB}}$ with $s_D = s_0$. Whenever $I + M^D$ is invertible over $\mathbb{F}_2$, every magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$ determines a unique closing state $s_0(m)$ and defines an energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ yields the spherical tail-biting codebook and its antipodal double:
+Standard trellises start at a pinned state $s_0 = 0$, restricting early coordinates and causing a $1.65\times$ boundary distortion spike (Figure~\ref{fig:mechanism}(a)). Instead, we close the trellis into a \emph{tail-biting} loop $\mathcal{T}_{\mathrm{TB}}$ with $s_D = s_0$. For every $D \in \{2^k, 3 \cdot 2^k\}$, the closed-loop condition has a unique starting state $s_0(m)$ for every magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$, defining an energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ gives the spherical tail-biting codebook and its antipodal double:
 \begin{align}
   \mathcal{C}_{\mathrm{TB}}(D, K_{\max}) &:= \Bigl\{u \in \mathcal{T}_{\mathrm{TB}} : \|u\|_2^2 \le \frac{D + 8 K_{\max}}{4}\Bigr\}, \label{eq:ctb}\\
   \mathcal{C}^*(D, K_{\max}) &:= \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max}). \label{eq:cstar}
 \end{align}
 
-Three consequences follow (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~invertibility of $I+M$ and $I+M+M^2$ suffices for all $D \in \{2^k, 3 \cdot 2^k\}$; (ii)~closing the loop restores cyclic symmetry and removes the boundary distortion spike; and (iii)~codebook size depends solely on $K_{\max}$ (independent of state count $S$), while antipodal disjointness $\mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset$ doubles the codebook at zero bit cost via the stored scale sign.
+Three key properties follow (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~closing the loop restores cyclic symmetry and removes the boundary spike; (ii)~codebook size depends only on $K_{\max}$, independent of state count $S$; and (iii)~because $\mathcal{C}_{\mathrm{TB}}$ and $-\mathcal{C}_{\mathrm{TB}}$ are disjoint, flipping the stored scalar scale sign doubles the codebook at zero extra bit cost.
 
 \subsection{Certified Dual-Bound Cyclic Decoding}\label{sec:dualsplit}
-Naively finding the nearest closed loop in $\mathcal{C}^*$ requires $2S$ independent $D$-step Viterbi passes (one per sign $\sigma \in \{\pm 1\}$ and starting state $s$). To avoid this $O(SD)$ search without losing optimality, we cut the loop at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$ and price the two open halves with a shared midpoint potential $\phi(\sigma, u)$ that cancels on every valid closed loop. Writing $d_1(\sigma, s, u)$ and $d_2(\sigma, u, s)$ for the minimum squared costs on $[0, M_{\mathrm{mid}})$ and $[M_{\mathrm{mid}}, D)$, decoupling the two halves gives the \emph{dual-split lower bound}:
-\begin{equation}\label{eq:dualsplit_lb}
-\begin{aligned}
-  L_\phi(\sigma, s) :={}& \min_{u}\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) \\
-  &+ \min_{v}\bigl(d_2(\sigma, v, s) - \phi(\sigma, v)\bigr).
-\end{aligned}
-\end{equation}
-
-Because $\phi$ cancels whenever $u = v$, $L_\phi(\sigma, s)$ lower-bounds every closed-loop cost (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}) and evaluates all $2S$ loops in two half-passes. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current feasible upper bound $U$) is safely pruned, certifying $(1+\delta)$-optimality for all $\delta \ge 0$. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ loops are pruned ($2.46$ verified per vector, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
+Naively finding the nearest closed loop in $\mathcal{C}^*$ requires running $2S$ separate $D$-step Viterbi searches (one per sign $\sigma \in \{\pm 1\}$ and starting state $s$). Instead, we cut the loop in half at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$ and price the two open halves with a shared midpoint potential $\phi$ that cancels on every valid closed loop (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}). Evaluating both halves once produces a valid lower bound $L_\phi(\sigma, s)$ for all $2S$ loops simultaneously. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current best feasible cost $U$) is pruned without losing $(1+\delta)$-optimality. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ loops are pruned ($2.46$ verified per vector, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
 
 \subsection{Ball Encoding and Fixed-Slot Gibbs-rANS}\label{sec:codec}
 \begin{figure*}[t]
@@ -267,9 +262,9 @@ Because $\phi$ cancels whenever $u = v$, $L_\phi(\sigma, s)$ lower-bounds every 
   \label{fig:mechanism}
   \vspace{-4pt}
 \end{figure*}
-Because the ball size $|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})|$ depends only on $K_{\max}$, STCQuant hits any real target rate $R > 0$ at $1/D$-bit granularity by picking the largest $K_{\max}$ with $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$ via exponentially tilted FFT convolution ($<10^{-10}$~bit error). To encode a rotated vector $y \in \mathbb{R}^D$ onto ball radius $R_{\max} := \sqrt{(D + 8K_{\max})/4}$, ball-constrained Viterbi reduces by triangular-energy gauge equivalence to a monotone one-dimensional radial search over $\alpha > 0$. For globally exact offline search, bisection on $\alpha \in [0, R_{\max}/\|y\|_2]$ locates the highest-alignment feasible codeword $u_\sigma \in \mathcal{C}_{\mathrm{TB}}$. For online GPU serving, a single zero-synchronization pass at the parameter-free concentration radius $\alpha_1(y) = \sqrt{(2K_{\max} - \sqrt{2D})}/\|y\|_2$ with dual-seam boundary pinning ($W{=}4\nu$ forward/backward steps) closes $100\%$ of cycles in one pass, lands over $94\%$ of antipodal vectors inside the ball immediately, and resolves the remaining overflow tail in-kernel via strictly contracting energy-ratio retries (Appendix~\ref{app:rans}).
+Because codebook size depends only on $K_{\max}$, STCQuant hits any target rate $R > 0$ at $1/D$-bit granularity by choosing the largest $K_{\max}$ within the bit budget. To project a rotated vector $y \in \mathbb{R}^D$ onto the ball, ball-constrained Viterbi reduces to a 1D radial scale search: exact bisection offline, or a single zero-synchronization pass on GPU that closes $100\%$ of loops and resolves the small overflow tail in-kernel (Appendix~\ref{app:rans}).
 
-In principle, the magnitude sequence $m = (|2u|-1)/2$ can be indexed with zero rate overhead via Schalkwijk enumerative coding~\cite{schalkwijk1972algorithm}, but unranking requires $RD$-bit big-integer arithmetic and a $D \times K_{\max}$ table. To achieve fast fixed-width integer decoding without big integers, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB 1D maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
+While the magnitude sequence $m$ can in principle be indexed at zero overhead via enumerative coding~\cite{schalkwijk1972algorithm}, unranking requires slow $RD$-bit big-integer arithmetic. For fast GPU decoding, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
 
 \begin{lemmabox}{Deterministic Fixed-Slot 32-Bit Gibbs-rANS}{lem:gibbs_rans}{proof:lem_rans}
 For every $m \in \mathbb{Z}_{\ge 0}^D$ with $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ and quantized frequencies $f_a \ge 1$ ($\sum_a f_a = Q$) satisfying $f_a L \le x_{\mathrm{ren}} Q$, integer rANS is bijective and obeys
@@ -544,12 +539,12 @@ In a rate-$1/2$ systematic feedback Ungerboeck trellis with memory $\nu \ge 1$ a
 \begin{equation}\label{eq:app_trellis_step}
   s' \;=\; \mathsf{shift}(s) \oplus y_0(s)\, a \oplus b\, b_{\mathrm{tap}} \;\in\; \mathbb{F}_2^\nu,
 \end{equation}
-where $\mathsf{shift}(s) = \lfloor s / 2 \rfloor$ shifts the $\nu$-bit state right by one bit. Since the two outgoing cosets $\{y_0(s), 2+y_0(s)\}$ contain one Type-A coset ($\{0,3\}$) and one Type-B coset ($\{1,2\}$), any magnitude $m_t \in \mathbb{Z}_{\ge 0}$ with Type-A/B indicator $\tau(m_t) := \mathbf{1}[(2m_t+1) \bmod 8 \in \{3,5\}] \in \mathbb{F}_2$ uniquely fixes the branch bit $b_t = y_0(s_t) \oplus \tau(m_t)$. Substituting $b_t$ into~\eqref{eq:app_trellis_step} gives the $\mathbb{F}_2$-affine recursion~\eqref{eq:affine_recurrence}:
-\[
+where $\mathsf{shift}(s) = \lfloor s / 2 \rfloor$ shifts the $\nu$-bit state right by one bit. Since the two outgoing cosets $\{y_0(s), 2+y_0(s)\}$ contain one Type-A coset ($\{0,3\}$) and one Type-B coset ($\{1,2\}$), any magnitude $m_t \in \mathbb{Z}_{\ge 0}$ with Type-A/B indicator $\tau(m_t) := \mathbf{1}[(2m_t+1) \bmod 8 \in \{3,5\}] \in \mathbb{F}_2$ uniquely fixes the branch bit $b_t = y_0(s_t) \oplus \tau(m_t)$. Substituting $b_t$ into~\eqref{eq:app_trellis_step} gives the $\mathbb{F}_2$-affine recursion
+\begin{equation}\label{eq:affine_recurrence}
   s_{t+1} \;=\; M s_t \oplus \tau(m_t)\, b_{\mathrm{tap}},
   \qquad
   M s := \mathsf{shift}(s) \oplus y_0(s)\,(a \oplus b_{\mathrm{tap}}).
-\]
+\end{equation}
 For all three deployed trellises, direct computation confirms that both $I + M$ and $I + M + M^2$ are invertible over $\mathbb{F}_2$:
 \begin{itemize}
   \item $\nu{=}4$ ($S{=}16$): octal polynomials $(h_0, h_1) = (027, 016)$,
@@ -597,7 +592,11 @@ By Lemma~\ref{lem:bijection}, $\|u\|_2^2 \le (D + 8K_{\max})/4$ holds if and onl
 \end{proof}
 
 \begin{applemmabox}{Dual-Bound Cyclic Pruning Certificate}{lem:dualsplit}
-Negating $z \mapsto -z$ maps cosets bijectively via $c \mapsto 3-c$. For every midpoint potential $\phi : \{\pm 1\} \times \mathbb{F}_2^\nu \to \mathbb{R}$ and every pair $(\sigma, s)$, the dual-split bound~\eqref{eq:dualsplit_lb} satisfies $L_\phi(\sigma, s) \le C(\sigma, s)$, with equality whenever the two half-minimizers in~\eqref{eq:dualsplit_lb} agree ($u^* = v^*$). For any tolerance $\delta \ge 0$, if a feasible upper bound $U$ satisfies $U \le C(\sigma, s)$ on every verified pair $(\sigma, s) \in E$ and $U \le (1+\delta) L_\phi(\sigma, s)$ on every pruned pair $(\sigma, s) \notin E$, then
+Negating $z \mapsto -z$ maps cosets bijectively via $c \mapsto 3-c$. Writing $d_1(\sigma, s, u)$ and $d_2(\sigma, u, s)$ for the minimum squared costs on $[0, M_{\mathrm{mid}})$ and $[M_{\mathrm{mid}}, D)$, define for any midpoint potential $\phi : \{\pm 1\} \times \mathbb{F}_2^\nu \to \mathbb{R}$ the dual-split lower bound
+\begin{equation}\label{eq:dualsplit_lb}
+  L_\phi(\sigma, s) := \min_u\bigl(d_1(\sigma, s, u) + \phi(\sigma, u)\bigr) + \min_v\bigl(d_2(\sigma, v, s) - \phi(\sigma, v)\bigr).
+\end{equation}
+Then $L_\phi(\sigma, s) \le C(\sigma, s)$ for every pair $(\sigma, s)$, with equality whenever the two half-minimizers in~\eqref{eq:dualsplit_lb} agree ($u^* = v^*$). For any tolerance $\delta \ge 0$, if a feasible upper bound $U$ satisfies $U \le C(\sigma, s)$ on every verified pair $(\sigma, s) \in E$ and $U \le (1+\delta) L_\phi(\sigma, s)$ on every pruned pair $(\sigma, s) \notin E$, then
 \[
   U \;\le\; (1 + \delta) \min_{\sigma \in \{\pm 1\},\, s \in \mathbb{F}_2^\nu} C(\sigma, s).
 \]
@@ -780,7 +779,7 @@ where $B_x(a, b) = \int_0^x t^{a-1}(1-t)^{b-1}\,dt$ is the incomplete Beta funct
 Under optimal MSE scaling $s_{\mathrm{mse}}$, a unit vector at geodesic angle $\psi \in [0, \pi/2]$ from its nearest antipodal codebook direction incurs squared error $\sin^2 \psi$. By spherical rearrangement on $S^{D-1}$, replacing the $2^{RD+1}$ Voronoi cells with congruent spherical caps of radius $\psi^*$ covering the same total surface area lower-bounds $\mathbb{E}[\sin^2 \psi]$ by $\mathbb{E}[\sin^2 \psi \mid \psi \le \psi^*]$. Substituting $t = \sin^2 \psi$ into the spherical surface measure $\propto \sin^{D-2}\psi\,d\psi = \tfrac{1}{2} t^{(D-3)/2}(1-t)^{-1/2}\,dt$ gives cap area fraction $\tfrac{1}{2} I_{x^*}(\tfrac{D-1}{2}, \tfrac{1}{2}) = 2^{-(RD+1)}$ at $x^* = \sin^2 \psi^*$ and conditional expectation $B_{x^*}(\tfrac{D+1}{2}, \tfrac{1}{2}) / B_{x^*}(\tfrac{D-1}{2}, \tfrac{1}{2})$.
 \end{proof}
 
-\begin{table}[h]
+\begin{table}[htb]
   \centering
   \scriptsize
   \setlength{\tabcolsep}{6.0pt}
