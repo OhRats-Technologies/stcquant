@@ -198,9 +198,9 @@ where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell a
 
 \paragraph{Contributions.} We close both factors in~\eqref{eq:gap_factorization} at full dimension $D$ without lookup tables or offline calibration:
 \begin{enumerate}
-  \item \textbf{Spherical tail-biting trellis codebook (Section~\ref{sec:main}):} An exact energy-preserving bijection onto closed-loop trellis paths whose ball cardinality is independent of state count $S$, removing the $t{=}0$ boundary distortion spike, doubling the codebook via free antipodal symmetry, and certifying exact or $(1+\delta)$-optimal cyclic decoding (Theorem~\ref{thm:main}; detailed proofs in Appendix~\ref{app:thm1}).
-  \item \textbf{Fast GPU decompression and optimal scaling (Sections~\ref{sec:codec}--\ref{sec:scaling}):} We replace big-integer enumerative unranking with a deterministic 32-bit fixed-slot Gibbs-rANS codec (Lemma~\ref{lem:gibbs_rans}) fused directly with $O(D)$ trellis reconstruction and zero-materialization FlashDecode, paired with rational optimal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}).
-  \item \textbf{Empirical validation (Section~\ref{sec:experiments}):} Across Gaussian vectors, OpenAI3-1536 retrieval, 8K--16K Qwen3-4B and Llama-3.1-8B KV caches, and RTX~3090 latency benchmarks, STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB while outperforming modern 2025--2026 rotated quantizers in both distortion and GPU decode latency.
+  \item \textbf{Spherical tail-biting codebook (Section~\ref{sec:main}):} A closed-loop trellis bijection onto a $D$-dimensional Euclidean ball with exact, certified cyclic decoding (Theorem~\ref{thm:main}).
+  \item \textbf{Fused GPU codec and optimal scaling (Sections~\ref{sec:codec}--\ref{sec:scaling}):} Deterministic 32-bit Gibbs-rANS decompression fused into zero-materialization FlashDecode, paired with closed-form scaling, rate allocation, and key-norm preservation.
+  \item \textbf{Empirical validation (Section~\ref{sec:experiments}):} Across synthetic, retrieval, and long-context LLM KV-cache benchmarks, STCQuant approaches finite-$D$ spherical limits while outperforming rotated baselines in both distortion and GPU decode speed.
 \end{enumerate}
 
 % ==============================================================================
