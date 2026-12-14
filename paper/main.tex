@@ -1,4 +1,5 @@
 \documentclass[10pt,twocolumn]{article}
+\pdfsuppresswarningpagegroup=1
 
 \usepackage[margin=0.72in,top=0.88in,bottom=0.72in,headheight=26pt,headsep=10pt,columnsep=0.25in]{geometry}
 \usepackage[T1]{fontenc}
@@ -127,7 +128,11 @@
 
 \onecolumn
 \thispagestyle{plain}
-\vspace*{-24pt}
+\vspace*{-34pt}
+  \noindent\href{https://ohrats.party}{\raisebox{-0.26\height}{\includegraphics[height=16pt]{figures/ohrats_logo.pdf}}\hspace{5pt}{\normalsize\sffamily\bfseries\color[HTML]{2C221E}OhRats Technologies}}\par
+  \vspace{3pt}
+  \noindent{\color[HTML]{64748B}\rule{\textwidth}{0.6pt}}\par
+  \vspace{8pt}
   \begin{center}
     {\Large\bfseries STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes\par}
     \vspace{5pt}
@@ -136,25 +141,27 @@
       \small University of Ottawa \;\textbar\; OhRats Technologies & \small University of Ottawa \;\textbar\; OhRats Technologies \\
       \small\texttt{abert036@uottawa.ca} & \small\texttt{nspre041@uottawa.ca}
     \end{tabular}\par
-    \vspace{4pt}
+    \vspace{5pt}
+    {\small\raisebox{-0.2\height}{\includegraphics[height=10pt]{figures/github_icon.pdf}}\hspace{5pt}\href{https://github.com/OhRats-Technologies/stcquant}{\texttt{\color[HTML]{1D4ED8}https://github.com/OhRats-Technologies/stcquant}}\par}
+    \vspace{3pt}
     {\footnotesize\textit{Preprint. Work in progress.}\par}
   \end{center}
-  \vspace{2pt}
+  \vspace{1pt}
   \begin{list}{}{\leftmargin=1.4em \rightmargin=1.4em \topsep=2pt \parsep=0pt}
     \item\relax
     \small
     \noindent\textbf{Abstract.}\;
     We introduce \textsc{STCQuant}, an online, lookup-table-free vector quantizer for high-dimensional embeddings and Transformer key-value (KV) caches. Prior algebraic quantizers face a structural trade-off between packing and shaping: low-dimensional lattices such as $E_8$ partition vectors into small blocks with faceted boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but still factors into one-dimensional marginals and forfeits spherical shaping. STCQuant resolves both limits by aligning half-integer Ungerboeck cosets with $\mathbb{F}_2$-invertible tail-biting trellises, mapping nonnegative integer sequences bijectively onto a $D$-dimensional Euclidean ball. This unifies full-$D$ trellis packing and spherical shaping at any real rate with zero calibration, paired with exact cyclic decoding, fixed-slot Gibbs-rANS coding, and optimal per-vector scaling. On Gaussian vectors ($D{=}128, R{=}5$), STCQuant reaches within $+0.086$~dB of the finite-$D$ spherical-cap lower bound. Against modern rotated quantizers (TurboQuant, PolarQuant, Extended RaBitQ, Nested $E_8$, and KVarN), it cuts 1536D retrieval error $1.8\times$ below rotated Nested $E_8$ (and up to $2.8\times$ below Extended RaBitQ) at $4$~bits/coord, and cuts 8K LLM KV-cache KL up to $3.8\times$ at matched bit budgets. On GPU, zero-materialization FlashDecode surpasses uncompressed FP16 SDPA latency by up to $1.58\times$ at $32\text{K}$ context.
   \end{list}
-  \vspace{2pt}
+  \vspace{1pt}
   \begin{center}
-    \includegraphics[width=0.96\textwidth]{figures/fig_hero_bounds.pdf}
+    \includegraphics[width=0.95\textwidth]{figures/fig_hero_bounds.pdf}
   \end{center}
   \vspace{-6pt}
   {\captionsetup{hypcap=false}
   \captionof{figure}{\textbf{Distortion vs.\ Theoretical Bounds ($d{=}1536$, $N{=}2048$ unit-norm vectors).} All baselines use their optimal configuration for $d{=}1536$. \textbf{(a)}~Unbiased inner-product error $D_{\mathrm{prod}}$: STCQuant tracks the $\frac{1}{d}4^{-b}$ floor and outperforms all baselines across $b \in \{1,\dots,5\}$. \textbf{(b)}~Mean squared error $D_{\mathrm{mse}}$: STCQuant stays within $1.06\times$ of the Shannon bound $4^{-b}$.}
   \label{fig:hero}}
-  \vspace{4pt}
+  \vspace{3pt}
   \begin{theorembox}{STCQuant: Exact Spherical Tail-Biting Codebook}{thm:main}{proof:thm1}
     \setlength{\abovedisplayskip}{3.5pt}
     \setlength{\belowdisplayskip}{3.5pt}
@@ -166,9 +173,6 @@
     \]
     with cardinality independent of state count $S$, shift-invariant coordinate distortion, and $(1+\delta)$-optimal cyclic decoding for all $\delta \ge 0$.
   \end{theorembox}
-  \vfill
-  \noindent\rule{2.2in}{0.4pt}\par\vspace{3pt}
-  {\footnotesize\noindent\textbf{Code:} \url{https://github.com/OhRats-Technologies/stcquant}\par}
 \clearpage
 \twocolumn
 \pagestyle{fancy}
