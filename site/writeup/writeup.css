@@ -45,11 +45,11 @@ a:hover { border-bottom-color: var(--stc-accent); }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid var(--or-border-soft); border-radius: 6px; background: transparent; color: var(--or-text); cursor: pointer; padding: 0; }
 .icon-btn:hover { background: var(--or-surface-hover); border-color: var(--or-border); }
 
-.wrap { max-width: 1060px; margin: 0 auto; padding: clamp(2rem, 5vw, 3.8rem) clamp(1.25rem, 4vw, 2.5rem) 5rem; }
+.wrap { max-width: 1220px; margin: 0 auto; padding: clamp(2rem, 5vw, 3.8rem) clamp(1.25rem, 4vw, 2.5rem) 5rem; }
 .back-link { display: inline-flex; align-items: center; gap: 0.4rem; font-family: var(--font-mono); font-size: 0.85rem; color: var(--or-text-muted); border-bottom: 0; margin-bottom: 1.8rem; }
 .back-link:hover { color: var(--or-text); }
 .meta-date { font-family: var(--font-mono); font-size: 0.84rem; color: var(--or-text-muted); margin-bottom: 0.65rem; }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 2.8rem; align-items: start; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 3rem; align-items: start; }
 h1.title { margin: 0 0 0.75rem; font-size: clamp(2.1rem, 4vw, 3.1rem); font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; }
 .authors { font-size: 0.95rem; color: var(--or-text-muted); margin: 0 0 1.5rem; }
 .authors strong { color: var(--or-text); font-weight: 600; }
@@ -61,14 +61,14 @@ h1.title { margin: 0 0 0.75rem; font-size: clamp(2.1rem, 4vw, 3.1rem); font-weig
 .quick-links a:hover { border-color: var(--stc-accent); color: var(--stc-accent); }
 .quick-links .badge { font-family: var(--font-mono); font-size: 0.68rem; color: var(--stc-accent); }
 
-.article { max-width: 68ch; font-size: 1.05rem; line-height: 1.75; }
-.article > * + * { margin-top: 1.2rem; }
-.article .lede { font-size: 1.16rem; line-height: 1.65; color: var(--or-text); font-weight: 450; }
+.article { max-width: 100%; font-size: 1.06rem; line-height: 1.78; }
+.article > * + * { margin-top: 1.25rem; }
+.article .lede { font-size: 1.18rem; line-height: 1.65; color: var(--or-text); font-weight: 450; }
 .article h2 { margin-top: 2.75rem; padding-top: 1.25rem; border-top: 1px solid var(--or-border-soft); font-size: clamp(1.35rem, 2.2vw, 1.65rem); font-weight: 700; letter-spacing: -0.025em; line-height: 1.25; }
 .article ul { padding-left: 1.35rem; display: grid; gap: 0.55rem; }
 .article li::marker { color: var(--stc-accent); }
 .article code { font-family: var(--font-mono); font-size: 0.86em; padding: 0.14em 0.4em; border-radius: 4px; background: color-mix(in srgb, var(--or-border) 10%, var(--or-surface)); }
-.article pre { margin: 1.25rem 0; padding: 1rem 1.15rem; border: 1px solid var(--or-border-soft); border-left: 3px solid var(--stc-accent); border-radius: 6px; background: var(--or-surface); overflow-x: auto; font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.55; }
+.article pre { margin: 1.25rem 0; padding: 1rem 1.2rem; border: 1px solid var(--or-border-soft); border-radius: 6px; background: var(--or-surface); overflow-x: auto; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.55; }
 .article pre code { background: transparent; padding: 0; }
 
 figure.fig { margin: 1.85rem 0; padding: 0.9rem; border: 1px solid var(--or-border-soft); border-radius: 8px; background: var(--or-surface); }
