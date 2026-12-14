@@ -223,7 +223,7 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
   \vspace{-4pt}
 \end{figure}
 
-Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: almost all grid volume sits in empty corners outside the inscribed ball. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
+Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: almost all grid volume sits in empty corners outside the inscribed ball. To pack codewords tightly across all $D$ coordinates without lookup tables or small low-dimensional blocks, trellis-coded quantization (TCQ) walks a finite-state machine across coordinates, yet standard TCQ still uses independent 1D coordinate ranges and forfeits spherical shaping. Restricting a trellis directly to a $D$-dimensional sphere would naively require counting valid paths through the state graph; we avoid this by aligning the trellis cosets so that coordinate magnitudes decouple from signs, making total squared energy depend only on an integer magnitude sequence.
 
 Each coordinate is quantized onto the shifted half-integer grid $u_t = \pm(m_t + \tfrac{1}{2})$ with integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$, whose squared energy depends only on $m_t$:
 \begin{equation}\label{eq:tri_energy}
