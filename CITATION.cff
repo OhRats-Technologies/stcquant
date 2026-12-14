@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use STCQuant in your research or software, please cite it as below."
+title: "STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes"
+type: software
+authors:
+  - family-names: "Nogueira"
+    given-names: "Fernando"
+    affiliation: "University of Ottawa / OhRats Technologies"
+  - family-names: "Sprenger"
+    given-names: "Noah"
+    affiliation: "University of Ottawa / OhRats Technologies"
+repository-code: "https://github.com/OhRats-Technologies/stcquant"
+url: "https://stcquant.ohrats.party/"
+license: Apache-2.0
+year: 2026
