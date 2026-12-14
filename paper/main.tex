@@ -11,7 +11,7 @@
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{multirow}
-\usepackage{xcolor}
+\usepackage[table]{xcolor}
 \usepackage{tcolorbox}
 \tcbuselibrary{breakable}
 \usepackage{hyperref}
@@ -29,6 +29,7 @@
 \definecolor{lemmabg}{HTML}{F5F7FC}
 \definecolor{thmcrimson}{HTML}{6E0D14}
 \definecolor{thmbg}{HTML}{FDF6F6}
+\newcommand{\hl}{\cellcolor{lemmabg}}
 
 \hypersetup{
   colorlinks=true,
@@ -368,8 +369,8 @@ Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode 
     TurboQuant-MSE (Haar) & $0.54$~ms ($121.4\text{M/s}$) & $0.48$~ms ($137.0\text{M/s}$) & $1.23$~ms ($3.33\text{M/s}$) & $1.14$~ms ($3.60\text{M/s}$) \\
     PolarQuant (Haar, $L{=}7/9$) & $0.95$~ms ($69.0\text{M/s}$) & $1.19$~ms ($55.2\text{M/s}$) & $1.57$~ms ($2.61\text{M/s}$) & $1.73$~ms ($2.36\text{M/s}$) \\
     Nested $E_8$ (fused 2-RHT) & $3.48$~ms ($18.8\text{M/s}$) & $0.18$~ms ($369.8\text{M/s}$) & $2.74$~ms ($1.49\text{M/s}$) & $0.19$~ms ($21.5\text{M/s}$) \\
-    STCQuant ($S{=}16$, Gibbs-rANS) & $10.89$ raw / $106.2$~ms & $\mathbf{1.12}$~ms ($58.3\text{M/s}$) & $2.28$ raw / $35.0$~ms & $1.25$~ms ($3.27\text{M/s}$) \\
-    STCQuant ($S{=}64$, Gibbs-rANS) & $15.02$ raw / $155.6$~ms & $\mathbf{1.16}$~ms ($56.5\text{M/s}$) & $4.70$ raw / $45.6$~ms & $\mathbf{1.01}$~ms ($4.04\text{M/s}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant ($S{=}16$, Gibbs-rANS)} & $10.89$ raw / $106.2$~ms & $\mathbf{1.12}$~ms ($58.3\text{M/s}$) & $2.28$ raw / $35.0$~ms & $1.25$~ms ($3.27\text{M/s}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant ($S{=}64$, Gibbs-rANS)} & $15.02$ raw / $155.6$~ms & $\mathbf{1.16}$~ms ($56.5\text{M/s}$) & $4.70$ raw / $45.6$~ms & $\mathbf{1.01}$~ms ($4.04\text{M/s}$) \\
     \bottomrule
   \end{tabular}
 \end{table*}
@@ -391,15 +392,11 @@ Table~\ref{tab:openai3} and Figure~\ref{fig:rd_retrieval} report unbiased inner-
   \scriptsize
   \setlength{\tabcolsep}{4.5pt}
   \renewcommand{\arraystretch}{0.88}
-  \caption{OpenAI3-1536 unbiased inner-product retrieval ($100\text{K}$ database / $1\text{K}$ queries, scale $s^*(\infty)$).}
+  \caption{OpenAI3-1536 unbiased inner-product retrieval at $R{=}4$ ($100\text{K}$ database / $1\text{K}$ queries, scale $s^*(\infty)$).}
   \label{tab:openai3}
   \begin{tabular}{@{}lccccccc@{}}
     \toprule
     \textbf{Method} & \textbf{Exact $R$} & \textbf{$K_{\max}$} & \textbf{10-Seed Haar $D_{\mathrm{prod}}$} & \textbf{Haar R@1} & \textbf{Haar R@10} & \textbf{High-IP Bias} & \textbf{$H_3 \otimes H_{512}$ $D_{\mathrm{prod}}$} \\
-    \midrule
-    STCQuant ($S{=}64$) & $0.9993$ & $530$ & $\mathbf{2.340\mathrm{e}{-4} \pm 8.0\mathrm{e}{-8}}$ & $\mathbf{80.63\%}$ & $99.92\%$ & $-2.23\mathrm{e}{-6}$ & $\mathbf{2.341\mathrm{e}{-4}}$ \\
-    STCQuant ($S{=}64$) & $2.0000$ & $2{,}701$ & $\mathbf{4.582\mathrm{e}{-5} \pm 1.6\mathrm{e}{-8}}$ & $\mathbf{91.06\%}$ & $\mathbf{100.0\%}$ & $+5.25\mathrm{e}{-6}$ & $\mathbf{4.583\mathrm{e}{-5}}$ \\
-    STCQuant ($S{=}64$) & $3.0000$ & $11{,}382$ & $\mathbf{1.086\mathrm{e}{-5} \pm 6.9\mathrm{e}{-9}}$ & $\mathbf{95.56\%}$ & $\mathbf{100.0\%}$ & $-2.17\mathrm{e}{-6}$ & $\mathbf{1.086\mathrm{e}{-5}}$ \\
     \midrule
     $\text{TurboQuant}_{\text{prod}}$ & $4.0000$ & --- & $3.503\mathrm{e}{-5}$ & $91.70\%$ & $99.90\%$ & $-2.71\mathrm{e}{-5}$ & --- \\
     PolarQuant ($L{=}4, +s_{\mathrm{ip}}$) & $3.8750$ & --- & $2.117\mathrm{e}{-5} \pm 2.3\mathrm{e}{-8}$ & $93.81\%$ & $100.0\%$ & $-2.42\mathrm{e}{-6}$ & --- \\
@@ -407,7 +404,7 @@ Table~\ref{tab:openai3} and Figure~\ref{fig:rd_retrieval} report unbiased inner-
     PolarQuant ($L{=}9, +s_{\mathrm{ip}}$) & $4.0254$ & --- & $6.183\mathrm{e}{-6} \pm 3.9\mathrm{e}{-9}$ & $96.34\%$ & $100.0\%$ & $+7.96\mathrm{e}{-7}$ & --- \\
     TurboQuant-MSE ($+s_{\mathrm{ip}}$) & $4.0104$ & --- & $6.154\mathrm{e}{-6} \pm 5.5\mathrm{e}{-9}$ & $96.47\%$ & $100.0\%$ & $+6.34\mathrm{e}{-6}$ & --- \\
     Rotated Nested $E_8$ ($+s_{\mathrm{ip}}$) & $4.0000$ & --- & $4.807\mathrm{e}{-6} \pm 2.5\mathrm{e}{-9}$ & $96.99\%$ & $97.14\%$ & $\approx 0$ & --- \\
-    STCQuant ($S{=}64$) & $4.0000$ & $46{,}107$ & $\mathbf{2.677\mathrm{e}{-6} \pm 1.6\mathrm{e}{-9}}$ & $\mathbf{97.36\%}$ & $\mathbf{100.0\%}$ & $-7.29\mathrm{e}{-7}$ & $\mathbf{2.677\mathrm{e}{-6}}$ \\
+    \rowcolor{lemmabg} \textbf{STCQuant ($S{=}64$)} & $4.0000$ & $46{,}107$ & $\mathbf{2.677\mathrm{e}{-6} \pm 1.6\mathrm{e}{-9}}$ & $\mathbf{97.36\%}$ & $\mathbf{100.0\%}$ & $-7.29\mathrm{e}{-7}$ & $\mathbf{2.677\mathrm{e}{-6}}$ \\
     \bottomrule
   \end{tabular}
 \end{table*}
@@ -435,14 +432,14 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, uncalibrated STCQuant ($
       & PolarQuant ($L{=}7$, +center) & $3.109$ & $0.07163$ & $10.867$ & $0.04937$ & $2.702$ \\
       & Rotated Nested $E_8$ (+center) & $3.098$ & $0.05056$ & $10.490$ & --- & --- \\
       & KVarN (3b) & $3.250$ & $0.04087$ & $10.645$ & $0.03494$ & $2.724$ \\
-      & STCQuant ($S{=}64$, uniform) & $3.090$ & $\mathbf{0.03194}$ & $10.279$ & $\mathbf{0.02196}$ & $2.642$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $3.090$ & \hl $\mathbf{0.03194}$ & \hl $10.279$ & \hl $\mathbf{0.02196}$ & \hl $2.642$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.17006$ & $11.642$ & $0.12284$ & $2.755$ \\
       & TurboQuant-Outlier (32@5b+96@3b) & $3.750$ & $0.03989$ & $10.528$ & $0.02746$ & $2.699$ \\
       & PolarQuant ($L{=}7$) & $3.602$ & $0.19579$ & $11.498$ & $0.10481$ & $2.786$ \\
       & PolarQuant ($L{=}7$, +center) & $3.602$ & $0.03770$ & $10.625$ & $0.02342$ & $2.744$ \\
       & Rotated Nested $E_8$ (+center) & $3.556$ & $0.01802$ & $10.426$ & --- & --- \\
-      & STCQuant ($S{=}64$, uniform) & $3.551$ & $\mathbf{0.01153}$ & $10.410$ & $\mathbf{0.00897}$ & $2.698$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $3.551$ & \hl $\mathbf{0.01153}$ & \hl $10.410$ & \hl $\mathbf{0.00897}$ & \hl $2.698$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-MSE (4b) & $4.125$ & $0.07017$ & $10.477$ & $0.03954$ & $2.668$ \\
       & TurboQuant-MSE (4b, +center) & $4.125$ & $0.02296$ & $10.421$ & $0.01513$ & $2.737$ \\
@@ -450,26 +447,26 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, uncalibrated STCQuant ($
       & PolarQuant ($L{=}7$, +center) & $4.102$ & $0.01966$ & $10.573$ & $0.01380$ & $2.730$ \\
       & Rotated Nested $E_8$ (+center) & $4.107$ & $0.01087$ & $10.437$ & --- & --- \\
       & KVarN (4b) & $4.250$ & $0.01056$ & $10.394$ & $0.00678$ & $2.693$ \\
-      & STCQuant ($S{=}64$, uniform) & $4.102$ & $\mathbf{0.00611}$ & $10.343$ & $\mathbf{0.00487}$ & $2.685$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $4.102$ & \hl $\mathbf{0.00611}$ & \hl $10.343$ & \hl $\mathbf{0.00487}$ & \hl $2.685$ \\
     \midrule
     \multirow{15}{*}{Llama-3.1-8B}
       & TurboQuant-MSE (3b) & $3.125$ & $0.05925$ & $8.204$ & $0.05048$ & $2.947$ \\
       & PolarQuant ($L{=}7$) & $3.109$ & $0.06126$ & $8.234$ & $0.05370$ & $2.958$ \\
       & Rotated Nested $E_8$ (+center) & $3.070$ & $0.03559$ & $7.932$ & --- & --- \\
       & KVarN (3b) & $3.250$ & $0.02947$ & $7.899$ & $0.02734$ & $2.879$ \\
-      & STCQuant ($S{=}64$, uniform) & $3.066$ & $\mathbf{0.02096}$ & $7.832$ & $\mathbf{0.01703}$ & $2.866$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $3.066$ & \hl $\mathbf{0.02096}$ & \hl $7.832$ & \hl $\mathbf{0.01703}$ & \hl $2.866$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-Outlier (32@4b+96@3b) & $3.500$ & $0.03320$ & $7.960$ & $0.02851$ & $2.910$ \\
       & TurboQuant-Outlier (32@5b+96@3b) & $3.750$ & $0.01922$ & $7.810$ & $0.01813$ & $2.880$ \\
       & PolarQuant ($L{=}7$) & $3.602$ & $0.02988$ & $7.926$ & $0.02764$ & $2.914$ \\
       & Rotated Nested $E_8$ (+center) & $3.607$ & $0.01533$ & $7.792$ & --- & --- \\
-      & STCQuant ($S{=}64$, uniform) & $3.590$ & $\mathbf{0.00893}$ & $7.717$ & $\mathbf{0.00864}$ & $2.861$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $3.590$ & \hl $\mathbf{0.00893}$ & \hl $7.717$ & \hl $\mathbf{0.00864}$ & \hl $2.861$ \\
       \cmidrule(lr){2-7}
       & TurboQuant-MSE (4b) & $4.125$ & $0.01354$ & $7.774$ & $0.01260$ & $2.875$ \\
       & PolarQuant ($L{=}7$) & $4.102$ & $0.01394$ & $7.767$ & $0.01248$ & $2.867$ \\
       & Rotated Nested $E_8$ (+center) & $4.010$ & $0.00839$ & $7.726$ & --- & --- \\
       & KVarN (4b) & $4.250$ & $0.00643$ & $7.708$ & $0.00642$ & $2.859$ \\
-      & STCQuant ($S{=}64$, uniform) & $4.004$ & $\mathbf{0.00534}$ & $7.706$ & $\mathbf{0.00495}$ & $2.849$ \\
+      & \hl \textbf{STCQuant ($S{=}64$, uniform)} & \hl $4.004$ & \hl $\mathbf{0.00534}$ & \hl $7.706$ & \hl $\mathbf{0.00495}$ & \hl $2.849$ \\
     \bottomrule
   \end{tabular}
 \end{table*}
@@ -522,10 +519,10 @@ Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU
     KVarN 2b (dequant + SDPA) & $36$ ($2.250$) & $2.562$~ms & $0.2458$ & $0.0611$ / $10.891$ & $370.2\,\mu\text{s}$ & $731.1\,\mu\text{s}$ ($0.48\times$) \\
     KVarN 3b (dequant + SDPA) & $52$ ($3.250$) & $>2.56$~ms & $0.0450$ & $0.0068$ / $10.438$ & --- & $>731\,\mu\text{s}$ \\
     \midrule
-    STCQuant 2-Sym ($R{=}1.75, M_{\mathrm{cap}}{=}5$) & $\mathbf{36}$ ($\mathbf{2.250}$) & $\mathbf{0.542}$~ms & $\mathbf{0.0978}$ & $\mathbf{0.0553}$ / $\mathbf{10.681}$ & $223.2\,\mu\text{s}$ & $407.6\,\mu\text{s}$ ($\mathbf{1.54\times}$) \\
-    STCQuant 2-Sym ($R{=}2.00, M_{\mathrm{cap}}{=}6$) & $\mathbf{40}$ ($\mathbf{2.500}$) & $\mathbf{0.237}$~ms & $\mathbf{0.0686}$ & $\mathbf{0.0299}$ / $\mathbf{10.673}$ & $215.0\,\mu\text{s}$ & $395.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
-    STCQuant 2-Sym ($R{=}2.40, M_{\mathrm{cap}}{=}8$) & $\mathbf{48}$ ($\mathbf{3.000}$) & $\mathbf{0.275}$~ms & $\mathbf{0.0390}$ & $0.0151$ / $\mathbf{10.425}$ & $216.1\,\mu\text{s}$ & $396.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
-    STCQuant 2-Sym (uncapped $R{=}2.00$) & $48$ ($3.000$) & $0.411$/$0.640$~ms & $0.0687$ & $0.0393$ / $10.700$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ ($\mathbf{1.16\times}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant 2-Sym ($R{=}1.75, M_{\mathrm{cap}}{=}5$)} & $\mathbf{36}$ ($\mathbf{2.250}$) & $\mathbf{0.542}$~ms & $\mathbf{0.0978}$ & $\mathbf{0.0553}$ / $\mathbf{10.681}$ & $223.2\,\mu\text{s}$ & $407.6\,\mu\text{s}$ ($\mathbf{1.54\times}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant 2-Sym ($R{=}2.00, M_{\mathrm{cap}}{=}6$)} & $\mathbf{40}$ ($\mathbf{2.500}$) & $\mathbf{0.237}$~ms & $\mathbf{0.0686}$ & $\mathbf{0.0299}$ / $\mathbf{10.673}$ & $215.0\,\mu\text{s}$ & $395.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant 2-Sym ($R{=}2.40, M_{\mathrm{cap}}{=}8$)} & $\mathbf{48}$ ($\mathbf{3.000}$) & $\mathbf{0.275}$~ms & $\mathbf{0.0390}$ & $0.0151$ / $\mathbf{10.425}$ & $216.1\,\mu\text{s}$ & $396.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
+    \rowcolor{lemmabg} \textbf{STCQuant 2-Sym (uncapped $R{=}2.00$)} & $48$ ($3.000$) & $0.411$/$0.640$~ms & $0.0687$ & $0.0393$ / $10.700$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ ($\mathbf{1.16\times}$) \\
     \bottomrule
   \end{tabular}}
 \end{table*}
