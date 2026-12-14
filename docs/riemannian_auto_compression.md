@@ -247,16 +247,21 @@ Extending Riemannian auto-compression from dense models (`Qwen3-4B`) to sparse M
    - Row-energy `AM/GM = 1.01x` (`0.005` bpw) and coordinate/SVD `AM/GM = 1.08x` (`0.06` bpw). Engram rows are already near-isotropic Gaussian spheres, so STCQuant's spherical trellis (`D=256`, `nu=6`) is near-Shannon-optimal per vector (`1.5b -> 4.08 GB` at `8.77 dB` SNR; **`2.0b -> 5.36 GB`** at `11.82 dB` SNR, **`2.15x` smaller** than `IQ4_NL`; `2.5b -> 6.64 GB` at `14.85 dB`; `3.0b -> 7.92 GB` at `17.88 dB`).
    - Because Engram rows are indexed by vocabulary token ID with Zipf frequency $p_v$, `engram_zipf_waterfilling_optimal` proves exact expected distortion reduction $\mathrm{AM}(p) / \mathrm{GM}(p) = 1 / (V \cdot \mathrm{GM}(p))$ over uniform coding. At Zipf $\alpha = 1.0$, $V = 248\text{K}$, $\mathrm{AM}/\mathrm{GM} = H_V / e \approx 4.78\times$ (`+1.13` bpw / `+6.80 dB` free token-weighted SNR gain).
 
-### All-VRAM Residency Breakthrough on a Single 24 GB RTX 3090
+### Measured Raw-BF16 Frontier on Official `Qwen/Qwen4-35B-A3B` (Modal H200, Zero External Data)
 
-Stock Speed-King (`19.28 GB` `IQ4_XS` Core + `11.52 GB` `IQ4_NL` Engram + `0.50 GB` MTP = **`31.30 GB`**) overflows a 24 GB RTX 3090 by `7.3 GB`, forcing Engram into host RAM over PCIe. Under MoE + Zipf-Engram KKT water-filling (analytical projection calibrated to the measured `Qwen3-4B` scaling law `c_p * kappa = 1.87`, combined with measured Engram STCQuant bytes):
+Measured directly on official raw BF16 **`Qwen/Qwen4-35B-A3B`** (`113.6 GB` total; raw BF16 teacher: `WT103 PPL = 5.4449`, `GSM8K PPL = 1.2257`; zero-dataset self-sampled `1,024` tokens from $p_\theta$ -> self-sampled `40 x 256` routing `AM/GM = 1.838x` median / `2.648x` max + 40 per-layer $2048 \times 2048$ $H_{\text{self}}$ Cholesky LDLQ; results in `benchmarks/results/qwen4_35b_raw_bf16_frontier.json`):
 
-| Target Top-$p$ (`0.9`) | MoE Core (35B, proj.) | Engram (20.48B, meas. STCQuant) | MTP (`q4_0`, meas.) | **Total Footprint** | RTX 3090 24 GB Headroom |
-| :--- | ---: | ---: | ---: | ---: | :--- |
-| `50%` | `5.34 GB` | `3.92 GB` | `0.50 GB` | **`9.76 GB`** | `+14.2 GB` free |
-| `75%` | `7.04 GB` | `4.47 GB` | `0.50 GB` | **`12.01 GB`** | `+12.0 GB` free |
-| **`90%`** | **`9.93 GB`** | **`5.40 GB`** | **`0.50 GB`** | **`15.84 GB`** | **`+8.2 GB` free (all-VRAM, zero PCIe)** |
-| **`95%`** | **`12.07 GB`** | **`6.11 GB`** | **`0.50 GB`** | **`18.68 GB`** | **`+5.3 GB` free (all-VRAM, zero PCIe)** |
-| `99%` | `16.90 GB` | `7.75 GB` | `0.50 GB` | **`25.15 GB`** | `-1.2 GB` (borderline) |
+| Point | MoE Core (35B, meas.) | + Engram (20.5B) + MTP | WT103 PPL (`5.445` BF16) | WT103 KL | WT103 Top-$p$ | GSM8K PPL (`1.226` BF16) | GSM8K Top-1 | GSM8K Top-$p$ |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `R1.25` | **`8.21 GB`** | `12.39 GB` | `10.066` | `0.8845` | `79.74%` | `1.510` | `91.11%` | `92.12%` |
+| `R1.50` | **`8.99 GB`** | `13.81 GB` | `8.542` | `0.6727` | `86.32%` | `1.404` | `92.18%` | `93.71%` |
+| **`R2.00`** | **`10.79 GB`** | **`16.89 GB`** | **`6.895`** | **`0.3972`** | **`91.30%`** | **`1.315`** | **`94.82%`** | **`96.91%`** |
+| **`R2.50`** | **`12.59 GB`** | **`19.34 GB`** | **`6.164`** | **`0.2626`** | **`94.50%`** | **`1.296`** | **`95.31%`** | **`97.60%`** |
+| `R3.00` | `14.48 GB` | `21.86 GB` | `5.886` | `0.1618` | `96.46%` | `1.242` | `97.02%` | `98.72%` |
+| `R3.50` | `16.44 GB` | `25.10 GB` | `5.652` | `0.1059` | `97.60%` | `1.236` | `97.41%` | `99.04%` |
+
+**Measured Silicon Decode Speed (`Qwen4-35B-A3B`, all 40 active layers = `2.328B` active weights = `0.655 GB/tok` at `2.25` bpw):**
+* **RTX 3090 `Zero-LDS SWAR-DP4A` (`patches/stc2_swar_dp4a.cu`):** `B=1` `4.78 ms` (`209 tok/s`), `B=4` `5.38 ms` (`743 tok/s` batched / **`650 tok/s`** single-user `MTP-4` $E=3.5$), `B=8` `6.22 ms` (**`1,287 tok/s`** batched / **`885 tok/s`** single-user Tree spec $E=5.5$).
+* **Portable CPU-only `SSSE3 pshufb` 3-Plane Walsh-LUT (`patches/stc2_cpu_ssse3.cpp`, `-O3 -mssse3 -fopenmp`, Ivy Bridge `i5-3570` compatible, `cosine = 0.999924`):** `4 threads` `238.3 ms` (**`4.20 tok/s`**), `8 threads` `126.3 ms` (**`7.92 tok/s`**). Fits `R2.00` Core (`10.79 GB`) 100% inside a 16 GB DDR3 PC (`mmap` Engram on SSD).
 
 ![Qwen4-35B-A3B KKT Water-Filling Frontier & All-VRAM Residency](figures/qwen4_35b_a3b_frontier.png)
