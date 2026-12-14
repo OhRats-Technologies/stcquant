@@ -448,18 +448,36 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
 \end{table*}
 
 \paragraph{Autoregressive Drift and Zero-Materialization FlashDecode vs.\ KVarN.}\label{sec:exp_kvarn}
-\begin{figure*}[t]
+\begin{figure}[t]
   \centering
-  \includegraphics[width=0.95\textwidth]{figures/fig_kvarn_systems.pdf}
+  \includegraphics[width=\columnwidth]{figures/fig_kvarn_norm.pdf}
   \vspace{-4pt}
-  \caption{\textbf{Magnitude control, long-context KL drift, and FlashDecode latency vs.\ KVarN~\cite{muller2026kvarn}.} \textbf{(a)}~Per-token key norm error on $552{,}960$ Qwen3-4B keys ($4\text{K}$ WikiText-103): affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) achieves exact $0.000$ norm error on $99.0\%$ of keys ($247\times$ lower mean error than KVarN). \textbf{(b)}~1K--16K Qwen3-4B pseudo-decode KL accumulation ($S{=}128, R{=}128$, 1K-token rolling window): single-pass zero-sync STCQuant 2b ($0.0509$ cumulative KL) tracks exact bisection ($0.0494$) closely and cuts cumulative drift $1.46\times$ below KVarN 2b ($0.0741$) and $1.98\times$ below KIVI 2b ($0.1008$). \textbf{(c)}~Idle-GPU RTX~3090 GQA-4 FlashDecode latency ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16): unified exact STCQuant ($48$~B/vec) beats both KVarN 2b ($2.44\times$) and native FP16 SDPA ($1.16\times$) at $32\text{K}$ context.}
-  \label{fig:kvarn}
+  \caption{\textbf{Per-token key norm error} across $552{,}960$ Qwen3-4B keys (4K WikiText-103). Closed-form affine scaling ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) hits exact $0.000$ error on $99.0\%$ of keys ($247\times$ lower mean error than KVarN~\cite{muller2026kvarn}).}
+  \label{fig:kvarn_norm}
   \vspace{-4pt}
-\end{figure*}
+\end{figure}
 
-Figure~\ref{fig:kvarn}(a)--(b) compares STCQuant against KVarN's 8-iteration dual-scale normalization under the chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. Across $552{,}960$ Qwen3-4B keys, affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) eliminates key magnitude drift on $99.0\%$ of tokens without iterative Sinkhorn balancing while keeping total MSE $1.56\times$ lower than KVarN. Over $1\text{K}$--$16\text{K}$ context rollout, both exact bisection and single-pass zero-sync STCQuant 2b maintain roughly $1.5\times$ lower cumulative KL than KVarN 2b and $2\times$ lower than KIVI 2b; on 8K WikiText-103 and 4K GSM8K, STCQuant cuts KL $1.6\times$--$2.5\times$ below KVarN 2b.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_kvarn_drift.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Long-context KL drift} on 1K--16K Qwen3-4B pseudo-decode ($S{=}128, R{=}128$, 1K-token rolling window). Single-pass STCQuant tracks exact bisection closely and cuts cumulative drift $1.46\times$ below KVarN 2b and $1.98\times$ below KIVI 2b.}
+  \label{fig:kvarn_drift}
+  \vspace{-4pt}
+\end{figure}
 
-Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} report deployed GPU latency and exact matched-byte quality on RTX~3090. Replacing 16-step bisection with the zero-sync single-pass encoder cuts 128-token encode latency from $14.60$~ms to $0.237$--$0.640$~ms ($4.0\times$--$10.8\times$ faster than KVarN, CUDA-Graph safe). Given only a target GPU byte budget $B_{\mathrm{target}}$, a parameter-free Pareto solver automatically chooses the optimal coset-clamped alphabet cap and energy budget $(M_{\mathrm{cap}}^*, K_{\max}^*)$ under the tight 16-bit word-renormalization ceiling (formulation in Appendix~\ref{app:rans}). Paired with zero-bit norm-preserving key scaling ($s_{\mathrm{norm}}$), deployed STCQuant beats KVarN at matched or smaller GPU footprints across the entire frontier ($2.5\times$--$3.8\times$ lower NMSE at $36$--$40$~B/vec, and lower NMSE and perplexity than KVarN~3b at $48$~B vs.\ $52$~B/vec) while surpassing uncompressed FP16 SDPA at $32\text{K}$ context ($1.16\times$--$1.58\times$).
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_kvarn_flashdecode.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{RTX~3090 GQA-4 FlashDecode latency} ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16). Unified exact STCQuant ($48$~B/vec) beats both KVarN 2b ($2.44\times$) and uncompressed FP16 SDPA ($1.16\times$) at $32\text{K}$ context.}
+  \label{fig:kvarn_flash}
+  \vspace{-4pt}
+\end{figure}
+
+Figures~\ref{fig:kvarn_norm} and~\ref{fig:kvarn_drift} compare STCQuant against KVarN's 8-iteration dual-scale normalization under the chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. Across $552{,}960$ Qwen3-4B keys, affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) eliminates key magnitude drift on $99.0\%$ of tokens without iterative Sinkhorn balancing while keeping total MSE $1.56\times$ lower than KVarN. Over $1\text{K}$--$16\text{K}$ context rollout, both exact bisection and single-pass zero-sync STCQuant 2b maintain roughly $1.5\times$ lower cumulative KL than KVarN 2b and $2\times$ lower than KIVI 2b; on 8K WikiText-103 and 4K GSM8K, STCQuant cuts KL $1.6\times$--$2.5\times$ below KVarN 2b.
+
+Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU latency and exact matched-byte quality on RTX~3090. Replacing 16-step bisection with the zero-sync single-pass encoder cuts 128-token encode latency from $14.60$~ms to $0.237$--$0.640$~ms ($4.0\times$--$10.8\times$ faster than KVarN, CUDA-Graph safe). Given only a target GPU byte budget $B_{\mathrm{target}}$, a parameter-free Pareto solver automatically chooses the optimal coset-clamped alphabet cap and energy budget $(M_{\mathrm{cap}}^*, K_{\max}^*)$ under the tight 16-bit word-renormalization ceiling (formulation in Appendix~\ref{app:rans}). Paired with zero-bit norm-preserving key scaling ($s_{\mathrm{norm}}$), deployed STCQuant beats KVarN at matched or smaller GPU footprints across the entire frontier ($2.5\times$--$3.8\times$ lower NMSE at $36$--$40$~B/vec, and lower NMSE and perplexity than KVarN~3b at $48$~B vs.\ $52$~B/vec) while surpassing uncompressed FP16 SDPA at $32\text{K}$ context ($1.16\times$--$1.58\times$).
 
 \begin{table*}[t]
   \centering

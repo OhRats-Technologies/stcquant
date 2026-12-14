@@ -324,25 +324,21 @@ fig.savefig(OUT / "fig_rate_distortion_limits.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
-# Figure 4 (Two-Column, Section 5.4): KVarN & FlashDecode Systems Comparison
-#   (a) Qwen3-4B per-token key norm-error density (log-scale)
-#   (b) Qwen3-4B 1K--16K pseudo-decode KL accumulation (1K-token window)
-#   (c) RTX 3090 4K--32K GQA-4 FlashDecode latency
+# Figures 4, 5, 6 (Single-Column, Section 5.3): Separate KVarN & FlashDecode Plots
 # ==============================================================================
 norm_hist = json.loads((RES / "kvarn_fig1b_norm_hist_3090.json").read_text())
 accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
 flash = json.loads((RES / "flashdecode_vs_kvarn_3090.json").read_text())
 
-fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(7.25, 2.38), dpi=300)
-
-# --- Panel (a): Key Norm-Error Density ---
+# --- Figure 4: Key Norm-Error Density ---
+fig, ax1 = plt.subplots(figsize=(3.35, 2.22), dpi=300)
 edges = np.array(norm_hist["bin_edges"], dtype=float)
 centers = 0.5 * (edges[:-1] + edges[1:])
 bin_w = edges[1] - edges[0]
 n_keys = float(norm_hist["n_key_vectors"])
 
 
-def plot_log_density(ax, key, label, color, lw=1.35, ls="-", zorder=3, alpha=0.92):
+def plot_log_density(ax, key, label, color, lw=1.4, ls="-", zorder=3, alpha=0.92):
     counts = np.array(norm_hist["methods"][key]["hist_counts"], dtype=float)
     dens = counts / (n_keys * bin_w)
     mask = dens > 0
@@ -355,38 +351,42 @@ m_kvarn = norm_hist["methods"]["kvarn_2b"]["mean_abs_norm_err"]
 m_aff = norm_hist["methods"]["stcquant_exact_2b_aff"]["mean_abs_norm_err"]
 exact_pct = norm_hist.get("affine_exact_root_pct", 99.0)
 
-plot_log_density(ax1, "kivi_2b", f"KIVI 2b ($\\bar{{e}}={m_kivi:.2f}$)", "#D97706", lw=1.15, ls=":", zorder=2)
-plot_log_density(ax1, "kvarn_2b", f"KVarN 2b ($\\bar{{e}}={m_kvarn:.2f}$)", "#9333EA", lw=1.35, ls="--", zorder=3)
-plot_log_density(ax1, "stcquant_exact_2b_aff", f"STCQuant ($\\bar{{e}}={m_aff:.3f}$)", "#1D4ED8", lw=1.75, ls="-", zorder=6)
+plot_log_density(ax1, "kivi_2b", f"KIVI 2b ($\\bar{{e}}={m_kivi:.2f}$)", "#D97706", lw=1.2, ls=":", zorder=2)
+plot_log_density(ax1, "kvarn_2b", f"KVarN 2b ($\\bar{{e}}={m_kvarn:.2f}$)", "#9333EA", lw=1.4, ls="--", zorder=3)
+plot_log_density(ax1, "stcquant_exact_2b_aff", f"STCQuant ($\\bar{{e}}={m_aff:.3f}$)", "#1D4ED8", lw=1.85, ls="-", zorder=6)
 
 ax1.axvline(0.0, color="#1D4ED8", lw=0.9, ls="-.", zorder=4, alpha=0.55)
 ax1.annotate(
     f"{exact_pct:.1f}% exact $0.000$\n($p_{{99}} = 0.000$)",
-    xy=(0.7, 1.55), xytext=(16.0, 0.16),
-    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.18"),
-    fontsize=5.2, color="#1D4ED8", fontweight="bold", ha="center",
+    xy=(0.7, 1.55), xytext=(15.5, 0.16),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.9, connectionstyle="arc3,rad=0.18"),
+    fontsize=6.2, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
-ax1.set_title("(a) Key Norm-Error Density", fontweight="bold", fontsize=8.4)
+ax1.set_title("Key Norm-Error Density (Qwen3-4B)", fontweight="bold", fontsize=8.8)
 ax1.set_xlabel("$\\|\\hat{K}_t\\|_2 - \\|K_t\\|_2$")
 ax1.set_ylabel("Density (log)")
 ax1.set_xlim(-28.0, 28.0)
 ax1.set_ylim(2.0e-6, 75.0)
 ax1.set_xticks([-20, -10, 0, 10, 20])
-ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=4.6, handlelength=1.1, borderpad=0.20, labelspacing=0.18)
+ax1.legend(loc="upper left", frameon=True, framealpha=0.94, fontsize=5.8, handlelength=1.3, borderpad=0.28, labelspacing=0.22)
+fig.tight_layout()
+fig.savefig(OUT / "fig_kvarn_norm.pdf", bbox_inches="tight")
+plt.close(fig)
 
-# --- Panel (b): 1K--16K KL Accumulation (1K-token rolling window) ---
+# --- Figure 5: 1K--16K KL Accumulation ---
+fig, ax2 = plt.subplots(figsize=(3.35, 2.22), dpi=300)
 unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
 chunk_size = 128
-win_chunks = 8  # 8 * 128 = 1024 tokens
-tok_x = np.arange(win_chunks, 129) * chunk_size / 1024.0  # 1.0K .. 16.0K
+win_chunks = 8
+tok_x = np.arange(win_chunks, 129) * chunk_size / 1024.0
 ckpts_k = np.array([1, 2, 4, 8, 12, 16], dtype=float)
 
 accum_specs = [
-    ("kivi_2b", "KIVI 2b", "#D97706", ":", "s", 1.15, 3, accum["methods"]["kivi_2b"]),
-    ("kvarn_2b", "KVarN 2b", "#9333EA", "--", "D", 1.35, 4, accum["methods"]["kvarn_2b"]),
-    ("unified_exact", "STCQuant 2b (1-pass)", "#0D9488", "-.", "^", 1.40, 5, unified["qwen3_16k_kl"]),
-    ("stcquant_exact_2b", "STCQuant 2b (exact)", "#1D4ED8", "-", "o", 1.75, 6, accum["methods"]["stcquant_exact_2b"]),
+    ("kivi_2b", "KIVI 2b", "#D97706", ":", "s", 1.2, 3, accum["methods"]["kivi_2b"]),
+    ("kvarn_2b", "KVarN 2b", "#9333EA", "--", "D", 1.4, 4, accum["methods"]["kvarn_2b"]),
+    ("unified_exact", "STCQuant (1-pass)", "#0D9488", "-.", "^", 1.45, 5, unified["qwen3_16k_kl"]),
+    ("stcquant_exact_2b", "STCQuant (exact)", "#1D4ED8", "-", "o", 1.85, 6, accum["methods"]["stcquant_exact_2b"]),
 ]
 
 for key, label, color, ls, mk, lw, zo, src in accum_specs:
@@ -394,28 +394,32 @@ for key, label, color, ls, mk, lw, zo, src in accum_specs:
     win_kl = np.convolve(ckls, np.ones(win_chunks) / win_chunks, mode="valid")
     ax2.plot(tok_x, win_kl, ls=ls, color=color, lw=lw, zorder=zo, label=label)
     ckpt_vals = [src["checkpoints"][str(int(k * 1024))]["window_1k_kl"] for k in ckpts_k]
-    ax2.scatter(ckpts_k, ckpt_vals, marker=mk, s=16, color=color, zorder=zo + 1)
+    ax2.scatter(ckpts_k, ckpt_vals, marker=mk, s=18, color=color, zorder=zo + 1)
 
 cum_kv = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
 cum_uni = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
 ax2.annotate(
     f"{cum_kv / cum_uni:.2f}$\\times$ lower\ncum. KL vs KVarN",
     xy=(16.0, unified["qwen3_16k_kl"]["checkpoints"]["16384"]["window_1k_kl"]),
-    xytext=(10.2, 0.017),
-    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.14"),
-    fontsize=5.6, color="#1D4ED8", fontweight="bold", ha="center",
+    xytext=(10.2, 0.020),
+    arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.9, connectionstyle="arc3,rad=0.14"),
+    fontsize=6.2, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
-ax2.set_title("(b) 1K\u201316K KL Accumulation", fontweight="bold", fontsize=8.4)
+ax2.set_title("1K\u201316K KL Accumulation (Qwen3-4B)", fontweight="bold", fontsize=8.8)
 ax2.set_xlabel("Context length (K tokens)")
 ax2.set_ylabel("1K-window KL divergence")
 ax2.set_xlim(0.5, 16.7)
-ax2.set_ylim(0.0, 0.188)
+ax2.set_ylim(0.0, 0.192)
 ax2.set_xticks([1, 4, 8, 12, 16])
 ax2.set_xticklabels(["1K", "4K", "8K", "12K", "16K"])
-ax2.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.94, fontsize=4.75, columnspacing=0.55, handlelength=1.25, borderpad=0.25)
+ax2.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.94, fontsize=5.6, columnspacing=0.6, handlelength=1.35, borderpad=0.28)
+fig.tight_layout()
+fig.savefig(OUT / "fig_kvarn_drift.pdf", bbox_inches="tight")
+plt.close(fig)
 
-# --- Panel (c): 4K--32K GQA-4 FlashDecode Latency (RTX 3090) ---
+# --- Figure 6: 4K--32K GQA-4 FlashDecode Latency ---
+fig, ax3 = plt.subplots(figsize=(3.35, 2.22), dpi=300)
 fd = flash["gqa4_flashdecode"]
 ctx_labels = ["4k", "8k", "16k", "32k"]
 x_idx = np.arange(len(ctx_labels))
@@ -424,34 +428,31 @@ lat_kvarn = [fd[c]["kvarn_2b_e2e_us"] for c in ctx_labels]
 lat_fp16 = [fd[c]["fp16_sdpa_us"] for c in ctx_labels]
 lat_2sym = [fd[c]["stc_2sym_wt_46B_us"] for c in ctx_labels]
 
-ax3.plot(x_idx, lat_kvarn, "s--", color="#9333EA", lw=1.35, ms=4.0, zorder=3,
+ax3.plot(x_idx, lat_kvarn, "s--", color="#9333EA", lw=1.4, ms=4.2, zorder=3,
          label="KVarN 2b (dequant+SDPA)")
-ax3.plot(x_idx, lat_fp16, "v:", color="#475569", lw=1.35, ms=4.2, zorder=4,
+ax3.plot(x_idx, lat_fp16, "v:", color="#475569", lw=1.4, ms=4.4, zorder=4,
          label="Native FP16 SDPA")
-ax3.plot(x_idx, lat_2sym, "o-", color="#1D4ED8", lw=1.85, ms=4.6, zorder=6,
-         label="STCQuant (2-Sym, 48B)")
+ax3.plot(x_idx, lat_2sym, "o-", color="#1D4ED8", lw=1.9, ms=4.8, zorder=6,
+         label="STCQuant (48B)")
 
 ax3.annotate(
     "", xy=(3.08, lat_2sym[-1] + 8.0), xytext=(3.08, lat_kvarn[-1] - 8.0),
-    arrowprops=dict(arrowstyle="<->", color="#1D4ED8", lw=0.9),
+    arrowprops=dict(arrowstyle="<->", color="#1D4ED8", lw=0.95),
 )
-ax3.text(3.00, 515.0, f"{fd['32k']['exact_2sym_vs_kvarn']:.2f}$\\times$",
+ax3.text(2.98, 520.0, f"{fd['32k']['exact_2sym_vs_kvarn']:.2f}$\\times$ vs KVarN",
+         fontsize=6.2, color="#1D4ED8", fontweight="bold", ha="right", va="center")
+ax3.text(2.98, 455.0, f"({fd['32k']['exact_2sym_vs_fp16']:.2f}$\\times$ vs FP16)",
          fontsize=5.8, color="#1D4ED8", fontweight="bold", ha="right", va="center")
-ax3.text(3.00, 462.0, "vs KVarN",
-         fontsize=5.3, color="#1D4ED8", fontweight="bold", ha="right", va="center")
-ax3.text(3.00, 408.0, f"({fd['32k']['exact_2sym_vs_fp16']:.2f}$\\times$ vs FP16)",
-         fontsize=5.0, color="#1D4ED8", fontweight="bold", ha="right", va="center")
 
-ax3.set_title("(c) GQA-4 FlashDecode (RTX 3090)", fontweight="bold", fontsize=8.4)
+ax3.set_title("GQA-4 FlashDecode Latency (RTX 3090)", fontweight="bold", fontsize=8.8)
 ax3.set_xlabel("Context length")
 ax3.set_ylabel("Decode latency ($\\mu$s)")
 ax3.set_xticks(x_idx)
 ax3.set_xticklabels(["4K", "8K", "16K", "32K"])
 ax3.set_xlim(-0.2, 3.28)
 ax3.set_ylim(0.0, 795.0)
-ax3.legend(loc="upper left", frameon=True, framealpha=0.94, fontsize=5.0, handlelength=1.35, borderpad=0.28, labelspacing=0.26)
-
-fig.tight_layout(w_pad=1.2)
-fig.savefig(OUT / "fig_kvarn_systems.pdf", bbox_inches="tight")
+ax3.legend(loc="upper left", frameon=True, framealpha=0.94, fontsize=5.8, handlelength=1.4, borderpad=0.28, labelspacing=0.26)
+fig.tight_layout()
+fig.savefig(OUT / "fig_kvarn_flashdecode.pdf", bbox_inches="tight")
 plt.close(fig)
-print("Generated all 4 publication figures cleanly!")
+print("Generated all 6 publication figures cleanly!")
