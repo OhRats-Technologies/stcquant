@@ -107,70 +107,72 @@ def style_axes(ax: plt.Axes, horizontal_grid: bool = True) -> None:
 
 
 # ==============================================================================
-# 01: Faster and Smaller KV Caches (Pareto Capacity vs. Decode Speed)
+# 01: Better Quality and Faster Decode (16K LLM Quality vs. 32K Decode Speed)
 # ==============================================================================
 def make_01_pareto() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
     fig.subplots_adjust(left=0.095, right=0.94, top=0.825, bottom=0.145)
     style_axes(ax, horizontal_grid=True)
 
+    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
+    accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
+
     g32 = flash["gqa4_flashdecode"]["32k"]
     fp16_us = g32["fp16_sdpa_us"]
     kvarn_us = g32["kvarn_2b_e2e_us"]
     exact_us = g32["stc_2sym_wt_46B_us"]
 
-    fp16_pt = (1.00, 1.00)
-    kvarn_pt = (256.0 / 36.0, fp16_us / kvarn_us)
-    stc_pt = (256.0 / 48.0, fp16_us / exact_us)
+    kv_kl = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
+    stc_kl = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
 
-    xlim = (0.35, 8.20)
-    ylim = (0.25, 1.48)
+    kvarn_pt = (kv_kl, fp16_us / kvarn_us)
+    stc_pt = (stc_kl, fp16_us / exact_us)
+
+    # Inverted X-axis so RIGHT = BETTER quality (lower 16K KL), UP = FASTER decode
+    xlim = (0.088, 0.038)
+    ylim = (0.28, 1.46)
     ax.set_xlim(*xlim)
     ax.set_ylim(*ylim)
 
-    # Subtle green tint in upper-right dominance quadrant (> 1.0x capacity & > 1.0x speed)
+    # Subtle green tint in upper dominance zone (> 1.0x FP16 speed)
     quad = patches.Rectangle(
-        (1.0, 1.0), xlim[1] - 1.0, ylim[1] - 1.0,
+        (xlim[1], 1.0), xlim[0] - xlim[1], ylim[1] - 1.0,
         facecolor=GREEN, alpha=0.06, edgecolor="none", zorder=0,
     )
     ax.add_patch(quad)
 
     # Dashed 1.0x FP16 reference line
-    ax.axhline(1.0, color=MUTED, ls="--", lw=1.25, alpha=0.75, zorder=1)
-    ax.text(8.05, 1.025, "1.0× FP16", fontsize=13.5, color=MUTED, ha="right", va="bottom")
+    ax.axhline(1.0, color=MUTED, ls="--", lw=1.25, alpha=0.78, zorder=1)
+    ax.text(0.0865, 1.025, "Uncompressed FP16 (1.0× speed)", fontsize=13.5, color=MUTED, ha="left", va="bottom")
 
     # Markers
-    ax.scatter([fp16_pt[0]], [fp16_pt[1]], s=210, color=GRAY, marker="o",
-               edgecolor=BG, linewidth=1.6, zorder=5)
-    ax.scatter([kvarn_pt[0]], [kvarn_pt[1]], s=240, color=CRIMSON, marker="X",
+    ax.scatter([kvarn_pt[0]], [kvarn_pt[1]], s=260, color=CRIMSON, marker="X",
                edgecolor=BG, linewidth=1.4, zorder=5)
-    ax.scatter([stc_pt[0]], [stc_pt[1]], s=720, color=TERRACOTTA, marker="*",
+    ax.scatter([stc_pt[0]], [stc_pt[1]], s=740, color=TERRACOTTA, marker="*",
                edgecolor=BG, linewidth=1.3, zorder=6)
 
     # Direct, unboxed labels
     ax.text(
-        fp16_pt[0] + 0.22, fp16_pt[1] - 0.06, "FP16",
-        fontsize=16, fontweight="bold", color=MUTED, ha="left", va="top", zorder=7,
+        kvarn_pt[0] - 0.0022, kvarn_pt[1],
+        f"KVarN 2b\n{kv_kl:.3f} KL · {kvarn_pt[1]:.2f}× speed",
+        fontsize=15.5, fontweight="bold", color=CRIMSON,
+        ha="left", va="center", linespacing=1.25, zorder=7,
     )
     ax.text(
-        kvarn_pt[0] - 0.30, kvarn_pt[1], "KVarN",
-        fontsize=16, fontweight="bold", color=CRIMSON, ha="right", va="center", zorder=7,
-    )
-    ax.text(
-        stc_pt[0] - 0.36, stc_pt[1] + 0.03,
-        f"STCQuant\n{stc_pt[0]:.1f}× capacity · {stc_pt[1]:.2f}× speed",
+        stc_pt[0] + 0.0028, stc_pt[1] + 0.02,
+        f"STCQuant (5.3× smaller)\n{stc_kl:.3f} KL · {stc_pt[1]:.2f}× FP16 speed",
         fontsize=17, fontweight="bold", color=TERRACOTTA,
         ha="right", va="center", linespacing=1.25, zorder=7,
     )
 
-    ax.set_xticks([1, 2, 3, 4, 5, 6, 7, 8])
-    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{int(x)}×"))
+    ax.set_xticks([0.08, 0.07, 0.06, 0.05, 0.04])
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.2f}"))
     ax.set_yticks([0.4, 0.7, 1.0, 1.3])
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:.1f}×"))
-    ax.set_xlabel("KV-Cache Capacity (× FP16)", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("Decode Speed (× FP16)", fontsize=15, labelpad=10, color=INK)
+    ax.set_xlabel("16K Context KL Divergence (lower is better →)", fontsize=15, labelpad=10, color=INK)
+    ax.set_ylabel("32K Decode Speed (× FP16)", fontsize=15, labelpad=10, color=INK)
 
-    add_editorial_frame(fig, "Faster and Smaller KV Caches")
+    add_editorial_frame(fig, "Higher Quality and Faster Than FP16")
     fig.savefig(OUT / "01_pareto.png", dpi=125)
     plt.close(fig)
 
