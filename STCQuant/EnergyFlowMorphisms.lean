@@ -544,4 +544,109 @@ theorem recursive_self_compression_fixed_point {κ ρ R₂ KL₂ KL_tot : ℝ}
       linarith
   exact hsq.trans hKL2_le
 
+/-! ### 8. Tiled Packed GEMM: Batched Walsh Correctness, Split-K Additivity,
+    Orthogonal Staging, and Traffic Pareto Dominance -/
+
+/-- **Row-batched Walsh GEMM correctness**: one packed weight set `(s, a, b)` serves
+every activation row `r` identically. For each row, the signed trellis dot product
+`∑ t, boolSign (s t) * mag4 (a t, b t) * X r t` equals the same 4-plane factorization
+as the batch-1 GEMV (`walsh_signed_dot_factorization`) applied to that row. Hence a
+batched kernel that loads each packed word once and applies it to `S` activation
+rows (row-batched Walsh LUT, or a packed-tile GEMM in warp-per-row form) computes
+exactly the per-row quantized GEMM, with the 4 Walsh coefficients applied once per
+row (4 scalar multiplies per row, independent of `K`). -/
+theorem walsh_batched_gemm_eq {ι σ : Type*} [Fintype ι]
+    (m₀ m₁ m₂ m₃ : ℝ) (s a b : ι → Bool) (X : σ → ι → ℝ) (r : σ) :
+    let c₀ := (m₀ + m₁ + m₂ + m₃) / 4
+    let c₁ := (m₀ - m₁ + m₂ - m₃) / 4
+    let c₂ := (m₀ + m₁ - m₂ - m₃) / 4
+    let c₃ := (m₀ - m₁ - m₂ + m₃) / 4
+    (∑ t : ι, boolSign (s t) * mag4 m₀ m₁ m₂ m₃ (a t) (b t) * X r t) =
+      c₀ * (∑ t : ι, boolSign (s t) * X r t) +
+      c₁ * (∑ t : ι, boolSign (xor (s t) (a t)) * X r t) +
+      c₂ * (∑ t : ι, boolSign (xor (s t) (b t)) * X r t) +
+      c₃ * (∑ t : ι, boolSign (xor (xor (s t) (a t)) (b t)) * X r t) :=
+  walsh_signed_dot_factorization m₀ m₁ m₂ m₃ s a b (X r)
+
+/-- **Split-K additivity (tiled GEMM core)**: a dot product over any index set splits
+exactly over a subset and its complement. Iterating this binary split over a partition
+of the `K` axis certifies that tiled/split-K kernels, which accumulate partial dots
+over `K`-tiles and add them, compute the identical full quantized GEMM as a single
+monolithic pass, for every tile partition. -/
+theorem dot_sum_split {ι : Type*} [Fintype ι] [DecidableEq ι]
+    (x w : ι → ℝ) (s : Finset ι) :
+    (∑ t ∈ s, x t * w t) + (∑ t ∈ sᶜ, x t * w t) = ∑ t, x t * w t :=
+  Finset.sum_add_sum_compl s _
+
+/-- **General orthogonal dot invariance**: any orthogonal transform `G` (`Gᵀ * G = 1`)
+preserves dot products identically. Instantiated at the block-128 RHT, this certifies
+that computing the activation-side RHT inside kernel staging (fused transform) yields
+the identical dot product as a separate transform pass: `<Tx, Tw> = <x, w>` depends
+only on orthogonality, not on where the transform is evaluated. -/
+theorem orthogonal_dot_invariance {n : Type*} [Fintype n] [DecidableEq n]
+    (G : Matrix n n ℝ) (hG : Gᵀ * G = 1) (x y : n → ℝ) :
+    dotProduct (G.mulVec x) (G.mulVec y) = dotProduct x y := by
+  rw [Matrix.dotProduct_mulVec, ← Matrix.mulVec_transpose, Matrix.mulVec_mulVec, hG,
+    Matrix.one_mulVec]
+
+/-- **Residual gauge absorption (input side)**: for orthogonal gauge `G`, a linear map
+`W` acting on the original-basis activation `x` equals the absorbed map `W * Gᵀ`
+acting on the gauged activation `G x`, identically. This certifies eliminating online
+input transforms by storing the residual stream in the gauged basis (e.g. composite
+$Q_{butterfly}$ composed with block-128 RHT, identical for all residual-input
+projections within a layer). -/
+theorem gauge_absorb_input {n : Type*} [Fintype n] [DecidableEq n]
+    (G W : Matrix n n ℝ) (hG : Gᵀ * G = 1) (x : n → ℝ) :
+    (W * Gᵀ).mulVec (G.mulVec x) = W.mulVec x := by
+  calc (W * Gᵀ).mulVec (G.mulVec x)
+      = ((W * Gᵀ) * G).mulVec x := by rw [Matrix.mulVec_mulVec]
+    _ = (W * (Gᵀ * G)).mulVec x := by rw [Matrix.mul_assoc]
+    _ = W.mulVec x := by rw [hG, Matrix.mul_one]
+
+/-- **Orthogonal composition**: the composite of two orthogonal transforms is
+orthogonal. Instantiated at `G = RHT128 ∘ Q_butterfly`, this certifies the composite
+residual gauge is itself a lossless orthogonal basis change. -/
+theorem orthogonal_comp {n : Type*} [Fintype n] [DecidableEq n]
+    (G₁ G₂ : Matrix n n ℝ) (h₁ : G₁ᵀ * G₁ = 1) (h₂ : G₂ᵀ * G₂ = 1) :
+    (G₂ * G₁)ᵀ * (G₂ * G₁) = 1 := by
+  calc (G₂ * G₁)ᵀ * (G₂ * G₁)
+      = G₁ᵀ * (G₂ᵀ * G₂) * G₁ := by simp only [Matrix.transpose_mul, Matrix.mul_assoc]
+    _ = G₁ᵀ * G₁ := by rw [h₂]; simp
+    _ = 1 := h₁
+
+/-- **Packed prefill traffic dominance (streaming model)**: per weight, the packed
+STC2 format costs `36/128` bytes (32 B of 2-bit magnitudes + 4 B header per 128
+weights), FP16 costs `2` bytes, and the materialize-then-GEMM path costs `4 + 4`
+bytes (FP32 write plus FP32 read). For any positive matrix shape `M × K`, packed
+streaming traffic is strictly below FP16 streaming traffic, which is strictly below
+materialize-then-GEMM traffic. Combined with `walsh_batched_gemm_eq` and
+`dot_sum_split` (identical quantized outputs), the tiled packed GEMM Pareto-dominates
+the dequantize-then-GEMM path in HBM traffic at every shape, and the inequality is
+independent of the row count `S` because packed weights are read once and reused
+across rows inside the tile. -/
+theorem packed_traffic_dominance {M K : ℝ} (hM : 0 < M) (hK : 0 < K) :
+    (36 / 128) * M * K < 2 * M * K ∧ 2 * M * K < (4 + 4) * M * K := by
+  have hMK : 0 < M * K := mul_pos hM hK
+  refine ⟨?_, ?_⟩
+  · have h := mul_lt_mul_of_pos_right (show (36 / 128 : ℝ) < 2 by norm_num) hMK
+    have e : (36 / 128 : ℝ) * M * K = (36 / 128) * (M * K) := by ring
+    have e' : (2 : ℝ) * M * K = 2 * (M * K) := by ring
+    rw [e, e']; exact h
+  · have h := mul_lt_mul_of_pos_right (show (2 : ℝ) < 8 by norm_num) hMK
+    have e : (2 : ℝ) * M * K = 2 * (M * K) := by ring
+    have e' : ((4 + 4 : ℝ)) * M * K = 8 * (M * K) := by ring
+    rw [e, e']; exact h
+
+/-- **Weight-reuse traffic dominance**: reading packed weights once and reusing them
+across `S > 1` activation rows (tiled form) moves strictly fewer bytes than an
+untiled loop that re-reads the packed weights for every row. -/
+theorem weight_reuse_traffic_dominance {M K S : ℝ} (hM : 0 < M) (hK : 0 < K)
+    (hS : 1 < S) :
+    (36 / 128) * M * K < S * ((36 / 128) * M * K) := by
+  have hP : 0 < (36 / 128 : ℝ) * M * K := by
+    apply mul_pos _ hK
+    exact mul_pos (by norm_num) hM
+  calc (36 / 128) * M * K = 1 * ((36 / 128) * M * K) := by ring
+    _ < S * ((36 / 128) * M * K) := mul_lt_mul_of_pos_right hS hP
+
 end STCQuant.EnergyFlowMorphisms

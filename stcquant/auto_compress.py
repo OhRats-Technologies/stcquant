@@ -61,6 +61,15 @@ def _get_walsh_cuda_lib(device: torch.device) -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int,
         ]
+        lib.launch_stc2_walsh_lut_rht.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ]
+        lib.launch_stc2_walsh_lut_batched.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ]
         _WALSH_LIB = lib
     if not _WALSH_INITIALIZED:
         codec = STCQuantTurboCodec(D=128, device=device)
@@ -297,23 +306,41 @@ class STC2WalshLinear(nn.Module):
             x2d = apply_q_butterfly(
                 x2d.float(), block_b=self.input_butterfly_block, seed=self.input_butterfly_seed, inverse=False
             )
-        # Absorbed block-128 RHT on activation x (eliminates weight-side inverse RHT!)
         signs = self._get_rht_signs(x.device)
-        x_rot = apply_transform(x2d.float().reshape(-1, 128), signs).reshape(-1, self.in_features)
-
-        if x_rot.shape[0] == 1 and x.is_cuda:
+        if x2d.shape[0] == 1 and x.is_cuda:
+            # In-kernel block-128 RHT staging (no separate transform launch):
+            # kernel applies H S2 H S1 to the raw activation block while
+            # building its Walsh LUT (`orthogonal_dot_invariance`).
             lib = _get_walsh_cuda_lib(x.device)
-            x_f16 = x_rot[0].to(torch.float16).contiguous()
+            x_f16 = x2d[0].to(torch.float16).contiguous()
             y_f32 = torch.empty(self.out_features, dtype=torch.float32, device=x.device)
-            lib.launch_stc2_walsh_lut(
+            lib.launch_stc2_walsh_lut_rht(
                 self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
-                x_f16.data_ptr(), y_f32.data_ptr(),
+                x_f16.data_ptr(), signs[0].data_ptr(), signs[1].data_ptr(),
+                y_f32.data_ptr(),
                 self.out_features, self.k_blk128, self.split_k,
             )
             out = y_f32.unsqueeze(0)
         else:
-            W_f = self._dequantize_weight()
-            out = x_rot @ W_f.T
+            # Absorbed block-128 RHT on activation x (eliminates weight-side inverse RHT!)
+            x_rot = apply_transform(x2d.float().reshape(-1, 128), signs).reshape(-1, self.in_features)
+            if x.is_cuda:
+                # Row-batched Walsh GEMM: packed weights streamed once per
+                # 8-row tile, never materialized in HBM (prefill path).
+                lib = _get_walsh_cuda_lib(x.device)
+                S_rows = x_rot.shape[0]
+                x_f16 = x_rot.to(torch.float16).contiguous()
+                y_f32 = torch.empty((S_rows, self.out_features), dtype=torch.float32, device=x.device)
+                split_eff = 1 if S_rows >= 8 else self.split_k
+                lib.launch_stc2_walsh_lut_batched(
+                    self.W_u32.data_ptr(), self.HDR_u32.data_ptr(),
+                    x_f16.data_ptr(), y_f32.data_ptr(),
+                    self.out_features, self.k_blk128, split_eff, S_rows,
+                )
+                out = y_f32
+            else:
+                W_f = self._dequantize_weight()
+                out = x_rot @ W_f.T
 
         if self.bias is not None:
             out = out + self.bias.float()
