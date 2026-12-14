@@ -80,14 +80,9 @@ accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
 def add_editorial_frame(fig: plt.Figure, headline: str) -> None:
     """Minimalist OhRats editorial header with large mobile-readable headline."""
     fig.text(
-        0.055, 0.892, headline,
+        0.055, 0.888, headline,
         fontsize=32, fontweight="bold", color=INK, ha="left", va="bottom",
     )
-    rule = plt.Line2D(
-        [0.055, 0.945], [0.865, 0.865],
-        transform=fig.transFigure, color=ESPRESSO, linewidth=1.0,
-    )
-    fig.add_artist(rule)
 
 
 def style_axes(ax: plt.Axes, horizontal_grid: bool = True) -> None:
@@ -466,23 +461,18 @@ def make_05_summary() -> None:
 
     w, h = 48.0, 46.5
     for big, sub, col, x0, y0 in cells:
-        rect = patches.Rectangle(
-            (x0, y0), w, h,
+        rect = patches.FancyBboxPatch(
+            (x0, y0), w, h, boxstyle="round,pad=0.0,rounding_size=2.2",
             facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.1, zorder=2,
         )
         ax.add_patch(rect)
-        pip = patches.Rectangle(
-            (x0 + 4.5, y0 + h - 5.5), 3.6, 1.0,
-            facecolor=col, edgecolor="none", zorder=3,
-        )
-        ax.add_patch(pip)
         ax.text(
-            x0 + w / 2.0, y0 + h * 0.58, big,
-            fontsize=62, fontweight="bold", color=col,
+            x0 + w / 2.0, y0 + h * 0.60, big,
+            fontsize=64, fontweight="bold", color=col,
             ha="center", va="center", zorder=4,
         )
         ax.text(
-            x0 + w / 2.0, y0 + h * 0.23, sub,
+            x0 + w / 2.0, y0 + h * 0.24, sub,
             fontsize=22, fontweight="bold", color=INK,
             ha="center", va="center", zorder=4,
         )
