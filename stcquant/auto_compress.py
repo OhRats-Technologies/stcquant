@@ -120,6 +120,27 @@ def _decode_stc2_block_vectorized(
     return out
 
 
+_BUTTERFLY_SIGNS_CACHE: dict = {}
+
+
+def _butterfly_signs(block_b: int, seed: int, device: torch.device):
+    """Cached deterministic RHT sign pairs for `apply_q_butterfly`.
+
+    Sign generation uses a seeded CUDA RNG; regenerating it on every call
+    (per linear, per token) costs milliseconds of CPU per transform and
+    dominated decode step time. Values are identical to fresh generation.
+    """
+    key = (block_b, seed, str(device))
+    hit = _BUTTERFLY_SIGNS_CACHE.get(key)
+    if hit is None:
+        hit = (
+            make_rht_signs(block_b, seed=seed, device=device),
+            make_rht_signs(block_b, seed=seed + 1000, device=device),
+        )
+        _BUTTERFLY_SIGNS_CACHE[key] = hit
+    return hit
+
+
 @torch.no_grad()
 def apply_q_butterfly(
     M: torch.Tensor,
@@ -136,8 +157,7 @@ def apply_q_butterfly(
     if n % block_b != 0:
         raise ValueError(f"Last dim {n} must be divisible by block_b={block_b}.")
     r = n // block_b
-    s1 = make_rht_signs(block_b, seed=seed, device=M.device)
-    s2 = make_rht_signs(block_b, seed=seed + 1000, device=M.device)
+    s1, s2 = _butterfly_signs(block_b, seed, M.device)
     X = M.float().reshape(-1, n)
     if not inverse:
         X = apply_transform(X.reshape(-1, block_b), s1).reshape(-1, r, block_b)

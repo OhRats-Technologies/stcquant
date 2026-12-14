@@ -649,4 +649,102 @@ theorem weight_reuse_traffic_dominance {M K S : ℝ} (hM : 0 < M) (hK : 0 < K)
   calc (36 / 128) * M * K = 1 * ((36 / 128) * M * K) := by ring
     _ < S * ((36 / 128) * M * K) := mul_lt_mul_of_pos_right hS hP
 
+/-! ### 9. Self-Distilled Speculative Decoding: Expected Tokens, Optimal Draft
+    Depth, and Acceptance From the KL Wall -/
+
+/-- **Expected tokens per speculative cycle (geometric form)**: with per-token
+acceptance probability `α ≠ 1` and draft depth `k`, the expected number of tokens
+emitted per verify cycle (accepted draft tokens plus the bonus/corrected token,
+whose probability mass sums to the geometric series) is
+`∑ i ∈ range (k+1), α^i = (1 - α^(k+1)) / (1 - α)`. -/
+theorem spec_expected_tokens_eq {α : ℝ} (hα : α ≠ 1) (k : ℕ) :
+    (∑ i ∈ Finset.range (k + 1), α ^ i) = (1 - α ^ (k + 1)) / (1 - α) := by
+  rw [geom_sum_eq hα]
+  have h1 : (1 - α) ≠ 0 := sub_ne_zero_of_ne (Ne.symm hα)
+  have h2 : (α - 1) ≠ 0 := sub_ne_zero_of_ne hα
+  field_simp
+  ring
+
+/-- **Expected tokens are monotone in acceptance**: improving the draft acceptance
+probability (at any fixed depth) never decreases expected tokens per cycle. -/
+theorem spec_expected_mono {α β : ℝ} (hα : 0 ≤ α) (hαβ : α ≤ β) (k : ℕ) :
+    (∑ i ∈ Finset.range (k + 1), α ^ i) ≤ ∑ i ∈ Finset.range (k + 1), β ^ i :=
+  Finset.sum_le_sum fun i _ => pow_le_pow_left₀ hα hαβ i
+
+/-- **Expected tokens bounds**: for `α ∈ [0, 1]`, each cycle emits at least the
+bonus/corrected token (`E ≥ 1`) and at most all `k` draft tokens plus the bonus
+(`E ≤ k + 1`). In particular speedup over non-speculative decoding is at most
+`k + 1` before accounting for draft cost (no free lunch past the depth bound). -/
+theorem spec_expected_bounds {α : ℝ} (hα0 : 0 ≤ α) (hα1 : α ≤ 1) (k : ℕ) :
+    1 ≤ (∑ i ∈ Finset.range (k + 1), α ^ i) ∧
+      (∑ i ∈ Finset.range (k + 1), α ^ i) ≤ (k : ℝ) + 1 := by
+  refine ⟨?_, ?_⟩
+  · have hmem : (0 : ℕ) ∈ Finset.range (k + 1) := Finset.mem_range.mpr (Nat.succ_pos k)
+    have h := Finset.single_le_sum (f := fun i => α ^ i)
+      (fun i _ => pow_nonneg hα0 i) hmem
+    simpa using h
+  · have hle : (∑ i ∈ Finset.range (k + 1), α ^ i)
+        ≤ ∑ _i ∈ Finset.range (k + 1), (1 : ℝ) :=
+      Finset.sum_le_sum fun i _ => pow_le_one₀ hα0 hα1
+    rw [Finset.sum_const, Finset.card_range] at hle
+    simpa using hle
+
+/-- **Speculative speedup is monotone in acceptance**: at fixed draft depth `k` and
+per-token draft cost `c ≥ 0` (in units of one target step), the expected speedup
+`E(α, k) / (k·c + 1)` is nondecreasing in the acceptance probability `α`. -/
+theorem spec_speedup_mono {α β : ℝ} (hα : 0 ≤ α) (hαβ : α ≤ β) (k : ℕ) {c : ℝ}
+    (hc : 0 ≤ c) :
+    (∑ i ∈ Finset.range (k + 1), α ^ i) / ((k : ℝ) * c + 1) ≤
+      (∑ i ∈ Finset.range (k + 1), β ^ i) / ((k : ℝ) * c + 1) := by
+  have hpos : (0 : ℝ) < (k : ℝ) * c + 1 := by
+    have hnn : 0 ≤ (k : ℝ) * c := mul_nonneg (Nat.cast_nonneg k) hc
+    linarith
+  calc (∑ i ∈ Finset.range (k + 1), α ^ i) / ((k : ℝ) * c + 1)
+      = (∑ i ∈ Finset.range (k + 1), α ^ i) * ((k : ℝ) * c + 1)⁻¹ := by
+        rw [div_eq_mul_inv]
+    _ ≤ (∑ i ∈ Finset.range (k + 1), β ^ i) * ((k : ℝ) * c + 1)⁻¹ :=
+        mul_le_mul_of_nonneg_right (spec_expected_mono hα hαβ k) (inv_nonneg.mpr hpos.le)
+    _ = (∑ i ∈ Finset.range (k + 1), β ^ i) / ((k : ℝ) * c + 1) := by
+        rw [div_eq_mul_inv]
+
+/-- **Optimal draft depth exists**: for any acceptance `α`, per-token draft cost `c`,
+and maximum permitted depth `K`, some depth `k ≤ K` maximizes expected speedup
+`E(α, k) / (k·c + 1)` over all permitted depths. The optimal speculative
+configuration is therefore attained by finite search; no unbounded-depth limit is
+required. -/
+theorem spec_optimal_depth_exists (α c : ℝ) (K : ℕ) :
+    ∃ k ≤ K, ∀ j ≤ K,
+      (∑ i ∈ Finset.range (j + 1), α ^ i) / ((j : ℝ) * c + 1) ≤
+        (∑ i ∈ Finset.range (k + 1), α ^ i) / ((k : ℝ) * c + 1) := by
+  obtain ⟨b, hb, hmax⟩ := Finset.exists_max_image (Finset.range (K + 1))
+    (fun j => (∑ i ∈ Finset.range (j + 1), α ^ i) / ((j : ℝ) * c + 1))
+    ⟨0, Finset.mem_range.mpr (Nat.succ_pos K)⟩
+  refine ⟨b, Nat.lt_succ_iff.mp (Finset.mem_range.mp hb), ?_⟩
+  intro j hj
+  exact hmax j (Finset.mem_range.mpr (Nat.lt_succ_iff.mpr hj))
+
+/-- **Acceptance lower bound from the KL wall (conditional)**: given the explicit
+hypotheses (i) the first-order acceptance law `1 - α ≤ c₁·√KL` (the measured
+`1 - Top1 ≈ c₁·√KL` scaling, stated here as a hypothesis, not proved), and
+(ii) the KL frontier wall `KL ≤ κ·4^{-R}` (`global_kl_frontier_lower_bound` side),
+the acceptance of a draft compressed to average rate `R` satisfies
+`α ≥ 1 - c₁·√κ·2^{-R}`. Hence the draft operating point (rate, acceptance, and via
+`spec_expected_tokens_eq` the expected speedup) is determined a priori by the
+model curvatures `(κ, c₁)` and the hardware cost ratio, with zero external
+calibration data: the draft is the same model self-compressed, `x ∼ p_θ`. -/
+theorem spec_acceptance_of_kl {α c₁ κ R KL : ℝ}
+    (hc₁ : 0 ≤ c₁) (hκ : 0 < κ) (hKLnn : 0 ≤ KL)
+    (hlaw : 1 - α ≤ c₁ * Real.sqrt KL)
+    (hwall : KL ≤ κ * (4 : ℝ) ^ (-R)) :
+    1 - c₁ * Real.sqrt κ * (2 : ℝ) ^ (-R) ≤ α := by
+  have hsqrt : Real.sqrt KL ≤ Real.sqrt κ * (2 : ℝ) ^ (-R) := by
+    calc Real.sqrt KL ≤ Real.sqrt (κ * (4 : ℝ) ^ (-R)) := Real.sqrt_le_sqrt hwall
+      _ = Real.sqrt κ * Real.sqrt ((4 : ℝ) ^ (-R)) := Real.sqrt_mul hκ.le _
+      _ = Real.sqrt κ * (2 : ℝ) ^ (-R) := by rw [sqrt_four_rpow_neg]
+  have hmul := mul_le_mul_of_nonneg_left hsqrt hc₁
+  have e : c₁ * (Real.sqrt κ * (2 : ℝ) ^ (-R)) = c₁ * Real.sqrt κ * (2 : ℝ) ^ (-R) := by
+    ring
+  rw [e] at hmul
+  linarith
+
 end STCQuant.EnergyFlowMorphisms

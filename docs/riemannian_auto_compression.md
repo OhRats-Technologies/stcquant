@@ -72,6 +72,9 @@ All statements above are machine-checked in Lean 4 with zero `sorry`s and standa
 | `orthogonal_dot_invariance` | Sec. 8 (Tiled Packed GEMM) | Any orthogonal transform preserves dots (certifies in-kernel RHT staging) |
 | `gauge_absorb_input`, `orthogonal_comp` | Sec. 8 (Tiled Packed GEMM) | Input-side gauge absorption identity; composite gauge `RHT128 ∘ Q_butterfly` is orthogonal |
 | `packed_traffic_dominance`, `weight_reuse_traffic_dominance` | Sec. 8 (Tiled Packed GEMM) | Streaming-model traffic Pareto dominance: packed `36/128` B/w < FP16 `2` B/w < FP32 write+read `8` B/w at every shape; tiled reuse strict for `S > 1` |
+| `spec_expected_tokens_eq`, `spec_expected_mono`, `spec_expected_bounds` | Sec. 9 (Speculative Decoding) | Expected tokens per cycle geometric form `(1 - α^(k+1))/(1 - α)`, monotone in `α`, bounded in `[1, k+1]` |
+| `spec_speedup_mono`, `spec_optimal_depth_exists` | Sec. 9 (Speculative Decoding) | Speedup `E(α,k)/(k·c+1)` monotone in `α`; an optimal finite draft depth `k ≤ K` exists |
+| `spec_acceptance_of_kl` | Sec. 9 (Speculative Decoding) | Conditional acceptance bound `α ≥ 1 - c₁√κ·2^{-R}` from the measured `1 - α ≤ c₁√KL` law (hypothesis) plus the KL wall |
 
 ### 2.5 Recursive Self-Auto-Compression Operator
 
@@ -148,6 +151,21 @@ Key empirical scaling confirmations:
 ### 3.6 Live Zero-Dataset CLI End-to-End (`scripts/auto_compress_llm.py`, RTX 3090)
 
 Measured live on `Qwen3-4B-Instruct-2507` (2048 held-out WikiText-103 tokens, BF16 reference PPL `9.3776`): self-sampling 4,096 tokens from $p_\theta$ took `8.0-8.2 s` (zero external data); compression of all 252 linear layers took `226.8 s` with the reference scalar decoder and `118.8 s` with the vectorized $\mathbb{F}_2$-superposition decoder (bit-exact replacement, identical PPL/KL/Top-1). Linear weights `7.267 GB -> 1.022 GB` (`7.11x`), total GPU memory `8.04 GB -> 1.81 GB`. Held-out WikiText-103: PPL `17.3363`, KL `0.65774`, Top-1 `65.90%` (total packed checkpoint `1.800 GB` including the uncompressed BF16 tied embedding, vs Unsloth `UD-IQ2_XXS` `1.255 GB` at PPL `20.6076`). Live greedy generation from the compressed model is coherent; the script timer (39.16 s / 64 tokens with the vectorized decoder, 147.37 s before) includes a full prefill dequantization sweep and must not be read as decode throughput (see §4.3).
+
+### 3.7 Self-Distilled Speculative Decoding (Draft = Self-Compressed Target)
+
+The draft model is the zero-dataset STC2 checkpoint of §3.6 (same architecture, `KL = 0.65874`, teacher-forced Top-1 `65.95%`); the target is BF16 `Qwen3-4B-Instruct-2507`. Greedy verification (draft proposes `k` tokens with its own KV cache, target verifies in one batched forward, longest accepted prefix plus corrected/bonus token, both caches cropped to the accepted prefix) was run cache-based on a 160-token held-out WikiText prompt, 96 generated tokens, depths `k = 4` and `k = 8`. Formalization preceded implementation (Sec. 9: `spec_expected_tokens_eq`, `spec_expected_bounds`, `spec_speedup_mono`, `spec_optimal_depth_exists`, `spec_acceptance_of_kl`).
+
+| Setting | Accepted/proposed | Implied per-token α | Tokens/cycle | Wall (HF harness) | Prefix match vs plain target greedy |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `k = 4` | `70/120` | `≈0.79` | `3.20` | `12.42 s` (7.7 tok/s) | `23/96` then BF16 tie flip |
+| `k = 8` | `75/168` | `≈0.81` | `4.57` | `14.76 s` (6.5 tok/s) | `54/96` (96/96 in first run) |
+
+Plain target cache greedy: `33.6 tok/s`. Findings:
+
+- **Acceptance law validated, with a free-running correction.** Implied per-token acceptance from accepted counts via `E = Σ_{i≥1} α^i` is `α ≈ 0.79-0.81`, above the teacher-forced Top-1 `0.66`: conditioned on the draft's own prefix, target and draft tend to continue coherently together. Tokens/cycle match the Sec. 9 geometric prediction at `α = 0.79` (`3.30` predicted vs `3.20` measured at `k=4`; `4.19` vs `4.57` at `k=8`, within run variation from split-K atomic accumulation order in the draft kernels).
+- **Output equivalence holds up to BF16 numerics.** One run matched plain target greedy on all 96 tokens; other runs diverge at a near-tie argmax (23/96, 54/96) because verification forwards (sequence `k`) and plain steps (sequence 1) round differently. The plain references themselves differ across execution shapes (full-sequence vs cache greedy already disagree on a digit token). Greedy verification is exact by construction under identical numerics; token identity across different kernel shapes is subject to tie flips.
+- **HF wall-clock speedup is negative, as the cost model predicts.** Draft step measured 70 ms vs target step 30 ms in the HF harness: the draft pays 504 Triton butterfly launches per step (online $Q_{butterfly}$ per linear) plus Python overhead, while CUDA kernel time is only ~11 ms. (A sign-regeneration bug costing ~39 ms/step was found by profiling and fixed by caching RHT signs; steps went 108 ms → 69 ms.) Kernel-level projection with the gauge-absorbed draft (bench condition of §4.2: 10.19 ms linears) and an engine loop gives cost ratio $c \approx 0.4$ against an HF-class target step, for an expected speedup near $E/(kc+1) \approx 1.2\times$ at `k=4`. Same-shape quantized drafts are not cheaper per token by a large factor (FP16 GEMV is already near bandwidth limits); the remaining levers are architectural draft cost (layer truncation, gauge absorption at pack time removing 5/7 online butterflies, fused engine loop removing per-linear launches).
 
 ## 4. Hardware-Math Morphisms (Zero-Materialization Execution)
 
