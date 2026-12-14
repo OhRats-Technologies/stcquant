@@ -1061,4 +1061,58 @@ theorem engram_zipf_waterfilling_optimal {ι : Type*} [Fintype ι] [Nonempty ι]
     rw [hGM_eq, hterm_eq R_star] at h2
     linarith
 
+/-! ### 13. Feedforward `nu=4` Trellis SIMD Identity & 3-Plane STC2 Walsh Collapse (`patches/stc2_cpu_ssse3.cpp`) -/
+
+/-- **Exact 3-plane STC2 Walsh collapse**: for uniform half-integer STC2 magnitudes
+`(0.5, 1.5, 2.5, 3.5)`, the 4th Walsh coefficient `c₃ = (0.5 - 1.5 - 2.5 + 3.5) / 4`
+vanishes identically, collapsing 4-plane Walsh-LUT GEMV to 3 binary sign planes
+`2·s - (1/2)·(s ⊕ a) - (s ⊕ b)` with 25% fewer `pshufb` lookups. -/
+theorem stc2_walsh_3plane_exact (s a b : Bool) :
+    boolSign s * mag4 (1/2) (3/2) (5/2) (7/2) a b =
+      2 * boolSign s - (1/2) * boolSign (xor s a) - boolSign (xor s b) := by
+  cases s <;> cases a <;> cases b <;> norm_num [boolSign, mag4]
+
+/-- 4-bit reversal used once at pack time to align `s0` with `prev_tau` in `patches/stc2_cpu_ssse3.cpp`. -/
+def bitrev4U32 (s0 : UInt32) : UInt32 :=
+  ((s0 &&& 1) <<< 3) ||| ((s0 &&& 2) <<< 1) ||| ((s0 &&& 4) >>> 1) ||| ((s0 &&& 8) >>> 3)
+
+/-- Single serial bit-step of the deployed `nu=4` trellis (`A = 0x13 = 0b10011`):
+returns `(next_state, y_bit)`. -/
+def nu4Step (s tk : UInt32) : UInt32 × UInt32 :=
+  let reg := (s <<< 1) ||| (tk &&& (1 : UInt32))
+  let yk := (reg &&& (1 : UInt32)) ^^^ ((reg >>> 1) &&& (1 : UInt32)) ^^^ ((reg >>> 4) &&& (1 : UInt32))
+  (reg &&& (0x0F : UInt32), yk)
+
+/-- 8-step serial shift-register rollout of the deployed `nu=4` trellis (`A = 0x13`). -/
+def nu4SerialByte (s0 tau8 : UInt32) : UInt32 :=
+  let (s1, y0) := nu4Step s0 (tau8 >>> 0)
+  let (s2, y1) := nu4Step s1 (tau8 >>> 1)
+  let (s3, y2) := nu4Step s2 (tau8 >>> 2)
+  let (s4, y3) := nu4Step s3 (tau8 >>> 3)
+  let (s5, y4) := nu4Step s4 (tau8 >>> 4)
+  let (s6, y5) := nu4Step s5 (tau8 >>> 5)
+  let (s7, y6) := nu4Step s6 (tau8 >>> 6)
+  let (_,  y7) := nu4Step s7 (tau8 >>> 7)
+  y0 ||| (y1 <<< 1) ||| (y2 <<< 2) ||| (y3 <<< 3) |||
+    (y4 <<< 4) ||| (y5 <<< 5) ||| (y6 <<< 6) ||| (y7 <<< 7)
+
+/-- 6-instruction pure-SSSE3 feedforward `nu=4` byte decode (`patches/stc2_cpu_ssse3.cpp`):
+`ym8 = tau8 ⊕ ((tau8 << 1) | (prev >> 7)) ⊕ ((tau8 << 4) | (prev >> 4))` where `prev = bitrev4(s0) << 4`. -/
+def nu4FeedforwardByte (s0 tau8 : UInt32) : UInt32 :=
+  let prev := bitrev4U32 s0 <<< 4
+  let sh1 := ((tau8 <<< 1) &&& (0xFE : UInt32)) ||| ((prev >>> 7) &&& (0x01 : UInt32))
+  let sh4 := ((tau8 <<< 4) &&& (0xF0 : UInt32)) ||| ((prev >>> 4) &&& (0x0F : UInt32))
+  (tau8 ^^^ sh1 ^^^ sh4) &&& (0xFF : UInt32)
+
+set_option maxHeartbeats 1200000 in
+/-- **Feedforward `nu=4` trellis SIMD exactness**: across all `16 × 256 = 4096` pairs `(s0, tau8)`
+(indexed as `tau8 = 16 * hi + lo`), the zero-table 6-instruction feedforward formula `nu4FeedforwardByte`
+produces the bit-exact same 8-bit sign parity mask as the serial `nu=4` shift-register trellis `nu4SerialByte`. -/
+theorem nu4_feedforward_byte_exact :
+    ∀ s0 : Fin 16, ∀ hi : Fin 16, ∀ lo : Fin 16,
+      let tau8 : UInt32 := (hi.val * 16 + lo.val).toUInt32
+      nu4FeedforwardByte s0.val.toUInt32 tau8 =
+        nu4SerialByte s0.val.toUInt32 tau8 := by
+  decide
+
 end STCQuant.EnergyFlowMorphisms

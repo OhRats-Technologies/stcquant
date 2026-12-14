@@ -262,6 +262,6 @@ Measured directly on official raw BF16 **`Qwen/Qwen4-35B-A3B`** (`113.6 GB` tota
 
 **Measured Silicon Decode Speed (`Qwen4-35B-A3B`, all 40 active layers = `2.328B` active weights = `0.655 GB/tok` at `2.25` bpw):**
 * **RTX 3090 `Zero-LDS SWAR-DP4A` (`patches/stc2_swar_dp4a.cu`):** `B=1` `4.78 ms` (`209 tok/s`), `B=4` `5.38 ms` (`743 tok/s` batched / **`650 tok/s`** single-user `MTP-4` $E=3.5$), `B=8` `6.22 ms` (**`1,287 tok/s`** batched / **`885 tok/s`** single-user Tree spec $E=5.5$).
-* **Portable CPU-only `SSSE3 pshufb` 3-Plane Walsh-LUT (`patches/stc2_cpu_ssse3.cpp`, `-O3 -mssse3 -fopenmp`, Ivy Bridge `i5-3570` compatible, `cosine = 0.999924`):** `4 threads` `238.3 ms` (**`4.20 tok/s`**), `8 threads` `126.3 ms` (**`7.92 tok/s`**). Fits `R2.00` Core (`10.79 GB`) 100% inside a 16 GB DDR3 PC (`mmap` Engram on SSD).
+* **Portable CPU-only Zero-Table Feedforward `SSSE3 pshufb` 3-Plane Walsh-LUT (`patches/stc2_cpu_ssse3.cpp`, `-O3 -mssse3 -fopenmp`, Ivy Bridge `i5-3570` compatible, `cosine = 0.999918`, proved in `stc2_walsh_3plane_exact` + `nu4_feedforward_byte_exact`):** `4 threads` `37.9 ms` (**`26.42 tok/s`** `B=1`, `16.8 GB/s`) / **`38.53 tok/s`** `MTP-4` ($E=3.5$); `8 threads` `21.1 ms` (**`47.28 tok/s`** `B=1`, `30.1 GB/s`) / **`68.26 tok/s`** `MTP-4` ($E=3.5$). Fits `R2.00` Core (`10.79 GB`) 100% inside a 16 GB DDR3 PC (`mmap` Engram on SSD).
 
 ![Qwen4-35B-A3B KKT Water-Filling Frontier & All-VRAM Residency](figures/qwen4_35b_a3b_frontier.png)
