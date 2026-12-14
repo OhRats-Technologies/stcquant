@@ -193,74 +193,127 @@ def make_01_pareto() -> None:
 
 
 # ==============================================================================
-# 02: Learning Bite #1 — Geometry: Cube Corners vs. Full-D Spherical Ball
+# 02: Learning Bite #1 — Open Trellis -> Closed Loop -> Full-D Sphere (1-to-1)
 # ==============================================================================
 def make_02_geometry() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.055, right=0.945, top=0.83, bottom=0.08)
+    fig.subplots_adjust(left=0.045, right=0.955, top=0.83, bottom=0.07)
     ax.set_facecolor(BG)
     ax.set_xlim(0, 128)
     ax.set_ylim(0, 62)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Left Card: Standard Cube / Block Grids (clean title + crisp visual only)
-    c_left = patches.FancyBboxPatch(
-        (2, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
-        facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.1, zorder=1,
-    )
-    ax.add_patch(c_left)
-    ax.text(30.0, 52.0, "Standard Grids", fontsize=25, fontweight="bold", color=INK, ha="center", va="center", zorder=4)
+    # 3 clean cards: Open Trellis | Closed Loop | Full-D Sphere
+    cards = [
+        (1.5, 36.5, "Open Trellis", INK, ESPRESSO, 1.1),
+        (45.5, 37.0, "Closed Loop", TERRACOTTA, TERRACOTTA, 2.0),
+        (90.0, 36.5, "Full-D Sphere", TERRACOTTA, TERRACOTTA, 2.0),
+    ]
+    for x0, w, title, tcol, ecol, lw in cards:
+        card = patches.FancyBboxPatch(
+            (x0, 4), w, 53, boxstyle="round,pad=0.5,rounding_size=1.8",
+            facecolor=CARD_BG, edgecolor=ecol, linewidth=lw, zorder=1,
+        )
+        ax.add_patch(card)
+        ax.text(x0 + w / 2.0, 51.5, title, fontsize=21, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
 
-    cx1, cy1, rad = 30.0, 26.5, 17.5
-    sq = patches.Rectangle(
-        (cx1 - rad, cy1 - rad), 2 * rad, 2 * rad,
-        facecolor="#f2dede", edgecolor=CRIMSON, linewidth=2.2, zorder=2,
-    )
-    ax.add_patch(sq)
-    circ_in = patches.Circle((cx1, cy1), rad, facecolor=CARD_BG, edgecolor=GRID, linewidth=1.2, zorder=3)
-    ax.add_patch(circ_in)
-    gx = np.linspace(cx1 - rad + 2.9, cx1 + rad - 2.9, 6)
-    gy = np.linspace(cy1 - rad + 2.9, cy1 + rad - 2.9, 6)
-    GXX, GYY = np.meshgrid(gx, gy)
-    dist_sq = np.hypot(GXX - cx1, GYY - cy1)
-    inside = dist_sq <= rad - 0.3
-    ax.scatter(GXX[inside], GYY[inside], s=78, color=GRAY, zorder=4)
-    ax.scatter(GXX[~inside], GYY[~inside], s=95, color=CRIMSON, marker="x", lw=2.5, zorder=5)
+    # --- Panel 1: Open Trellis (4 states x 5 time steps, showing open ends) ---
+    tx = np.linspace(6.5, 33.0, 5)
+    ty = np.linspace(14.5, 39.5, 4)
+    # 4-state shift-register transitions: s -> (s>>1) and (s>>1)|2
+    for t_i in range(4):
+        for s in range(4):
+            for nxt in (s >> 1, (s >> 1) | 2):
+                ax.plot([tx[t_i], tx[t_i + 1]], [ty[s], ty[nxt]], color=GRID, lw=1.5, zorder=2)
+    # Highlight one open path with mismatched endpoints (s=0 -> 2 -> 3 -> 1 -> 2)
+    open_path = [0, 2, 3, 1, 2]
+    for t_i in range(4):
+        ax.plot(
+            [tx[t_i], tx[t_i + 1]], [ty[open_path[t_i]], ty[open_path[t_i + 1]]],
+            color=GRAY, lw=3.2, zorder=3,
+        )
+    for t_i in range(5):
+        for s in range(4):
+            is_end = (t_i in (0, 4)) and (s == open_path[t_i])
+            col = CRIMSON if is_end else (INK if s == open_path[t_i] else GRAY)
+            sz = 110 if is_end else (75 if s == open_path[t_i] else 42)
+            ax.scatter([tx[t_i]], [ty[s]], s=sz, color=col, edgecolor=CARD_BG, linewidth=1.0, zorder=5)
+    ax.text(19.75, 8.2, "start ≠ end", fontsize=15.5, fontweight="bold", color=CRIMSON, ha="center", va="center", zorder=5)
 
-    # Center arrow
+    # Arrow 1 -> 2
     ax.annotate(
-        "", xy=(68.5, 30.5), xytext=(59.5, 30.5),
-        arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.8, mutation_scale=26),
+        "", xy=(44.6, 30.5), xytext=(38.8, 30.5),
+        arrowprops=dict(arrowstyle="-|>", color=ESPRESSO, lw=3.0, mutation_scale=20),
         zorder=6,
     )
 
-    # Right Card: STCQuant Full-D Spherical Ball (clean title + crisp visual only)
-    c_right = patches.FancyBboxPatch(
-        (70, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
-        facecolor=CARD_BG, edgecolor=TERRACOTTA, linewidth=2.2, zorder=1,
-    )
-    ax.add_patch(c_right)
-    ax.text(98.0, 52.0, "STCQuant: Full-D Sphere", fontsize=25, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=4)
+    # --- Panel 2: Closed Loop Ring Trellis (bent into a circle, s0 = sD) ---
+    cx_r, cy_r = 64.0, 27.5
+    n_steps = 8
+    radii = [9.8, 13.0, 16.2]  # 3 concentric state rings for clean visual clarity
+    angles = np.linspace(np.pi / 2, np.pi / 2 - 2 * np.pi, n_steps, endpoint=False)
 
-    cx2, cy2 = 98.0, 26.5
+    # Background ring trellis edges
+    for k in range(n_steps):
+        a0, a1 = angles[k], angles[(k + 1) % n_steps]
+        for s0_i, r0 in enumerate(radii):
+            for s1_i in (s0_i, (s0_i + 1) % len(radii)):
+                r1 = radii[s1_i]
+                ax.plot(
+                    [cx_r + r0 * np.cos(a0), cx_r + r1 * np.cos(a1)],
+                    [cy_r + r0 * np.sin(a0), cy_r + r1 * np.sin(a1)],
+                    color=GRID, lw=1.25, zorder=2,
+                )
+
+    # Highlighted closed-loop cycle (starts and ends at the exact same terracotta node)
+    loop_states = [1, 2, 2, 1, 0, 1, 2, 1]
+    for k in range(n_steps):
+        a0, a1 = angles[k], angles[(k + 1) % n_steps]
+        r0, r1 = radii[loop_states[k]], radii[loop_states[(k + 1) % n_steps]]
+        ax.plot(
+            [cx_r + r0 * np.cos(a0), cx_r + r1 * np.cos(a1)],
+            [cy_r + r0 * np.sin(a0), cy_r + r1 * np.sin(a1)],
+            color=TERRACOTTA, lw=3.6, zorder=4,
+        )
+    for k in range(n_steps):
+        a = angles[k]
+        for s_i, r in enumerate(radii):
+            on_loop = (s_i == loop_states[k])
+            is_seam = (k == 0 and on_loop)
+            col = GREEN if is_seam else (TERRACOTTA if on_loop else GRAY)
+            sz = 145 if is_seam else (85 if on_loop else 34)
+            ax.scatter([cx_r + r * np.cos(a)], [cy_r + r * np.sin(a)], s=sz, color=col, edgecolor=CARD_BG, linewidth=1.0, zorder=6)
+    ax.text(64.0, 8.2, "start = end", fontsize=15.5, fontweight="bold", color=GREEN, ha="center", va="center", zorder=5)
+
+    # Arrow 2 -> 3 labeled "1-to-1"
+    ax.annotate(
+        "", xy=(89.1, 30.5), xytext=(83.3, 30.5),
+        arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.2, mutation_scale=22),
+        zorder=6,
+    )
+    ax.text(86.2, 33.8, "1:1", fontsize=14.5, fontweight="bold", color=TERRACOTTA, ha="center", va="bottom", zorder=7)
+
+    # --- Panel 3: Full-D Spherical Ball (tightly packed codewords) ---
+    cx_s, cy_s, rad_s = 108.25, 27.5, 15.2
     ball = patches.Circle(
-        (cx2, cy2), rad, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=2.8, zorder=2,
+        (cx_s, cy_s), rad_s, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=2.8, zorder=2,
     )
     ax.add_patch(ball)
     pts_x, pts_y = [], []
-    step = 5.0
+    step = 4.6
     for row_i in range(-4, 5):
-        yy = cy2 + row_i * step * 0.866
+        yy = cy_s + row_i * step * 0.866
         shift = (step * 0.5) if (row_i % 2 != 0) else 0.0
         for col_i in range(-4, 5):
-            xx = cx2 + col_i * step + shift
-            if np.hypot(xx - cx2, yy - cy2) <= rad - 1.4:
+            xx = cx_s + col_i * step + shift
+            if np.hypot(xx - cx_s, yy - cy_s) <= rad_s - 1.3:
                 pts_x.append(xx)
                 pts_y.append(yy)
-    ax.scatter(pts_x, pts_y, s=86, color=TERRACOTTA, edgecolor=BG, linewidth=0.9, zorder=4)
+    ax.scatter(pts_x, pts_y, s=74, color=TERRACOTTA, edgecolor=BG, linewidth=0.8, zorder=4)
+    ax.text(108.25, 8.2, "no wasted corners", fontsize=15.5, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=5)
 
-    add_editorial_frame(fig, "Why Shape Beats Bitwidth")
+    add_editorial_frame(fig, "Closing Trellises Into a Full-D Sphere")
     fig.savefig(OUT / "02_geometry.png", dpi=125)
     plt.close(fig)
 
