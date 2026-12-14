@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """
-Generate 6 OhRats Technologies light-creme editorial 16:9 (1600x900) X/Twitter
-graphics strictly backed by benchmarks/results/*.json.
+Generate 5 high-impact, mobile-readable OhRats light-creme X-thread graphics
+in paper/social/ (2 headliner benchmarks + 2 visual learning bites + 1 summary card):
+  01_pareto.png         - 5-competitor Qwen3-4B 8K Pareto frontier (big mobile text)
+  02_geometry.png       - Learning Bite #1: Cube/Block corners vs. Full-D Spherical Ball
+  03_norm_error.png     - Headliner #2: 99% exact 0.000 key length error on 552K Qwen3 keys
+  04_kernel_fusion.png  - Learning Bite #2: Why zero-materialization beats raw FP16 at 32K
+  05_summary.png        - Clean 2x2 summary poster (5.3x, 3.8x, 5x/2.4x, 284 Lean proofs)
 
-Brand Palette (OhRats Light Creme / DESIGN.md):
-  Canvas background:  #efede5  (warm archival creme/bone)
-  Subtle card surface:#f7f6f1  (summary grid cards only)
-  Primary ink:        #1a1a1b  (crisp charcoal black)
-  Muted ink:          #595550  (warm stone gray)
-  Hairlines & axes:   #634936  (OhRats espresso brown)
-  Horizontal grid:    #dcd6c8  (soft warm hairline)
-  Hero STCQuant:      #c95b2b  (Braun terracotta-amber)
-  Positive / Turbo:   #2f9e62  (OhRats signal green)
-  Baselines:          #8c867c  (muted warm gray), #c44545 (muted crimson)
+Design language (OhRats Light Creme Editorial):
+  Canvas:        #efede5  (warm light creme)
+  Card / Fill:   #f8f6f0  (soft off-white)
+  Primary Ink:   #1a1a1b  (deep charcoal)
+  Muted Ink:     #5c544b  (warm muted brown-gray)
+  Rule / Spine:  #634936  (espresso hairline)
+  Hero Accent:   #c95b2b  (OhRats terracotta)
+  Signal Green:  #2f9e62  (dominance / positive)
+  Negative Red:  #c23b3b  (competitor contrast)
 """
 from __future__ import annotations
 
@@ -31,63 +35,57 @@ RES = ROOT / "benchmarks" / "results"
 OUT = ROOT / "paper" / "social"
 OUT.mkdir(parents=True, exist_ok=True)
 
-# OhRats Technologies Light Creme Tokens
 BG = "#efede5"
-CARD_BG = "#f7f6f1"
+CARD_BG = "#f8f6f0"
 INK = "#1a1a1b"
-MUTED = "#595550"
+MUTED = "#5c544b"
 ESPRESSO = "#634936"
-GRID = "#dcd6c8"
+GRID = "#dcd7ca"
 TERRACOTTA = "#c95b2b"
 GREEN = "#2f9e62"
-GRAY = "#8c867c"
-CRIMSON = "#c44545"
+CRIMSON = "#c23b3b"
+GRAY = "#8a847b"
+AMBER = "#a46a3a"
 
 plt.rcParams.update({
-    "figure.facecolor": BG,
-    "axes.facecolor": BG,
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"],
     "axes.edgecolor": ESPRESSO,
-    "axes.linewidth": 0.9,
+    "axes.linewidth": 1.1,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "text.color": INK,
     "axes.labelcolor": INK,
     "xtick.color": MUTED,
     "ytick.color": MUTED,
-    "xtick.labelsize": 13,
-    "ytick.labelsize": 13,
-    "text.color": INK,
-    "grid.color": GRID,
-    "grid.linestyle": "-",
-    "grid.linewidth": 0.85,
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Fira Sans", "DejaVu Sans"],
-    "mathtext.fontset": "custom",
-    "mathtext.rm": "Fira Sans",
-    "mathtext.it": "Fira Sans:italic",
-    "mathtext.bf": "Fira Sans:bold",
-    "mathtext.cal": "Fira Sans",
-    "axes.spines.top": False,
-    "axes.spines.right": False,
+    "figure.facecolor": BG,
+    "axes.facecolor": BG,
+    "savefig.facecolor": BG,
+    "savefig.edgecolor": BG,
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
 })
 
-# Load verified benchmark JSONs
 flash = json.loads((RES / "flashdecode_vs_kvarn_3090.json").read_text())
-hero = json.loads((RES / "hero_comparison_3090.json").read_text())
 norm_hist = json.loads((RES / "kvarn_fig1b_norm_hist_3090.json").read_text())
 kvarn_t4 = json.loads((RES / "kvarn_table4_3090.json").read_text())
 modern = json.loads((RES / "modern_baselines_3090.json").read_text())
 systems = json.loads((RES / "systems_and_downstream_3090.json").read_text())
 competitors = json.loads((RES / "competitor_baselines_3090.json").read_text())
 canon = json.loads((RES / "canonical_sstcq_3090.json").read_text())
+unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
+accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
 
 
 def add_editorial_frame(fig: plt.Figure, headline: str) -> None:
-    """Minimalist OhRats editorial header."""
+    """Minimalist OhRats editorial header with large mobile-readable headline."""
     fig.text(
-        0.06, 0.902, headline,
-        fontsize=28, fontweight="bold", color=INK, ha="left", va="bottom",
+        0.055, 0.892, headline,
+        fontsize=32, fontweight="bold", color=INK, ha="left", va="bottom",
     )
     rule = plt.Line2D(
-        [0.06, 0.94], [0.875, 0.875],
-        transform=fig.transFigure, color=ESPRESSO, linewidth=0.9,
+        [0.055, 0.945], [0.865, 0.865],
+        transform=fig.transFigure, color=ESPRESSO, linewidth=1.0,
     )
     fig.add_artist(rule)
 
@@ -96,26 +94,24 @@ def style_axes(ax: plt.Axes, horizontal_grid: bool = True) -> None:
     ax.set_facecolor(BG)
     for spine in ("left", "bottom"):
         ax.spines[spine].set_color(ESPRESSO)
-        ax.spines[spine].set_linewidth(0.9)
-    ax.tick_params(axis="both", which="major", labelsize=13, colors=MUTED, length=5, width=0.9)
+        ax.spines[spine].set_linewidth(1.1)
+    ax.tick_params(axis="both", which="major", labelsize=16, colors=MUTED, length=6, width=1.1)
     ax.tick_params(axis="both", which="minor", length=0)
     if horizontal_grid:
-        ax.yaxis.grid(True, color=GRID, alpha=0.7, linewidth=0.85, zorder=0)
+        ax.yaxis.grid(True, color=GRID, alpha=0.75, linewidth=0.95, zorder=0)
         ax.xaxis.grid(False)
     else:
         ax.grid(False)
 
 
 # ==============================================================================
-# 01: Full 5-Competitor Pareto Wall (Compression vs. 8K LLM Quality)
+# 01: Headliner #1 — 5-Competitor Qwen3-4B Pareto Frontier (Big Mobile Text)
 # ==============================================================================
 def make_01_pareto() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.105, right=0.77, top=0.825, bottom=0.145)
+    fig.subplots_adjust(left=0.115, right=0.715, top=0.815, bottom=0.155)
     style_axes(ax, horizontal_grid=True)
 
-    # Exact Qwen3-4B 8K WikiText-103 KL (all tokens quantized, +center) vs Compression (16 / packed_bpe)
-    # Inverted log Y-axis so TOP-RIGHT = strictly better (higher compression AND lower KL error)
     stc_x = [16.0 / 4.11, 16.0 / 3.56, 16.0 / 3.10]
     stc_y = [
         canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_4.11b"]["wt8k_kl"],
@@ -153,38 +149,34 @@ def make_01_pareto() -> None:
     ]
 
     series = [
-        (tq_x, tq_y, "TurboQuant-MSE", CRIMSON, "s", "--", 2.2, 7.5, "normal"),
-        (pq_x, pq_y, "PolarQuant", "#a46a3a", "v", "-.", 2.2, 8.0, "normal"),
-        (e8_x, e8_y, "Nested E8", GRAY, "D", ":", 2.3, 7.5, "normal"),
-        (kv_x, kv_y, "KVarN", INK, "X", "--", 2.4, 8.5, "normal"),
-        (stc_x, stc_y, "STCQuant", TERRACOTTA, "*", "-", 3.8, 15.0, "bold"),
+        (tq_x, tq_y, "TurboQuant-MSE", CRIMSON, "s", "--", 2.8, 9.0, "normal"),
+        (pq_x, pq_y, "PolarQuant", AMBER, "v", "-.", 2.8, 9.5, "normal"),
+        (e8_x, e8_y, "Nested E8", GRAY, "D", ":", 2.8, 9.0, "normal"),
+        (kv_x, kv_y, "KVarN", INK, "X", "--", 3.0, 10.0, "normal"),
+        (stc_x, stc_y, "STCQuant", TERRACOTTA, "*", "-", 4.8, 18.0, "bold"),
     ]
 
     ax.set_yscale("log")
-    # Inverted Y-axis: lower KL at TOP -> TOP-RIGHT is strictly Pareto dominant
-    ax.set_ylim(0.135, 0.0042)
+    ax.set_ylim(0.14, 0.0040)
     ax.set_xlim(3.62, 5.34)
 
     for xs, ys, name, col, mk, ls, lw, ms, weight in series:
         ax.plot(
             xs, ys, color=col, marker=mk, ls=ls, lw=lw,
             markersize=ms, markeredgecolor=BG,
-            markeredgewidth=0.5 if mk == "X" else 1.0,
+            markeredgewidth=0.6 if mk == "X" else 1.2,
             zorder=7 if weight == "bold" else 4,
         )
-        # Direct end-of-line labels cleanly aligned on the right margin
-        y_lab = ys[-1]
         ax.text(
-            5.39, y_lab, name,
-            fontsize=17 if weight == "bold" else 15,
+            5.39, ys[-1], name,
+            fontsize=21 if weight == "bold" else 18,
             fontweight=weight, color=col,
             va="center", ha="left", clip_on=False,
         )
 
-    # Subtle arrow cueing top-right Pareto dominance
     ax.text(
-        5.26, 0.0052, "Better (smaller + lower error) ↗",
-        fontsize=13.5, fontweight="bold", color=GREEN, ha="right", va="center",
+        5.26, 0.0052, "Better (smaller + sharper) ↗",
+        fontsize=17, fontweight="bold", color=GREEN, ha="right", va="center",
     )
 
     ax.set_xticks([3.8, 4.2, 4.6, 5.0, 5.2])
@@ -192,79 +184,103 @@ def make_01_pareto() -> None:
     ax.set_yticks([0.1, 0.05, 0.02, 0.01, 0.005])
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:g}"))
     ax.yaxis.set_minor_formatter(mticker.NullFormatter())
-    ax.set_xlabel("KV-Cache Compression (× FP16, right = smaller)", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("8K LLM KL Error (up = better)", fontsize=15, labelpad=10, color=INK)
+    ax.set_xlabel("KV-Cache Compression (× FP16)", fontsize=18, labelpad=11, color=INK)
+    ax.set_ylabel("Qwen3-4B Error (up = better)", fontsize=18, labelpad=11, color=INK)
 
-    add_editorial_frame(fig, "Pareto Frontier Across All Quantizers")
+    add_editorial_frame(fig, "Best Accuracy at Every Compression Ratio")
     fig.savefig(OUT / "01_pareto.png", dpi=125)
     plt.close(fig)
 
 
 # ==============================================================================
-# 02: Real Qwen3-4B 16K Long-Context KV-Cache Drift (1K..16K Rolling KL)
+# 02: Learning Bite #1 — Geometry: Cube Corners vs. Full-D Spherical Ball
 # ==============================================================================
-def make_02_16k_drift() -> None:
+def make_02_geometry() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.10, right=0.76, top=0.825, bottom=0.145)
-    style_axes(ax, horizontal_grid=True)
+    fig.subplots_adjust(left=0.055, right=0.945, top=0.83, bottom=0.08)
+    ax.set_facecolor(BG)
+    ax.set_xlim(0, 128)
+    ax.set_ylim(0, 62)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
-    accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
-    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
+    # Left Card: Standard Cube / Block Grids
+    c_left = patches.FancyBboxPatch(
+        (2, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
+        facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.1, zorder=1,
+    )
+    ax.add_patch(c_left)
+    ax.text(30.0, 53.5, "Standard Grids", fontsize=23, fontweight="bold", color=INK, ha="center", va="center", zorder=4)
+    ax.text(30.0, 48.0, "Cubes waste bits in empty corners", fontsize=16, color=MUTED, ha="center", va="center", zorder=4)
 
-    win_chunks = 8  # 8 * 128 = 1024-token rolling window
-    tok_x = np.arange(win_chunks, 129) * 128.0 / 1024.0
-    ckpts_k = np.array([1, 4, 8, 12, 16], dtype=float)
+    cx1, cy1, rad = 30.0, 27.8, 14.5
+    sq = patches.Rectangle(
+        (cx1 - rad, cy1 - rad), 2 * rad, 2 * rad,
+        facecolor="#e5dfd1", edgecolor=CRIMSON, linewidth=2.2, ls="--", zorder=2,
+    )
+    ax.add_patch(sq)
+    circ_in = patches.Circle((cx1, cy1), rad, facecolor=CARD_BG, edgecolor=MUTED, linewidth=1.2, ls=":", zorder=3)
+    ax.add_patch(circ_in)
+    gx = np.linspace(cx1 - rad + 2.4, cx1 + rad - 2.4, 6)
+    gy = np.linspace(cy1 - rad + 2.4, cy1 + rad - 2.4, 6)
+    GXX, GYY = np.meshgrid(gx, gy)
+    dist_sq = np.hypot(GXX - cx1, GYY - cy1)
+    inside = dist_sq <= rad - 0.3
+    ax.scatter(GXX[inside], GYY[inside], s=58, color=GRAY, zorder=4)
+    ax.scatter(GXX[~inside], GYY[~inside], s=72, color=CRIMSON, marker="x", lw=2.2, zorder=5)
+    ax.text(30.0, 7.6, "Wasted corner bits degrade accuracy", fontsize=16, fontweight="bold", color=CRIMSON, ha="center", va="center", zorder=5)
 
-    specs = [
-        (accum["methods"]["kivi_2b"], "KIVI 2b", GRAY, ":", "s", 2.3, 6.5, "normal"),
-        (accum["methods"]["kvarn_2b"], "KVarN 2b", CRIMSON, "--", "X", 2.6, 8.0, "normal"),
-        (unified["qwen3_16k_kl"], "STCQuant 2b", TERRACOTTA, "-", "o", 3.8, 8.5, "bold"),
-    ]
+    # Center arrow
+    ax.annotate(
+        "", xy=(68.5, 30.5), xytext=(59.5, 30.5),
+        arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.6, mutation_scale=24),
+        zorder=6,
+    )
 
-    for src, label, col, ls, mk, lw, ms, weight in specs:
-        ckls = np.array(src["chunk_kls"], dtype=float)
-        win_kl = np.convolve(ckls, np.ones(win_chunks) / win_chunks, mode="valid")
-        ax.plot(tok_x, win_kl, color=col, ls=ls, lw=lw, zorder=6 if weight == "bold" else 4)
-        ckpt_vals = [src["checkpoints"][str(int(k * 1024))]["window_1k_kl"] for k in ckpts_k]
-        ax.scatter(
-            ckpts_k, ckpt_vals, color=col, marker=mk, s=ms * ms,
-            edgecolor=BG, linewidth=0.6 if mk == "X" else 1.1,
-            zorder=7 if weight == "bold" else 5,
-        )
-        cum_kl = src["checkpoints"]["16384"]["cum_kl"]
-        ax.text(
-            16.35, ckpt_vals[-1], f"{label}\n{cum_kl:.3f} cum. KL",
-            fontsize=16 if weight == "bold" else 14.5,
-            fontweight=weight, color=col, va="center", ha="left",
-            linespacing=1.22, clip_on=False,
-        )
+    # Right Card: STCQuant Full-D Spherical Ball
+    c_right = patches.FancyBboxPatch(
+        (70, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
+        facecolor=CARD_BG, edgecolor=TERRACOTTA, linewidth=2.2, zorder=1,
+    )
+    ax.add_patch(c_right)
+    ax.text(98.0, 53.5, "STCQuant: Full-D Sphere", fontsize=23, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=4)
+    ax.text(98.0, 48.0, "Closed-loop trellis fills the ball tightly", fontsize=16, color=MUTED, ha="center", va="center", zorder=4)
+
+    cx2, cy2 = 98.0, 27.8
+    ball = patches.Circle(
+        (cx2, cy2), rad, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=2.8, zorder=2,
+    )
+    ax.add_patch(ball)
+    pts_x, pts_y = [], []
+    step = 4.2
+    for row_i in range(-4, 5):
+        yy = cy2 + row_i * step * 0.866
+        shift = (step * 0.5) if (row_i % 2 != 0) else 0.0
+        for col_i in range(-4, 5):
+            xx = cx2 + col_i * step + shift
+            if np.hypot(xx - cx2, yy - cy2) <= rad - 1.2:
+                pts_x.append(xx)
+                pts_y.append(yy)
+    ax.scatter(pts_x, pts_y, s=66, color=TERRACOTTA, edgecolor=BG, linewidth=0.8, zorder=4)
 
     cum_kv = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
     cum_st = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
     ax.text(
-        11.2, 0.022, f"{cum_kv / cum_st:.2f}× lower drift vs KVarN",
-        fontsize=20, fontweight="bold", color=TERRACOTTA, ha="center", va="center",
+        98.0, 7.6, f"{cum_kv / cum_st:.2f}× less error at 16K · zero LUTs",
+        fontsize=16, fontweight="bold", color=GREEN, ha="center", va="center", zorder=5,
     )
 
-    ax.set_xlim(0.7, 16.25)
-    ax.set_ylim(0.0, 0.185)
-    ax.set_xticks([1, 4, 8, 12, 16])
-    ax.set_xticklabels(["1K", "4K", "8K", "12K", "16K"], fontsize=14, color=INK)
-    ax.set_yticks([0.0, 0.04, 0.08, 0.12, 0.16])
-    ax.set_xlabel("Qwen3-4B Context Length (tokens)", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("1K-Window KL Divergence (lower = better)", fontsize=15, labelpad=10, color=INK)
-
-    add_editorial_frame(fig, "1.46× Lower 16K Long-Context Drift")
-    fig.savefig(OUT / "02_16k_drift.png", dpi=125)
+    add_editorial_frame(fig, "Why Shape Beats Bitwidth")
+    fig.savefig(OUT / "02_geometry.png", dpi=125)
     plt.close(fig)
 
 
 # ==============================================================================
-# 03: Zero Key Norm Drift (Qwen3-4B Key Norm Error Log-Density)
+# 03: Headliner #2 — 99% Exact Key Length on 552,960 Real Qwen3 Keys (Big Text)
 # ==============================================================================
 def make_03_norm_error() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.105, right=0.94, top=0.825, bottom=0.145)
+    fig.subplots_adjust(left=0.115, right=0.945, top=0.815, bottom=0.155)
     style_axes(ax, horizontal_grid=True)
 
     edges = np.array(norm_hist["bin_edges"], dtype=float)
@@ -278,167 +294,121 @@ def make_03_norm_error() -> None:
         mask = dens > 0
         ax.semilogy(centers[mask], dens[mask], color=col, ls=ls, lw=lw, zorder=zo)
 
-    plot_density("kivi_2b", GRAY, "--", 2.3, 3)
-    plot_density("kvarn_2b", CRIMSON, "-", 2.6, 4)
-    plot_density("stcquant_exact_2b_aff", TERRACOTTA, "-", 3.8, 6)
+    plot_density("kivi_2b", GRAY, "--", 2.8, 3)
+    plot_density("kvarn_2b", CRIMSON, "-", 3.0, 4)
+    plot_density("stcquant_exact_2b_aff", TERRACOTTA, "-", 4.6, 6)
 
-    ax.axvline(0.0, color=ESPRESSO, ls=":", lw=0.9, alpha=0.5, zorder=2)
+    ax.axvline(0.0, color=ESPRESSO, ls=":", lw=1.0, alpha=0.55, zorder=2)
 
-    # Direct unboxed curve labels anchored close to their respective curves
-    ax.text(-18.5, 0.0022, "KIVI", fontsize=16, fontweight="bold", color=GRAY, ha="center", va="bottom")
-    ax.text(-3.5, 0.00022, "KVarN", fontsize=16, fontweight="bold", color=CRIMSON, ha="right", va="center")
-    ax.text(1.3, 1.65, "STCQuant", fontsize=18, fontweight="bold", color=TERRACOTTA, ha="left", va="center")
+    ax.text(-18.5, 0.0025, "KIVI", fontsize=19, fontweight="bold", color=GRAY, ha="center", va="bottom")
+    ax.text(-4.0, 0.00024, "KVarN", fontsize=19, fontweight="bold", color=CRIMSON, ha="right", va="center")
+    ax.text(1.5, 1.80, "STCQuant", fontsize=22, fontweight="bold", color=TERRACOTTA, ha="left", va="center")
 
-    # One bold unboxed callout
     exact_pct = norm_hist["affine_exact_root_pct"]
     drift_ratio = (
         norm_hist["methods"]["kvarn_2b"]["mean_abs_norm_err"]
         / norm_hist["methods"]["stcquant_exact_2b_aff"]["mean_abs_norm_err"]
     )
     ax.text(
-        15.0, 0.24, f"{exact_pct:.0f}% exact 0.000",
-        fontsize=23, fontweight="bold", color=TERRACOTTA, ha="center", va="bottom",
+        15.5, 0.25, f"{exact_pct:.0f}% exact 0.000",
+        fontsize=28, fontweight="bold", color=TERRACOTTA, ha="center", va="bottom",
     )
     ax.text(
-        15.0, 0.16, f"{drift_ratio:.0f}× less drift",
-        fontsize=20, fontweight="bold", color=INK, ha="center", va="top",
+        15.5, 0.14, f"{drift_ratio:.0f}× lower error",
+        fontsize=23, fontweight="bold", color=INK, ha="center", va="top",
     )
 
     ax.set_xlim(-28.0, 28.0)
-    ax.set_ylim(1e-5, 5.5)
-    ax.set_xlabel("Key Norm Error  (‖quant(K)‖ − ‖K‖)", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("Log Density", fontsize=15, labelpad=10, color=INK)
+    ax.set_ylim(1e-5, 6.0)
+    ax.set_xlabel("Key Length Error on 552K Qwen3 Keys", fontsize=18, labelpad=11, color=INK)
+    ax.set_ylabel("Log Density", fontsize=18, labelpad=11, color=INK)
 
-    add_editorial_frame(fig, "Zero Key Norm Drift")
+    add_editorial_frame(fig, "Exact Key Lengths in One Closed-Form Step")
     fig.savefig(OUT / "03_norm_error.png", dpi=125)
     plt.close(fig)
 
 
 # ==============================================================================
-# 04: Lowest LLM Error (8K WikiText-103 KL on Qwen3-4B, ~3.1 bits)
+# 04: Learning Bite #2 — Zero-Materialization Kernel Architecture Diagram
 # ==============================================================================
-def make_04_llm_quality() -> None:
+def make_04_kernel_fusion() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.19, right=0.92, top=0.825, bottom=0.145)
-    style_axes(ax, horizontal_grid=False)
+    fig.subplots_adjust(left=0.055, right=0.945, top=0.83, bottom=0.08)
+    ax.set_facecolor(BG)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 62)
+    ax.axis("off")
 
-    tq = modern["llms_wt8k_gsm4k"]["Qwen3-4B"]["evals"]["turboquant_mse_3b_centered"]["wt8k_kl"]
-    pq = systems["part_a_qwen3_polarquant_centered"]["evals"]["polarquant_L7_3.109b_centered"]["wt8k_kl"]
-    e8 = competitors["prior_rankwf_e8_llms"]["models"]["Qwen3-4B"]["evals"]["gauge_2rht_rankwf_3.10b"]["mean_kl"]
-    kv = kvarn_t4["models"]["Qwen3-4B"]["evals"]["kvarn_3b"]["wt8k_kl"]
-    st = canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_3.10b"]["wt8k_kl"]
+    g32 = flash["gqa4_flashdecode"]["32k"]
+    vs_fp16 = g32["fp16_sdpa_us"] / g32["stc_2sym_wt_46B_us"]
+    vs_kv = g32["kvarn_2b_e2e_us"] / g32["stc_2sym_wt_46B_us"]
+    enc_ms = unified["encode_128tok_ms"]["unified_exact_antipodal_ms"]
 
-    # Ordered top-to-bottom descending so eye lands cleanly on shortest terracotta bar
-    labels = ["STCQuant", "KVarN", "Nested E8", "PolarQuant", "TurboQuant-MSE"]
-    values = [st, kv, e8, pq, tq]
-    colors = [TERRACOTTA, CRIMSON, GRAY, GRAY, GRAY]
-    y_pos = np.arange(len(labels))
+    def draw_box(x, y, w, h, title, sub, bg, border, tcol, lw=1.6):
+        box = patches.FancyBboxPatch(
+            (x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.4",
+            facecolor=bg, edgecolor=border, linewidth=lw, zorder=3,
+        )
+        ax.add_patch(box)
+        if sub:
+            ax.text(x + w / 2, y + h * 0.63, title, fontsize=16.5, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
+            ax.text(x + w / 2, y + h * 0.28, sub, fontsize=13.5, color=MUTED, ha="center", va="center", zorder=4)
+        else:
+            ax.text(x + w / 2, y + h * 0.5, title, fontsize=17, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
 
-    bars = ax.barh(y_pos, values, height=0.56, color=colors, edgecolor="none", zorder=3)
-
-    for idx, (bar, val, col) in enumerate(zip(bars, values, colors)):
-        is_hero = (idx == 0)
-        ax.text(
-            val + 0.0022, bar.get_y() + bar.get_height() / 2.0,
-            f"{val:.4f}",
-            fontsize=17 if is_hero else 15.5,
-            fontweight="bold" if is_hero else "normal",
-            color=TERRACOTTA if is_hero else (CRIMSON if col == CRIMSON else MUTED),
-            va="center", ha="left",
+    def draw_arrow(x1, x2, y, col):
+        ax.annotate(
+            "", xy=(x2, y), xytext=(x1, y),
+            arrowprops=dict(arrowstyle="-|>", color=col, lw=2.6, mutation_scale=18),
+            zorder=5,
         )
 
-    # Clean hero callout aligned cleanly with STCQuant's row in lower-right space
-    kl_ratio = tq / st
+    # Row 1: Standard Quantizers (Slow — HBM Round-Trip)
+    ax.text(1.0, 56.5, "Standard KV Quantizers", fontsize=20, fontweight="bold", color=MUTED, ha="left", va="center")
+    ax.text(99.0, 56.5, "0.48× FP16 speed at 32K", fontsize=18, fontweight="bold", color=CRIMSON, ha="right", va="center")
+
+    y1 = 37.5
+    draw_box(1, y1, 20, 14, "Compressed KV", "HBM read", CARD_BG, GRAY, INK)
+    draw_arrow(21.6, 26.0, y1 + 7, GRAY)
+    draw_box(26.5, y1, 22, 14, "Decompress", "Write FP16 to HBM", "#f5e4e4", CRIMSON, CRIMSON, lw=1.9)
+    draw_arrow(49.1, 53.5, y1 + 7, CRIMSON)
+    draw_box(54.0, y1, 20, 14, "FP16 Buffer", "Extra HBM read", "#f5e4e4", CRIMSON, CRIMSON, lw=1.9)
+    draw_arrow(74.6, 79.0, y1 + 7, GRAY)
+    draw_box(79.5, y1, 19.5, 14, "Attention", "Q·Kᵀ + P·V", CARD_BG, GRAY, INK)
+
+    # Subtle divider
+    ax.plot([1, 99], [31.5, 31.5], color=GRID, lw=1.2)
+
+    # Row 2: STCQuant Zero-Materialization FlashDecode
+    ax.text(1.0, 26.5, "STCQuant FlashDecode", fontsize=21, fontweight="bold", color=TERRACOTTA, ha="left", va="center")
     ax.text(
-        0.088, 0.02, f"{kl_ratio:.1f}× lower error",
-        fontsize=24, fontweight="bold", color=TERRACOTTA, ha="center", va="center",
+        99.0, 26.5, f"{vs_fp16:.2f}× faster than FP16 at 32K",
+        fontsize=20, fontweight="bold", color=GREEN, ha="right", va="center",
     )
 
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=16)
-    for idx, tick_label in enumerate(ax.get_yticklabels()):
-        if idx == 0:
-            tick_label.set_fontweight("bold")
-            tick_label.set_color(TERRACOTTA)
-        elif idx == 1:
-            tick_label.set_fontweight("bold")
-            tick_label.set_color(CRIMSON)
-        else:
-            tick_label.set_color(INK)
+    y2 = 7.5
+    draw_box(1, y2, 22, 14.5, "5.3× Smaller KV", "48 B/vec in HBM", CARD_BG, TERRACOTTA, TERRACOTTA, lw=2.0)
+    draw_arrow(23.7, 29.0, y2 + 7.25, TERRACOTTA)
+    draw_box(29.7, y2, 39.5, 14.5, "Register Unpack + Attention", "2-Sym rANS + 8-step XOR · zero FP16 writes", "#f4e6dc", TERRACOTTA, INK, lw=2.4)
+    draw_arrow(69.9, 75.0, y2 + 7.25, GREEN)
+    draw_box(75.7, y2, 23.3, 14.5, "Output Ready", f"{enc_ms:.2f} ms · CUDA-Graph", "#e3f2ea", GREEN, GREEN, lw=2.2)
 
-    ax.set_xlim(0.0, 0.114)
-    ax.set_xticks([0.0, 0.02, 0.04, 0.06, 0.08, 0.10])
-    ax.set_xlabel("Qwen3-4B · 8K WikiText-103 KL vs. BF16 (lower is better)", fontsize=15, labelpad=10, color=INK)
-    ax.spines["left"].set_linewidth(0.9)
-    ax.tick_params(axis="y", length=0, pad=10)
-
-    add_editorial_frame(fig, "Lowest LLM Error")
-    fig.savefig(OUT / "04_llm_quality.png", dpi=125)
+    add_editorial_frame(fig, "Why Compressed Attention Beats Raw FP16")
+    fig.savefig(OUT / "04_kernel_fusion.png", dpi=125)
     plt.close(fig)
 
 
 # ==============================================================================
-# 05: 3.35x Faster Long-Context Decode (4K-32K Speedup vs. KVarN)
+# 05: Minimalist 2x2 Editorial Poster Grid (Big Mobile Text)
 # ==============================================================================
-def make_05_flashdecode() -> None:
+def make_05_summary() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.095, right=0.72, top=0.825, bottom=0.145)
-    style_axes(ax, horizontal_grid=True)
-
-    ctxs = ["4k", "8k", "16k", "32k"]
-    xs = np.arange(len(ctxs), dtype=float)
-    fd = flash["gqa4_flashdecode"]
-
-    kv_us = np.array([fd[c]["kvarn_2b_e2e_us"] for c in ctxs], dtype=float)
-    fp16_spd = kv_us / np.array([fd[c]["fp16_sdpa_us"] for c in ctxs], dtype=float)
-    stc_spd = kv_us / np.array([fd[c]["stc_2sym_wt_46B_us"] for c in ctxs], dtype=float)
-    kvarn_spd = np.ones_like(kv_us)
-
-    series = [
-        (kvarn_spd, "KVarN", CRIMSON, "X", "--", 2.3, 8.0, f"KVarN · {kvarn_spd[-1]:.1f}×", "normal"),
-        (fp16_spd, "FP16", GRAY, "o", ":", 2.5, 7.5, f"FP16 · {fp16_spd[-1]:.2f}×", "normal"),
-        (stc_spd, "STCQuant", TERRACOTTA, "s", "-", 3.9, 10.0, f"STCQuant · {stc_spd[-1]:.2f}×", "bold"),
-    ]
-
-    for ys, _, col, mk, ls, lw, ms, end_lab, weight in series:
-        ax.plot(
-            xs, ys, color=col, marker=mk, ls=ls, lw=lw,
-            markersize=ms, markeredgecolor=BG,
-            markeredgewidth=0.4 if mk == "X" else 1.0,
-            zorder=6 if weight == "bold" else 4,
-        )
-        ax.text(
-            3.12, ys[-1], end_lab,
-            fontsize=16 if weight == "bold" else 15,
-            fontweight=weight, color=col, va="center", ha="left", clip_on=False,
-        )
-
-    ax.set_xticks(xs)
-    ax.set_xticklabels(["4K", "8K", "16K", "32K"], fontsize=14, color=INK)
-    ax.set_xlim(-0.18, 3.08)
-    ax.set_ylim(0.75, 2.75)
-    ax.set_yticks([1.0, 1.5, 2.0, 2.5])
-    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:.1f}×"))
-    ax.set_xlabel("Context Length", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("Decode Speedup (× KVarN)", fontsize=15, labelpad=10, color=INK)
-
-    add_editorial_frame(fig, f"{stc_spd[-1]:.2f}× Faster Long-Context Decode")
-    fig.savefig(OUT / "05_flashdecode.png", dpi=125)
-    plt.close(fig)
-
-
-# ==============================================================================
-# 06: STCQuant Minimalist 2x2 Editorial Poster Grid
-# ==============================================================================
-def make_06_summary() -> None:
-    fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.06, right=0.94, top=0.835, bottom=0.095)
+    fig.subplots_adjust(left=0.055, right=0.945, top=0.825, bottom=0.085)
     ax.set_facecolor(BG)
     ax.set_xlim(0, 100)
     ax.set_ylim(0, 100)
     ax.axis("off")
 
-    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
     cap_mult = 256.0 / float(unified["bytes_per_vec"])
     tq_4b = modern["llms_wt8k_gsm4k"]["Qwen3-4B"]["evals"]["turboquant_mse_4b_centered"]["wt8k_kl"]
     st_4b = canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_4.11b"]["wt8k_kl"]
@@ -448,46 +418,44 @@ def make_06_summary() -> None:
     enc_mult = unified["encode_128tok_ms"]["speedup_antipodal_vs_kvarn"]
 
     cells = [
-        (f"{cap_mult:.1f}×", "Smaller KV Cache (48 B/vec)", TERRACOTTA, 0, 52),
-        (f"{kl_mult:.1f}×", "Lower LLM Error vs TurboQuant", TERRACOTTA, 52, 52),
-        (f"{enc_mult:.1f}× / {spd_mult:.2f}×", "Faster Encode / Decode vs KVarN", GREEN, 0, 0),
-        ("284", "Verified Lean 4 Proofs", INK, 52, 0),
+        (f"{cap_mult:.1f}×", "Smaller KV Cache", TERRACOTTA, 0, 52),
+        (f"{kl_mult:.1f}×", "Lower LLM Error", TERRACOTTA, 52, 52),
+        (f"{enc_mult:.0f}× / {spd_mult:.1f}×", "Faster Encode / Decode", GREEN, 0, 0),
+        ("284", "Lean 4 Proofs", INK, 52, 0),
     ]
 
     w, h = 48.0, 46.5
     for big, sub, col, x0, y0 in cells:
         rect = patches.Rectangle(
             (x0, y0), w, h,
-            facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.0, zorder=2,
+            facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.1, zorder=2,
         )
         ax.add_patch(rect)
-        # Subtle OhRats accent pip at top-left of card
         pip = patches.Rectangle(
-            (x0 + 4.5, y0 + h - 5.5), 3.2, 0.9,
+            (x0 + 4.5, y0 + h - 5.5), 3.6, 1.0,
             facecolor=col, edgecolor="none", zorder=3,
         )
         ax.add_patch(pip)
         ax.text(
             x0 + w / 2.0, y0 + h * 0.58, big,
-            fontsize=58, fontweight="bold", color=col,
+            fontsize=62, fontweight="bold", color=col,
             ha="center", va="center", zorder=4,
         )
         ax.text(
-            x0 + w / 2.0, y0 + h * 0.24, sub,
-            fontsize=19, fontweight="normal", color=INK,
+            x0 + w / 2.0, y0 + h * 0.23, sub,
+            fontsize=22, fontweight="bold", color=INK,
             ha="center", va="center", zorder=4,
         )
 
     add_editorial_frame(fig, "STCQuant")
-    fig.savefig(OUT / "06_summary.png", dpi=125)
+    fig.savefig(OUT / "05_summary.png", dpi=125)
     plt.close(fig)
 
 
 if __name__ == "__main__":
     make_01_pareto()
-    make_02_16k_drift()
+    make_02_geometry()
     make_03_norm_error()
-    make_04_llm_quality()
-    make_05_flashdecode()
-    make_06_summary()
-    print("Generated all 6 OhRats light-creme editorial graphics in", OUT)
+    make_04_kernel_fusion()
+    make_05_summary()
+    print("Generated all 5 mobile-readable OhRats creme X-thread graphics in", OUT)
