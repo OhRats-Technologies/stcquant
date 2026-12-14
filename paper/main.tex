@@ -185,12 +185,16 @@ By high-rate Zador--Gersho theory~\cite{shannon1959coding,zador1963development,g
   \;\cdot\;
   \underbrace{S(m)}_{\text{shaping}},
 \end{equation}
-where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell and $S(m) := (1 + 2/m)^{(m+2)/2}/e$ is the $m$-dimensional spherical shaping factor ($1 < S(m) < e^{1/m}$, Appendix~\ref{app:aux}). Existing online quantizers leave substantial excess distortion in at least one factor:
-\begin{itemize}
-  \item \textbf{Scalar quantizers ($m{=}1$)} incur $+4.35$~dB total excess above $4^{-R}$ (packing $+1.53$~dB, shaping $+2.82$~dB)~\cite{panter1951quantization}.
-  \item \textbf{Block lattices ($m \in \{8, 16, 24\}$)} reduce the gap to $+1.38$~dB ($E_8$), $+0.93$~dB ($\Lambda_{16}$), and $+0.68$~dB ($\Lambda_{24}$), but require $m \mid D$ and retain a low-dimensional shaping loss $S(m)$.
-  \item \textbf{Standard trellis-coded quantization (TCQ)}~\cite{ungerboeck1982channel,marcellin1990trellis} packs across all $D$ coordinates via a finite-state trellis, yet its codebook is a Cartesian product of one-dimensional marginal levels whose shaping loss approaches $+2.82$~dB at high rates.
-\end{itemize}
+where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell and $S(m) := (1 + 2/m)^{(m+2)/2}/e$ is the $m$-dimensional spherical shaping factor ($1 < S(m) < e^{1/m}$, Appendix~\ref{app:aux}). As Figure~\ref{fig:gap_decomp} illustrates, existing online quantizers leave substantial excess distortion in at least one factor: scalar quantizers~\cite{panter1951quantization} incur both packing and shaping losses, block lattices ($E_8$, $\Lambda_{16}$, $\Lambda_{24}$) retain low-dimensional shaping loss $S(m)$ and require $m \mid D$, and standard trellis-coded quantization (TCQ)~\cite{ungerboeck1982channel,marcellin1990trellis} packs across all $D$ coordinates yet factors into 1D marginals that forfeit spherical shaping.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_gap_decomposition.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Packing vs.\ shaping excess distortion above $4^{-R}$.} Scalar quantizers and standard TCQ lose up to $+2.82$~dB to 1D shaping, while block lattices retain low-$m$ shaping loss; STCQuant closes both factors at full dimension $D$.}
+  \label{fig:gap_decomp}
+  \vspace{-4pt}
+\end{figure}
 
 \paragraph{Contributions.} We close both factors in~\eqref{eq:gap_factorization} at full dimension $D$ without lookup tables or offline calibration:
 \begin{enumerate}

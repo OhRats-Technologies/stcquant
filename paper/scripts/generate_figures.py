@@ -455,4 +455,48 @@ ax3.legend(loc="upper left", frameon=True, framealpha=0.94, fontsize=5.8, handle
 fig.tight_layout()
 fig.savefig(OUT / "fig_kvarn_flashdecode.pdf", bbox_inches="tight")
 plt.close(fig)
-print("Generated all 6 publication figures cleanly!")
+
+# ==============================================================================
+# Figure (Single-Column, Section 1): Packing vs Shaping Gap Decomposition
+# ==============================================================================
+def shaping_db(m: int) -> float:
+    return 10.0 * math.log10(((1.0 + 2.0 / m) ** ((m + 2.0) / 2.0)) / math.e)
+
+def packing_db(g_val: float) -> float:
+    return 10.0 * math.log10(2.0 * math.pi * math.e * g_val)
+
+gap_rows = [
+    ("Scalar ($m{=}1$)", packing_db(1.0 / 12.0), shaping_db(1)),
+    ("Standard TCQ", 0.20, shaping_db(1)),
+    ("Block $E_8$ ($m{=}8$)", packing_db(0.071682), shaping_db(8)),
+    ("Block $\\Lambda_{16}$ ($m{=}16$)", packing_db(0.068299), shaping_db(16)),
+    ("Block $\\Lambda_{24}$ ($m{=}24$)", packing_db(0.065771), shaping_db(24)),
+    ("STCQuant ($D{=}128$)", 0.052, shaping_db(128)),
+]
+
+fig, ax = plt.subplots(figsize=(3.35, 1.95), dpi=300)
+y_pos = np.arange(len(gap_rows))[::-1]
+labels = [r[0] for r in gap_rows]
+pack = np.array([r[1] for r in gap_rows])
+shape = np.array([r[2] for r in gap_rows])
+totals = pack + shape
+
+ax.barh(y_pos, pack, height=0.58, color="#1D4ED8", alpha=0.88, label="Packing loss")
+ax.barh(y_pos, shape, left=pack, height=0.58, color="#EA580C", alpha=0.85, label="Shaping loss")
+
+for y, t, lbl in zip(y_pos, totals, labels):
+    is_stc = "STCQuant" in lbl
+    ax.text(t + 0.08, y, f"+{t:.2f} dB", va="center", ha="left",
+            fontsize=6.2, fontweight="bold" if is_stc else "normal",
+            color="#1D4ED8" if is_stc else "#1E293B")
+
+ax.set_yticks(y_pos)
+ax.set_yticklabels(labels, fontsize=6.5)
+ax.set_xlabel("Excess MSE above Shannon $4^{-R}$ (dB)", fontsize=7.0)
+ax.set_title("Packing vs. Shaping Distortion Gap", fontweight="bold", fontsize=8.5)
+ax.set_xlim(0.0, 5.35)
+ax.legend(loc="lower right", frameon=True, framealpha=0.94, fontsize=5.8, handlelength=1.2, borderpad=0.25)
+fig.tight_layout()
+fig.savefig(OUT / "fig_gap_decomposition.pdf", bbox_inches="tight")
+plt.close(fig)
+print("Generated all 7 publication figures cleanly!")
