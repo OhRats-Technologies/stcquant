@@ -927,4 +927,138 @@ theorem swar_pack4_stc2_exact :
           (((s4.val.toUInt32 >>> j.val.toUInt32) &&& 1) == 1) := by
   decide
 
+/-! ### 12. MoE Routing-Weighted & Zipf-Engram KKT Water-Filling -/
+
+/-- **MoE shared-vs-routed KKT water-filling gap**: for a shared tensor (active probability `1`,
+curvature density `α_s > 0`) and a routed expert `e` (active routing probability `p_e > 0`,
+conditional curvature density `α_e > 0`, expected curvature density `p_e * α_e`), the optimal
+KKT bitwidth gap splits additively into the routing sparsity bonus `log(1 / p_e) / log 4`
+(`+2.50` bits for `8/256 = 1/32` routing) plus the base curvature ratio `log(α_s / α_e) / log 4`. -/
+theorem moe_routing_waterfilling_gap {α_s α_e p_e GM R_bar : ℝ}
+    (hαs : 0 < α_s) (hαe : 0 < α_e) (hpe : 0 < p_e) (hGM : 0 < GM) :
+    (R_bar + (Real.log (α_s / GM)) / (Real.log 4)) -
+      (R_bar + (Real.log ((p_e * α_e) / GM)) / (Real.log 4)) =
+      (Real.log (1 / p_e)) / (Real.log 4) + (Real.log (α_s / α_e)) / (Real.log 4) := by
+  have hsub :
+      (R_bar + (Real.log (α_s / GM)) / (Real.log 4)) -
+        (R_bar + (Real.log ((p_e * α_e) / GM)) / (Real.log 4)) =
+        (Real.log (α_s / GM) - Real.log ((p_e * α_e) / GM)) / (Real.log 4) := by
+    ring
+  rw [hsub, ← Real.log_div (div_pos hαs hGM).ne' (div_pos (mul_pos hpe hαe) hGM).ne']
+  have hcancel : (α_s / GM) / ((p_e * α_e) / GM) = (1 / p_e) * (α_s / α_e) := by
+    have hGMne : GM ≠ 0 := hGM.ne'
+    have hpene : p_e ≠ 0 := hpe.ne'
+    have hαene : α_e ≠ 0 := hαe.ne'
+    field_simp
+  rw [hcancel, Real.log_mul (div_pos one_pos hpe).ne' (div_pos hαs hαe).ne']
+  ring
+
+/-- **MoE intra-layer hot-vs-cold expert bitwidth gap**: for two routed experts with equal
+conditional curvature density `α > 0` and routing probabilities `p_1, p_2 > 0`, the exact
+optimal KKT bitwidth gap equals `log(p_1 / p_2) / log 4 = (1/2) log₂(p_1 / p_2)`. -/
+theorem moe_hot_cold_expert_gap {α p_1 p_2 GM R_bar : ℝ}
+    (hα : 0 < α) (hp1 : 0 < p_1) (hp2 : 0 < p_2) (hGM : 0 < GM) :
+    (R_bar + (Real.log ((p_1 * α) / GM)) / (Real.log 4)) -
+      (R_bar + (Real.log ((p_2 * α) / GM)) / (Real.log 4)) =
+      (Real.log (p_1 / p_2)) / (Real.log 4) := by
+  have hsub :
+      (R_bar + (Real.log ((p_1 * α) / GM)) / (Real.log 4)) -
+        (R_bar + (Real.log ((p_2 * α) / GM)) / (Real.log 4)) =
+        (Real.log ((p_1 * α) / GM) - Real.log ((p_2 * α) / GM)) / (Real.log 4) := by
+    ring
+  rw [hsub, ← Real.log_div (div_pos (mul_pos hp1 hα) hGM).ne' (div_pos (mul_pos hp2 hα) hGM).ne']
+  have hcancel : ((p_1 * α) / GM) / ((p_2 * α) / GM) = p_1 / p_2 := by
+    have hGMne : GM ≠ 0 := hGM.ne'
+    have hαne : α ≠ 0 := hα.ne'
+    have hp2ne : p_2 ≠ 0 := hp2.ne'
+    field_simp
+  rw [hcancel]
+
+/-- **Zipf-frequency Engram water-filling optimality**: for a uniform-width vocabulary table of
+`V = |ι| > 0` equal-energy rows (`σ² > 0`) accessed with token probabilities `p : ι → ℝ`
+(`p v > 0`, `∑ p v = 1`), any rate allocation `R : ι → ℝ` with average rate `(1/V) ∑ R v ≤ R_bar`
+satisfies the universal lower bound `∑ p v * c * σ² * 4^{-R v} ≥ c * σ² * (V * GM(p)) * 4^{-R_bar}`,
+and the Zipf allocation `R*(v) = R_bar + log(p v / GM(p)) / log 4` attains this bound exactly,
+cutting expected Engram distortion by `AM(p) / GM(p) = 1 / (V * GM(p))` vs. uniform coding. -/
+theorem engram_zipf_waterfilling_optimal {ι : Type*} [Fintype ι] [Nonempty ι]
+    (p R : ι → ℝ) (c σ2 R_bar : ℝ)
+    (hp : ∀ v, 0 < p v) (hc : 0 < c) (hσ : 0 < σ2)
+    (hbudget : (∑ v : ι, (1 / (Fintype.card ι : ℝ)) * R v) ≤ R_bar) :
+    let V : ℝ := (Fintype.card ι : ℝ)
+    let GM_p := ∏ v : ι, (p v) ^ (1 / V)
+    let R_star : ι → ℝ := fun v => R_bar + (Real.log (p v / GM_p)) / (Real.log 4)
+    (c * σ2 * (V * GM_p) * (4 : ℝ) ^ (-R_bar) ≤ ∑ v : ι, p v * c * σ2 * (4 : ℝ) ^ (-R v)) ∧
+      ((∑ v : ι, (1 / V) * R_star v = R_bar) ∧
+        (∑ v : ι, p v * c * σ2 * (4 : ℝ) ^ (-R_star v) =
+          c * σ2 * (V * GM_p) * (4 : ℝ) ^ (-R_bar))) := by
+  intro V GM_p R_star
+  have hV : 0 < V := Nat.cast_pos.mpr Fintype.card_pos
+  have hVne : V ≠ 0 := hV.ne'
+  have hN : ∀ _v : ι, (0 : ℝ) < 1 := fun _ => one_pos
+  have hNtot_eq : (∑ _v : ι, (1 : ℝ)) = V := by
+    simp [V]
+  have hNtot : 0 < ∑ _v : ι, (1 : ℝ) := by rwa [hNtot_eq]
+  set α : ι → ℝ := fun v => V * p v * σ2
+  have hα : ∀ v, 0 < α v := fun v => mul_pos (mul_pos hV (hp v)) hσ
+  have hGM_eq : (∏ v : ι, (α v) ^ ((1 : ℝ) / (∑ _u : ι, (1 : ℝ)))) = V * σ2 * GM_p := by
+    simp_rw [hNtot_eq, α]
+    have hsplit : ∀ v : ι, (V * p v * σ2) ^ (1 / V) = (V * σ2) ^ (1 / V) * (p v) ^ (1 / V) := by
+      intro v
+      have hcomm : V * p v * σ2 = (V * σ2) * p v := by ring
+      rw [hcomm, Real.mul_rpow (mul_pos hV hσ).le (hp v).le]
+    simp_rw [hsplit, Finset.prod_mul_distrib, Finset.prod_const, Finset.card_univ]
+    have hpow : ((V * σ2) ^ (1 / V)) ^ Fintype.card ι = V * σ2 := by
+      rw [← Real.rpow_natCast, ← Real.rpow_mul (mul_pos hV hσ).le]
+      have hmul : (1 / V) * (Fintype.card ι : ℝ) = 1 := by
+        change (1 / V) * V = 1
+        exact one_div_mul_cancel hVne
+      rw [hmul, Real.rpow_one]
+    rw [hpow]
+  have hterm_eq : ∀ f : ι → ℝ,
+      (∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * c * α v * (4 : ℝ) ^ (-f v)) =
+        ∑ v : ι, p v * c * σ2 * (4 : ℝ) ^ (-f v) := by
+    intro f
+    apply Finset.sum_congr rfl
+    intro v _
+    simp only [hNtot_eq, α]
+    field_simp
+  have hR_star_eq : ∀ v : ι,
+      R_bar + (Real.log (α v / (∏ u : ι, (α u) ^ ((1 : ℝ) / (∑ _w : ι, (1 : ℝ)))))) / (Real.log 4) =
+        R_star v := by
+    intro v
+    rw [hGM_eq]
+    have hratio : α v / (V * σ2 * GM_p) = p v / GM_p := by
+      simp only [α]
+      have hσne : σ2 ≠ 0 := hσ.ne'
+      have hGMne : GM_p ≠ 0 :=
+        (Finset.prod_pos fun u _ => Real.rpow_pos_of_pos (hp u) _).ne'
+      field_simp
+    rw [hratio]
+  set R_act : ℝ := ∑ v : ι, (1 / V) * R v
+  have hbud_eq : (∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * R v) = R_act := by
+    simp [R_act, hNtot_eq]
+  have hlb_act := global_kl_frontier_lower_bound (fun _ => (1 : ℝ)) α R c R_act
+    hN hNtot hα hc hbud_eq
+  have hpow_mono : (4 : ℝ) ^ (-R_bar) ≤ (4 : ℝ) ^ (-R_act) :=
+    Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) (neg_le_neg hbudget)
+  have hGM_pos : 0 < GM_p :=
+    Finset.prod_pos fun u _ => Real.rpow_pos_of_pos (hp u) _
+  have hcoeff_pos : 0 < c * (V * σ2 * GM_p) :=
+    mul_pos hc (mul_pos (mul_pos hV hσ) hGM_pos)
+  have hlb : c * (V * σ2 * GM_p) * (4 : ℝ) ^ (-R_bar) ≤
+      ∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * c * α v * (4 : ℝ) ^ (-R v) := by
+    rw [hGM_eq] at hlb_act
+    exact le_trans (mul_le_mul_of_nonneg_left hpow_mono hcoeff_pos.le) hlb_act
+  have hatt := global_kl_frontier_attains (fun _ => (1 : ℝ)) α c R_bar hN hNtot hα
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hterm_eq R] at hlb
+    linarith
+  · have h1 := hatt.1
+    simp_rw [hR_star_eq, hNtot_eq] at h1
+    exact h1
+  · have h2 := hatt.2
+    simp_rw [hR_star_eq] at h2
+    rw [hGM_eq, hterm_eq R_star] at h2
+    linarith
+
 end STCQuant.EnergyFlowMorphisms

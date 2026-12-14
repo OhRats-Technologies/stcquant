@@ -227,3 +227,36 @@ The platonic invariant already used by the decode kernel generalizes directly: *
 2. **Small/medium $S$ (chunked prefill, batched decode):** row-batched Walsh LUT GEMM. Extend the current kernel block to $128$ output rows $\times$ $B_S$ activation columns ($B_S \approx 8$): each packed word is loaded once and applied to $B_S$ signed-sum LUTs (2 KB each in shared memory), preserving zero float multiplies in the weight loop.
 3. **Fold activation transforms into kernel staging:** the block-128 RHT of each activation block can be performed by the loading threads while building the LUT, removing the per-linear Triton launch. For the five residual-input projections (`q/k/v/gate/up`), the composite input transform ($Q_{butterfly}$ at the group seed composed with block-128 RHT at the layer seed) is identical within a layer, so the verified residual-gauge absorption (`absorb_residual_q_butterfly`, §4.1) removes both online transforms; `o_proj`/`down_proj` inputs keep an in-kernel RHT only.
 4. **Interim non-platonic shortcut (not recommended as the serving path):** cache dequantized BF16 weights after the first prefill. Subsequent prefills become plain tensor-core GEMMs, at the cost of 7.3 GB resident FP16 weights, which defeats the packed resident size that motivates the format.
+
+---
+
+## 5. MoE Routing-Weighted & Zipf-Engram Extension (`Qwen4-35B-A3B`)
+
+Extending Riemannian auto-compression from dense models (`Qwen3-4B`) to sparse Mixture-of-Experts with an Engram memory table (`Qwen4-35B-A3B`: `35.0B` core with `40` layers x `256` experts, top-8 active = `3.0B` active params, plus a `20.48B`-element `per_layer_token_embd.weight` Engram table) introduces **no ad hoc heuristics**. Three exact theorems in `STCQuant/EnergyFlowMorphisms.lean` (Sec. 12, **332 verified theorems**, zero `sorry`s, standard axioms only) govern the entire system:
+
+1. **Shared-vs-Routed MoE Sparsity Bonus (`moe_routing_waterfilling_gap`):**
+   A routed expert active with probability $p_e$ contributes expected KL curvature $p_e \alpha_e$, while a shared tensor (`attn`, `shared_expert`, `embed`, `lm_head`) is active with probability $1$. KKT water-filling yields the exact rate gap
+   $$R_s^* - R_e^* = \frac{\log(1 / p_e)}{\log 4} + \frac{\log(\alpha_s / \alpha_e)}{\log 4}.$$
+   For top-8 of 256 routing ($p_e = 1/32$), shared tensors automatically receive **$+2.50$ extra bits** above routed experts.
+2. **Intra-Layer Hot-vs-Cold Expert Allocation (`moe_hot_cold_expert_gap`):**
+   Two routed experts with activation probabilities $p_1, p_2$ satisfy $R_1^* - R_2^* = \frac{1}{2}\log_2(p_1 / p_2)$. Measured on the real `Qwen4-35B-A3B` routing trace (`expert-profile-40x256.bin`, `40 x 256 = 10,240` experts): per-layer routing `AM/GM` has `min = 1.00x`, **`median = 1.34x`** (`0.209` bpw savings), and **`max = 2.48x`** (`0.655` bpw savings).
+3. **Router Gate Allocation (No Ad Hoc FP16 Rule):**
+   Near-tie top-8 router swaps are second-order in logit perturbation $\varepsilon$ (`STCQuant/MarginLaw.lean`), while `W_router` has only `~26M` parameters (`0.07%` of the 35B core). By `analytic_bottleneck_rate_gap`, KKT water-filling automatically allocates `+3.5` extra bits (`~5.5-6.0` bpw, `< 0.02 GB` total) to the router gates with zero special-case rules.
+4. **Engram Isotropy & Zipf Token-Frequency Water-Filling (`engram_zipf_waterfilling_optimal`):**
+   Measured directly on real dequantized rows (`2048 x 256`) of `Qwen4-35B-A3B-engram-IQ4_NL.gguf_file` (`11.520 GB`, `20.480B` elements at `4.50` bpw):
+   - Row-energy `AM/GM = 1.01x` (`0.005` bpw) and coordinate/SVD `AM/GM = 1.08x` (`0.06` bpw). Engram rows are already near-isotropic Gaussian spheres, so STCQuant's spherical trellis (`D=256`, `nu=6`) is near-Shannon-optimal per vector (`1.5b -> 4.08 GB` at `8.77 dB` SNR; **`2.0b -> 5.36 GB`** at `11.82 dB` SNR, **`2.15x` smaller** than `IQ4_NL`; `2.5b -> 6.64 GB` at `14.85 dB`; `3.0b -> 7.92 GB` at `17.88 dB`).
+   - Because Engram rows are indexed by vocabulary token ID with Zipf frequency $p_v$, `engram_zipf_waterfilling_optimal` proves exact expected distortion reduction $\mathrm{AM}(p) / \mathrm{GM}(p) = 1 / (V \cdot \mathrm{GM}(p))$ over uniform coding. At Zipf $\alpha = 1.0$, $V = 248\text{K}$, $\mathrm{AM}/\mathrm{GM} = H_V / e \approx 4.78\times$ (`+1.13` bpw / `+6.80 dB` free token-weighted SNR gain).
+
+### All-VRAM Residency Breakthrough on a Single 24 GB RTX 3090
+
+Stock Speed-King (`19.28 GB` `IQ4_XS` Core + `11.52 GB` `IQ4_NL` Engram + `0.50 GB` MTP = **`31.30 GB`**) overflows a 24 GB RTX 3090 by `7.3 GB`, forcing Engram into host RAM over PCIe. Under MoE + Zipf-Engram KKT water-filling (analytical projection calibrated to the measured `Qwen3-4B` scaling law `c_p * kappa = 1.87`, combined with measured Engram STCQuant bytes):
+
+| Target Top-$p$ (`0.9`) | MoE Core (35B, proj.) | Engram (20.48B, meas. STCQuant) | MTP (`q4_0`, meas.) | **Total Footprint** | RTX 3090 24 GB Headroom |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `50%` | `5.34 GB` | `3.92 GB` | `0.50 GB` | **`9.76 GB`** | `+14.2 GB` free |
+| `75%` | `7.04 GB` | `4.47 GB` | `0.50 GB` | **`12.01 GB`** | `+12.0 GB` free |
+| **`90%`** | **`9.93 GB`** | **`5.40 GB`** | **`0.50 GB`** | **`15.84 GB`** | **`+8.2 GB` free (all-VRAM, zero PCIe)** |
+| **`95%`** | **`12.07 GB`** | **`6.11 GB`** | **`0.50 GB`** | **`18.68 GB`** | **`+5.3 GB` free (all-VRAM, zero PCIe)** |
+| `99%` | `16.90 GB` | `7.75 GB` | `0.50 GB` | **`25.15 GB`** | `-1.2 GB` (borderline) |
+
+![Qwen4-35B-A3B KKT Water-Filling Frontier & All-VRAM Residency](figures/qwen4_35b_a3b_frontier.png)
