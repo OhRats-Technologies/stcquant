@@ -152,13 +152,8 @@ fig.savefig(OUT / "fig_hero_bounds.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
-# Figure 2 (Two-Column, Section 3):
-#   (a) Per-Coordinate MSE Profile vs Baselines (D=128, R=3)
-#   (b) GPU Decompression Speed vs Distortion Pareto (D=1536, R=3, RTX 3090)
+# Figure (Single-Column, Section 3.1): Cyclic Symmetry (Per-Coordinate MSE)
 # ==============================================================================
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.05, 2.50), dpi=300)
-
-# --- Panel (a): Per-coordinate MSE ---
 coords = np.arange(prof["D"])
 pin_mse = np.array(prof["pinned_per_coord_mse"]) * 1e3
 tb_mse = np.array(prof["tb_per_coord_mse"]) * 1e3
@@ -167,6 +162,7 @@ tq_mse_c = np.array(pc_b["tq_mse_3b"]) * 1e3
 pq_mse_c = np.array(pc_b["polarquant_3b"]) * 1e3
 e8_mse_c = np.array(pc_b["nested_e8_3b"]) * 1e3
 
+fig, ax1 = plt.subplots(figsize=(3.42, 2.12), dpi=300)
 ax1.plot(coords, pq_mse_c, color="#F97316", lw=0.9, alpha=0.45, label="PolarQuant")
 ax1.plot(coords, tq_mse_c, color="#64748B", lw=0.9, alpha=0.50, label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
 ax1.plot(coords, e8_mse_c, color="#0D9488", lw=0.9, alpha=0.52, label="Rotated Nested $E_8$")
@@ -180,14 +176,19 @@ ax1.annotate(
     arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=0.9, connectionstyle="arc3,rad=-0.16"),
     fontsize=6.9, color="#B91C1C", fontweight="bold",
 )
-ax1.set_title("(a) Per-Coordinate MSE ($D = 128, R = 3$)", fontweight="bold")
+ax1.set_title("Per-Coordinate MSE ($D = 128, R = 3$)", fontweight="bold")
 ax1.set_xlabel("Coordinate index $t$")
 ax1.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
 ax1.set_xlim(-3, 130)
 ax1.set_ylim(10.5, 50.5)
 ax1.legend(loc="upper right", frameon=True, framealpha=0.95, ncol=2, fontsize=5.8, columnspacing=0.6, handlelength=1.4)
+fig.tight_layout()
+fig.savefig(OUT / "fig_cyclic_symmetry.pdf", bbox_inches="tight")
+plt.close(fig)
 
-# --- Panel (b): GPU Decompression Speed vs Distortion Pareto (D=1536, R=3) ---
+# ==============================================================================
+# Figure (Single-Column, Section 5.2): GPU Decompression Pareto (D=1536, R=3)
+# ==============================================================================
 lat1536 = sysres["part_b_latency"]["D1536_N4096_R3"]
 lb3 = 4.0 ** (-3.0)
 x_cstar = m3["cstar_s64_mse"]["mse"][2] / lb3
@@ -200,21 +201,17 @@ y_e8 = lat1536["rotated_nested_e8_2rht"]["reconstruct"]["M_vecs_s"]
 y_tq = lat1536["turboquant_mse_haar"]["reconstruct"]["M_vecs_s"]
 y_pq = lat1536["polarquant_haar"]["reconstruct"]["M_vecs_s"]
 
+fig, ax2 = plt.subplots(figsize=(3.42, 2.12), dpi=300)
 ax2.axvline(1.0, color="#15803D", lw=1.15, ls="--", zorder=2)
 ax2.text(1.03, 1.38, "Shannon", color="#15803D", fontsize=6.5, fontweight="bold", va="bottom")
 
-# Plot Pareto frontier connecting STCQuant -> Nested E8
 ax2.plot([x_cstar, x_e8], [y_cstar_rans, y_e8], ":", color="#94A3B8", lw=1.0, zorder=2)
 
-# Baseline points
 ax2.scatter([x_pq], [y_pq], s=52, marker="^", color="#F97316", edgecolor="#7C2D12", lw=0.6, zorder=4)
 ax2.scatter([x_tq], [y_tq], s=54, marker="v", color="#64748B", edgecolor="#1E293B", lw=0.6, zorder=4)
 ax2.scatter([x_e8], [y_e8], s=54, marker="D", color="#0D9488", edgecolor="#134E4A", lw=0.6, zorder=4)
-
-# Our point (bold blue)
 ax2.scatter([x_cstar], [y_cstar_rans], s=78, marker="o", color="#1D4ED8", edgecolor="#0F172A", lw=0.8, zorder=6)
 
-# Clean method-only labels (axes already show exact values)
 ax2.annotate("STCQuant",
              xy=(x_cstar, y_cstar_rans), xytext=(1.15, 4.05),
              fontsize=7.2, fontweight="bold", color="#1D4ED8", va="center")
@@ -228,13 +225,12 @@ ax2.annotate("PolarQuant",
              xy=(x_pq, y_pq), xytext=(2.25, 1.72),
              fontsize=6.6, color="#9A3412", ha="center", va="top")
 
-# Direction indicator cleanly placed in empty top-left corner
 ax2.text(1.05, 28.0, "$\\nwarrow$ Better", fontsize=6.8,
          color="#0F172A", fontweight="bold", ha="left", va="top",
          bbox=dict(boxstyle="round,pad=0.22", fc="#F8FAFC", ec="#CBD5E1", lw=0.6))
 
 ax2.set_yscale("log")
-ax2.set_title("(b) GPU Decompression ($D=1536, R=3$)", fontweight="bold", fontsize=8.5)
+ax2.set_title("GPU Decompression ($D=1536, R=3$)", fontweight="bold", fontsize=8.5)
 ax2.set_xlabel("MSE relative to Shannon $4^{-R}$ ($\\times$, lower is better)")
 ax2.set_ylabel("GPU Decompression (M vecs/s, log)")
 ax2.set_xlim(0.95, 2.48)
@@ -243,8 +239,8 @@ ax2.set_yticks([2, 4, 8, 16, 32])
 ax2.get_yaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
 ax2.get_yaxis().set_minor_formatter(matplotlib.ticker.NullFormatter())
 
-fig.tight_layout(w_pad=1.5)
-fig.savefig(OUT / "fig_mechanism_pareto.pdf", bbox_inches="tight")
+fig.tight_layout()
+fig.savefig(OUT / "fig_gpu_decomp_pareto.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================

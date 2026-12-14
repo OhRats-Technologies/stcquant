@@ -242,11 +242,20 @@ In a rate-$1/2$ Ungerboeck trellis~\cite{ungerboeck1982channel} with $S = 2^\nu$
   \vspace{-4pt}
 \end{figure}
 
-Standard trellises start at a pinned state $s_0 = 0$, restricting early coordinates and causing a $1.65\times$ boundary distortion spike (Figure~\ref{fig:mechanism}(a)). Instead, we close the trellis into a \emph{tail-biting} loop $\mathcal{T}_{\mathrm{TB}}$ with $s_D = s_0$. For every $D \in \{2^k, 3 \cdot 2^k\}$, the closed-loop condition has a unique starting state $s_0(m)$ for every magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$, defining an energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ gives the spherical tail-biting codebook and its antipodal double:
+Standard trellises start at a pinned state $s_0 = 0$, restricting early coordinates and causing a $1.65\times$ boundary distortion spike (Figure~\ref{fig:cyclic_symmetry}). Instead, we close the trellis into a \emph{tail-biting} loop $\mathcal{T}_{\mathrm{TB}}$ with $s_D = s_0$. For every $D \in \{2^k, 3 \cdot 2^k\}$, the closed-loop condition has a unique starting state $s_0(m)$ for every magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$, defining an energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ gives the spherical tail-biting codebook and its antipodal double:
 \begin{align}
   \mathcal{C}_{\mathrm{TB}}(D, K_{\max}) &:= \Bigl\{u \in \mathcal{T}_{\mathrm{TB}} : \|u\|_2^2 \le \frac{D + 8 K_{\max}}{4}\Bigr\}, \label{eq:ctb}\\
   \mathcal{C}^*(D, K_{\max}) &:= \{\pm 1\} \cdot \mathcal{C}_{\mathrm{TB}}(D, K_{\max}). \label{eq:cstar}
 \end{align}
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_cyclic_symmetry.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Tail-biting cyclic symmetry.} Closing the trellis loop removes the $1.65\times$ pinned-trellis boundary spike and maintains flat per-coordinate MSE across $D{=}128$ at $R{=}3$.}
+  \label{fig:cyclic_symmetry}
+  \vspace{-4pt}
+\end{figure}
 
 Three key properties follow (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~closing the loop restores cyclic symmetry and removes the boundary spike; (ii)~codebook size depends only on $K_{\max}$, independent of state count $S$; and (iii)~because $\mathcal{C}_{\mathrm{TB}}$ and $-\mathcal{C}_{\mathrm{TB}}$ are disjoint, flipping the stored scalar scale sign doubles the codebook at zero extra bit cost.
 
@@ -254,14 +263,6 @@ Three key properties follow (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal
 Naively finding the nearest closed loop in $\mathcal{C}^*$ requires running $2S$ separate $D$-step Viterbi searches (one per sign $\sigma \in \{\pm 1\}$ and starting state $s$). Instead, we cut the loop in half at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$ and price the two open halves with a shared midpoint potential $\phi$ that cancels on every valid closed loop (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}). Evaluating both halves once produces a valid lower bound $L_\phi(\sigma, s)$ for all $2S$ loops simultaneously. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current best feasible cost $U$) is pruned without losing $(1+\delta)$-optimality. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ loops are pruned ($2.46$ verified per vector, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
 
 \subsection{Ball Encoding and Fixed-Slot Gibbs-rANS}\label{sec:codec}
-\begin{figure*}[t]
-  \centering
-  \includegraphics[width=0.98\textwidth]{figures/fig_mechanism_pareto.pdf}
-  \vspace{-4pt}
-  \caption{\textbf{Cyclic symmetry and GPU decompression Pareto.} \textbf{(a)} Tail-biting closure eliminates the $1.65\times$ pinned-trellis boundary spike and maintains flat per-coordinate MSE across $D{=}128$ at $R{=}3$. \textbf{(b)} Fused 32-bit Gibbs-rANS decompression ($D{=}1536, R{=}3$, RTX~3090) outperforms TurboQuant and PolarQuant in both distortion and throughput while sitting near Shannon's $4^{-R}$ bound.}
-  \label{fig:mechanism}
-  \vspace{-4pt}
-\end{figure*}
 Because codebook size depends only on $K_{\max}$, STCQuant hits any target rate $R > 0$ at $1/D$-bit granularity by choosing the largest $K_{\max}$ within the bit budget. To project a rotated vector $y \in \mathbb{R}^D$ onto the ball, ball-constrained Viterbi reduces to a 1D radial scale search: exact bisection offline, or a single zero-synchronization pass on GPU that closes $100\%$ of loops and resolves the small overflow tail in-kernel (Appendix~\ref{app:rans}).
 
 While the magnitude sequence $m$ can in principle be indexed at zero overhead via enumerative coding~\cite{schalkwijk1972algorithm}, unranking requires slow $RD$-bit big-integer arithmetic. For fast GPU decoding, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
@@ -341,7 +342,16 @@ Figure~\ref{fig:rd}(a) verifies that STCQuant tracks the finite-$D$ spherical-ca
   \label{fig:rd}
 \end{figure*}
 
-Table~\ref{tab:latency} and Figure~\ref{fig:mechanism}(b) compare RTX~3090 encode and decompression throughput at $R{=}3$. Fused 32-bit Gibbs-rANS and $O(D)$ trellis reconstruction makes STCQuant ($S{=}64$) faster to decompress than PolarQuant at $D{=}128$ and faster than both TurboQuant-MSE and PolarQuant at $D{=}1536$, replacing offline big-integer Schalkwijk unranking ($39.1\,\mu$s/vec on CPU) with sub-millisecond GPU unpacking. With single-pass zero-synchronization encoding ($0.640$~ms per $128$-token chunk, Table~\ref{tab:flashdecode}), exact STCQuant serves both prefill-bound and decode-bound long-context KV caches with one unified codebook.
+Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode and decompression throughput at $R{=}3$. Fused 32-bit Gibbs-rANS and $O(D)$ trellis reconstruction makes STCQuant ($S{=}64$) faster to decompress than PolarQuant at $D{=}128$ and faster than both TurboQuant-MSE and PolarQuant at $D{=}1536$, replacing offline big-integer Schalkwijk unranking ($39.1\,\mu$s/vec on CPU) with sub-millisecond GPU unpacking. With single-pass zero-synchronization encoding ($0.640$~ms per $128$-token chunk, Table~\ref{tab:flashdecode}), exact STCQuant serves both prefill-bound and decode-bound long-context KV caches with one unified codebook.
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_gpu_decomp_pareto.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{GPU decompression speed vs.\ distortion ($D{=}1536, R{=}3$, RTX~3090).} Fused 32-bit Gibbs-rANS decompression outperforms TurboQuant and PolarQuant in both distortion and throughput while sitting near Shannon's $4^{-R}$ bound.}
+  \label{fig:gpu_decomp}
+  \vspace{-4pt}
+\end{figure}
 
 \begin{table*}[t]
   \centering
