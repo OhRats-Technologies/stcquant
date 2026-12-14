@@ -312,7 +312,7 @@ For any rotated vector $y \in \mathbb{R}^D \setminus \{0\}$ and codeword $c \in 
 \end{lemmabox}
 
 \subsection{Zero-Materialization GPU Decoding}\label{sec:gpu_decode}
-Three systems techniques turn Lemma~\ref{lem:gibbs_rans} into a GPU attention kernel that reads compressed keys and values directly into registers (derivations and integer parameters in Appendix~\ref{app:rans}):
+\hyperref[alg:stcquant]{Algorithm~1} (Appendix~\ref{app:proofs}) summarizes the full encode and decode pipeline; three systems techniques turn Lemma~\ref{lem:gibbs_rans} into a GPU attention kernel that reads compressed keys and values directly into registers (derivations and parameters in Appendix~\ref{app:rans}):
 
 \paragraph{Header state caching and 8-step $\mathbb{F}_2$-linear superposition.}
 Although the closing state $s_0(m)$ is uniquely determined by $m$, computing it at decode time would require an extra pass over all $D$ coordinates. Storing $s_0(m)$ in the slot header removes that first pass. Moreover, because the trellis transition~\eqref{eq:affine_recurrence} is linear over $\mathbb{F}_2$, every eight consecutive steps collapse into a single XOR of two small L1-resident transition tables (indexed by the current state and the 8-bit magnitude parity word), reconstructing signed coordinates in $O(D)$ register operations.
@@ -549,7 +549,27 @@ We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertibl
 
 \section{Formal Statements, Derivations, and Proofs}\label{app:proofs}
 
-This appendix provides the explicit bit-level trellis recursions, auxiliary statements, and step-by-step proofs for Theorem~\ref{thm:main} and Lemmas~\ref{lem:gibbs_rans}--\ref{lem:autoregressive}, followed by auxiliary properties of the shaping factor $S(m)$, fused butterfly transforms, and the finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2$.
+This appendix summarizes the end-to-end STCQuant algorithm (\hyperref[alg:stcquant]{Algorithm~1}) and provides the explicit bit-level trellis recursions, auxiliary statements, and step-by-step proofs for Theorem~\ref{thm:main} and Lemmas~\ref{lem:gibbs_rans}--\ref{lem:autoregressive}, followed by auxiliary properties of the shaping factor $S(m)$, fused butterfly transforms, and the finite-$D$ antipodal spherical-cap lower bound $\mathrm{SphLB}_2$.
+
+\begin{figure}[!htb]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.96\textwidth}@{}}
+    \toprule
+    \textbf{Algorithm 1: STCQuant Encode and Decode} \phantomsection\label{alg:stcquant} \\
+    \midrule
+    \textbf{Encode}($x \in \mathbb{R}^D$, target rate $R$ or byte budget $B_{\mathrm{target}}$, bias weight $\mu$): \\
+    \hspace{1.2em}1.\; \textbf{Precondition:} Apply fast orthonormal rotation $y \leftarrow H_D x$ (for Transformer keys, subtract per-head prefix mean $c_K$). \\
+    \hspace{1.2em}2.\; \textbf{Spherical closed-loop search:} Select energy budget $K_{\max}$ for $(D, R)$ (or $(M_{\mathrm{cap}}^*, K_{\max}^*)$ for $B_{\mathrm{target}}$) and find the nearest closed loop $u \in \mathcal{C}^*(D, K_{\max})$ via dual-bound or single-pass Viterbi, yielding integer magnitudes $m = (|2u|-1)/2$ and closing state $s_0(m)$. \\
+    \hspace{1.2em}3.\; \textbf{Optimal scaling:} Compute scalar scale $s \leftarrow s^*(\mu)$ (or $s_{\mathrm{aff}}$ for prefix-centered keys), absorbing the antipodal sign $\sigma \in \{\pm 1\}$ into $\operatorname{sign}(s)$. \\
+    \hspace{1.2em}4.\; \textbf{Fixed-slot packing:} Pack $(s_0(m), m)$ into a deterministic fixed byte slot via 32-bit Gibbs-rANS and store $(s, \text{slot})$. \\[4pt]
+    \textbf{Decode}($\text{slot}$, scale $s$): \\
+    \hspace{1.2em}1.\; \textbf{Unpack:} Read $s_0$ from the slot header and decode magnitudes $m$ via 2-symbol 16-bit word-renormalized Gibbs-rANS. \\
+    \hspace{1.2em}2.\; \textbf{Reconstruct:} Recover signed half-integers $u \in (\mathbb{Z}+\tfrac{1}{2})^D$ in $O(D)$ register operations via 8-step $\mathbb{F}_2$-superposition. \\
+    \hspace{1.2em}3.\; \textbf{Output:} Return $\hat{x} = s\, H_D^\top u$ (or accumulate directly in FlashDecode registers with absorbed Hadamard value weights). \\
+    \bottomrule
+  \end{tabular}
+\end{figure}
 
 % ------------------------------------------------------------------------------
 \subsection{Explicit Trellis Recursion and Proof of Theorem~\ref{thm:main}}\label{app:thm1}
