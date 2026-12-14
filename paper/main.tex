@@ -276,7 +276,7 @@ While the magnitude sequence $m$ can in principle be indexed at zero overhead vi
 For any quantized integer frequency table $f_a \ge 1$ ($\sum_a f_a = Q$) and renormalization radix $B$ ($Q \mid B \mid L$), integer rANS is bijective in 32-bit unsigned arithmetic. Because every valid codeword obeys $\sum_t \mathrm{tri}(m_t) \le K_{\max}$, its total code length under the Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$ is uniformly bounded, guaranteeing a deterministic fixed byte-slot ceiling with zero overflow exceptions (exact renormalization bound in Appendix~\ref{app:rans}).
 \end{lemmabox}
 
-Because $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ uniformly bounds inverse Gibbs probabilities, every vector fits a fixed byte slot with zero overflow checks; Section~\ref{sec:gpu_decode} fuses this layout into GPU attention.
+Section~\ref{sec:gpu_decode} fuses this fixed-slot layout directly into GPU attention.
 
 % ==============================================================================
 \section{Scaling, Rate Allocation, and Zero-Materialization GPU Decoding}\label{sec:scaling}
