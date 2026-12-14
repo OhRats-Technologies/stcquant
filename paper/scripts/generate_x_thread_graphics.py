@@ -107,72 +107,95 @@ def style_axes(ax: plt.Axes, horizontal_grid: bool = True) -> None:
 
 
 # ==============================================================================
-# 01: Better Quality and Faster Decode (16K LLM Quality vs. 32K Decode Speed)
+# 01: Full 5-Competitor Pareto Wall (Compression vs. 8K LLM Quality)
 # ==============================================================================
 def make_01_pareto() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.095, right=0.94, top=0.825, bottom=0.145)
+    fig.subplots_adjust(left=0.105, right=0.77, top=0.825, bottom=0.145)
     style_axes(ax, horizontal_grid=True)
 
-    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
-    accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
+    # Exact Qwen3-4B 8K WikiText-103 KL (all tokens quantized, +center) vs Compression (16 / packed_bpe)
+    # Inverted log Y-axis so TOP-RIGHT = strictly better (higher compression AND lower KL error)
+    stc_x = [16.0 / 4.11, 16.0 / 3.56, 16.0 / 3.10]
+    stc_y = [
+        canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_4.11b"]["wt8k_kl"],
+        canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_3.56b"]["wt8k_kl"],
+        canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_3.10b"]["wt8k_kl"],
+    ]
 
-    g32 = flash["gqa4_flashdecode"]["32k"]
-    fp16_us = g32["fp16_sdpa_us"]
-    kvarn_us = g32["kvarn_2b_e2e_us"]
-    exact_us = g32["stc_2sym_wt_46B_us"]
+    kv_x = [16.0 / 4.25, 16.0 / 3.25]
+    kv_y = [
+        kvarn_t4["models"]["Qwen3-4B"]["evals"]["kvarn_4b"]["wt8k_kl"],
+        kvarn_t4["models"]["Qwen3-4B"]["evals"]["kvarn_3b"]["wt8k_kl"],
+    ]
 
-    kv_kl = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
-    stc_kl = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
+    e8_ev = competitors["prior_rankwf_e8_llms"]["models"]["Qwen3-4B"]["evals"]
+    e8_x = [16.0 / 4.1074, 16.0 / 3.5558, 16.0 / 3.0977]
+    e8_y = [
+        e8_ev["gauge_2rht_rankwf_4.11b"]["mean_kl"],
+        e8_ev["gauge_2rht_rankwf_3.56b"]["mean_kl"],
+        e8_ev["gauge_2rht_rankwf_3.10b"]["mean_kl"],
+    ]
 
-    kvarn_pt = (kv_kl, fp16_us / kvarn_us)
-    stc_pt = (stc_kl, fp16_us / exact_us)
+    pq_ev = systems["part_a_qwen3_polarquant_centered"]["evals"]
+    pq_x = [16.0 / 4.1016, 16.0 / 3.6016, 16.0 / 3.1094]
+    pq_y = [
+        pq_ev["polarquant_L7_4.102b_centered"]["wt8k_kl"],
+        pq_ev["polarquant_L7_3.602b_centered"]["wt8k_kl"],
+        pq_ev["polarquant_L7_3.109b_centered"]["wt8k_kl"],
+    ]
 
-    # Inverted X-axis so RIGHT = BETTER quality (lower 16K KL), UP = FASTER decode
-    xlim = (0.088, 0.038)
-    ylim = (0.28, 1.46)
-    ax.set_xlim(*xlim)
-    ax.set_ylim(*ylim)
+    tq_ev = modern["llms_wt8k_gsm4k"]["Qwen3-4B"]["evals"]
+    tq_x = [16.0 / 4.125, 16.0 / 3.125]
+    tq_y = [
+        tq_ev["turboquant_mse_4b_centered"]["wt8k_kl"],
+        tq_ev["turboquant_mse_3b_centered"]["wt8k_kl"],
+    ]
 
-    # Subtle green tint in upper dominance zone (> 1.0x FP16 speed)
-    quad = patches.Rectangle(
-        (xlim[1], 1.0), xlim[0] - xlim[1], ylim[1] - 1.0,
-        facecolor=GREEN, alpha=0.06, edgecolor="none", zorder=0,
-    )
-    ax.add_patch(quad)
+    series = [
+        (tq_x, tq_y, "TurboQuant", CRIMSON, "s", "--", 2.2, 7.5, "normal"),
+        (pq_x, pq_y, "PolarQuant", "#a46a3a", "v", "-.", 2.2, 8.0, "normal"),
+        (e8_x, e8_y, "Nested E8", GRAY, "D", ":", 2.3, 7.5, "normal"),
+        (kv_x, kv_y, "KVarN", INK, "X", "--", 2.4, 8.5, "normal"),
+        (stc_x, stc_y, "STCQuant", TERRACOTTA, "*", "-", 3.8, 15.0, "bold"),
+    ]
 
-    # Dashed 1.0x FP16 reference line
-    ax.axhline(1.0, color=MUTED, ls="--", lw=1.25, alpha=0.78, zorder=1)
-    ax.text(0.0865, 1.025, "Uncompressed FP16 (1.0× speed)", fontsize=13.5, color=MUTED, ha="left", va="bottom")
+    ax.set_yscale("log")
+    # Inverted Y-axis: lower KL at TOP -> TOP-RIGHT is strictly Pareto dominant
+    ax.set_ylim(0.135, 0.0042)
+    ax.set_xlim(3.62, 5.34)
 
-    # Markers
-    ax.scatter([kvarn_pt[0]], [kvarn_pt[1]], s=260, color=CRIMSON, marker="X",
-               edgecolor=BG, linewidth=1.4, zorder=5)
-    ax.scatter([stc_pt[0]], [stc_pt[1]], s=740, color=TERRACOTTA, marker="*",
-               edgecolor=BG, linewidth=1.3, zorder=6)
+    for xs, ys, name, col, mk, ls, lw, ms, weight in series:
+        ax.plot(
+            xs, ys, color=col, marker=mk, ls=ls, lw=lw,
+            markersize=ms, markeredgecolor=BG,
+            markeredgewidth=0.5 if mk == "X" else 1.0,
+            zorder=7 if weight == "bold" else 4,
+        )
+        # Direct end-of-line labels cleanly aligned on the right margin
+        y_lab = ys[-1]
+        ax.text(
+            5.39, y_lab, name,
+            fontsize=17 if weight == "bold" else 15,
+            fontweight=weight, color=col,
+            va="center", ha="left", clip_on=False,
+        )
 
-    # Direct, unboxed labels
+    # Subtle arrow cueing top-right Pareto dominance
     ax.text(
-        kvarn_pt[0] - 0.0022, kvarn_pt[1],
-        f"KVarN 2b\n{kv_kl:.3f} KL · {kvarn_pt[1]:.2f}× speed",
-        fontsize=15.5, fontweight="bold", color=CRIMSON,
-        ha="left", va="center", linespacing=1.25, zorder=7,
-    )
-    ax.text(
-        stc_pt[0] + 0.0028, stc_pt[1] + 0.02,
-        f"STCQuant (5.3× smaller)\n{stc_kl:.3f} KL · {stc_pt[1]:.2f}× FP16 speed",
-        fontsize=17, fontweight="bold", color=TERRACOTTA,
-        ha="right", va="center", linespacing=1.25, zorder=7,
+        5.26, 0.0052, "Better (smaller + lower error) ↗",
+        fontsize=13.5, fontweight="bold", color=GREEN, ha="right", va="center",
     )
 
-    ax.set_xticks([0.08, 0.07, 0.06, 0.05, 0.04])
-    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.2f}"))
-    ax.set_yticks([0.4, 0.7, 1.0, 1.3])
-    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:.1f}×"))
-    ax.set_xlabel("16K Context KL Divergence (lower is better →)", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("32K Decode Speed (× FP16)", fontsize=15, labelpad=10, color=INK)
+    ax.set_xticks([3.8, 4.2, 4.6, 5.0, 5.2])
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.1f}×"))
+    ax.set_yticks([0.1, 0.05, 0.02, 0.01, 0.005])
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:g}"))
+    ax.yaxis.set_minor_formatter(mticker.NullFormatter())
+    ax.set_xlabel("KV-Cache Compression (× FP16, right = smaller)", fontsize=15, labelpad=10, color=INK)
+    ax.set_ylabel("8K LLM KL Error (up = better)", fontsize=15, labelpad=10, color=INK)
 
-    add_editorial_frame(fig, "Higher Quality and Faster Than FP16")
+    add_editorial_frame(fig, "Pareto Frontier Across All Quantizers")
     fig.savefig(OUT / "01_pareto.png", dpi=125)
     plt.close(fig)
 
