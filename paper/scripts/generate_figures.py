@@ -96,7 +96,7 @@ ax1.semilogy(bs, m3["nested_e8"]["dprod_iso"], "D-.", color="#0D9488", lw=1.15, 
 ax1.semilogy(bs, lb_ip, "--", color="#15803D", lw=1.25, alpha=0.92,
              label="Shannon bound: $\\frac{1}{d} 4^{-b}$")
 ax1.semilogy(bs, m3["cstar_s64_unbiased"]["dprod_iso"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
-             label="STCQuant ($S{=}64$, unbiased)")
+             label="STCQuant")
 
 r4_ip = m3["turboquant_prod"]["dprod_iso"][3] / m3["cstar_s64_unbiased"]["dprod_iso"][3]
 r4_sh = m3["cstar_s64_unbiased"]["dprod_iso"][3] / lb_ip[3]
@@ -108,7 +108,7 @@ ax1.annotate(
     fontsize=6.8, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
-ax1.set_title("(a) Inner-Product Error ($d = 1536$)", fontweight="bold")
+ax1.set_title("(a) Unbiased Inner-Product Error", fontweight="bold")
 ax1.set_xlabel("Bitwidth ($b$ bits / coord)")
 ax1.set_ylabel("Inner-Product Error ($D_{\\mathrm{prod}}$)")
 ax1.set_xticks([1, 2, 3, 4, 5])
@@ -128,7 +128,7 @@ ax2.semilogy(bs, m3["nested_e8"]["mse"], "D-.", color="#0D9488", lw=1.15, ms=3.5
 ax2.semilogy(bs, lb_mse, "--", color="#15803D", lw=1.25, alpha=0.92,
              label="Shannon bound: $4^{-b}$")
 ax2.semilogy(bs, m3["cstar_s64_mse"]["mse"], "o-", color="#1D4ED8", lw=2.05, ms=4.8, zorder=6,
-             label="STCQuant ($S{=}64$)")
+             label="STCQuant")
 
 r5_mse = m3["turboquant_mse"]["mse"][4] / m3["cstar_s64_mse"]["mse"][4]
 ax2.annotate(
@@ -139,7 +139,7 @@ ax2.annotate(
     fontsize=6.8, color="#1D4ED8", fontweight="bold", ha="center",
 )
 
-ax2.set_title("(b) Mean Squared Error ($d = 1536$)", fontweight="bold")
+ax2.set_title("(b) Mean Squared Error", fontweight="bold")
 ax2.set_xlabel("Bitwidth ($b$ bits / coord)")
 ax2.set_ylabel("Mean Squared Error ($D_{\\mathrm{mse}}$)")
 ax2.set_xticks([1, 2, 3, 4, 5])
