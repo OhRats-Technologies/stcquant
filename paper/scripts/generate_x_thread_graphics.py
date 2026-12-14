@@ -374,7 +374,7 @@ def make_03_norm_error() -> None:
 
 
 # ==============================================================================
-# 04: Learning Bite #2 — Zero-Materialization Kernel Architecture Diagram
+# 04: Learning Bite #2 — Simple, Jargon-Free Fused Kernel Diagram
 # ==============================================================================
 def make_04_kernel_fusion() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
@@ -386,59 +386,54 @@ def make_04_kernel_fusion() -> None:
 
     g32 = flash["gqa4_flashdecode"]["32k"]
     vs_fp16 = g32["fp16_sdpa_us"] / g32["stc_2sym_wt_46B_us"]
-    vs_kv = g32["kvarn_2b_e2e_us"] / g32["stc_2sym_wt_46B_us"]
-    enc_ms = unified["encode_128tok_ms"]["unified_exact_antipodal_ms"]
 
-    def draw_box(x, y, w, h, title, sub, bg, border, tcol, lw=1.6):
+    def draw_box(x, y, w, h, title, sub, bg, border, tcol, lw=1.8):
         box = patches.FancyBboxPatch(
-            (x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.4",
+            (x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.6",
             facecolor=bg, edgecolor=border, linewidth=lw, zorder=3,
         )
         ax.add_patch(box)
         if sub:
-            ax.text(x + w / 2, y + h * 0.63, title, fontsize=16.5, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
-            ax.text(x + w / 2, y + h * 0.28, sub, fontsize=13.5, color=MUTED, ha="center", va="center", zorder=4)
+            ax.text(x + w / 2, y + h * 0.62, title, fontsize=19, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
+            ax.text(x + w / 2, y + h * 0.27, sub, fontsize=14.5, color=MUTED, ha="center", va="center", zorder=4)
         else:
-            ax.text(x + w / 2, y + h * 0.5, title, fontsize=17, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
+            ax.text(x + w / 2, y + h * 0.50, title, fontsize=19.5, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
 
     def draw_arrow(x1, x2, y, col):
         ax.annotate(
             "", xy=(x2, y), xytext=(x1, y),
-            arrowprops=dict(arrowstyle="-|>", color=col, lw=2.6, mutation_scale=18),
+            arrowprops=dict(arrowstyle="-|>", color=col, lw=3.2, mutation_scale=22),
             zorder=5,
         )
 
-    # Row 1: Standard Quantizers (Slow — HBM Round-Trip)
-    ax.text(1.0, 56.5, "Standard KV Quantizers", fontsize=20, fontweight="bold", color=MUTED, ha="left", va="center")
-    ax.text(99.0, 56.5, "0.48× FP16 speed at 32K", fontsize=18, fontweight="bold", color=CRIMSON, ha="right", va="center")
+    # Row 1: Standard Quantizers (Extra memory round-trip)
+    ax.text(1.0, 56.5, "Standard Quantizers", fontsize=22, fontweight="bold", color=MUTED, ha="left", va="center")
+    ax.text(99.0, 56.5, "0.48× FP16 speed", fontsize=21, fontweight="bold", color=CRIMSON, ha="right", va="center")
 
-    y1 = 37.5
-    draw_box(1, y1, 20, 14, "Compressed KV", "HBM read", CARD_BG, GRAY, INK)
-    draw_arrow(21.6, 26.0, y1 + 7, GRAY)
-    draw_box(26.5, y1, 22, 14, "Decompress", "Write FP16 to HBM", "#f5e4e4", CRIMSON, CRIMSON, lw=1.9)
-    draw_arrow(49.1, 53.5, y1 + 7, CRIMSON)
-    draw_box(54.0, y1, 20, 14, "FP16 Buffer", "Extra HBM read", "#f5e4e4", CRIMSON, CRIMSON, lw=1.9)
-    draw_arrow(74.6, 79.0, y1 + 7, GRAY)
-    draw_box(79.5, y1, 19.5, 14, "Attention", "Q·Kᵀ + P·V", CARD_BG, GRAY, INK)
+    y1 = 36.5
+    draw_box(1.0, y1, 27.0, 15.0, "Compressed KV", "Load from memory", CARD_BG, GRAY, INK)
+    draw_arrow(28.8, 35.0, y1 + 7.5, CRIMSON)
+    draw_box(35.8, y1, 30.5, 15.0, "Unpack to FP16", "Extra memory trip", "#f5e4e4", CRIMSON, CRIMSON, lw=2.2)
+    draw_arrow(67.1, 73.3, y1 + 7.5, GRAY)
+    draw_box(74.1, y1, 24.9, 15.0, "Attention", None, CARD_BG, GRAY, INK)
 
-    # Subtle divider
-    ax.plot([1, 99], [31.5, 31.5], color=GRID, lw=1.2)
+    ax.plot([1, 99], [31.0, 31.0], color=GRID, lw=1.3)
 
-    # Row 2: STCQuant Zero-Materialization FlashDecode
-    ax.text(1.0, 26.5, "STCQuant FlashDecode", fontsize=21, fontweight="bold", color=TERRACOTTA, ha="left", va="center")
+    # Row 2: STCQuant Fused Kernel (Unpacks on the fly)
+    ax.text(1.0, 25.5, "STCQuant", fontsize=23, fontweight="bold", color=TERRACOTTA, ha="left", va="center")
     ax.text(
-        99.0, 26.5, f"{vs_fp16:.2f}× faster than FP16 at 32K",
-        fontsize=20, fontweight="bold", color=GREEN, ha="right", va="center",
+        99.0, 25.5, f"{vs_fp16:.2f}× faster than FP16",
+        fontsize=22, fontweight="bold", color=GREEN, ha="right", va="center",
     )
 
-    y2 = 7.5
-    draw_box(1, y2, 22, 14.5, "5.3× Smaller KV", "48 B/vec in HBM", CARD_BG, TERRACOTTA, TERRACOTTA, lw=2.0)
-    draw_arrow(23.7, 29.0, y2 + 7.25, TERRACOTTA)
-    draw_box(29.7, y2, 39.5, 14.5, "Register Unpack + Attention", "2-Sym rANS + 8-step XOR · zero FP16 writes", "#f4e6dc", TERRACOTTA, INK, lw=2.4)
-    draw_arrow(69.9, 75.0, y2 + 7.25, GREEN)
-    draw_box(75.7, y2, 23.3, 14.5, "Output Ready", f"{enc_ms:.2f} ms · CUDA-Graph", "#e3f2ea", GREEN, GREEN, lw=2.2)
+    y2 = 5.5
+    draw_box(1.0, y2, 27.0, 15.5, "5.3× Smaller KV", "Load less data", CARD_BG, TERRACOTTA, TERRACOTTA, lw=2.2)
+    draw_arrow(28.8, 35.0, y2 + 7.75, TERRACOTTA)
+    draw_box(35.8, y2, 36.5, 15.5, "Unpack + Attention", "Fused on the fly", "#f4e6dc", TERRACOTTA, INK, lw=2.6)
+    draw_arrow(73.1, 78.8, y2 + 7.75, GREEN)
+    draw_box(79.6, y2, 19.4, 15.5, "Done", None, "#e3f2ea", GREEN, GREEN, lw=2.4)
 
-    add_editorial_frame(fig, "Why Compressed Attention Beats Raw FP16")
+    add_editorial_frame(fig, "Why Compressed Attention Beats FP16")
     fig.savefig(OUT / "04_kernel_fusion.png", dpi=125)
     plt.close(fig)
 
