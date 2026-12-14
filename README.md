@@ -5,9 +5,6 @@
 </p>
 
 <h1 align="center">STCQuant</h1>
-<p align="center">
-  <strong>Exact Quantization with Spherical Tail-Biting Trellis Codes</strong>
-</p>
 
 <p align="center">
   <a href="https://stcquant.ohrats.party"><img src="https://img.shields.io/badge/website-stcquant.ohrats.party-c45b2c.svg" alt="website" /></a>
@@ -17,31 +14,19 @@
   <a href="STCQuant/"><img src="https://img.shields.io/badge/proofs-Lean%204-5b4b3a.svg" alt="Lean 4" /></a>
 </p>
 
-Online, lookup-table-free vector and KV-cache quantization built by mapping integer sequences onto closed-loop trellis paths inside a $D$-dimensional Euclidean sphere. No offline training, no dataset calibration, and fused GPU FlashDecode that runs faster than uncompressed FP16 attention at long context.
-
-By Fernando Nogueira and Noah Sprenger (OhRats Technologies, University of Ottawa). *Preprint (work in progress):* [`paper/main.pdf`](paper/main.pdf).
-
----
+State-of-the-art online vector and KV-cache quantization using spherical tail-biting trellis codes, with fused GPU decoding faster than uncompressed FP16 attention.
 
 ## Results
 
 <p align="center">
-  <img src="paper/social/01_pareto.png" alt="KV-Cache Compression vs. Error" width="49%" />
-  <img src="paper/social/05_flashdecode.png" alt="Fused FlashDecode Latency" width="49%" />
+  <img src="paper/social/01_pareto.png" alt="KV-Cache Compression vs. Error" width="88%" />
 </p>
 
-Matched deployed GPU byte footprints on a single RTX 3090 (`D=128`, GQA-4, FP16; Qwen3-4B 8K WikiText-103 KL / PPL):
+<p align="center">
+  <img src="paper/social/05_flashdecode.png" alt="Fused FlashDecode Latency" width="88%" />
+</p>
 
-| Method | Bytes / vec (bits/coord) | NMSE | 8K KL / PPL | Encode (128 tok) | 32K Decode vs. FP16 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Native FP16 SDPA | `256 B` (`16.00`) | `0.0000` | `0.0000 / 10.388` | - | `1.00x` |
-| KVarN 2b | `36 B` (`2.250`) | `0.2458` | `0.0611 / 10.891` | `2.562 ms` | `0.48x` |
-| **STCQuant 36 B** | **`36 B` (`2.250`)** | **`0.0905`** | **`0.0553 / 10.681`** | **`0.542 ms`** | **`1.54x`** |
-| **STCQuant 40 B** | **`40 B` (`2.500`)** | **`0.0651`** | **`0.0299 / 10.673`** | **`0.237 ms`** | **`1.58x`** |
-| **STCQuant 48 B** | **`48 B` (`3.000`)** | **`0.0329`** | **`0.0151 / 10.425`** | **`0.275 ms`** | **`1.58x`** |
-| KVarN 3b | `52 B` (`3.250`) | `0.0450` | `0.0068 / 10.438` | `>2.56 ms` | `<0.48x` |
-
-Full synthetic Gaussian sweeps, OpenAI `text-embedding-3-large` retrieval (1536D), Llama-3.1-8B KV-cache evaluations, and ablation tables are in [`paper/main.pdf`](paper/main.pdf).
+Full benchmarks, ablations, and tables are in the [preprint (work in progress)](paper/main.pdf) and the [blog post](https://ohrats.party/blog/stcquant/).
 
 ## Quick Start
 
