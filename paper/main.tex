@@ -319,28 +319,8 @@ All experiments ran on one NVIDIA RTX~3090 (24~GB) using STCQuant at exact $\del
   \item \textbf{LLM KV-cache compression:} Qwen3-4B-Instruct (two-stage RHT + prefix key centering) and Llama-3.1-8B-Instruct (FWHT + prefix key centering) evaluated on one concatenated 8,192-token WikiText-103 test stream and one 4,096-token GSM8K test stream with all tokens quantized, plus 16,384-token pseudo-decode accumulation under KVarN's protocol~\cite{muller2026kvarn}. Distortion tables report exact zero-overhead enumerative rates plus stored FP16 scales ($+0.125$~bits/coord per 128D vector), while GPU latency tables report deployed fixed-slot Gibbs-rANS or zero-rANS byte footprints. Baselines are Haar-rotated TurboQuant-MSE, TurboQuant-Outlier (32 high-energy channels at $4$/$5$-bit, 96 at $3$-bit, $+0.250$ norm bits)~\cite{zandieh2025turboquant}, PolarQuant ($L{=}7$)~\cite{han2025polarquant}, rotated Nested $E_8$, KIVI~\cite{liu2024kivi}, and KVarN~\cite{muller2026kvarn}. On Qwen3-4B we also evaluate TurboQuant-MSE and PolarQuant ($L{=}7$) with identical prefix key centering (``+center'').
 \end{itemize}
 
-\subsection{Gaussian Rate-Distortion \& GPU Latency}\label{sec:exp_synth}
-Table~\ref{tab:synth_gap} and Figure~\ref{fig:rd}(a) evaluate fixed-rate Gaussian distortion across $D \in \{64, 128, 256, 1536\}$ and $S \in \{16, 64, 256\}$. Every configuration surpasses the asymptotic Zador--Gersho limits of $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$; at $D{=}128, R{=}5$, STCQuant ($S{=}256$) reaches within $+0.086$~dB ($1.020\times$) of $\mathrm{SphLB}_2$, while at $D{=}1536$ the remaining shaping loss drops below $0.003$~dB.
-
-\begin{table}[t]
-  \centering
-  \scriptsize
-  \setlength{\tabcolsep}{4.0pt}
-  \caption{Synthetic $\mathcal{N}(0, I_D)$ exact fixed-rate distortion relative to $4^{-R}$ (dB) for STCQuant ($\delta{=}0$). Negative values reflect finite-$D$ antipodal sphere-cap tightening below asymptotic $4^{-R}$; all entries lie strictly above $\mathrm{SphLB}_2$ ($-0.124$~dB at $D{=}128, R{=}5$; $-0.296$~dB at $D{=}64, R{=}5$).}
-  \label{tab:synth_gap}
-  \begin{tabular}{@{}ccrrrrr@{}}
-    \toprule
-    $D$ & $S$ & $R{=}1$ & $R{=}2$ & $R{=}3$ & $R{=}4$ & $R{=}5$ \\
-    \midrule
-    $64$   & $64$  & $+0.287$ & $+0.140$ & $-0.002$ & $-0.095$ & $-0.169$ \\
-    $128$  & $16$  & $+0.364$ & $+0.269$ & $+0.189$ & $+0.141$ & $+0.101$ \\
-    $128$  & $64$  & $+0.301$ & $+0.195$ & $+0.109$ & $+0.056$ & $\mathbf{+0.017}$ \\
-    $128$  & $256$ & $+0.253$ & $+0.143$ & $+0.058$ & $+0.000$ & $\mathbf{-0.038}$ \\
-    $256$  & $64$  & $+0.297$ & $+0.226$ & $+0.181$ & $+0.151$ & $+0.133$ \\
-    $1536$ & $64$  & $+0.273$ & $+0.263$ & $+0.257$ & $\mathbf{+0.253}$ & --- \\
-    \bottomrule
-  \end{tabular}
-\end{table}
+\subsection{Theoretical Bound Verification \& GPU Throughput}\label{sec:exp_synth}
+Figure~\ref{fig:rd}(a) verifies that STCQuant tracks the finite-$D$ spherical-cap lower bound $\mathrm{SphLB}_2$ across $D \in \{64, 128, 256, 1536\}$ (full state-count sweep in Table~\ref{tab:synth_gap}, Appendix~\ref{app:aux}): every configuration surpasses the asymptotic Zador--Gersho limits of $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$, reaching within $+0.086$~dB ($1.020\times$) of $\mathrm{SphLB}_2$ at $D{=}128, R{=}5$ and below $0.003$~dB shaping loss at $D{=}1536$.
 
 \begin{figure*}[t]
   \centering
@@ -757,5 +737,25 @@ where $B_x(a, b) = \int_0^x t^{a-1}(1-t)^{b-1}\,dt$ is the incomplete Beta funct
 \begin{proof}\phantomsection\label{proof:lem_sphlb}
 Under optimal MSE scaling $s_{\mathrm{mse}}$, a unit vector at geodesic angle $\psi \in [0, \pi/2]$ from its nearest antipodal codebook direction incurs squared error $\sin^2 \psi$. By spherical rearrangement on $S^{D-1}$, replacing the $2^{RD+1}$ Voronoi cells with congruent spherical caps of radius $\psi^*$ covering the same total surface area lower-bounds $\mathbb{E}[\sin^2 \psi]$ by $\mathbb{E}[\sin^2 \psi \mid \psi \le \psi^*]$. Substituting $t = \sin^2 \psi$ into the spherical surface measure $\propto \sin^{D-2}\psi\,d\psi = \tfrac{1}{2} t^{(D-3)/2}(1-t)^{-1/2}\,dt$ gives cap area fraction $\tfrac{1}{2} I_{x^*}(\tfrac{D-1}{2}, \tfrac{1}{2}) = 2^{-(RD+1)}$ at $x^* = \sin^2 \psi^*$ and conditional expectation $B_{x^*}(\tfrac{D+1}{2}, \tfrac{1}{2}) / B_{x^*}(\tfrac{D-1}{2}, \tfrac{1}{2})$.
 \end{proof}
+
+\begin{table}[h]
+  \centering
+  \scriptsize
+  \setlength{\tabcolsep}{6.0pt}
+  \caption{Synthetic $\mathcal{N}(0, I_D)$ exact fixed-rate distortion relative to $4^{-R}$ (dB) for STCQuant ($\delta{=}0$). Negative values reflect finite-$D$ antipodal sphere-cap tightening below asymptotic $4^{-R}$; all entries lie strictly above $\mathrm{SphLB}_2$ ($-0.124$~dB at $D{=}128, R{=}5$; $-0.296$~dB at $D{=}64, R{=}5$).}
+  \label{tab:synth_gap}
+  \begin{tabular}{@{}ccrrrrr@{}}
+    \toprule
+    $D$ & $S$ & $R{=}1$ & $R{=}2$ & $R{=}3$ & $R{=}4$ & $R{=}5$ \\
+    \midrule
+    $64$   & $64$  & $+0.287$ & $+0.140$ & $-0.002$ & $-0.095$ & $-0.169$ \\
+    $128$  & $16$  & $+0.364$ & $+0.269$ & $+0.189$ & $+0.141$ & $+0.101$ \\
+    $128$  & $64$  & $+0.301$ & $+0.195$ & $+0.109$ & $+0.056$ & $\mathbf{+0.017}$ \\
+    $128$  & $256$ & $+0.253$ & $+0.143$ & $+0.058$ & $+0.000$ & $\mathbf{-0.038}$ \\
+    $256$  & $64$  & $+0.297$ & $+0.226$ & $+0.181$ & $+0.151$ & $+0.133$ \\
+    $1536$ & $64$  & $+0.273$ & $+0.263$ & $+0.257$ & $\mathbf{+0.253}$ & --- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \end{document}
