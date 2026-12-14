@@ -167,12 +167,12 @@ tq_mse_c = np.array(pc_b["tq_mse_3b"]) * 1e3
 pq_mse_c = np.array(pc_b["polarquant_3b"]) * 1e3
 e8_mse_c = np.array(pc_b["nested_e8_3b"]) * 1e3
 
-ax1.plot(coords, pq_mse_c, color="#F97316", lw=0.9, alpha=0.45, label="PolarQuant (3.1b)")
-ax1.plot(coords, tq_mse_c, color="#64748B", lw=0.9, alpha=0.50, label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$ (3b)")
-ax1.plot(coords, e8_mse_c, color="#0D9488", lw=0.9, alpha=0.52, label="Rotated Nested $E_8$ (3b)")
-ax1.plot(coords, pin_mse, color="#B91C1C", lw=1.20, alpha=0.88, label="Pinned TCQ ($s_0=0$)")
+ax1.plot(coords, pq_mse_c, color="#F97316", lw=0.9, alpha=0.45, label="PolarQuant")
+ax1.plot(coords, tq_mse_c, color="#64748B", lw=0.9, alpha=0.50, label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
+ax1.plot(coords, e8_mse_c, color="#0D9488", lw=0.9, alpha=0.52, label="Rotated Nested $E_8$")
+ax1.plot(coords, pin_mse, color="#B91C1C", lw=1.20, alpha=0.88, label="Pinned TCQ")
 ax1.axhline(4.0 ** (-3.0) * 1e3, color="#15803D", lw=0.95, ls="--", label="Shannon $4^{-R}$")
-ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.60, zorder=5, label="STCQuant ($S{=}64$)")
+ax1.plot(coords, tb_mse, color="#1D4ED8", lw=1.60, zorder=5, label="STCQuant")
 
 ax1.annotate(
     f"{prof['pinned_c0_mse']/prof['pinned_mid_mse']:.2f}$\\times$ spike",
@@ -181,11 +181,11 @@ ax1.annotate(
     fontsize=6.9, color="#B91C1C", fontweight="bold",
 )
 ax1.set_title("(a) Per-Coordinate MSE ($D = 128, R = 3$)", fontweight="bold")
-ax1.set_xlabel("Coordinate index $t \\in \\{0, \\dots, 127\\}$")
+ax1.set_xlabel("Coordinate index $t$")
 ax1.set_ylabel("Per-coordinate MSE ($\\times 10^{-3}$)")
 ax1.set_xlim(-3, 130)
 ax1.set_ylim(10.5, 50.5)
-ax1.legend(loc="upper right", frameon=True, framealpha=0.95, ncol=2, fontsize=5.7, columnspacing=0.6, handlelength=1.4)
+ax1.legend(loc="upper right", frameon=True, framealpha=0.95, ncol=2, fontsize=5.8, columnspacing=0.6, handlelength=1.4)
 
 # --- Panel (b): GPU Decompression Speed vs Distortion Pareto (D=1536, R=3) ---
 lat1536 = sysres["part_b_latency"]["D1536_N4096_R3"]
@@ -196,49 +196,40 @@ x_tq = m3["turboquant_mse"]["mse"][2] / lb3
 x_pq = m3["polarquant"]["mse"][2] / lb3
 
 y_cstar_rans = lat1536["cstar_S64"]["reconstruct_gibbs_rans_plus_2rht"]["M_vecs_s"]
-y_cstar_trel = lat1536["cstar_S64"]["reconstruct_trellis_plus_2rht"]["M_vecs_s"]
 y_e8 = lat1536["rotated_nested_e8_2rht"]["reconstruct"]["M_vecs_s"]
 y_tq = lat1536["turboquant_mse_haar"]["reconstruct"]["M_vecs_s"]
 y_pq = lat1536["polarquant_haar"]["reconstruct"]["M_vecs_s"]
 
 ax2.axvline(1.0, color="#15803D", lw=1.15, ls="--", zorder=2)
-ax2.text(1.025, 1.35, "Shannon\n$1.00\\times$", color="#15803D", fontsize=6.4, fontweight="bold", va="bottom")
+ax2.text(1.03, 1.38, "Shannon", color="#15803D", fontsize=6.5, fontweight="bold", va="bottom")
 
-# Plot Pareto frontier connecting C* (fused trellis) -> Nested E8
-ax2.plot([x_cstar, x_e8], [y_cstar_trel, y_e8], ":", color="#94A3B8", lw=1.0, zorder=2)
+# Plot Pareto frontier connecting STCQuant -> Nested E8
+ax2.plot([x_cstar, x_e8], [y_cstar_rans, y_e8], ":", color="#94A3B8", lw=1.0, zorder=2)
 
 # Baseline points
 ax2.scatter([x_pq], [y_pq], s=52, marker="^", color="#F97316", edgecolor="#7C2D12", lw=0.6, zorder=4)
 ax2.scatter([x_tq], [y_tq], s=54, marker="v", color="#64748B", edgecolor="#1E293B", lw=0.6, zorder=4)
 ax2.scatter([x_e8], [y_e8], s=54, marker="D", color="#0D9488", edgecolor="#134E4A", lw=0.6, zorder=4)
 
-# Our points (bold blue)
-ax2.scatter([x_cstar], [y_cstar_rans], s=76, marker="o", color="#1D4ED8", edgecolor="#0F172A", lw=0.8, zorder=6)
-ax2.scatter([x_cstar], [y_cstar_trel], s=62, marker="s", color="#60A5FA", edgecolor="#1D4ED8", lw=0.9, zorder=5)
+# Our point (bold blue)
+ax2.scatter([x_cstar], [y_cstar_rans], s=78, marker="o", color="#1D4ED8", edgecolor="#0F172A", lw=0.8, zorder=6)
 
-# Clean non-overlapping labels directly beside points
-ax2.annotate(f"STCQuant (32-bit Gibbs-rANS)\n{x_cstar:.2f}$\\times$, {y_cstar_rans:.2f}M/s",
-             xy=(x_cstar, y_cstar_rans), xytext=(1.17, 2.75),
-             arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85),
-             fontsize=6.4, fontweight="bold", color="#1D4ED8", va="center")
-ax2.annotate(f"STCQuant (trellis+2RHT)\n{y_cstar_trel:.2f}M/s",
-             xy=(x_cstar, y_cstar_trel), xytext=(1.17, 7.6),
-             arrowprops=dict(arrowstyle="->", color="#2563EB", lw=0.75),
-             fontsize=6.1, color="#1E40AF", va="center")
-ax2.annotate(f"Nested $E_8$\n{x_e8:.2f}$\\times$, {y_e8:.1f}M/s",
-             xy=(x_e8, y_e8), xytext=(1.86, 17.5),
-             fontsize=6.3, color="#0F766E", va="center")
-ax2.annotate(f"$\\mathrm{{TurboQuant}}_{{\\mathrm{{mse}}}}$\n{x_tq:.2f}$\\times$, {y_tq:.2f}M/s",
-             xy=(x_tq, y_tq), xytext=(1.88, 5.2),
-             arrowprops=dict(arrowstyle="->", color="#475569", lw=0.75),
-             fontsize=6.2, color="#334155", va="center")
-ax2.annotate(f"PolarQuant ($L{{=}}9$)\n{x_pq:.2f}$\\times$, {y_pq:.2f}M/s",
-             xy=(x_pq, y_pq), xytext=(1.82, 1.55),
-             arrowprops=dict(arrowstyle="->", color="#C2410C", lw=0.75),
-             fontsize=6.2, color="#9A3412", va="center")
+# Clean method-only labels (axes already show exact values)
+ax2.annotate("STCQuant",
+             xy=(x_cstar, y_cstar_rans), xytext=(1.15, 4.05),
+             fontsize=7.2, fontweight="bold", color="#1D4ED8", va="center")
+ax2.annotate("Nested $E_8$",
+             xy=(x_e8, y_e8), xytext=(1.83, 21.5),
+             fontsize=6.8, color="#0F766E", va="center")
+ax2.annotate("$\\mathrm{TurboQuant}_{\\mathrm{mse}}$",
+             xy=(x_tq, y_tq), xytext=(2.18, 5.15),
+             fontsize=6.6, color="#334155", ha="center", va="bottom")
+ax2.annotate("PolarQuant",
+             xy=(x_pq, y_pq), xytext=(2.25, 1.72),
+             fontsize=6.6, color="#9A3412", ha="center", va="top")
 
-# Direction indicator in top-left
-ax2.text(1.06, 26.5, "$\\nwarrow$ Better (faster & closer to $1\\times$)", fontsize=6.4,
+# Direction indicator cleanly placed in empty top-left corner
+ax2.text(1.05, 28.0, "$\\nwarrow$ Better", fontsize=6.8,
          color="#0F172A", fontweight="bold", ha="left", va="top",
          bbox=dict(boxstyle="round,pad=0.22", fc="#F8FAFC", ec="#CBD5E1", lw=0.6))
 

@@ -213,18 +213,7 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
 % ==============================================================================
 \section{Spherical Tail-Biting Trellis Codes}\label{sec:main}
 % ==============================================================================
-\begin{figure*}[t]
-  \centering
-  \includegraphics[width=0.98\textwidth]{figures/fig_mechanism_pareto.pdf}
-  \vspace{-4pt}
-  \caption{\textbf{Cyclic symmetry and GPU decompression Pareto.} \textbf{(a)} On $D{=}128, R{=}3$ ($N{=}4096$), cyclic antipodal STCQuant ($S{=}64$) removes the $1.65\times$ pinned $s_0{=}0$ boundary spike while keeping flat per-coordinate MSE $2.1\times$--$2.2\times$ below TurboQuant-MSE and PolarQuant and $1.6\times$ below rotated Nested $E_8$. \textbf{(b)} On $D{=}1536, R{=}3$ (RTX~3090), fused 32-bit Gibbs-rANS + $O(D)$ trellis decompression ($4.04\text{M}$~vecs/s) outperforms both TurboQuant-MSE ($3.60\text{M}$/s) and PolarQuant ($2.36\text{M}$/s) in throughput while cutting MSE to $1.06\times$ of Shannon's $4^{-R}$ bound.}
-  \label{fig:mechanism}
-  \vspace{-4pt}
-\end{figure*}
-
 \subsection{Cosets, Tail-Biting Closure, and Triangular Energy}\label{sec:defs}
-Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: the volume share of an inscribed $D$-dimensional Euclidean ball inside its bounding hypercube collapses to $10^{-96}$ at $D{=}128$, leaving almost all grid points in empty corners. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
-
 \begin{figure}[!htb]
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_spherical_motivation.pdf}
@@ -233,6 +222,8 @@ Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose s
   \label{fig:spherical_motivation}
   \vspace{-4pt}
 \end{figure}
+
+Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: the volume share of an inscribed $D$-dimensional Euclidean ball inside its bounding hypercube collapses to $10^{-96}$ at $D{=}128$, leaving almost all grid points in empty corners. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
 
 Quantizing each coordinate onto the shifted half-integer grid $u_t = v_t/2 \in \mathbb{Z} + \tfrac{1}{2}$ ($v_t$ odd) partitions odd integers modulo $8$ into four Ungerboeck cosets grouped by magnitude into \emph{Type~A} ($|v| \equiv 1,7 \pmod 8$) and \emph{Type~B} ($|v| \equiv 3,5 \pmod 8$). Writing $|v_t| = 2m_t + 1$ ($m_t \in \mathbb{Z}_{\ge 0}$) expresses coordinate energy purely in terms of $m_t$ via the \emph{triangular-energy identity}:
 \begin{equation}\label{eq:tri_energy}
@@ -268,6 +259,14 @@ Naively finding the nearest closed loop in $\mathcal{C}^*$ requires $2S$ indepen
 Because $\phi$ cancels whenever $u = v$, $L_\phi(\sigma, s)$ lower-bounds every closed-loop cost (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}) and evaluates all $2S$ loops in two half-passes. Any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current feasible upper bound $U$) is safely pruned, certifying $(1+\delta)$-optimality for all $\delta \ge 0$. At exact $\delta{=}0$ and $S{=}64$, over $98\%$ of the $128$ loops are pruned ($2.46$ verified per vector, falling to $0.03$ at $\delta{=}0.05$). Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
 
 \subsection{Ball Encoding and Fixed-Slot Gibbs-rANS}\label{sec:codec}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig_mechanism_pareto.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Cyclic symmetry and GPU decompression Pareto.} \textbf{(a)} Tail-biting closure eliminates the $1.65\times$ pinned-trellis boundary spike and maintains flat per-coordinate MSE across $D{=}128$ at $R{=}3$. \textbf{(b)} Fused 32-bit Gibbs-rANS decompression ($D{=}1536, R{=}3$, RTX~3090) outperforms TurboQuant and PolarQuant in both distortion and throughput while sitting near Shannon's $4^{-R}$ bound.}
+  \label{fig:mechanism}
+  \vspace{-4pt}
+\end{figure*}
 Because the ball size $|\mathcal{C}_{\mathrm{TB}}(D, K_{\max})|$ depends only on $K_{\max}$, STCQuant hits any real target rate $R > 0$ at $1/D$-bit granularity by picking the largest $K_{\max}$ with $\lceil \log_2 |\mathcal{C}_{\mathrm{TB}}(D, K_{\max})| \rceil \le \lfloor R D \rfloor$ via exponentially tilted FFT convolution ($<10^{-10}$~bit error). To encode a rotated vector $y \in \mathbb{R}^D$ onto ball radius $R_{\max} := \sqrt{(D + 8K_{\max})/4}$, ball-constrained Viterbi reduces by triangular-energy gauge equivalence to a monotone one-dimensional radial search over $\alpha > 0$. For globally exact offline search, bisection on $\alpha \in [0, R_{\max}/\|y\|_2]$ locates the highest-alignment feasible codeword $u_\sigma \in \mathcal{C}_{\mathrm{TB}}$. For online GPU serving, a single zero-synchronization pass at the parameter-free concentration radius $\alpha_1(y) = \sqrt{(2K_{\max} - \sqrt{2D})}/\|y\|_2$ with dual-seam boundary pinning ($W{=}4\nu$ forward/backward steps) closes $100\%$ of cycles in one pass, lands over $94\%$ of antipodal vectors inside the ball immediately, and resolves the remaining overflow tail in-kernel via strictly contracting energy-ratio retries (Appendix~\ref{app:rans}).
 
 In principle, the magnitude sequence $m = (|2u|-1)/2$ can be indexed with zero rate overhead via Schalkwijk enumerative coding~\cite{schalkwijk1972algorithm}, but unranking requires $RD$-bit big-integer arithmetic and a $D \times K_{\max}$ table. To achieve fast fixed-width integer decoding without big integers, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB 1D maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
