@@ -1076,14 +1076,14 @@ theorem stc2_walsh_3plane_exact (s a b : Bool) :
 def bitrev4U32 (s0 : UInt32) : UInt32 :=
   ((s0 &&& 1) <<< 3) ||| ((s0 &&& 2) <<< 1) ||| ((s0 &&& 4) >>> 1) ||| ((s0 &&& 8) >>> 3)
 
-/-- Single serial bit-step of the deployed `nu=4` trellis (`A = 0x13 = 0b10011`):
+/-- Single serial bit-step of the feedforward example, not the (11,7) feedback decoder:
 returns `(next_state, y_bit)`. -/
 def nu4Step (s tk : UInt32) : UInt32 × UInt32 :=
   let reg := (s <<< 1) ||| (tk &&& (1 : UInt32))
   let yk := (reg &&& (1 : UInt32)) ^^^ ((reg >>> 1) &&& (1 : UInt32)) ^^^ ((reg >>> 4) &&& (1 : UInt32))
   (reg &&& (0x0F : UInt32), yk)
 
-/-- 8-step serial shift-register rollout of the deployed `nu=4` trellis (`A = 0x13`). -/
+/-- 8-step serial shift-register rollout of the feedforward example (`A = 0x13`). -/
 def nu4SerialByte (s0 tau8 : UInt32) : UInt32 :=
   let (s1, y0) := nu4Step s0 (tau8 >>> 0)
   let (s2, y1) := nu4Step s1 (tau8 >>> 1)

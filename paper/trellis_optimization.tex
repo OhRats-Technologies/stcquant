@@ -1,0 +1,519 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amsthm,newtxtext,newtxmath,microtype,booktabs}
+\usepackage[table]{xcolor}
+\usepackage{tikz,fancyhdr}
+\definecolor{ink}{HTML}{115961}
+\usepackage[colorlinks,allcolors=ink,pdftitle={Trellis-Constrained Riemannian Optimization},pdfauthor={}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}Trellis-Constrained Riemannian Optimization}
+\fancyhead[R]{\small\thepage}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{3pt}
+\raggedbottom
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newcommand{\R}{\mathbb R}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\begin{document}
+\thispagestyle{plain}
+\begin{center}
+{\LARGE\bfseries Trellis-Constrained Riemannian Optimization\par}
+\end{center}
+\begin{abstract}
+We introduce trellis-constrained Riemannian optimization, a way to train a neural network
+whose weights must fit a compact code. Ordinary rounding treats each weight separately.
+In a trellis, the choice made for one weight changes which values the next weight can take.
+We use a local measure of distance to rank the permitted updates and carry the part of each
+update that the code cannot express into the next step. For a fixed scale and a diagonal
+metric, a shortest path gives the closest permitted block of weights. We explain why fitting
+the scale at the same time complicates this guarantee and what survives when training
+examines only a few candidate paths. In a small next-byte prediction experiment, projecting
+during training gave lower mean test cross-entropy than encoding the weights after training
+at the same storage cost, both at equal update count and at similar elapsed time.
+Keeping the dense weights gave the lowest loss. We also use the
+predictor to encode and recover text. Asking eight yes-or-no questions per byte sped
+up our neural coder but produced a longer message. On the short sample, sending the
+model cost more than sending the original text.
+\end{abstract}
+
+\section{Which changes can the model keep?}
+Suppose a weight can be either zero or one. A proposed value of $0.4$ rounds to zero:
+the squared errors are $0.16$ and $0.36$. Now suppose two weights share a code that
+can record only $(0,0)$ or $(1,1)$. For a target of $(0.4,1)$, the first decision
+should change. Choosing zero would force an error of one on the second weight.
+
+\begin{center}
+\begin{tikzpicture}[x=2.3cm,y=.69cm,thick,>=stealth,
+  state/.style={circle,draw,inner sep=2pt,minimum size=6mm},font=\small]
+\node[state] (s) at (0,0) {$s$};
+\node[state] (a) at (1,1) {$A$};
+\node[state,ink] (b) at (1,-1) {$B$};
+\node[state] (t) at (2,0) {$t$};
+\draw[->] (s) -- node[above,sloped] {$0.16$} (a);
+\draw[->] (a) -- node[above,sloped] {$1$} (t);
+\draw[->,ink,very thick] (s) -- node[below,sloped] {$0.36$} (b);
+\draw[->,ink,very thick] (b) -- node[below,sloped] {$0$} (t);
+\node[anchor=west] at (2.4,.62) {Greedy: $(0,0)$ costs $1.16$};
+\node[anchor=west,ink] at (2.4,-.62) {Shortest: $(1,1)$ costs $\mathbf{0.36}$};
+\end{tikzpicture}
+\par\small Figure 1. Edge labels give squared errors. The cheaper first edge leads to the costlier path.
+\end{center}
+
+A \emph{trellis} is a graph arranged in successive layers, one per decision. A path
+emits a vector $c$; a stored scale $a$ gives the reconstruction $ac$. If the full record
+occupies $B$ bits for $d$ weights, the rate is $B/d$. At that rate we seek a legal
+reconstruction close to the proposed update $z$, with distortion
+\begin{equation}\label{eq:loss}
+ D_z(ac)=\sum_{i=1}^{d} h_i(z_i-ac_i)^2,\qquad h_i>0.
+\end{equation}
+\begin{theorem}[Fixed-scale projection]\label{th:path}
+For fixed $a$ and $h_i$, a legal path minimizes \eqref{eq:loss} if and only if it
+is a shortest legal path with edge costs $h_i(z_i-ac_i)^2$. For paths required to
+end where they start, take the minimum over matching start and end states.
+\end{theorem}
+Our questions are (1) when these costs describe the effect on a layer
+(Sections~2 and~3), (2) what a restricted training step guarantees (Section~4),
+and (3) how training, storage and prediction costs compare (Sections~5--7).
+
+\newpage
+\section{What makes one error more costly?}
+Return to Figure~1. Imagine that a unit change in the first weight changes the
+output three times as much as the same change in the second, along perpendicular
+directions. Squaring the output change gives weights $h_1=9$ and $h_2=1$.
+The cost of $(0,0)$ becomes $9(0.4)^2+1=2.44$; the cost of $(1,1)$ becomes
+$9(0.6)^2=3.24$. Now the upper path is preferable. If we could round each
+coordinate independently, multiplying each squared error by a positive constant
+would leave every choice unchanged. It is the shared decision that makes the
+relative costs matter.
+
+\subsection{A metric in the space around the code}
+A metric specifies how to measure a small displacement. For a positive definite
+matrix $H$, write $\langle u,v\rangle_H=u^\top H v$ and
+$\norm{u}_H^2=\langle u,u\rangle_H$. A smooth choice of such an inner product
+at each point of a continuous parameter space is a Riemannian metric. The
+gradient in this geometry is the vector $H^{-1}g$ whose inner product with
+any displacement $u$ gives the directional derivative $g^\top u$.
+
+For intuition, let $g$ be the ordinary gradient of a loss $L$ at $w$. Suppose
+the loss along a displacement $u$ is well approximated by
+\begin{equation}\label{eq:taylor}
+ L(w+u)\simeq L(w)+g^\top u+\tfrac12 u^\top H u .
+\end{equation}
+If $H$ is the positive definite Hessian, the quadratic term measures local
+curvature. At a stationary point the linear term vanishes. Away from it the
+relevant center moves to $w-H^{-1}g$, as one sees by completing the square.
+An indefinite Hessian cannot define this distance.
+
+We use the word \emph{Riemannian} for the geometry of the continuous proposal.
+We freeze an inner product for one step and project back to the code. The
+discrete paths have no assumed smooth structure. A history-dependent metric,
+such as the one in Section~4, can differ on two visits to the same weight.
+It need not define a single metric field on weight space, and the frozen
+distance need not equal a geodesic distance.
+
+\subsection{Where the ingredients come from}
+\paragraph{Search.}
+Viterbi's algorithm retains the cheapest history reaching each state
+\cite{vit}. Marcellin and Fischer used trellises to restrict the sequences
+of reconstruction values available to a quantizer \cite{tcq}. QTIP applies
+trellis coding to large language model weights after training \cite{qtip}.
+Here a path is also the starting point for the next training update.
+
+\paragraph{Sensitivity.}
+Natural gradient uses Fisher information to measure changes in a distribution
+\cite{amari}. GPTQ uses second-order information for layer reconstruction
+\cite{gptq}. Our training metric uses the running gradient statistics already
+available to AdamW \cite{adamw}. This choice makes candidate scoring separable;
+it does not identify those statistics with the Fisher matrix or the Hessian.
+
+\paragraph{Training with a discrete constraint.}
+ProxQuant studies quantization through proximal updates \cite{prox}.
+Error feedback carries compression residuals forward \cite{ef}. In our setting
+the residual lives in weight coordinates: it records the difference between a
+proposed block and the block that will actually be decoded.
+
+\newpage
+\section{From a path to a layer}
+\subsection{How to search without listing the paths}
+In Figure~1 both paths reach the same final state. Suppose another hundred
+decisions follow. If the state contains everything needed to determine the
+available continuations, the cheaper history can take any suffix available
+to the costlier one. We can discard the latter. A greedy rule instead discards
+one of the two \emph{different} intermediate states, before the paths meet.
+
+Let $V_i(q)$ be the least cost of reaching state $q$ after $i$ decisions.
+Set the initial cost to zero at the chosen start and infinity elsewhere.
+For an edge $e$ from $p$ to $q$ emitting $c(e)$, the recursion is
+\begin{equation}\label{eq:dp}
+ V_i(q)=\min_{e:p\to q}\{V_{i-1}(p)+h_i(z_i-a c(e))^2\}.
+\end{equation}
+Remembering the winning edge at each state lets us trace the path backwards.
+One pass considers each edge once. A \emph{tail-biting} code requires the
+final state to equal the initial state. Running \eqref{eq:dp} separately for
+each possible start enforces that condition exactly. A single pass with all
+initial costs zero can lose track of which start a continuation requires.
+
+\subsection{What a shared scale changes}
+Suppose we know the path but can still adjust its amplitude. Write
+$H=\operatorname{diag}(h_i)$ and take $c\ne 0$.
+\begin{proposition}[Scale and excess cost]\label{pr:scale}
+For a fixed shape $c$, the unique best real signed scale and the cost at any
+stored scale $a$ satisfy
+\begin{equation}\label{eq:scale}
+ a_c=\frac{\langle z,c\rangle_H}{\norm{c}_H^2},\qquad
+ D_z(ac)=D_z(a_c c)+\norm{c}_H^2(a-a_c)^2 .
+\end{equation}
+\end{proposition}
+For $z=(0.4,1)$, $c=(1,1)$ and equal costs, $a_c=0.7$ and the distortion
+falls to $0.18$. With costs $(9,1)$ the scale is $0.46$. The first coordinate
+now has more influence on the shared value. Equation~\eqref{eq:scale} also
+prices rounding the scale. After eliminating $a$, the cost contains the
+square of a sum over the entire path. Two prefixes that meet in the same
+state can prefer different scales. Theorem~\ref{th:path} alone therefore
+cannot justify a joint search that keeps only one prefix per state.
+
+\subsection{A worked down projection}
+In a multilayer perceptron (MLP), the down projection maps a wide hidden vector
+$x$ back to a narrower output $Wx$. For one output row, a weight error $u$
+changes the output by $u^\top x$. Its mean square over inputs is
+\begin{equation}\label{eq:moment}
+ \mathbb E[(u^\top x)^2]=u^\top M u,\qquad M=\mathbb E[xx^\top].
+\end{equation}
+For two equally frequent inputs $(3,1)$ and $(3,-1)$, averaging cancels the
+cross term. We recover exactly the costs $(9,1)$ of Section~2. If both inputs
+are instead $(3,1)$, the diagonal stays the same, yet the error $(1,-3)$
+has zero effect on the output. A diagonal score charges it $18$. Correlated
+activations can thus defeat the approximation even when every individual
+sensitivity is correct. This example concerns a layer's output; the experiment
+in Section~5 measures the predictive loss of a whole small network.
+
+\newpage
+\section{An adaptive projection with memory}
+If training asks for a change smaller than the gap between nearby codes, a
+projection can undo the entire step. Consider three successive requests to
+increase a binary weight by $0.2$, starting at zero. Rounding after each
+request leaves it at zero indefinitely. Saving the unused change gives
+targets $0.2$, $0.4$, then $0.6$. The third request moves the weight to one.
+The residual is now $-0.4$: the jump went further than requested.
+
+\subsection{One training step}
+Decode the stored weights $w_t$ and differentiate the minibatch loss at those
+weights. Let $\widehat m_t$ and $\widehat v_t$ be Adam's bias-corrected
+exponential averages of the gradient and its coordinatewise square. With
+learning rate $\eta>0$, decay $\lambda$, and stabilizer $\epsilon>0$, set
+\begin{align}
+ H_t&=\operatorname{diag}(\sqrt{\widehat v_t}+\epsilon),&
+ p_t&=(1-\eta\lambda)w_t-\eta H_t^{-1}\widehat m_t,\label{eq:adam}\\
+ z_t&=p_t+r_t,&
+ w_{t+1}&\in\arg\min_{y\in C_t}\norm{y-z_t}_{H_t}^2 .
+ \label{eq:project}
+\end{align}
+Here $r_0=0$ and $C_t$ is the set of candidates examined this step.
+The same diagonal entries that shorten the continuous step in some
+coordinates also penalize missing its target in those coordinates.
+
+\paragraph{Which paths enter the comparison?}
+We call the two-bit-per-decision tail-biting code STC2. Its encoder
+normalizes each target block and tries both signs
+with a wrap-around Viterbi search. It retries an unclosed path with a fixed
+start and end state. The encoder proposes a shape using unweighted error.
+We then compare three reconstructions in the adaptive metric: the unchanged
+block, its shape with a refitted scale, and the proposed shape with a refitted
+scale. Both refits use \eqref{eq:scale} rounded to half precision before
+scoring. Ties favor the incumbent. Since blocks have separate scales and
+the score adds across blocks, these comparisons minimize the score over the
+product of the candidate lists.
+
+\begin{proposition}[Scope of the update]\label{pr:step}
+If $w_t\in C_t$, the chosen block has squared distance to $z_t$ at most
+$\norm{w_t-z_t}_{H_t}^2$, with equality exactly when the incumbent is a
+minimizer. For $r_{t+1}=z_t-w_{t+1}+\xi_t$, where $\xi_t$ is the residual
+storage error, the accumulated change after $T$ steps satisfies
+\begin{equation}\label{eq:feedback}
+ w_T-w_0=\sum_{t=0}^{T-1}(p_t-w_t)-r_T+\sum_{t=0}^{T-1}\xi_t .
+\end{equation}
+\end{proposition}
+
+\subsection{What the guarantee buys}
+In the binary example the requested motion sums to $0.6$. Subtracting the
+final residual gives exactly the observed move of one. In training, each
+request depends on the earlier decoded weights. Equation~\eqref{eq:feedback}
+does not reconstruct the trajectory that dense training would have taken.
+Nor does it bound the final residual. We store that residual in half precision,
+so rounding errors can accumulate. Even exact projection would minimize a
+distance to a moving target, not the next minibatch loss. A proof of
+convergence would need further control of the proposals and residuals.
+
+\newpage
+\section{Experiment: predicting the next byte}
+\paragraph{Question and data.}
+At the same packed weight budget, does it help to expose the model to the code
+during training? We used the raw WikiText-103 splits \cite{wiki}, concatenating
+text fields in order and encoding them as UTF-8. Each example uses four
+consecutive bytes to predict the fifth. We took the first $1{,}048{,}576$
+overlapping windows for training and the first $32{,}768$ for validation.
+For this paired evaluation we used $32{,}768$ test windows starting at byte
+offset $524{,}288$, separate from the file experiment in Section~6.
+
+\paragraph{Model and budget.}
+Four concatenated one-hot vectors feed a bias-free $1024\to128\to256$ MLP
+with a GELU hidden activation. Dense AdamW stores the $163{,}840$ weights in
+FP32. Post-training STC2 fits them densely and encodes once. Projected AdamW
+uses Section~4 at every step. Both packed models use a 16-state trellis:
+each block of 128 weights takes 32 bytes of decisions, two for a signed scale
+and one for the start state, or $2.1875$ bits per weight. The projected
+optimizer retains FP32 moments and an FP16 residual. A single GPU kernel
+updates the moments, searches both signs, selects the reconstruction and
+stores the residual. Each group of 32 threads handles one block.
+
+\paragraph{Protocol.}
+On one NVIDIA GeForce RTX 3090 we paired the decoded initial weights and
+stream of batches of 512 windows sampled with replacement. AdamW used
+$(0.9,0.999)$, $\epsilon=10^{-8}$ and decay $0.01$. Both packed methods
+selected learning rate $0.01$ by validation loss after 400 steps on seed 17
+from $\{0.001,0.003,0.01,0.03,0.06,0.1\}$. We kept that rate for both
+budgets. The dense row is the very same checkpoint as the second row,
+scored before compression, not a separately tuned dense model.
+
+We alternated run order across seeds 51 to 60. The first comparison fixes
+the number of updates. The second checks synchronized training time every
+four updates, stopping at or just beyond 250 ms. Dense and projected training
+then averaged 559 and 487 steps, respectively. Times include final encoding
+where applicable, excluding initialization, warm-up and evaluation. Test loss
+is negative log probability in bits per target byte (BPB).
+
+\begin{table}[h]
+\centering
+\caption{Means and sample standard deviations across ten paired seeds.
+The packed weights take 44,800 bytes; the dense weights take 655,360.}\label{tab:test}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{400 updates} & \multicolumn{2}{c}{250 ms training target}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Training and storage & Test BPB & Time (ms) & Test BPB & Time (ms)\\
+\midrule
+AdamW, dense & $\mathbf{2.964}\pm0.012$ & $\mathbf{182.8}\pm28.8$ & $\mathbf{2.898}\pm0.011$ & $\mathbf{250.8}\pm0.6$\\
+AdamW, then STC2 & $3.114\pm0.024$ & $183.6\pm29.1$ & $3.083\pm0.025$ & $251.6\pm0.6$\\
+\rowcolor{ink!7}\textbf{Projected STC2} & $3.087\pm0.020$ & $205.0\pm5.4$ & $3.055\pm0.018$ & $251.4\pm0.4$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{How stable is the difference?}
+At 400 steps, encoding the dense checkpoint added $0.86$ ms on average.
+Projection improved on that packed checkpoint in all ten pairs by a mean
+$0.027$ BPB (paired standard deviation $0.019$). At similar elapsed time
+it improved in nine pairs by a mean $0.028$ BPB (standard deviation $0.032$).
+These variations describe training seeds on one text sample. Neither
+comparison separates the effect of feedback from that of repeated projection.
+Both methods still materialize dense weights during training.
+
+\newpage
+\section{Can we predict one bit at a time?}
+Suppose the next byte is represented by eight binary decisions. A predictor
+can supply one probability for each decision given the previous bits, or
+give all 256 byte probabilities at once. For history $x$ and bits $b_1,\ldots,b_8$
+of a byte $b$, the probability chain rule gives
+\begin{equation}\label{eq:chain}
+ -\log_2 P(b\mid x)=\sum_{j=1}^{8}-\log_2 P(b_j\mid x,b_1,\ldots,b_{j-1}).
+\end{equation}
+For example, if the first bit has probability $1/2$ and the second has
+conditional probability $1/4$, their joint event costs three ideal bits.
+A vocabulary model assigning the same probability to that event pays the
+same price. A binary tree over a larger vocabulary works the same way, with
+path length depending on the symbol. A smaller output layer may require
+more sequential predictions at decode time. Conditional probabilities
+derived from one vocabulary distribution can instead reuse that evaluation.
+The chain rule alone gives no latency ranking.
+
+For this experiment we trained both predictors for 400 steps using seeds
+1, 2 and 3 and the first $32{,}768$ test windows. The binary predictor asks
+whether the next byte is in the upper half of the alphabet, then the upper
+half of the remaining interval, and so on. Each of the 255 possible prefixes
+has a logistic output; one of the 256 output rows is unused. We compute
+the hidden vector once per byte. Decoding visits only eight outputs, but
+the predictor still stores the whole tree. The selected learning rate was
+$0.03$. Its test loss was $3.252\pm0.027$ BPB versus $3.155\pm0.018$ for
+the byte model. The tree and byte predictors
+learn different distributions, so \eqref{eq:chain} does not force equal losses.
+
+\paragraph{From probabilities to files.}
+Both predictors fed a binary arithmetic coder \cite{arith} with positive
+16-bit probability counts. Lossy weights can serve a lossless coder because
+both ends reproduce the same probabilities. We recovered all $32{,}772$
+input bytes exactly using the same executable at each end. We also tested
+a simple adaptive coder that counts zeros and ones for each previous byte
+and current prefix, starting with half a count of each.
+
+\begin{table}[h]
+\centering
+\caption{Bits per input byte and throughput in decimal MB/s on a Ryzen 7 5700X.
+File includes the model. Shared subtracts only prearranged weights.}\label{tab:files}
+\smallskip
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Coder & File & Shared & Encode & Decode\\
+\midrule
+gzip, level 6 & 3.196 & 3.196 & 16.71 & 111.41\\
+Zstandard, level 3 & 3.274 & 3.274 & \textbf{256.29} & \textbf{1070.98}\\
+xz, preset 6 & \textbf{3.010} & \textbf{3.010} & 2.68 & 31.66\\
+Adaptive bits & 3.606 & 3.606 & 30.45 & 8.48\\
+\rowcolor{ink!7}\textbf{Byte predictor} & 14.093 & 3.157 & 0.066 & 0.066\\
+\rowcolor{ink!7}\textbf{Binary tree} & 14.190 & 3.253 & 0.596 & 0.507\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:files} uses median in-memory times over five runs and averages
+neural results over the three seeds. Timing includes model unpacking, not
+training. The decoder knows the method. Each neural stream carries a length,
+four initial bytes, termination and $44{,}800$ weight bytes. The model alone
+exceeds the input size. Sharing it helps, but even then xz produced a shorter
+stream. The speed difference between our two predictors reflects scalar CPU
+dot products and should not be extrapolated to batched inference.
+
+\newpage
+\section{How small should the predictor be?}
+Inspired by joint-embedding prediction \cite{ijepa}, we ask how much of a
+future representation one unit predicts. Let $x$ record that unit across
+contexts and $Y$ the hidden features of the next, disjoint four bytes.
+Center all columns. Fitting one slope per target reduces squared error by
+\begin{equation}
+ G(x)=\frac{\|Y^\top x\|^2}{x^\top x}\quad(x\ne0).
+\end{equation}
+Apply Proposition~\ref{pr:scale} columnwise with identity metric. A constant
+earns zero. Two copies of a useful feature earn the same score.
+
+\paragraph{Decision rule.}
+For activation $h_j$, output column $W_{:j}$ and predicted byte
+probabilities $p$, we averaged $h_j^2\operatorname{Var}_{b\sim p}(W_{bj})$
+over contexts. This is the diagonal Fisher information of a multiplicative
+gate: differentiating log probability gives $h_j(W_{bj}-\sum_k p_kW_{kj})$.
+We tried widths $512,384,256,128$ in order under each ranking.
+We accepted a reduction only if validation BPB plus $0.05$ times relative
+weight bytes and $0.05$ times relative forward multiply-accumulates fell.
+Both ratios equal width divided by 512 here. Halving the original width
+therefore buys a tolerance of $0.05$ BPB. A rejection ends pruning and
+returns the remaining training budget to the retained model.
+
+\paragraph{Controls.}
+For seeds 31--44 we started from the same 400-step checkpoint per seed.
+We used the compact optimizer (eight-bit first moment and residual,
+half-precision second moment, three FP32 scales per block), learning
+rate $0.01$, 5,632 unlabelled training contexts and 16,384 validation
+windows. Each cut reset optimizer state and received 128 updates.
+The common post-initialization budget equaled 320 full-width training steps
+in matrix work, charging validation, scoring and rejected trials.
+We measured next-byte loss on 65,536 windows each from WikiText-103 and
+GSM8K question text \cite{gsm}, not arithmetic accuracy.
+
+Refreshed Fisher scores retained 256 units in all 14 runs. Relative to
+cutting directly to 256, mean BPB fell from 2.919 to 2.889 on WikiText
+and from 4.093 to 3.876 on GSM8K. Paired savings were $0.030\pm0.031$
+and $0.217\pm0.061$ BPB (sample standard deviations across seeds).
+The future-feature rule yielded 2.942
+and 3.946. Freezing the first Fisher ranking yielded 2.895 and 3.881.
+Halving the weight bytes did not halve latency: both full width and
+adaptive Fisher took about $120\,\mu$s per batch of 512 on the RTX 3090.
+
+\paragraph{Did we need the stopping rule?}
+On disjoint text slices and seeds 71--82, we fixed the schedule at
+$512\to384\to256$ and spent the saved validation and trial budget on
+training. With refreshed rankings, this schedule gave lower WikiText
+loss than adaptive stopping (2.831 versus 2.853 BPB), but higher loss on
+GSM8K text (3.882 versus 3.816). A direct cut to 256 gave 2.909 and
+4.079 respectively. Staging the cuts helped on both samples; choosing
+the stopping point adaptively did not. Equal matrix work need not imply
+equal time: median elapsed times after the common start were 275 ms
+for the preset schedule, 286 ms for adaptive stopping and 155 ms at
+full width.
+
+\section{Conclusion}
+Shortest paths solve fixed-scale additive projection. With refitting, the
+guarantee covers only the candidates scored. In the small byte model,
+projection improved packed prediction; binary coding saved time but not
+bits. How far the proposed paths lie from the weighted optimum remains open.
+
+\newpage
+\appendix
+\small
+\section{Proofs}
+\paragraph{Theorem~\ref{th:path}.}
+Each edge contributes precisely its summand in \eqref{eq:loss}, so the
+two objectives agree on every path, including ties. Induct on the layer:
+any path to $q$ ends with some edge $p\to q$. Replacing its prefix by a
+cheapest one to $p$ preserves feasibility for the fixed start and cannot
+increase cost. This proves \eqref{eq:dp}. The closed paths are the union
+of the matching-endpoint classes, so their minimum is the least class minimum.
+
+\paragraph{Proposition~\ref{pr:scale}.}
+The definition of $a_c$ makes $z-a_c c$ orthogonal to $c$ in the $H$ metric.
+Expand the squared norm of $(z-a_c c)+(a_c-a)c$. The cross term vanishes,
+and $\norm{c}_H^2>0$ gives uniqueness.
+
+\paragraph{Proposition~\ref{pr:step}.}
+The minimum over a set containing the incumbent is at most its cost, with
+equality precisely when it also attains the minimum. Rearranging the residual
+definition gives $w_{t+1}-w_t=p_t-w_t+r_t-r_{t+1}+\xi_t$. Summing cancels
+all interior residuals and $r_0=0$ gives \eqref{eq:feedback}.
+
+\subsection*{How to reconstruct a stored path}
+Here is the precise rule for reading the two-bit decisions in Section~5.
+The state $s$ is a four-bit integer. Start at the stored state and read
+the decisions in order. Write a decision as $m=a+2b$, with $a,b$ bits,
+and let $y$ be the low bit of $s$. The symbol $\oplus$ means exclusive
+or, applied bit by bit. Emit the magnitude at index $m$ in the list
+$(0.1767,0.6035,1.0558,1.8525)$, starting at index zero. Negate it
+when $a\oplus y=1$. Move to the state
+\begin{equation}
+ s'=\lfloor s/2\rfloor\oplus(12y)\oplus\bigl(7(a\oplus b)\bigr).
+\end{equation}
+For instance, from state zero, decision one emits $-0.6035$ and leads
+to state seven. The same decision there emits $+0.6035$.
+Multiply the resulting sequence by the stored signed scale. These
+magnitudes and transitions specify the chosen code, not an optimum over
+code designs. In training, the search first traverses the last 16 positions
+to initialize its costs, then the full block. An open path triggers a
+second pass with both endpoints fixed to zero.
+
+\footnotesize
+\begin{thebibliography}{10}
+\setlength{\itemsep}{1pt}
+\bibitem{vit} A. J. Viterbi. Error bounds for convolutional codes and an
+asymptotically optimum decoding algorithm. \emph{IEEE Transactions on
+Information Theory}, 13(2):260--269, 1967.
+\bibitem{tcq} M. W. Marcellin and T. R. Fischer. Trellis coded quantization
+of memoryless and Gauss--Markov sources. \emph{IEEE Transactions on
+Communications}, 38(1):82--93, 1990.
+\bibitem{qtip} A. Tseng, Q. Sun, D. Hou, and C. De Sa.
+QTIP: Quantization with trellises and incoherence processing.
+\emph{Advances in Neural Information Processing Systems}, 2024.
+\bibitem{amari} S. Amari. Natural gradient works efficiently in learning.
+\emph{Neural Computation}, 10(2):251--276, 1998.
+\bibitem{gptq} E. Frantar, S. Ashkboos, T. Hoefler, and D. Alistarh.
+GPTQ: Accurate post-training quantization for generative pre-trained
+transformers. \emph{International Conference on Learning Representations}, 2023.
+\bibitem{adamw} I. Loshchilov and F. Hutter. Decoupled weight decay
+regularization. \emph{International Conference on Learning Representations}, 2019.
+\bibitem{prox} Y. Bai, Y.-X. Wang, and E. Liberty. ProxQuant: Quantized
+neural networks via proximal operators. \emph{International Conference on
+Learning Representations}, 2019.
+\bibitem{ef} S. P. Karimireddy, Q. Rebjock, S. Stich, and M. Jaggi.
+Error feedback fixes SignSGD and other gradient compression schemes.
+\emph{International Conference on Machine Learning}, 2019.
+\bibitem{wiki} S. Merity, C. Xiong, J. Bradbury, and R. Socher.
+Pointer sentinel mixture models. \emph{International Conference on
+Learning Representations}, 2017.
+\bibitem{gsm} K. Cobbe et al. Training verifiers to solve math word problems.
+arXiv:2110.14168, 2021.
+\bibitem{arith} I. H. Witten, R. M. Neal, and J. G. Cleary.
+Arithmetic coding for data compression. \emph{Communications of the ACM},
+30(6):520--540, 1987.
+\bibitem{ijepa} M. Assran et al. Self-supervised learning from images with a
+joint-embedding predictive architecture. \emph{CVPR}, 2023.
+\end{thebibliography}
+\end{document}

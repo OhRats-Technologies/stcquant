@@ -679,6 +679,61 @@ theorem aluTauStep_eq_aluNextState (aTap bTap s : ℕ) (tau : Bool) :
   unfold aluTauStep aluNextState
   cases ((s &&& 1) == 1) <;> cases tau <;> simp [Nat.xor_assoc]
 
+/- In delay coordinates bit i of h is u[t-1-i]. The trellis output is
+   y = (D + D² + D³)u and tau = (1 + D³ + D⁴)u, with D a unit delay. -/
+def stc2DelayState (h : ℕ) : ℕ :=
+  let a := h &&& 1
+  let b := (h >>> 1) &&& 1
+  let c := (h >>> 2) &&& 1
+  let d := (h >>> 3) &&& 1
+  (a ^^^ b ^^^ c) ||| ((a ^^^ b ^^^ c ^^^ d) <<< 1) |||
+    ((a ^^^ b ^^^ d) <<< 2) ||| ((b ^^^ c ^^^ d) <<< 3)
+
+/-- Each deployed state has exactly one four-bit history. -/
+theorem stc2_delay_bijection :
+    ∀ s : Fin 16, ∃ h : Fin 16, stc2DelayState h.val = s.val ∧
+      ∀ k : Fin 16, stc2DelayState k.val = s.val → k = h := by
+  decide
+
+/-- Conjugacy for the actual (11,7) feedback taps, including the emitted parity.
+    A closed path therefore uses the last four input bits as its initial history. -/
+theorem stc2_delay_step :
+    ∀ h : Fin 16, ∀ u : Fin 2,
+      let x := h.val
+      let tau := u.val ^^^ ((x >>> 2) &&& 1) ^^^ (x >>> 3)
+      (stc2DelayState x &&& 1) = ((x ^^^ (x >>> 1) ^^^ (x >>> 2)) &&& 1) ∧
+      aluTauStep 11 7 (stc2DelayState x) (tau == 1) =
+        stc2DelayState (((x <<< 1) ||| u.val) &&& 15) := by
+  decide
+
+/-- Fixed-width accounting for two binary planes and an independent scale field.
+    This is injectivity on bit strings, not a distortion or average-rate bound. -/
+theorem stc2_fixed_width_minimum (d scaleBits bits : ℕ)
+    (pack : ((Fin d → Bool) × (Fin d → Bool) × (Fin scaleBits → Bool)) → (Fin bits → Bool))
+    (h : Function.Injective pack) : 2*d + scaleBits ≤ bits := by
+  have hc := Fintype.card_le_of_injective pack h
+  simp only [Fintype.card_prod, Fintype.card_fun, Fintype.card_fin, Fintype.card_bool] at hc
+  rw [← pow_add, ← pow_add, ← Nat.add_assoc, ← two_mul] at hc
+  exact le_of_not_gt fun hlt => (Nat.pow_lt_pow_right (by decide : 1 < 2) hlt).not_ge hc
+
+/-- Parallel inversion of the delay polynomial in the cyclic binary shift ring.
+    At length 128, n = 5: five Frobenius factors and a rotation replace 128 serial steps. -/
+theorem stc2_delay_inverse {R : Type*} [CommRing R] [CharP R 2]
+    (D : R) (n : ℕ) (h : D ^ (4 * 2^n) = 1) :
+    let P := 1 + D^3 + D^4
+    P * (D^(2^n) * P^(2^n - 1)) = 1 := by
+  intro P
+  have hP : P^(2^n) = D^(3 * 2^n) := by
+    unfold P
+    rw [add_pow_char_pow _ _ 2 n, add_pow_char_pow _ _ 2 n, one_pow,
+        ← pow_mul, ← pow_mul, h, add_right_comm]
+    have htwo : (1 : R) + 1 = 0 := by
+      rw [one_add_one_eq_two, ← Nat.cast_ofNat, CharP.cast_eq_zero R 2]
+    rw [htwo, zero_add]
+  have hpos : 0 < (2 : ℕ)^n := by positivity
+  rw [mul_left_comm, ← pow_succ', Nat.sub_add_cancel (Nat.succ_le_of_lt hpos),
+      hP, ← pow_add, show 2^n + 3 * 2^n = 4 * 2^n by ring, h]
+
 /-- Exact `F₂`-linearity of `aluTauStep` in `(s, tau)`. -/
 theorem aluTauStep_xor (aTap bTap s₁ s₂ : ℕ) (τ₁ τ₂ : Bool) :
     aluTauStep aTap bTap (s₁ ^^^ s₂) (xor τ₁ τ₂) =

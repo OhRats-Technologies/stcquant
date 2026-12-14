@@ -129,9 +129,12 @@ __global__ void stc2_swar_dp4a_kernel(
     }
 }
 
+extern "C" void launch_swar_b1_stream(const void* A, const void* B, const void* H, const void* X, const void* Xsc, void* Y, int M, int kb, int sk, cudaStream_t stream) {
+    if (sk > 1) cudaMemsetAsync(Y, 0, (size_t)M * sizeof(float), stream);
+    stc2_swar_dp4a_kernel<1><<<dim3((M+127)/128, sk), 128, 0, stream>>>((const uint32_t*)A,(const uint32_t*)B,(const uint32_t*)H,(const int32_t*)X,(const float*)Xsc,(float*)Y, M, kb, sk);
+}
 extern "C" void launch_swar_b1(const void* A, const void* B, const void* H, const void* X, const void* Xsc, void* Y, int M, int kb, int sk) {
-    if (sk > 1) cudaMemsetAsync(Y, 0, (size_t)M * sizeof(float));
-    stc2_swar_dp4a_kernel<1><<<dim3((M+127)/128, sk), 128>>>((const uint32_t*)A,(const uint32_t*)B,(const uint32_t*)H,(const int32_t*)X,(const float*)Xsc,(float*)Y, M, kb, sk);
+    launch_swar_b1_stream(A, B, H, X, Xsc, Y, M, kb, sk, nullptr);
 }
 extern "C" void launch_swar_b4(const void* A, const void* B, const void* H, const void* X, const void* Xsc, void* Y, int M, int kb, int sk) {
     if (sk > 1) cudaMemsetAsync(Y, 0, (size_t)4 * M * sizeof(float));

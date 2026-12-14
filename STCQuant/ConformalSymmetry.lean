@@ -637,6 +637,18 @@ theorem joint_optimal_value {D : ℕ} (y c : Fin D → ℝ)
   field_simp [hy.ne', hc.ne', hdot.ne', hden.ne', hden2.ne']
   ring
 
+/-- After scale optimization, the ordering of shapes is independent of the
+    nonnegative bias weight. One search for maximal squared alignment suffices
+    for every finite point on the MSE versus self-inner-product frontier. -/
+theorem optimized_shape_order {a b μ : ℝ} (ha : 0 ≤ a) (hb : 0 ≤ b) (hμ : 0 ≤ μ) :
+    (1 - b) * (1 + μ) / (1 + μ * b) ≤ (1 - a) * (1 + μ) / (1 + μ * a) ↔ a ≤ b := by
+  have hd₁ : 0 < 1 + μ * a := by positivity
+  have hd₂ : 0 < 1 + μ * b := by positivity
+  rw [div_le_div_iff₀ hd₂ hd₁, ← sub_nonneg]
+  have he : (1 - a) * (1 + μ) * (1 + μ * b) - (1 - b) * (1 + μ) * (1 + μ * a)
+      = (b - a) * (1 + μ)^2 := by ring
+  rw [he, mul_nonneg_iff_of_pos_right (by positivity : 0 < (1 + μ)^2), sub_nonneg]
+
 /-- **Joint Pareto Wall (rate × bias-tradeoff unification)**:
 For every scale `s` and trade-off weight `mu >= 0`, the combined objective at
 rate `R` (Shannon hypothesis `4^{-R} <= 1 - alpha`) is bounded below by
@@ -663,29 +675,12 @@ theorem joint_pareto_wall {D : ℕ} (y c : Fin D → ℝ)
     exact div_nonneg (sq_nonneg _) (mul_pos hy hc).le
   have h4pos : (0 : ℝ) < (4 : ℝ) ^ (-R) := Real.rpow_pos_of_pos (by norm_num) _
   have hαle : cosSqAlign y c ≤ 1 - (4 : ℝ) ^ (-R) := by linarith [hshannon]
-  have hanti : (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) / (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
-      ≤ (1 - cosSqAlign y c) * (1 + μ) / (1 + cosSqAlign y c * μ) := by
-    have hd1 : (0 : ℝ) < 1 + cosSqAlign y c * μ := by
-      have := mul_nonneg hα0 hμ
-      linarith
-    have hα2ge : (0 : ℝ) ≤ 1 - (4 : ℝ) ^ (-R) := le_trans hα0 hαle
-    have hd2 : (0 : ℝ) < 1 + (1 - (4 : ℝ) ^ (-R)) * μ := by
-      have := mul_nonneg hα2ge hμ
-      linarith
-    rw [div_le_div_iff₀ hd2 hd1]
-    have hdiff : (0 : ℝ) ≤ ((1 - (4 : ℝ) ^ (-R)) - cosSqAlign y c) * ((1 + μ) * (1 + μ)) :=
-      mul_nonneg (by linarith [hαle]) (mul_nonneg (by linarith [hμ]) (by linarith [hμ]))
-    have e : (1 - cosSqAlign y c) * (1 + μ) * (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
-        - (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) * (1 + cosSqAlign y c * μ)
-        = ((1 - (4 : ℝ) ^ (-R)) - cosSqAlign y c) * ((1 + μ) * (1 + μ)) := by ring
-    linarith [hdiff]
+  have hanti := (optimized_shape_order hα0 (hα0.trans hαle) hμ).mpr hαle
   refine ⟨?_, fun s => (optimal_scale_rational y c hc hy hdot μ hμ).1 s⟩
   rw [joint_optimal_value y c hc hy hdot μ hμ]
-  have e : (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) / (1 + (1 - (4 : ℝ) ^ (-R)) * μ)
+  have e : (1 - (1 - (4 : ℝ) ^ (-R))) * (1 + μ) / (1 + μ * (1 - (4 : ℝ) ^ (-R)))
       = (4 : ℝ) ^ (-R) * (1 + μ) / (1 + μ - μ * (4 : ℝ) ^ (-R)) := by ring
   rw [e] at hanti
-  have e2 : (1 : ℝ) + cosSqAlign y c * μ = 1 + μ * cosSqAlign y c := by ring
-  rw [e2] at hanti
   exact hanti
 
 /-- **Joint Wall Endpoint Limit**: as `mu -> infinity` the joint wall tends to

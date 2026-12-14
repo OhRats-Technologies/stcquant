@@ -10,49 +10,155 @@ Most practical quantizers treat compression as a pile of disconnected engineerin
 
 Our thesis is the opposite:
 
-> **Every bit budget defines a single Riemannian energy-minimization problem. When you align the coordinate basis, the distortion metric, the spherical codebook geometry, and the hardware register algebra into exact morphisms of one another, compression stops fighting execution speed and starts accelerating it.**
+> **Choose the distortion metric and resource budget. Optimize within a stated feasible set. Then change coordinates to make the same code cheaper to execute.**
+
+An exact change of representation preserves the decoded vector. It does not establish that the encoder found the best vector, that the metric predicts task quality, or that the implementation minimizes latency. These are separate claims with separate tests.
+
+### What information must survive?
+
+Fix a prediction task before counting bits. For finite histories $X$ on their positive-probability support and a finite future $Y$, let $S(x)=P(Y=\cdot\mid X=x)$. Count identical laws once. A deterministic code is sufficient exactly when equal codes imply equal laws. This gives two different minima:
+
+- A fixed slot requires $\lceil\log_2|\operatorname{range} S|\rceil$ bits. Label the distinct laws to attain it.
+- The smallest mutual information $I(X;Z)$ for zero excess log loss is $H(S)$, not generally $I(X;Y)$. With strictly positive future laws, the expected excess log loss for reporting $q$ is the KL divergence from the true law to $q$. Its vanishing forces recovery of the law on every used code. Reporting $S$ attains the minimum. Divide nats by $\log 2$ for bits. This is not an exact one-shot expected code length.
+
+For example, suppose four equally likely histories predict a binary future with success probabilities $1/4,1/4,1/4,3/4$. A fixed slot needs one bit. The minimum retained information is $H_2(1/4)$ bits, while the mutual information with the realized future is only $H_2(3/8)-H_2(1/4)$ bits.
+
+**Lossy coding.** For any finite reproduction alphabet and loss $\ell(S,z)$, replace a randomized encoder $K(z\mid x)$ by its conditional average given $S$. This preserves the joint law of $(S,Z)$, hence expected distortion. Convexity of $t\log t$ implies that information cannot increase. Conversely an encoder of $S$ lifts to $X$ with both quantities unchanged. Thus the feasible rate-distortion regions coincide at every distortion. This includes expected KL to a fixed menu of positive candidate laws. The reduction need not hold for a loss that also scores discarded history details.
+
+For any $\beta\ge0$ and $C>0$ bounding $\max_z\sum_s p(s)\exp(-\beta\ell(s,z))$, every feasible information budget satisfies $R\ge-\log C-\beta D$ in nats. The tangent inequality for $t\log t$ applied at $P(z)\exp(-\beta\ell(s,z))/C$ yields this converse. It is a lower bound, not necessarily an attainable rate.
+
+**Online computation.** Two histories with the same next prediction can diverge after the same input. For instance, two states both output zero but on input `a` only one transitions to a state outputting one. An update using the current prediction alone cannot distinguish them. For a deterministic update and readout, identify histories only when their readouts agree after every finite input continuation, including the empty one. Appending an input preserves this equivalence. For $M$ distinct such profiles, a $b$-bit online state exists exactly when $M\le 2^b$. A bounded pool of KV slots alone gives no equivalence to dense attention. The theorem counts mutable state, excluding transition-table storage and evaluation time.
+
+Lean reference: `STCQuant/PredictiveState.lean`, especially `future_log_loss_iff`, `predictive_rate_distortion`, `tilted_converse` and `online_bits_iff`.
+
+### How much history can a query distinguish?
+
+Fix a finite nonempty history family and an arbitrary set of probes. Write $F_x(q)$ for a scalar attention response; a probe may include the output coordinate. Measure worst-case discrepancy by $\sup_q |F_x(q)-F_y(q)|$. Let $N_\epsilon$ be the least number of closed radius-$\epsilon$ balls covering the responses, allowing arbitrary response functions as centers. Let $P_\delta$ be the largest set of histories pairwise separated by **strictly more** than $\delta$ on at least one probe per pair. For deterministic fixed-width summaries,
+
+$$P_{2\epsilon}\le N_\epsilon\le P_\epsilon,\qquad
+b_{\min}=\lceil\log_2 N_\epsilon\rceil.$$
+
+A collision implies discrepancy at most $2\epsilon$ by the triangle inequality. Conversely, if every pair in a proposed cell satisfies this bound, the intervals of acceptable answers intersect at each probe: return the largest answer in the cell minus $\epsilon$. A largest separated set gives the upper bound because any uncovered history could be added to it. This measures stored history bits, not the cost of computing a label or implementing its decoder. Requiring centers to be actual KV caches can raise the minimum.
+
+**Query-side upper bound.** Assume scalar values in $[0,1]$. Suppose each query can be mapped to one of $J$ fixed probes so that, for every history, the range of the logit differences between query and probe is at most $\delta$. Common logit shifts cancel. If $a,b$ are their responses, expansion of the softmax sums gives $a(1-b)\le e^\delta b(1-a)$ and the reverse inequality with $a,b$ exchanged. Hence $|a-b|\le (e^{\delta/2}-1)/(e^{\delta/2}+1)$. Store the nearest of $L$ equal-bin midpoints for each probe. This costs at most $\lceil\log_2(L^J)\rceil$ bits and adds at most $1/(2L)$ error. The bound is length-independent only if the required probe count and precision are.
+
+**An exact threshold.** For $n$ fixed keys, binary values $x_j$ and logits $\beta$ at the requested address $i$ and zero elsewhere ($\beta\ge0$),
+
+$$F_x(i)=\frac{\sum_j x_j+(e^\beta-1)x_i}{n+e^\beta-1},
+\qquad \gamma=\frac{e^\beta-1}{n+e^\beta-1}.$$
+
+Order two different strings by their number of ones. Some address has a one in the heavier string and a zero in the other, so the responses differ by at least $\gamma$. If $2\epsilon<\gamma$, exactly $n$ bits are necessary and sufficient. If $2\epsilon\ge\gamma$, storing just the count takes at most $\lceil\log_2(n+1)\rceil$ bits: replace the addressed bit by $1/2$. Rounding this answer to $L$ bins gives error at most $\gamma/2+1/(2L)$. For example, $n=1024$, $\beta=\log(1025)$ gives $\gamma=1/2$: below error $1/4$ all 1024 bits are required, while at $1/4$ eleven bits suffice. This is a constructed family with an addressable score matrix, not a lower bound for every transformer.
+
+**Static versus streaming.** Uniform attention on binary values returns their mean. A static $L$-bin summary has error at most $1/(2L)$. But consider prefixes of $a$ and $b\ge c^2a$ zeros, followed by the same $ca$ ones. Their means differ by at least $(c-1)/(c+1)$. For any $\epsilon<1/2$ choose an integer $c$ making this gap exceed $2\epsilon$. Infinitely many geometrically spaced prefix lengths must then occupy different states. This rules out deterministic fixed-bit updates on unbounded streams with no external clock under an all-input, all-length guarantee. It does not rule out a finite horizon, an external counter, probabilistic error guarantees, or an operator whose target differs from dense attention.
+
+Lean reference: `STCQuant/AttentionMemory.lean`, in particular `minimum_bits_iff`, `packing_sandwich`, `query_net_upper`, `addressed_bits_iff`, `addressed_count_cover`, and `no_fixed_online_mean`.
 
 ---
 
 ## 2. The Four Universal Laws
 
 ### Law 1: Remove Coordinate Structure Before Quantizing (Basis Incoherence)
-Raw coordinates in neural networks and real-world data are anisotropic and heavy-tailed. Applying a zero-storage, $O(D \log D)$ randomized Hadamard transform (`FWHT`) saturates the unitary incoherence lower bound $\max_{i,j} |H_{ij}| = 1/\sqrt{D}$ with zero matrix storage. Under this orthogonal change of basis, every block becomes nearly isotropic and Gaussian, and inner products, Euclidean norms, and quadratic forms are preserved identically.
+A single normalized signed Hadamard matrix saturates the incoherence bound $\max_{i,j}|H_{ij}|=1/\sqrt D$. A product of two such matrices remains orthogonal but need not saturate it. Orthogonality preserves Euclidean norms and inner products. A general quadratic metric must transform with the basis, $G' = QGQ^\top$. Rotation preserves covariance eigenvalues; it cannot guarantee isotropy or Gaussianity.
 
 ### Law 2: Put Bits Strictly Where Energy Lives (Riemannian Water-Filling)
-Uniform bit allocation across heterogeneous components is provably suboptimal. Whenever components $u$ carry different curvature, sensitivity, or activation frequency $\gamma_u$ (measured from the model's own distribution $p_\theta$ via self-sampled Riemannian Hessians $H_{\text{self}}$, or from routing/access frequencies), the KKT-optimal rate allocation is universal reverse water-filling:
+For positive weights $w_u$ summing to one and positive sensitivities $\gamma_u$, minimize $\sum_u w_u\gamma_u 4^{-R_u}$ at $\sum_u w_uR_u=\bar R$. Strict convexity gives a unique continuous optimum:
 
-$$R_u^* = \max\!\left(0,\; \bar{R} + \frac{1}{2}\log_2 \frac{\gamma_u}{\mathrm{GM}(\gamma)}\right)$$
+$$R_u^* = \mathrm{clip}\left(\tfrac12\log_2(\gamma_u/\mu),R_{\min},R_{\max}\right).$$
+
+Solve for the common water level $\mu$ after imposing bounds. The weighted geometric-mean formula applies only when all rates are interior. This is a surrogate for output KL under a local metric and an assumed rate law. A fixed-rate STC2 pack cannot implement arbitrary continuous rates.
 
 This single equation unifies:
-- **Dense vs. sparse weights:** On an $k$-of-$E$ MoE, always-active dense weights fire $E/k$ times more often than routed experts, yielding an exact $+\frac{1}{2}\log_2(E/k)$ bit-width gap (`+2.50 bpw` for `8/256`, `+3.00 bpw` for `6/384`).
-- **Hot vs. cold experts and n-gram tables:** Skewed routing and Zipf memory tables earn an exact $\mathrm{AM}(p)/\mathrm{GM}(p)$ distortion reduction.
-- **KV cache asymmetry and eviction:** Keys vs. Values follow $b_K^* - b_V^* = \frac{1}{2}\log_2 \gamma(N)$, and zero-energy support ($R_u^* = 0$) is sparse eviction.
-- **Zero-dataset calibration:** A generative model already encodes its own data manifold in $p_\theta$. Self-sampling from $p_\theta$ eliminates external calibration datasets and distribution shift.
+- **Routing and KV:** Two interior components have rate gap $\tfrac12\log_2(\gamma_i/\gamma_j)$. The routing-only gap $\tfrac12\log_2(E/k)$ assumes uniform routing and equal conditional sensitivities. At zero rate a component may still have nonzero energy.
+- **Self-calibration:** Sampling from the model removes the need for an external calibration corpus. Transfer to another distribution remains an empirical question.
 
 ### Law 3: Shape the Codebook to the Sphere (Closed-Loop Algebraic Lattices)
-Scalar quantization wastes bits in the corners of a hypercube ($1.53$ dB space-filling loss plus $2.81$ dB shaping loss asymptotically). Storing a general high-dimensional vector codebook is exponentially impossible.
+The spherical code uses a triangular-energy constraint. Fixed-width Turbo STC2 instead selects four nonuniform magnitudes per coordinate with trellis-constrained signs. The spherical shell certificate does not transfer to this code. A pinned Viterbi pass minimizes additive error for a fixed scale and boundary state. Warmup, boundary selection and alternating scale refinement are not a global nearest-codeword certificate.
 
-Closing the loop on a 16-state $F_2$-affine tail-biting trellis (`nu = 4`) via the triangular-energy bijection $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ solves both problems simultaneously:
-- Every valid path lies inside a $D$-dimensional Euclidean ball, reaching within **`+0.086 dB`** of the finite-$D$ spherical-cap lower bound.
-- Every codeword fits a deterministic fixed byte slot (either fixed-width `2.1875 bpw` or bounded-slot `Gibbs-rANS`), guaranteeing $O(1)$ random access with zero overflow checks.
-- Decoupling the single per-vector scale slot $s(\mu)$ moves smoothly at zero extra bits between MSE optimality ($\mu = 0$), norm preservation, and unbiased inner-product estimation ($\mu \to \infty$).
+For a fixed nonzero code $c$, the real scale $\langle y,c\rangle/\|c\|^2$ minimizes squared error. Norm preservation and inner-product calibration are different objectives. FP16 storage introduces rounding.
+
+#### Eliminate search knobs before choosing a tradeoff
+
+For the triangular-energy ball, a fixed rank budget $B$ admits exactly those complete balls whose cardinality is at most $2^B$. The signed scale is accounted for separately. The exact search keeps the largest signed dot product for each start state, current state, polarity and accumulated energy $k$. Two paths reaching that same tuple admit identical continuations, so the lower score cannot win. Enforce closure first. Then compare each shell's best dot $p_k$ directly for the dot objective, or compare $4p_k^2/(D+8k)$ for the MSE-optimal shape. The two rankings can differ.
+
+Write $\alpha$ for squared cosine. After optimizing the real scale, the joint MSE and squared relative self-inner-product cost is $J_\mu(\alpha)=(1-\alpha)(1+\mu)/(1+\mu\alpha)$. For any finite $\mu\ge0$,
+
+$$J_\mu(a)-J_\mu(b)=\frac{(b-a)(1+\mu)^2}{(1+\mu a)(1+\mu b)}.$$
+
+Thus every such tradeoff selects the same best shape. `alignment_frontier` reports the strictly improving rank widths and exact alignments from one pass. `quantize_rotated_exact` takes only the shape-bit budget once the trellis is fixed. Neither needs a secant safeguard, a radius grid, an iteration limit or a guessed tradeoff weight. This is an exact CPU reference for the specified ball, not an optimality result for the separate four-level Turbo code or for rounded scales.
+
+For a nonzero target write $t=\langle y,sc\rangle/\|y\|^2$. At positive alignment $a$, NMSE is $1-a+(t-a)^2/a$. An absolute relative self-IP bias cap $b$ restricts $t$ to $[1-b,1+b]$, so choose $t=\max(a,1-b)$. At fixed $t$ the error $1-2t+t^2/a$ decreases with alignment, hence no discarded shape can improve feasibility. At zero alignment only $t=0$ is possible and the zero reconstruction minimizes error. `minimum_shape_bits` returns the first affordable width meeting both error caps, or `None` if none fits. The signed scale slot is additional.
+
+The optional native extension (`python setup.py build_ext --inplace`) streams signed starts through two score planes. To recover a path it repeats the winning interval, carrying each prefix's midpoint state and energy through the second half. The selected midpoint splits the path into two independent fixed-endpoint problems. Releasing the planes before descending and directly filling zero-energy intervals takes $O(S(K+1)+D)$ working words including the path, for $S$ states and energy cap $K$. Scores outside the safe int64 range use the larger arbitrary-precision NumPy reference.
+
+#### Causal cross-layer prediction
+
+At token $t$ let $x_t$ concatenate the preceding layer's decoded, head-normalized keys and values before RoPE. Form $X,Y$ by centering the rows of $x_{<t}$ and the current layer's decoded KV history, respectively. The minimum-norm affine least-squares predictor is
+
+$$p_t=\bar y + (x_t-\bar x)X^\top(XX^\top)^+Y.$$
+
+Use zero for empty history and the decoded mean if the previous layer is unavailable. Encode $H(y_t-p_t)$, then feed the BF16 reconstruction back into the history. The decoder obtains the same prediction from previous reconstructions alone. RoPE follows reconstruction at the requested position. This separates known coordinate transport from learned statistical correspondence.
+
+`stcquant/cross_layer.py` shares each packet between two adjacent heads of one kind at one token. Exact allocation minimizes the packet's transformed squared error with binary16 scales. It does not optimize later predictions, BF16 rounding, attention or perplexity. The stream costs 14 bytes per layer plus a two-byte length and the entire shared-ball packet per head pair, including its own header. The CPU reference regenerates the fit rather than storing coefficients. Cold replay needs decoded layer buffers and a quadratic prefix Gram workspace; serialized bytes are not peak memory.
+
+#### Query-sensitive head allocation
+
+The GPU experiment uses a separate two-stage STC2 format. Keep the first $m$ tokens in BF16. Fit the affine map above on these protected pairs only, or use zero prediction for the direct control. For each later token, generate a base code and an optional correction for each of eight keys and eight values. Selection is causal and the decoder needs only the protected pairs, earlier-layer reconstructions and the stored records. Each layer costs $4096m + (T-m)(2+35(16+r))$ bytes at $T$ tokens with $r$ corrections per token. This includes the two-byte mask; the tensor geometry and method are shared model configuration.
+
+For a current query let $b$ and $L$ denote the attention output and log-sum-exp on protected tokens alone. Adding a candidate key and value changes the output to
+
+$$b+\operatorname{sigmoid}(q^\top k/\sqrt D-L)(v-b).$$
+
+This follows by splitting the softmax denominator into the protected sum and one exponential. Score the four joint K/V choices per head by their squared output discrepancy from the uncompressed current pair, summed over that head's queries. A dynamic program across heads minimizes this additive score at exactly $r$ corrections. This optimizes the restricted-context surrogate over the supplied candidates. It neither optimizes the trellis candidates themselves nor sees future queries. Evaluation uses the full causal context. The reconstruction control uses the same candidate format and budget but scores K/V squared error instead.
+
+#### Protected-basis rank and fused decode
+
+Let $m$ be the protected prefix length, $Z$ its centered previous-layer feature matrix and $Y$ its centered current-layer targets. For $Z=U\Sigma V^\top$, rank-$r$ regression plus an intercept has fitted-value projector $\mathbf{1}\mathbf{1}^\top/m+U_rU_r^\top$. Its trace is $1+r$. Replacing individual leverages in the leave-one-out squared-error formula by their average gives generalized cross-validation, up to a common factor:
+
+$$r^*=\arg\min_{0\le r\le\min(\operatorname{rank} Z,m-2)}
+\frac{\|Y\|_F^2-\sum_{j\le r}\|u_j^\top Y\|_2^2}{(m-1-r)^2}.$$
+
+The excluded interpolating rank has zero residual degrees of freedom. This selects regression rank, not prefix length or a perplexity optimum. The fused implementation keeps the affine weights in the original $m$ anchor coordinates. Rank truncation therefore changes predictions but does not shorten the coefficient field. Each predicted token pays $2m$ bytes for FP16 weights instead of one 35-byte STC2 correction. The first layer uses direct coding. At decode time these weights remove dependencies on the prior layer's historical suffix. Only the new token needs cross-layer prediction.
+
+In `patches/predictive_kv.cu` each warp recovers signs from cyclic delay coordinates, applies the inverse Hadamard, adds the anchor prediction and rotates keys. It accumulates four query outputs with online softmax. The reduction combines split maxima, denominators and weighted sums, without a dense historical K or V tensor. Prefill still uses dense attention on the newly encoded prompt. `benchmarks/bench_predictive_kv.py` measures single-token decode separately from prefill, with held-out scoring outside generation timing.
 
 ### Law 4: Make the Codebook and the Silicon Isomorphic (Hardware-Math Morphisms)
 A mathematically optimal code that requires serial decoding or large shared-memory lookup tables is useless on real silicon. Because the tail-biting trellis is $F_2$-linear, $K$-step rollout obeys an exact linear superposition homomorphism:
 
 $$\mathrm{rollout}(s_0, \tau_{0:7}) = \mathrm{rollout}(s_0, 0) \oplus \mathrm{rollout}(0, \tau_{0:7})$$
 
-This algebraic identity turns decompression into pure register bit-ops:
-- **GPU (`SWAR-DP4A`):** 3-plane Walsh bit-slicing (`c_3 = 0` identically for `STC2`) unpacks 4 weights per register instruction with zero shared-memory LUTs, making compressed inference faster than uncompressed FP16.
-- **Legacy CPU (`SSSE3 pshufb`):** A 6-instruction zero-table feedforward XOR formula reconstructs `nu = 4` trellis signs bit-for-bit on any x86 CPU from 2010 onward.
-- **Zero-materialization attention:** Compressed KV vectors decode directly inside attention registers (`FlashDecode`) without ever writing decompressed tensors back to HBM.
+This removes dependence within each chunk, but the next chunk still needs its starting state. For the deployed feedback taps $(11,7)$, `stc2_delay_bijection` and `stc2_delay_step` give another representation. With unit cyclic delay $D$, store the low magnitude plane $a$ and a binary sequence $u$:
+
+$$b=a\oplus(1+D^3+D^4)u,\qquad \mathrm{neg}=a\oplus(D+D^2+D^3)u.$$
+
+The same polynomial gives a parallel inverse for packing. Write $P=1+D^3+D^4$ over the binary cyclic shift ring with $D^{128}=1$. Frobenius gives $P^{32}=1+D^{96}+D^{128}=D^{96}$, so
+
+$$u=D^{32}\prod_{j=0}^{4}\left(1+D^{3\cdot 2^j}+D^{4\cdot 2^j}\right)(a\oplus b).$$
+
+This is five parallel shift-XOR rounds and a word rotation. `stc2_delay_inverse` proves the inverse identity. This converts an already selected code, not the Viterbi search itself.
+
+Each word needs only four bits from its cyclic predecessor. A closed 128-vector takes 32 payload bytes plus a signed FP16 scale in the delay prototype (34 bytes, 2.125 bpw). This meets the counting bound for a fixed-length representation of all $4^{128}$ magnitude strings with a separate 16-bit scale field. It is not a distortion or throughput bound. The existing explicit-state format uses 35 bytes, or 36 with GGUF alignment (2.25 bpw).
+
+For magnitudes $(0.1767,0.6035,1.0558,1.8525)$, the fourth Walsh coefficient is $0.092475$, not zero. Three planes suffice for evenly spaced levels. The SWAR proof covers integer levels $(12,41,72,127)$ exactly; rescaling them to approximate the floating codebook and quantizing activations are numerical approximations.
+
+For batch-one streaming decode at $T$ tokens/s, the weights alone require $T$ times the bytes read per token in sustained bandwidth. Include active experts, the output head and cache reads when estimating traffic. Prefill, multi-request throughput and accepted speculative tokens have different weight reuse. Measure each separately.
 
 ---
 
-## 3. Operational Discipline
+## 3. From compression to a discrete optimizer
+
+For fixed hidden activations $X$ and targets $Y$, the squared output error of a down projection is exactly $\|XW-Y\|_F^2/2$. Its curvature per output column is $X^\top X$. This exact quadratic does not extend to jointly changing the nonlinear gate, up and down projections or to the full language-model loss.
+
+For a gradient $g$, positive diagonal curvature $h$ and candidate update $\delta$, completing the square gives
+
+$$2Q(\delta)=\sum_i h_i(\delta_i+g_i/h_i)^2-\sum_i g_i^2/h_i.$$
+
+Thus the local update is a weighted nearest-path problem around $-g/h$. If quantizing the new weights rather than the update, center the search at $w-g/h$. A fixed scale and additive branch costs admit Viterbi search. For exact tail biting, compare all pinned boundaries or certify the winning one. A dense metric generally couples branches, and diagonalizing it can change the feasible codebook.
+
+`update_energy_identity` and `update_descent_certificate` show that a path below the no-update threshold certifies descent **if** the quadratic bounds the actual change from above at that path. `update_path_regret` separates model mismatch from search error: if each of the chosen path and comparator has model error at most $\epsilon$, and the search loses at most $\eta$ against the comparator on the model, actual regret is at most $2\epsilon+\eta$. Neither error is automatically small.
+
+## 4. Operational Discipline
 
 1. **No Magic Constants:** Every algorithm parameter must be proved optimal, quantified over by its theorem, fixed by hardware architecture, or exposed as an explicit caller-declared operating point.
-2. **Formal Verification Before Claims:** Every structural identity, rate-distortion bound, water-filling gap, and bitwise unpacking kernel is proved in Lean 4 with zero `sorry`s and standard axioms only (`STCQuant/*.lean`).
+2. **Formal Verification Before Claims:** Match the theorem's taps, levels, metric, arithmetic and feasible set to the implementation. Verify the executable separately.
 3. **Record Every Dead End:** Negative results are first-class mathematical knowledge. Ideas that fail analytically or empirically (1-bit discrete residual stages, KLT over FWHT for block-scalar coding, exact Q8 top-$k$ margin preservation at 1M scale, isotropic sparse-to-sphere compaction) are documented permanently in [`DEAD_ENDS.md`](DEAD_ENDS.md) so no one repeats them.
 4. **Honest Accounting:** Always report actual packed bits per element (including all scales, headers, and metadata), separate measured silicon numbers from analytical projections, and never claim to beat Shannon's rate-distortion limit.

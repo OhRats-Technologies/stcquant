@@ -16,7 +16,7 @@ Unifies two zero-materialization GQA FlashDecode codecs under `STCQuant/FastMorp
        on RTX 3090 while preserving exact spherical C* shaping (`3.76x` lower NMSE than KVarN 2b).
 
   2. `STCQuantTurboCodec` (Zero-rANS Pure-ALU Tail-Biting Trellis, 35 B/vec = 2.1875 bpe):
-     - Exact systematic-feedback Ungerboeck bijection (`Phi_T^TB`) with universal S^{127}-optimal
+     - Exact systematic-feedback Ungerboeck bijection (`Phi_T^TB`) with fixed
        2-bit magnitudes (`NMSE = 0.0802`, `3.06x` lower than KVarN 2b, `1.46x` lower than TurboQuant 2b).
      - Strictly smaller than KVarN 2b (`35 B/vec` vs `36 B/vec`), with 1-pass Triton S=16 WAVA +
        Triton pack/scale kernel and zero-materialization K=8 FlashDecode (`1.45x` faster than FP16
@@ -41,7 +41,7 @@ try:
 except ImportError:
     HAS_TRITON = False
 
-# Universal S^{127}-optimal 2-bit magnitudes (zero dataset calibration, exact symmetric Ungerboeck cosets)
+# Fixed reconstruction levels. The coset identity does not establish optimal magnitudes.
 TURBO_UNIVERSAL_MAGS_2B: dict[int, tuple[float, float, float, float]] = {
     4: (0.1767, 0.6035, 1.0558, 1.8525),
     6: (0.1792, 0.5918, 1.0616, 1.8604),
@@ -57,8 +57,9 @@ def build_minimax_2sym_table(
     m_cap: int | None = None,
 ) -> dict:
     """
-    Build an exact minimax worst-case 2-symbol 16-bit word-renormalized Gibbs-rANS table
+    Search for a 2-symbol 16-bit word-renormalized Gibbs-rANS table
     for all feasible magnitude pairs `(a, b)` with `tri(a) + tri(b) <= K_max` and `a, b <= M_max`.
+    The DP evaluates the chosen table's worst case; the frequency search is heuristic.
     Requires `Q | B` and `B | L` (matching `rans_word_renorm_enc` / `rans_word_renorm_dec`).
     """
     Q = 1 << q_bits

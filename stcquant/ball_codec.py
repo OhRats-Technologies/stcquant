@@ -162,9 +162,11 @@ class EnumerativeBallCodec:
         self.total_bits: int = (self.cardinality - 1).bit_length()
         self.exact_rate_bpe: float = self.total_bits / D
 
-    def encode_magnitudes(self, m: Sequence[int]) -> int:
+    def encode_magnitudes(self, m: Sequence[int], *, energy_cap: int | None = None) -> int:
         rank = 0
-        rem = self.K_max
+        rem = self.K_max if energy_cap is None else energy_cap
+        if not 0 <= rem <= self.K_max:
+            raise ValueError("Energy cap outside codec table")
         for t in range(self.D):
             mt = int(m[t])
             row_next = self.table[t + 1]
@@ -175,11 +177,13 @@ class EnumerativeBallCodec:
                 raise ValueError("Vector exceeds ball energy K_max.")
         return rank
 
-    def decode_magnitudes(self, rank: int) -> np.ndarray:
-        if rank < 0 or rank >= self.cardinality:
-            raise ValueError(f"Rank {rank} out of range [0, {self.cardinality - 1}].")
+    def decode_magnitudes(self, rank: int, *, energy_cap: int | None = None) -> np.ndarray:
+        rem = self.K_max if energy_cap is None else energy_cap
+        if not 0 <= rem <= self.K_max:
+            raise ValueError("Energy cap outside codec table")
+        if rank < 0 or rank >= self.table[0][rem]:
+            raise ValueError(f"Rank {rank} out of range [0, {self.table[0][rem] - 1}].")
         m = np.empty(self.D, dtype=np.int64)
-        rem = self.K_max
         for t in range(self.D):
             row_next = self.table[t + 1]
             a = 0

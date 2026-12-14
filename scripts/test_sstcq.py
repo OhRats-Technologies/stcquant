@@ -147,6 +147,15 @@ for target in [0.25, 1.2, 2.5, 3.5, 5.2]:
         assert lam_all[~active].max() <= thetas.mean() + 1e-12, "Inactive mode above water-level"
 print("[PASS] Exact O(L log L) all-rate KKT reverse water-filling (<1e-12 budget & KKT stationarity, zero rate clips).")
 
+# Both unconstrained rates hit bounds. The hotter tensor must leave its cap.
+from stcquant.auto_compress import solve_global_kl_waterfilling
+
+bounded = solve_global_kl_waterfilling(
+    {"cold": 1, "hot": 2}, {"cold": 2.0**-20, "hot": 2.0**20},
+    2.0, shrink_p=1.0, r_min=1.0, r_max=4.0,
+)
+assert bounded["cold"] == 1.0 and abs(bounded["hot"] - 2.5) < 1e-12
+
 # 7. Fused Triton FWHT / 2-RHT / H_3 x FWHT exactness & 32-bit GibbsRANSCodec GPU roundtrip
 from stcquant import GibbsRANSCodec, apply_transform, apply_inverse_transform
 for D_t in [64, 128, 256, 1536]:
@@ -172,7 +181,52 @@ u_rec = grans.decode_reconstruct_gpu(
 assert (u_rec - u_gr).abs().max().item() == 0.0, "GibbsRANSCodec GPU decode+trellis mismatch"
 print(f"[PASS] Fused Triton orthonormal transforms & 32-bit GibbsRANSCodec GPU decode+trellis (err=0.0, slot={grans.slot_rate_bpe:.3f}b).")
 
-# 8. Single-pass coalesced SoA Gibbs-rANS + ALU trellis + absorbed-Hadamard attention + certified ball
+# Exact zero-gap path selection, including the recorded radial counterexample.
+probe = torch.randn(256, 8, generator=torch.Generator().manual_seed(42)).to(dev)
+q_exact = SSTCQQuantizer(nu=4, device=dev)
+small = EnumerativeBallCodec(D=8, K_max=4, nu=4)
+all_codes = torch.tensor(np.stack([small.decode_codeword(i) for i in range(small.cardinality)]),
+                         device=dev, dtype=torch.float64)
+dots = (probe.double() @ all_codes.T).abs()
+best_dot = dots.max(1).values
+best_align = (dots.square() / all_codes.square().sum(1)).max(1).values
+path, polarity = q_exact.encode_ball_exact(probe, 4, objective="dot")
+assert torch.equal((probe.double()*path).sum(1)*polarity, best_dot)
+path, polarity = q_exact._encode_ball_with_sign_certified(probe, 4, tol_delta=0.)
+score = (probe.double()*path).sum(1) * polarity
+assert torch.equal(score.square()/path.square().sum(1), best_align)
+if dev.type == "cuda":
+    small_codec = GibbsRANSCodec.fast_kv(D=8, K_max=4, nu=4, device=str(dev))
+    slots, scale = q_exact.encode_rotated_packed_soa(probe, small.exact_rate_bpe, small_codec)
+    recovered = small_codec.decode_reconstruct_gpu_soa(slots, scale, out_dtype=torch.float32, transpose_out=False)
+    assert torch.equal(recovered, path*scale[:, None].float())
+    expected_scale = ((probe*path).sum(1)/path.square().sum(1)).half()
+    assert torch.equal(scale, expected_scale)
+print("[PASS] Exact constrained ball: 256 queries, both objectives vs all 227 paths and antipodes.")
+
+
+def check_causal_kv():
+    from stcquant.cross_layer import append_token, decode_layer, encode_layer
+
+    generator = torch.Generator().manual_seed(42)
+    table = EnumerativeBallCodec(D=16, K_max=10, nu=2)
+    layers = torch.randn(3, 7, 2, 4, 16, generator=generator).bfloat16()
+    # Prefix and incremental decoding must agree with a full causal prefill,
+    # even when the encoder can see a longer preceding layer.
+    prev_full = prev_prefix = prev_appended = None
+    for kv in layers:
+        full, stream = encode_layer(kv, prev_full, table, mode="cross", packet_bytes=22)
+        prefix, short = encode_layer(kv[:-1], prev_prefix, table, mode="cross", packet_bytes=22)
+        appended, extended = append_token(short, kv[-1:], prev_appended, packet_bytes=22)
+        assert torch.equal(prefix, full[:-1]) and torch.equal(appended, full)
+        assert extended == stream and torch.equal(decode_layer(stream, prev_full), full)
+        prev_full, prev_prefix, prev_appended = full, prefix, appended
+
+
+check_causal_kv()
+print("[PASS] Cross-layer KV: independent replay and prefix/append parity across three layers.")
+
+# 8. Single-pass coalesced SoA Gibbs-rANS + ALU trellis + absorbed-Hadamard attention + fast ball
 from stcquant import absorb_hadamard_wv_wo, fwht_power_of_two
 import torch.nn.functional as F
 
@@ -311,3 +365,52 @@ K_ip_dec = codec_uni.decode_to_float(kt_ip, ks_ip, H_kv_t * N_tok_t)
 ip_bias = (((K_gqa_raw * K_ip_dec).sum(-1) - (K_gqa_raw * K_gqa_raw).sum(-1)).abs() / (K_gqa_raw * K_gqa_raw).sum(-1)).mean().item()
 assert ip_bias < 2e-3, f"Unbiased IP scale s*(inf) self-IP error too high: {ip_bias}"
 print(f"[PASS] Unified Exact C* Dual-Seam Encoder (pass1={st_k['pass1_feas_pct']:.1f}%, NMSE={nmse_uni:.5f}, FlashDecode err={err_u:.2e}, IP-bias={ip_bias:.2e}).")
+
+# 12. The packed step must be at least as good as keeping the incumbent
+# in the same diagonal metric, even when the proposed path is approximate.
+from stcquant.trellis_optimizer import FusedTrellisAdamW, TrellisAdamW
+
+codec_opt = STCQuantTurboCodec(D=128, nu=4, device=str(dev))
+blocks = torch.randn(137, 128, device=dev)
+packed = codec_opt.encode_rotated(blocks, antipodal=True)
+opt = TrellisAdamW(codec_opt, packed, feedback=True)
+before = opt.weights()
+assert torch.equal(before, codec_opt.decode_to_float(*packed))
+target = before + torch.randn_like(before) * torch.linspace(0, 1, len(before), device=dev)[:, None]
+metric = torch.rand_like(target) + 0.01
+switches = opt.project(target, metric).item()
+after = codec_opt.decode_to_float(opt.words, opt.scale, opt.state)
+assert 0 < switches < 1 and torch.equal(after, opt.weights())
+assert ((metric * (target-after).square()).sum(1) <= (metric * (target-before).square()).sum(1)).all()
+assert torch.equal(opt.residual, (target-after).half())
+print("[PASS] Trellis optimizer: exact decode, incumbent bound and residual accounting.")
+
+# Compare the fused update with a dense AdamW proposal, including a zero-gradient
+# block, the partial last CTA and compressed state on subsequent steps.
+for compact in (False, True):
+    fused = FusedTrellisAdamW(codec_opt, packed, compact=compact)
+    for k in range(1, 4):
+        w = fused.weights()
+        grad = torch.randn_like(w) * 0.003
+        grad[0] = 0
+        w.grad = grad
+        if compact:
+            m, v, r = [buf.float() * scale[:, None] for buf, scale in
+                       zip((fused.m, fused.v, fused.residual), fused.scales)]
+        else:
+            m, v, r = fused.m.clone(), fused.v.clone(), fused.residual.float()
+        m.lerp_(grad, 0.1)
+        v.mul_(0.999).addcmul_(grad, grad, value=0.001)
+        h = (v / (1-0.999**k)).sqrt() + 1e-8
+        z = w*(1-0.014*0.01) - (0.014/(1-0.9**k))*m/h + r
+        fused.step(w, lr=0.014, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
+        got = codec_opt.decode_to_float(fused.words, fused.scale, fused.state)
+        assert torch.equal(got, fused.weights())
+        assert ((h*(got-z).square()).sum(1) <= (h*(w-z).square()).sum(1) + 1e-8).all()
+        stored = fused.residual.float()
+        if compact:
+            stored *= fused.scales[2, :, None]
+            assert ((stored-(z-got)).abs() <= fused.scales[2, :, None]/2 + 2e-6).all()
+        else:
+            torch.testing.assert_close(stored, z-got, atol=2e-6, rtol=0.001)
+print("[PASS] Fused AdamW and compact updates: decoded energy and residual bounds over three steps.")

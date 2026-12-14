@@ -7,19 +7,23 @@ codebook C*(D, K_max) = {+1, -1} * C_TB(D, K_max) via:
   2. Dual Midpoint Potential Split cyclic Viterbi (Triton for S = 16, 64 on CUDA;
      exact PyTorch fallback for arbitrary nu or CPU), controlled solely by the
      continuous certified tolerance `tol_delta >= 0.0` (0.0 = globally exact).
-  3. Exact radial ball-boundary bisection on [0, sqrt((D + 8 K_max) / 4) / ||y||_2]
-     with independent antipodal brackets.
+  3. Energy-indexed constrained search for exact projection, or radial
+      approximation for high-throughput batches. Viterbi tolerance applies
+      to each fixed radius, not the choice of radius.
   4. Rational optimal conformal scaling s*(mu).
 """
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from fractions import Fraction
+from typing import Literal, Sequence
 
 import torch
 
 from .ball_codec import find_kmax_for_rate
 from .conformal import apply_inverse_transform, apply_scale_invariant, apply_transform
+from .exact_ball import BallPoint, alignment_frontier, exact_ball, shape_costs
+from . import shared_ball
 from .trellis import build_trellis_tables, tail_biting_inverse_matrix
 from .triton_kernels import HAS_TRITON, get_triton_tb_kernels
 
@@ -44,7 +48,7 @@ class SphericalTrellisQuantizer:
     device : torch.device | str
         Compute device ("cuda" uses fused Triton kernels for nu in {4, 6}).
     tol_delta : float
-        Certified relative optimality tolerance >= 0.0 (0.0 = globally exact;
+        Relative tolerance for the fixed-radius Viterbi problem (0.0 = exact;
         float("inf") skips Stage-2b refinement).
     """
 
@@ -437,10 +441,61 @@ class SphericalTrellisQuantizer:
             bytes_per_vec = max(2 * D * self.S + 48 * D, 1)
         return max(1024, min(N, (256 * 1024 * 1024) // max(bytes_per_vec, 1)))
 
+    def encode_ball_exact(
+        self, y: torch.Tensor, K_max: int, *, objective: Literal["alignment", "dot"]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Exact path and polarity for a matrix of rotated vectors, via CPU DP."""
+        return exact_ball(y, self.nu, K_max, objective=objective)
+
+    def encode_shared(self, y: torch.Tensor, codec, *, max_bytes: int) -> bytes:
+        """Exact packed SSE allocation for rotated rows within an enumerative codec."""
+        if codec.nu != self.nu:
+            raise ValueError("Mismatched trellis memory")
+        return shared_ball.pack(y, codec, max_bytes)
+
+    decode_shared = staticmethod(shared_ball.unpack)
+
+    def alignment_frontier(self, y: torch.Tensor, *, shape_bits: int) -> list[BallPoint]:
+        """Nondominated enumerative rank widths and exact squared alignments."""
+        return alignment_frontier(y, self.nu, shape_bits)
+
+    def minimum_shape_bits(
+        self, y: torch.Tensor, *, shape_bits: int, max_nmse: Fraction, max_abs_bias: Fraction
+    ) -> int | None:
+        """Minimum feasible rank width up to shape_bits, or None for infeasibility.
+
+        Both constraints are relative to a nonzero vector, before scale rounding.
+        Use Fraction for exact decimal constraints.
+        """
+        limit = Fraction(max_nmse)
+        if limit < 0 or not y.any():
+            raise ValueError("Expected nonnegative NMSE cap and nonzero target")
+        for point in self.alignment_frontier(y, shape_bits=shape_bits):
+            error = point.constrained_nmse(max_abs_bias)
+            if error is not None and error <= limit:
+                return point.shape_bits
+        return None
+
+    @torch.no_grad()
+    def quantize_rotated_exact(self, y: torch.Tensor, *, shape_bits: int) -> torch.Tensor:
+        """MSE projection at a rank budget, excluding the signed scale field.
+
+        The code choice is exact for the supplied coordinates and real scales.
+        Computing the final reconstruction and casting back to y.dtype round it.
+        This CPU reference synchronizes GPU inputs; use quantize_rotated for
+        the approximate throughput path.
+        """
+        d = y.shape[-1]
+        k = len(shape_costs(d, self.nu, shape_bits)) - 1
+        rows = y.reshape(-1, d)
+        path, sign = self.encode_ball_exact(rows, k, objective="alignment")
+        code = path * sign[:, None]
+        return apply_scale_invariant(rows, code, mu=0.0).reshape_as(y).to(y.dtype)
+
     @torch.no_grad()
     def _encode_ball(self, yb: torch.Tensor, K_max: int, tol_delta: float) -> torch.Tensor:
         """
-        Exact Euclidean ball boundary encoder on C* = {+1, -1} * C_TB:
+        Approximate radial encoder on C* = {+1, -1} * C_TB:
           1. Stack [+yb, -yb] so each antipodal sign bisects independently inside
              [0, sqrt((D + 8 K_max) / 4) / ||y||_2] without cross-sign overflow.
           2. Retain the highest cosine-alignment valid codeword (K <= K_max) on each sign,
@@ -530,22 +585,48 @@ class SphericalTrellisQuantizer:
         gap_tol: float = 0.0,
         secant_eta: float = 0.25,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Zero gap selects exact squared alignment, including both polarities.
+
+        A positive gap explicitly selects the legacy radial approximation. Its
+        gap test is local to a radius, not an alignment guarantee.
         """
-        Lean-certified radial ball encoder on C* = {+1, -1} * C_TB using the four
-        theorems in `STCQuant/FastMorphisms.lean`:
+        if tol_delta < 0.0 or math.isnan(tol_delta):
+            raise ValueError("tol_delta must be nonnegative")
+        if gap_tol == 0.0:
+            return self.encode_ball_exact(yb, K_max, objective="alignment")
+        return self._encode_ball_with_sign_radial(
+            yb, K_max, tol_delta, gap_tol=gap_tol, secant_eta=secant_eta
+        )
+
+    @torch.no_grad()
+    def _encode_ball_with_sign_radial(
+        self,
+        yb: torch.Tensor,
+        K_max: int,
+        tol_delta: float,
+        *,
+        gap_tol: float,
+        secant_eta: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Bounded radial search on C* = {+1, -1} * C_TB. The following inner-product
+        bounds require an exact nearest path for the trial radius. They do not
+        certify the final cosine-ranked result. The search can return a feasible
+        incumbent at bracket collapse or the iteration limit, even at gap_tol=0.
+        Relevant theorems in `STCQuant/FastMorphisms.lean`:
           1. `radial_nn_energy_monotone`: Pass 1 at the exact coset-floor target
              radius `r0 = sqrt(max(R_max^2 - D/4, D/4))` splits each vector into a
              monotone bracket `[alpha0, alpha_max]` (if feasible) or `[0, alpha0]`
              (if overflowed).
           2. `radial_exact_shell_optimality`: if `K(u*) == K_max`, `u*` is provably
-             globally optimal over the entire ball -> immediate early exit.
+              optimal for inner product over the ball for this sign.
           3. `radial_lagrangian_gap_certificate`: for any feasible `u*` (`K <= K_max`)
              at scale `alpha`, every feasible `u` satisfies
                `<y, u> - <y, u*> <= (R_max^2 - ||u*||^2) / (2 * alpha)`,
-             allowing certified early exit once relative gap <= `gap_tol` (`0.0` = exact).
+              giving an early-exit test when the relative gap is at most `gap_tol`.
           4. `safeguarded_secant_contraction`: floor-adjusted energy-ratio secant
              updates clamped into `[lo + eta * (hi - lo), hi - eta * (hi - lo)]`
-             guarantee >= `(1 - eta)` bracket contraction per iteration.
+              leave at most `(1 - eta)` times the previous bracket width.
         """
         if gap_tol < 0.0 or math.isnan(gap_tol):
             raise ValueError(f"gap_tol must be >= 0.0, got {gap_tol}.")
@@ -677,12 +758,20 @@ class SphericalTrellisQuantizer:
         Encode rotated vectors y (..., D) into coalesced SoA uint8 Gibbs-rANS slots
         of shape (soa_slot_bytes, N) and signed FP16 scales of shape (N,), ready for
         single-pass `codec.decode_reconstruct_gpu_soa`.
-        Uses the Lean-certified shell-hit + Lagrangian-gap + safeguarded-secant ball encoder.
+        Zero gap uses exact constrained CPU search before packing. Positive gap
+        opts into the fast approximate radial search. The FP16 scale is rounded.
         """
         D = y.shape[-1]
-        K_max, _ = find_kmax_for_rate(D, rate_bpe)
+        if gap_tol == 0:
+            if not math.isfinite(rate_bpe) or rate_bpe < 0:
+                raise ValueError("rate_bpe must be finite and nonnegative")
+            K_max = len(shape_costs(D, self.nu, math.floor(D * rate_bpe))) - 1
+        else:
+            K_max, _ = find_kmax_for_rate(D, rate_bpe)
+        if codec.D != D or codec.nu != self.nu or codec.K_max < K_max:
+            raise ValueError("The codec must cover the requested dimension, taps and energy budget")
         delta = self.tol_delta if tol_delta is None else float(tol_delta)
-        Y = y.float().reshape(-1, D)
+        Y = (y if gap_tol == 0 and y.dtype == torch.float64 else y.float()).reshape(-1, D)
         N = Y.shape[0]
         chunk = self._auto_chunk(N, D)
         slots_t_out = torch.empty((codec.soa_slot_bytes, N), dtype=torch.uint8, device=Y.device)
@@ -761,7 +850,7 @@ class SphericalTrellisQuantizer:
         mu: float = 0.0,
         tol_delta: float | None = None,
     ) -> torch.Tensor:
-        """Quantize already-rotated vectors y onto C*(D, K_max) with rational scale s*(mu)."""
+        """Fast radial approximation with rational scale; see quantize_rotated_exact."""
         orig_shape = y.shape
         orig_dtype = y.dtype
         D = orig_shape[-1]

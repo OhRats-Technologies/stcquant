@@ -13,3 +13,5 @@ import STCQuant.FastMorphisms
 import STCQuant.AutoregressiveBound
 import STCQuant.UnifiedExact
 import STCQuant.EnergyFlowMorphisms
+import STCQuant.PredictiveState
+import STCQuant.AttentionMemory

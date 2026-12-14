@@ -12,5 +12,12 @@ paper/*.fls
 paper/*.log
 paper/*.out
 *.egg-info/
+stcquant/_ball_dp*.so
 patches/libstc2_walsh_gemv.so
 checkpoints/
+
+# Local DeepSeek-V4.1-Flash-1214 STCQuant download
+dsv41_local/
+
+# External engine forks (e.g., llama.cpp-stc2)
+external/

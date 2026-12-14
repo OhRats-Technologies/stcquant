@@ -1,0 +1,1671 @@
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 85b13df..4af0b48 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -261,7 +261,8 @@ extern "C" {
+         GGML_TYPE_Q2_0    = 42,
+         GGML_TYPE_F8_E4M3 = 43,
+         GGML_TYPE_PTQ1_0  = 143, // ternary, group 128
+-        GGML_TYPE_COUNT   = 144,
++        GGML_TYPE_STC2    = 144, // Spherical Tail-Biting Trellis 2-bit (nu=4, group 128, 36B = 2.25 bpw)
++        GGML_TYPE_COUNT   = 145,
+     };
+ 
+     // [TAG_GGML_PREC]
+@@ -319,6 +320,7 @@ extern "C" {
+         GGML_FTYPE_MOSTLY_Q2_0    = 28, // except 1d tensors
+         GGML_FTYPE_MOSTLY_F8_E4M3 = 29, // except 1d tensors
+         GGML_FTYPE_MOSTLY_PTQ1_0  = 129, // except 1d tensors
++        GGML_FTYPE_MOSTLY_STC2    = 130, // except 1d tensors
+     };
+ 
+     // available tensor operations:
+diff --git a/ggml/src/ggml-common.h b/ggml/src/ggml-common.h
+index 45fceeb..1879913 100644
+--- a/ggml/src/ggml-common.h
++++ b/ggml/src/ggml-common.h
+@@ -299,6 +299,19 @@ typedef struct {
+ } block_ptq1_0;
+ static_assert(sizeof(block_ptq1_0) == sizeof(ggml_half) + QK_PTQ1_0 / 64 + (QK_PTQ1_0 - 4 * QK_PTQ1_0 / 64) / 5, "wrong ptq1_0 block size/padding");
+ 
++// Spherical Tail-Biting Trellis 2-bit (nu=4, D=128, 36 B / 128 weights = 2.25 bpw, 4-byte aligned)
++#define QK_STC2 128
++#define QR_STC2 128
++#define QI_STC2 128 // one CUDA thread owns a whole block: the trellis state chain is sequential within a block
++typedef struct {
++    ggml_half d;               // signed fp16 block scale (sign bit encodes antipodal sign)
++    uint8_t   s0;              // 4-bit closing trellis state in [0..15]
++    uint8_t   pad;             // alignment padding (0)
++    uint8_t   a[QK_STC2 / 8];  // bit-plane 0 of 128 2-bit magnitudes (m_i & 1)
++    uint8_t   b[QK_STC2 / 8];  // bit-plane 1 of 128 2-bit magnitudes ((m_i >> 1) & 1)
++} block_stc2;
++static_assert(sizeof(block_stc2) == sizeof(ggml_half) + 2 + QK_STC2 / 4, "wrong stc2 block size/padding");
++
+ //
+ // Super-block quantization structures
+ //
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 60e8617..35861ef 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -425,6 +425,12 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
+         .vec_dot_type             = GGML_TYPE_Q8_0,
+         .nrows                    = 1,
+     },
++    [GGML_TYPE_STC2] = {
++        .from_float               = quantize_row_stc2,
++        .vec_dot                  = ggml_vec_dot_stc2_f32,
++        .vec_dot_type             = GGML_TYPE_F32,
++        .nrows                    = 1,
++    },
+     [GGML_TYPE_I32] = {
+         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
+     },
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index a4ec7df..53a432d 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -691,6 +691,7 @@ void ggml_compute_forward_add(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -1150,6 +1151,7 @@ void ggml_compute_forward_add1(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -1283,6 +1285,7 @@ void ggml_compute_forward_acc(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -5047,6 +5050,7 @@ void ggml_compute_forward_out_prod(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -5379,6 +5383,7 @@ void ggml_compute_forward_set(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -5606,6 +5611,7 @@ void ggml_compute_forward_get_rows(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+@@ -6314,6 +6320,7 @@ void ggml_compute_forward_clamp(
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
++        case GGML_TYPE_STC2:
+         case GGML_TYPE_IQ2_XXS:
+         case GGML_TYPE_IQ2_XS:
+         case GGML_TYPE_IQ3_XXS:
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+index 267fb11..85f7cba 100644
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1448,3 +1448,51 @@ void quantize_row_iq4_xs(const float * GGML_RESTRICT x, void * GGML_RESTRICT y,
+     assert(k % QK_K == 0);
+     quantize_iq4_xs(x, y, 1, k, NULL);
+ }
++
++// ============================================================================
++// GGML_TYPE_STC2 CPU vec_dot (orthogonal invariance: rotate activation x once,
++// dot directly against packed block_stc2 with zero inverse FWHT on weights!)
++// ============================================================================
++#include "../ggml-stc2-impl.h"
++
++void quantize_row_stc2(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
++    quantize_row_stc2_ref(x, (block_stc2 *)y, k);
++}
++
++void ggml_vec_dot_stc2_f32(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
++    assert(nrc == 1);
++    GGML_UNUSED(nrc);
++    GGML_UNUSED(bx);
++    GGML_UNUSED(by);
++    GGML_UNUSED(bs);
++    assert(n % QK_STC2 == 0);
++    const int nb = n / QK_STC2;
++    const block_stc2 * GGML_RESTRICT x = (const block_stc2 *)vx;
++    const float * GGML_RESTRICT y = (const float *)vy;
++
++    float sumf = 0.0f;
++    float y_rot[QK_STC2];
++    for (int i = 0; i < nb; ++i) {
++        stc2_apply_rht128(y + i * QK_STC2, y_rot);
++        const float sc = GGML_CPU_FP16_TO_FP32(x[i].d);
++        uint8_t st = x[i].s0 & 0x0Fu;
++        float acc = 0.0f;
++        for (int b = 0; b < 16; ++b) {
++            const uint8_t a8 = x[i].a[b];
++            const uint8_t b8 = x[i].b[b];
++            const uint8_t t8 = (uint8_t)(a8 ^ b8);
++            const uint16_t comb = stc2_nu4_step8(st, t8);
++            st = (uint8_t)(comb & 0x0Fu);
++            const uint8_t ym8 = (uint8_t)(comb >> 8);
++            const uint8_t neg8 = (uint8_t)(a8 ^ ym8);
++            const float * yp = y_rot + b * 8;
++            for (int j = 0; j < 8; ++j) {
++                const uint8_t m2 = (uint8_t)(((a8 >> j) & 1u) | (((b8 >> j) & 1u) << 1));
++                const float w = STC2_MAGS[m2];
++                acc += (((neg8 >> j) & 1u) ? -w : w) * yp[j];
++            }
++        }
++        sumf += acc * sc;
++    }
++    *s = sumf;
++}
+diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
+index a3059af..a5c7bc9 100644
+--- a/ggml/src/ggml-cpu/quants.h
++++ b/ggml/src/ggml-cpu/quants.h
+@@ -15,6 +15,7 @@ extern "C" {
+ void quantize_row_q1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_ptq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
++void quantize_row_stc2  (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q4_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q4_1(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_q5_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+@@ -60,6 +61,7 @@ void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const voi
+ 
+ void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_ptq1_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
++void ggml_vec_dot_stc2_f32   (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
+ void ggml_vec_dot_iq2_xxs_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index 935dc1a..4f48c65 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -1,5 +1,6 @@
+ #include "convert.cuh"
+ #include "dequantize.cuh"
++#include "stc2.cuh"
+ 
+ #include <cstdint>
+ 
+@@ -333,6 +334,55 @@ static void dequantize_row_q4_1_cuda(const void * vx, dst_t * y, const int64_t k
+     dequantize_block_q4_1<<<nb, 32, 0, stream>>>(vx, y, nb32);
+ }
+ 
++// Warp per block. Lanes 2c and 2c+1 own byte-chunk c in the decode phase, which
++// leaves lane owning elements [4*lane, 4*lane+4) for the inverse RHT phase.
++template<typename dst_t>
++static __global__ void dequantize_block_stc2(const void * __restrict__ vx, dst_t * __restrict__ yy, const int64_t n_blocks) {
++    const int lane = threadIdx.x; // 32
++    for (int64_t ib = blockIdx.x; ib < n_blocks; ib += gridDim.x) {
++        const block_stc2 * blk = (const block_stc2 *) vx + ib;
++        const float dw = __half2float(blk->d);
++
++        const int chunk = lane / 2;
++        const uint8_t a8 = blk->a[chunk];
++        const uint8_t b8 = blk->b[chunk];
++        const int tau_lane = (int) (a8 ^ b8);
++
++        float f[4] = {0.0f, 0.0f, 0.0f, 0.0f};
++        int st = blk->s0 & 0x0F;
++        for (int c = 0; c < 16; ++c) {
++            const int tau_c = __shfl_sync(0xFFFFFFFFu, tau_lane, 2*c);
++            const uint16_t comb = c_stc2_hom_s8[st] ^ c_stc2_hom_t8[tau_c];
++            st = comb & 0x0F;
++            if (chunk == c) {
++                const uint8_t neg8 = a8 ^ (uint8_t) (comb >> 8);
++                const int base = (lane % 2) * 4;
++                #pragma unroll
++                for (int j = 0; j < 4; ++j) {
++                    const int jj = base + j;
++                    const int m = ((a8 >> jj) & 1) | (((b8 >> jj) & 1) << 1);
++                    const float v = c_stc2_mags[m] * dw;
++                    f[j] = ((neg8 >> jj) & 1) ? -v : v;
++                }
++            }
++        }
++        stc2_apply_inv_rht128_warp(f, lane);
++
++        dst_t * yp = yy + ib*QK_STC2 + lane*4;
++        #pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            yp[j] = ggml_cuda_cast<dst_t>(f[j]);
++        }
++    }
++}
++
++template<typename dst_t>
++static void dequantize_row_stc2_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
++    const int64_t nb = k / QK_STC2;
++    const int64_t grid = nb < 65536 ? nb : 65536;
++    dequantize_block_stc2<dst_t><<<(int) grid, 32, 0, stream>>>(vx, y, nb);
++}
++
+ template<typename dst_t>
+ static void dequantize_row_q4_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+     const int nb = k / QK_K;
+@@ -539,6 +589,8 @@ to_bf16_cuda_t ggml_get_to_bf16_cuda(ggml_type type) {
+             return dequantize_block_cont_cuda<QK5_0, QR5_0, dequantize_q5_0>;
+         case GGML_TYPE_Q5_1:
+             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
++        case GGML_TYPE_STC2:
++            return dequantize_row_stc2_cuda;
+         case GGML_TYPE_Q8_0:
+             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
+         case GGML_TYPE_Q2_K:
+@@ -598,6 +650,8 @@ to_fp16_cuda_t ggml_get_to_fp16_cuda(ggml_type type) {
+             return dequantize_block_cont_cuda<QK5_0, QR5_0, dequantize_q5_0>;
+         case GGML_TYPE_Q5_1:
+             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
++        case GGML_TYPE_STC2:
++            return dequantize_row_stc2_cuda;
+         case GGML_TYPE_Q8_0:
+             if (fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
+                 return dequantize_block_q8_0_f16_cuda;
+@@ -660,6 +714,8 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
+             return dequantize_block_cont_cuda<QK5_0, QR5_0, dequantize_q5_0>;
+         case GGML_TYPE_Q5_1:
+             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
++        case GGML_TYPE_STC2:
++            return dequantize_row_stc2_cuda;
+         case GGML_TYPE_Q8_0:
+             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
+         case GGML_TYPE_Q2_K:
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 044fb25..0e25ac4 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -155,6 +155,13 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
+     ggml_tensor *       src1 = tensor->src[1];
+     const ggml_tensor * dst  = tensor;
+ 
++    // Keep dense STC2 decode on the warp-per-row kernel. Fused MMVQ leaves most threads idle.
++    if (src0->type == GGML_TYPE_STC2 && tensor->op == GGML_OP_MUL_MAT &&
++        src0->ne[2] == 1 && src0->ne[3] == 1 && src1->ne[2] == 1 && src1->ne[3] == 1 &&
++        ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size == 32) {
++        return false;
++    }
++
+     const bool bad_padding_clear = ggml_backend_buffer_get_usage(src0->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
+                                    ggml_nbytes(src0) != ggml_backend_buffer_get_alloc_size(src0->buffer, src0) &&
+                                    src0->view_src;
+diff --git a/ggml/src/ggml-cuda/getrows.cu b/ggml/src/ggml-cuda/getrows.cu
+index fd6adac..334c37d 100644
+--- a/ggml/src/ggml-cuda/getrows.cu
++++ b/ggml/src/ggml-cuda/getrows.cu
+@@ -1,6 +1,7 @@
+ #include "getrows.cuh"
+ #include "dequantize.cuh"
+ #include "convert.cuh"
++#include "stc2.cuh"
+ 
+ template<int qk, int qr, dequantize_kernel_t dequantize_kernel, typename dst_t>
+ static __global__ void k_get_rows(
+@@ -69,6 +70,102 @@ static __global__ void k_get_rows_kq(
+     }
+ }
+ 
++// STC2 get_rows: one warp (32 threads) dequantizes one 128-block cooperatively.
++// Lanes 2c and 2c+1 own byte-chunk c in the decode phase, which leaves lane
++// owning elements [4*lane, 4*lane+4) for the inverse RHT phase.
++template<typename dst_t>
++static __global__ void k_get_rows_stc2(
++        const void * __restrict__ src0, const int32_t * __restrict__ src1, dst_t * __restrict__ dst,
++        const int64_t ne00,
++        const int64_t ne11, const uint3 ne12_fdv,
++        const size_t s1, const size_t s2, const size_t s3,
++        const size_t nb01, const size_t nb02, const size_t nb03,
++        const size_t s10, const size_t s11, const size_t s12) {
++    ggml_cuda_pdl_sync();
++    const int64_t nsb = ne00 / QK_STC2;
++    const int lane = threadIdx.x;
++    for (int64_t z = blockIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += gridDim.z) {
++        const int i10 = blockIdx.x;
++        const uint2 dm  = fast_div_modulo((uint32_t)z, ne12_fdv);
++        const int i11 = dm.x;
++        const int i12 = dm.y;
++
++        const int i01 = src1[i10*s10 + i11*s11 + i12*s12];
++
++        dst_t * dst_row = dst + i10*s1 + i11*s2 + i12*s3;
++        const void * src0_row = (const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03;
++
++        for (int64_t ib = blockIdx.y; ib < nsb; ib += gridDim.y) {
++            const block_stc2 * blk = (const block_stc2 *) src0_row + ib;
++            const float dw = __half2float(blk->d);
++
++            const int chunk = lane / 2;
++            const uint8_t a8 = blk->a[chunk];
++            const uint8_t b8 = blk->b[chunk];
++            const int tau_lane = (int) (a8 ^ b8);
++
++            float f[4] = {0.0f, 0.0f, 0.0f, 0.0f};
++            int st = blk->s0 & 0x0F;
++            for (int c = 0; c < 16; ++c) {
++                const int tau_c = __shfl_sync(0xFFFFFFFFu, tau_lane, 2*c);
++                const uint16_t comb = c_stc2_hom_s8[st] ^ c_stc2_hom_t8[tau_c];
++                st = comb & 0x0F;
++                if (chunk == c) {
++                    const uint8_t neg8 = a8 ^ (uint8_t) (comb >> 8);
++                    const int base = (lane % 2) * 4;
++                    #pragma unroll
++                    for (int j = 0; j < 4; ++j) {
++                        const int jj = base + j;
++                        const int m = ((a8 >> jj) & 1) | (((b8 >> jj) & 1) << 1);
++                        const float v = c_stc2_mags[m] * dw;
++                        f[j] = ((neg8 >> jj) & 1) ? -v : v;
++                    }
++                }
++            }
++            stc2_apply_inv_rht128_warp(f, lane);
++
++            dst_t * yp = dst_row + ib*QK_STC2 + lane*4;
++            #pragma unroll
++            for (int j = 0; j < 4; ++j) {
++                yp[j] = ggml_cuda_cast<dst_t>(f[j]);
++            }
++        }
++    }
++}
++
++template<typename dst_t>
++static void get_rows_cuda_stc2(
++        const void * src0_d, const int32_t * src1_d, dst_t * dst_d,
++        const int64_t ne00, const size_t nb01, const size_t nb02, const size_t nb03,
++        const int64_t ne10, const int64_t ne11, const int64_t ne12, const size_t nb10, const size_t nb11, const size_t nb12,
++        const size_t nb1, const size_t nb2, const size_t nb3,
++        cudaStream_t stream) {
++    GGML_ASSERT(ne00 % QK_STC2 == 0);
++    const int64_t nsb = ne00 / QK_STC2;
++
++    const dim3 block_dims(32, 1, 1);
++    const dim3 block_nums(ne10, MIN(nsb, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
++
++    const size_t s1 = nb1 / sizeof(dst_t);
++    const size_t s2 = nb2 / sizeof(dst_t);
++    const size_t s3 = nb3 / sizeof(dst_t);
++
++    const size_t s10 = nb10 / sizeof(int32_t);
++    const size_t s11 = nb11 / sizeof(int32_t);
++    const size_t s12 = nb12 / sizeof(int32_t);
++
++    GGML_ASSERT(ne12 > 0);
++    const uint3 ne12_fdv = init_fastdiv_values(ne12);
++
++    k_get_rows_stc2<dst_t><<<block_nums, block_dims, 0, stream>>>(
++        src0_d, src1_d, dst_d,
++        ne00,
++        ne11, ne12_fdv,
++        s1, s2, s3,
++        nb01, nb02, nb03,
++        s10, s11, s12);
++}
++
+ template<typename src0_t, typename dst_t>
+ static __global__ void k_get_rows_float(
+         const src0_t * src0_ptr, const int32_t * src1_ptr, dst_t * dst_ptr,
+@@ -408,6 +505,10 @@ static void ggml_cuda_get_rows_switch_src0_type(
+             get_rows_cuda_kq<32, dst_t, dequantize_mxfp4<dst_t>>(src0_d, src1_d, dst_d,
+                 ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+             break;
++        case GGML_TYPE_STC2:
++            get_rows_cuda_stc2(src0_d, src1_d, dst_d,
++                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
++            break;
+         default:
+             GGML_ABORT("%s: unsupported src0 type: %s\n", __func__, ggml_type_name(src0_type));
+     }
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index efb2d96..555579c 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3594,6 +3594,13 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+                     case GGML_TYPE_IQ4_XS:
+                     case GGML_TYPE_BF16:
+                         return true;
++                    case GGML_TYPE_STC2:
++                        // MMVQ kernel only; large-token MUL_MAT_ID goes to CPU rather
++                        // than the unsupported MMQ / sorted-id CUDA paths.
++                        if (op->op == GGML_OP_MUL_MAT_ID && (b->ne[1] > 8 || op->ne[2] > 8)) {
++                            return false;
++                        }
++                        return true;
+                     default:
+                         return false;
+                 }
+@@ -3634,6 +3641,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+                         // 32-value sub-blocks, the row size does not guarantee
+                         // the QK_K super-blocks the get_rows kernel iterates on
+                         return op->src[0]->ne[0] % QK_K == 0;
++                    case GGML_TYPE_STC2:
++                        return op->src[0]->ne[0] % QK_STC2 == 0;
+                     default:
+                         return false;
+                 }
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 1b128ae..ba0d4f5 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -60,6 +60,7 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
+         case GGML_TYPE_IQ4_NL:  return vec_dot_iq4_nl_q8_1;
+         case GGML_TYPE_IQ4_XS:  return vec_dot_iq4_xs_q8_1;
+         case GGML_TYPE_IQ3_S:   return vec_dot_iq3_s_q8_1;
++        case GGML_TYPE_STC2:    return vec_dot_stc2_q8_1;
+         default:                return nullptr;
+     }
+ }
+@@ -87,6 +88,7 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
+         case GGML_TYPE_IQ3_S:   return VDR_IQ3_S_Q8_1_MMVQ;
+         case GGML_TYPE_IQ4_NL:  return VDR_IQ4_NL_Q8_1_MMVQ;
+         case GGML_TYPE_IQ4_XS:  return VDR_IQ4_XS_Q8_1_MMVQ;
++        case GGML_TYPE_STC2:    return VDR_STC2_Q8_1_MMVQ;
+         default:                return 1;
+     }
+ }
+@@ -1621,11 +1623,203 @@ static void mul_mat_vec_q_switch_type(
+                  nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
+                  nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
+             break;
++        case GGML_TYPE_STC2:
++            mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_STC2>
++                (vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
++                 nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
++                 nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
++            break;
+         default:
+             GGML_ABORT("fatal error");
+     }
+ }
+ 
++static __device__ __forceinline__ uint32_t stc2_delay(const uint32_t * t, int i, int shift) {
++    const int j = (i + 4 - shift/32) % 4;
++    return __funnelshift_l(t[(j+3)%4], t[j], shift%32);
++}
++
++// Use the explicit boundary state for non-closing input too.
++static __device__ __forceinline__ void stc2_feedback_mask(const uint32_t * wds, uint32_t * mask) {
++    int st = (wds[0] >> 16) & 15;
++    #pragma unroll
++    for (int q = 0; q < 4; ++q) {
++        const uint32_t tau = wds[1+q] ^ wds[5+q];
++        uint32_t y = 0;
++        #pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            const uint16_t comb = c_stc2_hom_s8[st] ^ c_stc2_hom_t8[(tau >> (8*j)) & 255];
++            st = comb & 15;
++            y |= uint32_t(comb >> 8) << (8*j);
++        }
++        mask[q] = y;
++    }
++}
++
++// Custom STC2 MMVQ kernel: warp per row, lane per 128-block. Weight words are
++// streamed cooperatively (lane-consecutive uint32 loads, fully coalesced) into
++// shared staging, then each lane gathers its block's 9 words from shared.
++// Double-buffered with register prefetch of the next group. Plain single-column
++// MUL_MAT only (no ids, no fusion, single channel/sample); the generic template
++// handles multi-column widths, which it serves faster via L1 weight reuse.
++template <int NCOLS>
++static __global__ void __launch_bounds__(128) mul_mat_vec_stc2_kernel(
++        const void * __restrict__ vx_ptr, const block_q8_1 * __restrict__ y_ptr, void * __restrict__ dst_ptr,
++        const ggml_type type_dst, const uint32_t ncols_x, const uint32_t nrows_dst,
++        const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst) {
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    __shared__ uint32_t stage[4][2][288];
++    const int wid  = threadIdx.x / warp_size;
++    const int lane = threadIdx.x % warp_size;
++    ggml_cuda_pdl_sync();
++    const uint32_t row = blockIdx.x * 4 + wid;
++    if (row >= nrows_dst) {
++        return;
++    }
++
++    const uint32_t nb = ncols_x / QK_STC2;
++    const uint32_t ngroups = (nb + warp_size - 1) / warp_size;
++    const uint32_t * row_words = (const uint32_t *) vx_ptr + (int64_t) row * stride_row_x * 9;
++    const int64_t total_words = (int64_t) nb * 9;
++
++    // Strata-style B_TOK structure: weights are staged and decoded once per
++    // block; the column loop sits inside the chunk loop so packed weight words
++    // are DP4A'd against NCOLS activation sets (MTP/speculative verification).
++    float lane_sums[NCOLS];
++    #pragma unroll
++    for (int col = 0; col < NCOLS; ++col) {
++        lane_sums[col] = 0.0f;
++    }
++
++    uint32_t regs[9];
++    auto load_regs = [&](const uint32_t group) {
++        #pragma unroll
++        for (int wi = 0; wi < 9; ++wi) {
++            const int64_t wp = (int64_t) group * 288 + wi * warp_size + lane;
++            regs[wi] = wp < total_words ? row_words[wp] : 0u;
++        }
++    };
++    auto store_shared = [&](const int buf) {
++        #pragma unroll
++        for (int wi = 0; wi < 9; ++wi) {
++            stage[wid][buf][wi * warp_size + lane] = regs[wi];
++        }
++        __syncwarp();
++    };
++
++    load_regs(0);
++    store_shared(0);
++
++    for (uint32_t g = 0; g < ngroups; ++g) {
++        const int buf = g & 1;
++        if (g + 1 < ngroups) {
++            load_regs(g + 1);
++        }
++
++        const int32_t block_idx = (int32_t) (g * warp_size + lane);
++        if (block_idx < (int32_t) nb) {
++            uint32_t wds[9];
++            #pragma unroll
++            for (int k = 0; k < 9; ++k) {
++                wds[k] = stage[wid][buf][lane * 9 + k];
++            }
++            const float dw = __half2float(__ushort_as_half((unsigned short) (wds[0] & 0xFFFFu))) * (1.8525f / 127.0f);
++            // For cyclic delay D, P = 1+D^3+D^4 has inverse D^32 P^31 over F2.
++            uint32_t t[4], mask[4];
++            #pragma unroll
++            for (int q = 0; q < 4; ++q) {
++                t[q] = wds[1+q] ^ wds[5+q];
++            }
++            #pragma unroll
++            for (int j = 0; j < 5; ++j) {
++                uint32_t next[4];
++                #pragma unroll
++                for (int q = 0; q < 4; ++q) {
++                    next[q] = t[q] ^ stc2_delay(t, q, 3 << j) ^ stc2_delay(t, q, 4 << j);
++                }
++                #pragma unroll
++                for (int q = 0; q < 4; ++q) {
++                    t[q] = next[q];
++                }
++            }
++            #pragma unroll
++            for (int q = 0; q < 4; ++q) {
++                mask[q] = stc2_delay(t, q, 33) ^ stc2_delay(t, q, 34) ^ stc2_delay(t, q, 35);
++            }
++            const unsigned history = __brev(t[2]) & 15;
++            // Nibble h is stc2DelayState(h) for taps (11,7).
++            const unsigned state = (0xda25619e34cb8f70ull >> (4*history)) & 15;
++            if (state != ((wds[0] >> 16) & 15)) {
++                stc2_feedback_mask(wds, mask);
++            }
++
++            int acc[NCOLS][4];
++            #pragma unroll
++            for (int col = 0; col < NCOLS; ++col) {
++                #pragma unroll
++                for (int q = 0; q < 4; ++q) {
++                    acc[col][q] = 0;
++                }
++            }
++            #pragma unroll
++            for (int c = 0; c < 16; ++c) {
++                const uint32_t a = wds[1+c/4], b = wds[5+c/4], neg = a ^ mask[c/4];
++                const uint32_t sel = ((a >> (c%4)) & 0x11111111u) |
++                                     (((b >> (c%4)) & 0x11111111u) << 1) |
++                                     (((neg >> (c%4)) & 0x11111111u) << 2);
++                const int w_lo = __byte_perm(0x7f48290c, 0x81b8d7f4, sel);
++                const int w_hi = __byte_perm(0x7f48290c, 0x81b8d7f4, sel >> 16);
++                const int base = (c % 4) * 8;
++                #pragma unroll
++                for (int col = 0; col < NCOLS; ++col) {
++                    const block_q8_1 * yb = y_ptr + (int64_t) col * stride_col_y + block_idx * 4;
++                    acc[col][c/4] = ggml_cuda_dp4a(w_lo, *(const int *) (yb[c/4].qs + base), acc[col][c/4]);
++                    acc[col][c/4] = ggml_cuda_dp4a(w_hi, *(const int *) (yb[c/4].qs + base + 4), acc[col][c/4]);
++                }
++            }
++            #pragma unroll
++            for (int col = 0; col < NCOLS; ++col) {
++                const block_q8_1 * yb = y_ptr + (int64_t) col * stride_col_y + block_idx * 4;
++                float partial = 0.0f;
++                #pragma unroll
++                for (int q = 0; q < 4; ++q) {
++                    partial += acc[col][q] * __low2float(yb[q].ds);
++                }
++                lane_sums[col] += dw * partial;
++            }
++        }
++
++        if (g + 1 < ngroups) {
++            store_shared(buf ^ 1);
++        }
++    }
++
++    #pragma unroll
++    for (int col = 0; col < NCOLS; ++col) {
++        const float sum = warp_reduce_sum<warp_size, true>(lane_sums[col]);
++        if (lane == 0) {
++            const int64_t idx = (int64_t) row + (int64_t) col * stride_col_dst;
++            if (type_dst == GGML_TYPE_F32) {
++                ((float *) dst_ptr)[idx] = sum;
++            } else {
++                ((nv_bfloat16 *) dst_ptr)[idx] = ggml_cuda_cast<nv_bfloat16>(sum);
++            }
++        }
++    }
++}
++
++static void mul_mat_vec_stc2_launch(
++        const void * vx, const block_q8_1 * y, void * dst, const ggml_type type_dst,
++        const int64_t ncols_x, const int64_t nrows, const int64_t stride_row_x,
++        const int64_t stride_col_y, const int64_t stride_col_dst, const int ncols_dst, cudaStream_t stream) {
++    GGML_ASSERT(ncols_x % QK_STC2 == 0);
++    GGML_ASSERT(ncols_dst == 1); // multi-column widths use the generic template
++    const dim3 block_nums((uint32_t) ((nrows + 3) / 4), 1, 1);
++    const dim3 block_dims(128, 1, 1);
++    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
++    ggml_cuda_kernel_launch(mul_mat_vec_stc2_kernel<1>, launch_params, vx, y, dst, type_dst, (uint32_t) ncols_x, (uint32_t) nrows, (uint32_t) stride_row_x, (uint32_t) stride_col_y, (uint32_t) stride_col_dst);
++}
++
+ void ggml_cuda_mul_mat_vec_q(
+         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+         const ggml_cuda_mm_fusion_args_host * fusion) {
+@@ -1722,15 +1916,25 @@ void ggml_cuda_mul_mat_vec_q(
+     }
+ 
+     const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
++    // STC2 weights live in the RHT-rotated basis, so src1 must be rotated per
++    // 128-block before quantization; a cached unrotated q8_1 cannot be reused.
++    const bool stc2 = src0->type == GGML_TYPE_STC2;
++    const bool stc2_custom_ok = stc2 && !ids && fusion == nullptr &&
++        ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 && ne1 == 1 &&
++        ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size == 32;
+     // [TAG_CONVERT_SCRATCH] the producer of src1 may have written the q8_1 rows already
+-    const void * src1_q8_1_d = ggml_cuda_convert_lookup(ctx, src1, GGML_TYPE_Q8_1);
++    const void * src1_q8_1_d = stc2 ? nullptr : ggml_cuda_convert_lookup(ctx, src1, GGML_TYPE_Q8_1);
+     ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
+     if (src1_q8_1_d == nullptr) {
+         src1_q8_1.alloc(ne13*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1);
+         const int64_t s11 = src1->nb[1] / ts_src1;
+         const int64_t s12 = src1->nb[2] / ts_src1;
+         const int64_t s13 = src1->nb[3] / ts_src1;
+-        quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        if (stc2) {
++            quantize_row_stc2_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stc2_custom_ok, stream);
++        } else {
++            quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        }
+         src1_q8_1_d = src1_q8_1.get();
+     }
+ 
+@@ -1756,6 +1960,17 @@ void ggml_cuda_mul_mat_vec_q(
+ 
+     const int64_t ids_stride = ids ? ids->nb[1] / ggml_type_size(ids->type) : 0;
+ 
++    // Custom STC2 kernel for the plain decode case (see mul_mat_vec_stc2_kernel).
++    // Custom kernel: plain single-token decode only. Multi-column widths
++    // (MTP/speculative verification, batching) use the generic template,
++    // which amortizes weight reads across columns through L1 and measured
++    // faster there; the custom kernel measured faster only at ncols_dst == 1.
++    if (stc2_custom_ok) {
++        mul_mat_vec_stc2_launch(src0->data, (const block_q8_1 *) src1_q8_1_d, dst_d, dst->type,
++                                ne00, ne01, s01, stride_col_y, stride_col_dst, (int) ncols_dst, stream);
++        return;
++    }
++
+     mul_mat_vec_q_switch_type(
+         src0->data, src0->type, src1_q8_1_d, ids_d, fusion_local, dst_d, dst->type, ne00,
+         ne01,              ncols_dst,     s01, stride_col_y,     stride_col_dst,
+diff --git a/ggml/src/ggml-cuda/quantize-types.cuh b/ggml/src/ggml-cuda/quantize-types.cuh
+index f4a3bf1..cb0b618 100644
+--- a/ggml/src/ggml-cuda/quantize-types.cuh
++++ b/ggml/src/ggml-cuda/quantize-types.cuh
+@@ -196,6 +196,14 @@ struct ggml_cuda_type_traits<GGML_TYPE_IQ3_S> {
+     static constexpr int bs = sizeof(block_iq3_s);
+ };
+ 
++template<>
++struct ggml_cuda_type_traits<GGML_TYPE_STC2> {
++    static constexpr int qk = QK_STC2;
++    static constexpr int qr = QR_STC2;
++    static constexpr int qi = QI_STC2;
++    static constexpr int bs = sizeof(block_stc2);
++};
++
+ enum mmq_q8_1_ds_layout {
+     MMQ_Q8_1_DS_LAYOUT_D4,
+     MMQ_Q8_1_DS_LAYOUT_DS4,
+diff --git a/ggml/src/ggml-cuda/quantize.cu b/ggml/src/ggml-cuda/quantize.cu
+index aa547e5..e426312 100644
+--- a/ggml/src/ggml-cuda/quantize.cu
++++ b/ggml/src/ggml-cuda/quantize.cu
+@@ -1,5 +1,6 @@
+ #include "quantize.cuh"
+ #include "convert.cuh"
++#include "stc2.cuh"
+ #include <cstdint>
+ 
+ // HIP char4 can contain unsigned plain char. Q8_1 codes must be signed.
+@@ -718,6 +719,101 @@ void quantize_row_q8_1_cuda(
+     });
+ }
+ 
++// One warp per 128-block chunk: rotate with the STC2 2-stage RHT-128, then
++// quantize each 32-sub-block to block_q8_1. Lane owns elements [4*lane, 4*lane+4).
++template <typename src_t>
++static __global__ void quantize_row_stc2_q8_1_kernel(
++        const src_t * x, block_q8_1 * vy,
++        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
++        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, const int64_t total_chunks, bool transpose) {
++    const int lane = threadIdx.x;
++    const int64_t chunks_per_row = ne00 / QK_STC2;
++
++    for (int64_t chunk = blockIdx.x; chunk < total_chunks; chunk += gridDim.x) {
++        const int64_t v  = chunk / chunks_per_row;
++        const int64_t c0 = chunk % chunks_per_row;
++        const int64_t i1 = v % ne1;
++        const int64_t rem = v / ne1;
++        const int64_t i2 = rem % ne2;
++        const int64_t i3 = rem / ne2;
++
++        const src_t * xv = x + i3*s03 + i2*s02 + i1*s01 + c0*QK_STC2;
++
++        float f[4];
++        #pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            f[j] = ggml_cuda_cast<float>(xv[lane*4 + j]);
++        }
++        stc2_apply_rht128_warp(f, lane);
++
++        float amax = fabsf(f[0]);
++        #pragma unroll
++        for (int j = 1; j < 4; ++j) {
++            amax = fmaxf(amax, fabsf(f[j]));
++        }
++        #pragma unroll
++        for (int offset = 4; offset > 0; offset >>= 1) {
++            amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, offset));
++        }
++
++        const float d_inv = amax > 0.0f ? 127.0f / amax : 0.0f;
++        const float d = amax > 0.0f ? amax / 127.0f : 0.0f;
++
++        int qv[4];
++        int sum_q = 0;
++        #pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            int q = (int) roundf(f[j] * d_inv);
++            q = max(-127, min(127, q));
++            qv[j] = q;
++            sum_q += q;
++        }
++        #pragma unroll
++        for (int offset = 4; offset > 0; offset >>= 1) {
++            sum_q += __shfl_xor_sync(0xFFFFFFFFu, sum_q, offset);
++        }
++
++        block_q8_1 * blk = vy + v*(ne0 / QK8_1) + c0*4 + (lane / 8);
++        if ((lane % 8) == 0) {
++            blk->ds = make_half2(__float2half(d), __float2half(d * (float) sum_q));
++        }
++        #pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            // Delay MMVQ gathers every fourth weight into a byte-permute selector.
++            blk->qs[transpose ? j*8 + lane%8 : (lane%8)*4 + j] = (int8_t) qv[j];
++        }
++    }
++}
++
++template <typename src_t>
++static void quantize_row_stc2_q8_1_cuda(
++        const src_t * x, void * vy,
++        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
++        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, bool transpose, cudaStream_t stream) {
++    GGML_ASSERT(ne00 % QK_STC2 == 0);
++    GGML_ASSERT(ne0 % QK8_1 == 0);
++
++    const int64_t total_chunks = ne1 * ne2 * ne3 * (ne00 / QK_STC2);
++    if (total_chunks == 0) {
++        return;
++    }
++    const int64_t nblocks = total_chunks < 65536 ? total_chunks : 65536;
++    const dim3 num_blocks((uint32_t) nblocks, 1, 1);
++    const dim3 block_size(WARP_SIZE, 1, 1);
++    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(num_blocks, block_size, 0, stream);
++    ggml_cuda_kernel_launch(quantize_row_stc2_q8_1_kernel<src_t>, launch_params,
++            x, (block_q8_1 *) vy, ne00, s01, s02, s03, ne0, ne1, ne2, ne3, total_chunks, transpose);
++}
++
++void quantize_row_stc2_q8_1_cuda(
++        const void * x, const ggml_type type_src1, void * vy,
++        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
++        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, bool transpose, cudaStream_t stream) {
++    quantize_launch_typed(x, type_src1, [&](auto * x_t) {
++        quantize_row_stc2_q8_1_cuda(x_t, vy, ne00, s01, s02, s03, ne0, ne1, ne2, ne3, transpose, stream);
++    });
++}
++
+ template <typename src_t>
+ static void quantize_mmq_q8_1_cuda(
+         const src_t * x, const int32_t * ids, void * vy, const ggml_type type_src0,
+diff --git a/ggml/src/ggml-cuda/quantize.cuh b/ggml/src/ggml-cuda/quantize.cuh
+index be3885b..0f00cd6 100644
+--- a/ggml/src/ggml-cuda/quantize.cuh
++++ b/ggml/src/ggml-cuda/quantize.cuh
+@@ -18,6 +18,13 @@ void quantize_row_q8_1_cuda(
+         int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
+         int64_t ne0, int64_t ne1, int64_t ne2, int64_t ne3, cudaStream_t stream);
+ 
++// Like quantize_row_q8_1_cuda, but applies the STC2 2-stage RHT-128 rotation
++// to each 128-block of src1 first (STC2 weights are stored in the rotated basis).
++void quantize_row_stc2_q8_1_cuda(
++        const void * x, ggml_type type_src1, void * vy,
++        int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
++        int64_t ne0, int64_t ne1, int64_t ne2, int64_t ne3, bool transpose, cudaStream_t stream);
++
+ void quantize_mmq_q8_1_cuda(
+         const void * x, ggml_type type_src1, const int32_t * ids, void * vy,
+         ggml_type type_src0, int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
+diff --git a/ggml/src/ggml-cuda/stc2.cuh b/ggml/src/ggml-cuda/stc2.cuh
+new file mode 100644
+index 0000000..65493f2
+--- /dev/null
++++ b/ggml/src/ggml-cuda/stc2.cuh
+@@ -0,0 +1,176 @@
++#pragma once
++
++#include "common.cuh"
++
++#include <cstdint>
++
++// STC2 (nu=4, D=128) device constants. RHT signs are bit-exact with
++// ggml-stc2-impl.h (make_rht_signs(128, seed=42) in stcquant).
++// hom tables: stc2_step8(s, tau) == c_stc2_hom_s8[s] ^ c_stc2_hom_t8[tau]
++// for all s in [0..16) and tau in [0..256) (F2-superposition identity).
++
++static __device__ const float c_stc2_mags[4] = {0.1767f, 0.6035f, 1.0558f, 1.8525f};
++
++static __device__ const float c_stc2_rht_s0[128] = {
++    1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f,
++    1.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f,
++    1.0f, 1.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f, 1.0f,
++    -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f,
++    1.0f, 1.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f,
++    1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f,
++    1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f,
++    1.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f,
++    -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f,
++    -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, -1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, -1.0f, -1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++};
++
++static __device__ const float c_stc2_rht_s1[128] = {
++    1.0f, -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, -1.0f, -1.0f,
++    -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f,
++    -1.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f, -1.0f,
++    -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f,
++    1.0f, 1.0f, 1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f,
++    -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f,
++    1.0f, 1.0f, 1.0f, -1.0f, -1.0f, 1.0f, -1.0f, -1.0f,
++    1.0f, 1.0f, -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f,
++    -1.0f, -1.0f, 1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++    -1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, -1.0f, 1.0f,
++    1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, -1.0f, -1.0f,
++    -1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, -1.0f, 1.0f,
++    1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++    1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f,
++    -1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++};
++
++static __device__ const uint16_t c_stc2_hom_s8[16] = {
++    0x0000, 0x5907, 0xB20E, 0xEB09, 0x6405, 0x3D02, 0xD60B, 0x8F0C,
++    0xC80A, 0x910D, 0x7A04, 0x2303, 0xAC0F, 0xF508, 0x1E01, 0x4706,
++};
++
++static __device__ const uint16_t c_stc2_hom_t8[256] = {
++    0x0000, 0x1E01, 0x3C02, 0x2203, 0x7804, 0x6605, 0x4406, 0x5A07,
++    0xF008, 0xEE09, 0xCC0A, 0xD20B, 0x880C, 0x960D, 0xB40E, 0xAA0F,
++    0xE009, 0xFE08, 0xDC0B, 0xC20A, 0x980D, 0x860C, 0xA40F, 0xBA0E,
++    0x1001, 0x0E00, 0x2C03, 0x3202, 0x6805, 0x7604, 0x5407, 0x4A06,
++    0xC00B, 0xDE0A, 0xFC09, 0xE208, 0xB80F, 0xA60E, 0x840D, 0x9A0C,
++    0x3003, 0x2E02, 0x0C01, 0x1200, 0x4807, 0x5606, 0x7405, 0x6A04,
++    0x2002, 0x3E03, 0x1C00, 0x0201, 0x5806, 0x4607, 0x6404, 0x7A05,
++    0xD00A, 0xCE0B, 0xEC08, 0xF209, 0xA80E, 0xB60F, 0x940C, 0x8A0D,
++    0x800F, 0x9E0E, 0xBC0D, 0xA20C, 0xF80B, 0xE60A, 0xC409, 0xDA08,
++    0x7007, 0x6E06, 0x4C05, 0x5204, 0x0803, 0x1602, 0x3401, 0x2A00,
++    0x6006, 0x7E07, 0x5C04, 0x4205, 0x1802, 0x0603, 0x2400, 0x3A01,
++    0x900E, 0x8E0F, 0xAC0C, 0xB20D, 0xE80A, 0xF60B, 0xD408, 0xCA09,
++    0x4004, 0x5E05, 0x7C06, 0x6207, 0x3800, 0x2601, 0x0402, 0x1A03,
++    0xB00C, 0xAE0D, 0x8C0E, 0x920F, 0xC808, 0xD609, 0xF40A, 0xEA0B,
++    0xA00D, 0xBE0C, 0x9C0F, 0x820E, 0xD809, 0xC608, 0xE40B, 0xFA0A,
++    0x5005, 0x4E04, 0x6C07, 0x7206, 0x2801, 0x3600, 0x1403, 0x0A02,
++    0x0007, 0x1E06, 0x3C05, 0x2204, 0x7803, 0x6602, 0x4401, 0x5A00,
++    0xF00F, 0xEE0E, 0xCC0D, 0xD20C, 0x880B, 0x960A, 0xB409, 0xAA08,
++    0xE00E, 0xFE0F, 0xDC0C, 0xC20D, 0x980A, 0x860B, 0xA408, 0xBA09,
++    0x1006, 0x0E07, 0x2C04, 0x3205, 0x6802, 0x7603, 0x5400, 0x4A01,
++    0xC00C, 0xDE0D, 0xFC0E, 0xE20F, 0xB808, 0xA609, 0x840A, 0x9A0B,
++    0x3004, 0x2E05, 0x0C06, 0x1207, 0x4800, 0x5601, 0x7402, 0x6A03,
++    0x2005, 0x3E04, 0x1C07, 0x0206, 0x5801, 0x4600, 0x6403, 0x7A02,
++    0xD00D, 0xCE0C, 0xEC0F, 0xF20E, 0xA809, 0xB608, 0x940B, 0x8A0A,
++    0x8008, 0x9E09, 0xBC0A, 0xA20B, 0xF80C, 0xE60D, 0xC40E, 0xDA0F,
++    0x7000, 0x6E01, 0x4C02, 0x5203, 0x0804, 0x1605, 0x3406, 0x2A07,
++    0x6001, 0x7E00, 0x5C03, 0x4202, 0x1805, 0x0604, 0x2407, 0x3A06,
++    0x9009, 0x8E08, 0xAC0B, 0xB20A, 0xE80D, 0xF60C, 0xD40F, 0xCA0E,
++    0x4003, 0x5E02, 0x7C01, 0x6200, 0x3807, 0x2606, 0x0405, 0x1A04,
++    0xB00B, 0xAE0A, 0x8C09, 0x9208, 0xC80F, 0xD60E, 0xF40D, 0xEA0C,
++    0xA00A, 0xBE0B, 0x9C08, 0x8209, 0xD80E, 0xC60F, 0xE40C, 0xFA0D,
++    0x5002, 0x4E03, 0x6C00, 0x7201, 0x2806, 0x3607, 0x1404, 0x0A05,
++};
++
++// SWAR pack of 4 signed int8 STC2 weights from magnitude/sign nibbles.
++// Exact integer levels {12, 41, 72, 127} approximating c_stc2_mags * 127 / 1.8525.
++extern "C" __device__ __forceinline__ int stc2_swar_pack_4_i8(uint32_t a4, uint32_t b4, uint32_t s4) {
++    const uint32_t a_b = (a4 * 0x00204081u) & 0x01010101u;
++    const uint32_t b_b = (b4 * 0x00204081u) & 0x01010101u;
++    const uint32_t s_b = (s4 * 0x00204081u) & 0x01010101u;
++    const uint32_t mag4 = 0x0C0C0C0Cu + a_b * 29u + b_b * 60u + (a_b & b_b) * 26u;
++    const uint32_t xor4 = s_b * 0xFFu;
++    return (int) ((mag4 ^ xor4) + s_b);
++}
++
++// Cooperative FWHT-128 on a warp: lane owns elements [4*lane, 4*lane+4), f[0..3].
++// Full warp (32 lanes) must participate. Scales by 1/sqrt(128).
++__device__ __forceinline__ void stc2_fwht128_warp(float f[4], const int lane) {
++    // len 1 and 2 are local to the lane
++    float u, v;
++    u = f[0]; v = f[1]; f[0] = u + v; f[1] = u - v;
++    u = f[2]; v = f[3]; f[2] = u + v; f[3] = u - v;
++    u = f[0]; v = f[2]; f[0] = u + v; f[2] = u - v;
++    u = f[1]; v = f[3]; f[1] = u + v; f[3] = u - v;
++
++    // len 4: partner lane ^ 1, exchange all registers
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const float p = __shfl_sync(0xFFFFFFFFu, f[j], lane ^ 1);
++        f[j] = (lane & 1) ? p - f[j] : f[j] + p;
++    }
++    // len 8: partner lane ^ 2
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const float p = __shfl_sync(0xFFFFFFFFu, f[j], lane ^ 2);
++        f[j] = (lane & 2) ? p - f[j] : f[j] + p;
++    }
++    // len 16: partner lane ^ 4
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const float p = __shfl_sync(0xFFFFFFFFu, f[j], lane ^ 4);
++        f[j] = (lane & 4) ? p - f[j] : f[j] + p;
++    }
++    // len 32: partner lane ^ 8
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const float p = __shfl_sync(0xFFFFFFFFu, f[j], lane ^ 8);
++        f[j] = (lane & 8) ? p - f[j] : f[j] + p;
++    }
++    // len 64: partner lane ^ 16
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        const float p = __shfl_sync(0xFFFFFFFFu, f[j], lane ^ 16);
++        f[j] = (lane & 16) ? p - f[j] : f[j] + p;
++    }
++    const float inv_sqrt128 = 0.08838834764831845f;
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        f[j] *= inv_sqrt128;
++    }
++}
++
++// Forward 2-stage RHT-128: H * diag(S1) * H * diag(S0) * x, lane owns [4*lane, 4*lane+4).
++__device__ __forceinline__ void stc2_apply_rht128_warp(float f[4], const int lane) {
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        f[j] *= c_stc2_rht_s0[4*lane + j];
++    }
++    stc2_fwht128_warp(f, lane);
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        f[j] *= c_stc2_rht_s1[4*lane + j];
++    }
++    stc2_fwht128_warp(f, lane);
++}
++
++// Inverse 2-stage RHT-128: diag(S0) * H * diag(S1) * H * y.
++__device__ __forceinline__ void stc2_apply_inv_rht128_warp(float f[4], const int lane) {
++    stc2_fwht128_warp(f, lane);
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        f[j] *= c_stc2_rht_s1[4*lane + j];
++    }
++    stc2_fwht128_warp(f, lane);
++    #pragma unroll
++    for (int j = 0; j < 4; ++j) {
++        f[j] *= c_stc2_rht_s0[4*lane + j];
++    }
++}
+diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
+index 17266c3..4678143 100644
+--- a/ggml/src/ggml-cuda/vecdotq.cuh
++++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "common.cuh"
++#include "stc2.cuh"
+ 
+ #include <cstdint>
+ 
+@@ -797,6 +798,56 @@ static __device__ __forceinline__ float vec_dot_q2_0_q8_1(
+     return d2 * d8 * sumi;
+ }
+ 
++// STC2: one thread owns a whole 128 block (qi == vdr == 128, so iqs is always 0).
++// Activations must already be RHT-rotated per 128 block (see quantize_row_stc2_q8_1_cuda).
++// Weights go through the SWAR int8 spread + DP4A against the q8_1 activations;
++// the integer levels {12, 41, 72, 127} approximate c_stc2_mags * 127 / 1.8525.
++#define VDR_STC2_Q8_1_MMVQ 128
++
++static __device__ __forceinline__ float vec_dot_stc2_q8_1(
++    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
++    (void) iqs;
++    const block_stc2 * blk = (const block_stc2 *) vbq + kbx;
++
++    const float dw = __half2float(blk->d) * (1.8525f / 127.0f);
++
++    // Load both bit-planes as uint32 words first: 8 word loads instead of 32 byte loads.
++    uint32_t aw[4];
++    uint32_t bw[4];
++    #pragma unroll
++    for (int w = 0; w < 4; ++w) {
++        aw[w] = __ldg((const uint32_t *) (blk->a + 4*w));
++        bw[w] = __ldg((const uint32_t *) (blk->b + 4*w));
++    }
++
++    int st = blk->s0 & 0x0F;
++    int acc[4] = {0, 0, 0, 0}; // one integer accumulator per 32-value q8_1 sub-block
++
++    #pragma unroll
++    for (int c = 0; c < 16; ++c) {
++        const uint8_t a8  = (uint8_t) (aw[c/4] >> (8 * (c % 4)));
++        const uint8_t b8  = (uint8_t) (bw[c/4] >> (8 * (c % 4)));
++        const uint8_t t8  = a8 ^ b8;
++        const uint16_t comb = __ldg(&c_stc2_hom_s8[st]) ^ __ldg(&c_stc2_hom_t8[t8]);
++        st = comb & 0x0F;
++        const uint8_t neg8 = a8 ^ (uint8_t) (comb >> 8);
++
++        const int w_lo = stc2_swar_pack_4_i8(a8 & 0x0F, b8 & 0x0F, neg8 & 0x0F);
++        const int w_hi = stc2_swar_pack_4_i8(a8 >> 4, b8 >> 4, neg8 >> 4);
++
++        const int base = (c % 4) * 8;
++        acc[c/4] = ggml_cuda_dp4a(w_lo, *(const int *) (bq8_1[c/4].qs + base), acc[c/4]);
++        acc[c/4] = ggml_cuda_dp4a(w_hi, *(const int *) (bq8_1[c/4].qs + base + 4), acc[c/4]);
++    }
++
++    float sum = 0.0f;
++    #pragma unroll
++    for (int q = 0; q < 4; ++q) {
++        sum += acc[q] * __low2float(bq8_1[q].ds);
++    }
++    return dw * sum;
++}
++
+ static __device__ __forceinline__ float vec_dot_q4_0_q8_1(
+     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+ 
+diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
+index e19c41c..7233722 100644
+--- a/ggml/src/ggml-quants.c
++++ b/ggml/src/ggml-quants.c
+@@ -5812,6 +5812,10 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+             {
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_ptq1_0, data, nb);
+             } break;
++        case GGML_TYPE_STC2:
++            {
++                VALIDATE_ROW_DATA_D_F16_IMPL(block_stc2, data, nb);
++            } break;
+         case GGML_TYPE_IQ1_S:
+             {
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_iq1_s, data, nb);
+@@ -5873,3 +5877,246 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+ 
+     return true;
+ }
++
++// ============================================================================
++// GGML_TYPE_STC2 (Spherical Tail-Biting Trellis 2-bit, nu=4, D=128, 36B/128)
++// ============================================================================
++#include "ggml-stc2-impl.h"
++
++void dequantize_row_stc2(const block_stc2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
++    assert(k % QK_STC2 == 0);
++    const int64_t nb = k / QK_STC2;
++    for (int64_t i = 0; i < nb; ++i) {
++        const float sc = GGML_FP16_TO_FP32(x[i].d);
++        uint8_t st = x[i].s0 & 0x0Fu;
++        float * dst = y + i * QK_STC2;
++        for (int b = 0; b < 16; ++b) {
++            const uint8_t a8 = x[i].a[b];
++            const uint8_t b8 = x[i].b[b];
++            const uint8_t t8 = (uint8_t)(a8 ^ b8);
++            const uint16_t comb = stc2_nu4_step8(st, t8);
++            st = (uint8_t)(comb & 0x0Fu);
++            const uint8_t ym8 = (uint8_t)(comb >> 8);
++            const uint8_t neg8 = (uint8_t)(a8 ^ ym8);
++            for (int j = 0; j < 8; ++j) {
++                const uint8_t m2 = (uint8_t)(((a8 >> j) & 1u) | (((b8 >> j) & 1u) << 1));
++                const float v = STC2_MAGS[m2] * sc;
++                dst[b * 8 + j] = ((neg8 >> j) & 1u) ? -v : v;
++            }
++        }
++        // Invert 2-stage FWHT-128 back to standard basis so generic ggml ops are bit-exact
++        stc2_apply_inv_rht128_inplace(dst);
++    }
++}
++
++// Reference Viterbi encoder: DP over the 16 nu=4 trellis states, branch choices
++// are the magnitude m in [0..3] (its parity a^b drives the state transition).
++// Mirrors STCQuantTurboCodec._wava_torch: 20-step warmup so paths settle into
++// cycles, then a pinned rerun if the best path does not close (tail-biting).
++static inline int stc2_next_state(int s, int tau) {
++    const int y0 = s & 1;
++    return ((s >> 1) ^ (y0 ? 0x0C : 0) ^ (tau ? 0x07 : 0)) & 0x0F;
++}
++
++// One DP step. bp arrays (128 x 16) may be NULL during warmup.
++static void stc2_dp_step(const float * cost, float * ncost, const float target, const float sc,
++                         uint8_t * bp_prev, uint8_t * bp_m) {
++    // The destination high bit fixes y0. Each destination has two predecessors, related by xor 14.
++    for (int y0 = 0; y0 < 2; ++y0) {
++        float diff[4];
++        for (int m = 0; m < 4; ++m) {
++            const float unit = ((m & 1) ^ y0) ? -STC2_MAGS[m] : STC2_MAGS[m];
++            diff[m] = unit * sc - target;
++        }
++        for (int r = 0; r < 8; ++r) {
++            const int dst = r ^ (y0 ? 12 : 0);
++            const int p = 2*r + y0;
++            const int q = p ^ 14;
++            const float c0 = cost[p] + diff[0]*diff[0];
++            const float c3 = cost[p] + diff[3]*diff[3];
++            const float c1 = cost[q] + diff[1]*diff[1];
++            const float c2 = cost[q] + diff[2]*diff[2];
++            const float a = c3 < c0 ? c3 : c0;
++            const float b = c2 < c1 ? c2 : c1;
++            // Preserve the original ascending predecessor and magnitude order on ties.
++            const bool take_q = q < p ? b <= a : b < a;
++            ncost[dst] = take_q ? b : a;
++            if (bp_prev != NULL) {
++                bp_prev[dst] = (uint8_t) (take_q ? q : p);
++                bp_m[dst] = (uint8_t) (take_q ? (c2 < c1 ? 2 : 1) : (c3 < c0 ? 3 : 0));
++            }
++        }
++    }
++}
++
++// Decode unit values from a magnitude pattern and closing state,
++// and return the squared error against target at the given scale.
++static float stc2_pattern_error(const float * target, const uint8_t * m_out, const int s0_in,
++                                const float sc, float * unit_out) {
++    int s = s0_in;
++    float err = 0.0f;
++    for (int j = 0; j < QK_STC2; ++j) {
++        const int m = m_out[j];
++        const int y0 = s & 1;
++        const int tau = (m & 1) ^ ((m >> 1) & 1);
++        const int neg = (m & 1) ^ y0;
++        const float unit = neg ? -STC2_MAGS[m] : STC2_MAGS[m];
++        unit_out[j] = unit;
++        const float diff = unit * sc - target[j];
++        err += diff * diff;
++        s = stc2_next_state(s, tau);
++    }
++    return err;
++}
++
++static void stc2_dp_encode(const float * target, const float sc, uint8_t * m_out, uint8_t * s0_out) {
++    float cost[16];
++    float ncost[16];
++    uint8_t bp_prev[QK_STC2][16];
++    uint8_t bp_m[QK_STC2][16];
++
++    for (int s = 0; s < 16; ++s) {
++        cost[s] = 0.0f;
++    }
++    for (int t = QK_STC2 - 20; t < QK_STC2; ++t) {
++        stc2_dp_step(cost, ncost, target[t], sc, NULL, NULL);
++        memcpy(cost, ncost, sizeof(cost));
++    }
++    float cmin = INFINITY;
++    for (int s = 0; s < 16; ++s) {
++        cmin = fminf(cmin, cost[s]);
++    }
++    for (int s = 0; s < 16; ++s) {
++        cost[s] -= cmin;
++    }
++
++    for (int t = 0; t < QK_STC2; ++t) {
++        stc2_dp_step(cost, ncost, target[t], sc, bp_prev[t], bp_m[t]);
++        memcpy(cost, ncost, sizeof(cost));
++    }
++
++    int s_end = 0;
++    for (int s = 1; s < 16; ++s) {
++        if (cost[s] < cost[s_end]) {
++            s_end = s;
++        }
++    }
++
++    int s = s_end;
++    for (int t = QK_STC2 - 1; t >= 0; --t) {
++        m_out[t] = bp_m[t][s];
++        s = bp_prev[t][s];
++    }
++
++    if (s != s_end) {
++        // Path did not close: rerun pinned to start and end at s_end.
++        for (int s2 = 0; s2 < 16; ++s2) {
++            cost[s2] = INFINITY;
++        }
++        cost[s_end] = 0.0f;
++        for (int t = 0; t < QK_STC2; ++t) {
++            stc2_dp_step(cost, ncost, target[t], sc, bp_prev[t], bp_m[t]);
++            memcpy(cost, ncost, sizeof(cost));
++        }
++        s = s_end;
++        for (int t = QK_STC2 - 1; t >= 0; --t) {
++            m_out[t] = bp_m[t][s];
++            s = bp_prev[t][s];
++        }
++    }
++
++    *s0_out = (uint8_t) s_end;
++}
++
++void quantize_row_stc2_ref(const float * GGML_RESTRICT x, block_stc2 * GGML_RESTRICT y, int64_t k) {
++    // Reference encoder (use Python/CUDA STCQuantTurboCodec for bulk conversion).
++    assert(k % QK_STC2 == 0);
++    const int64_t nb = k / QK_STC2;
++    float rot[QK_STC2];
++    float negrot[QK_STC2];
++    for (int64_t i = 0; i < nb; ++i) {
++        stc2_apply_rht128(x + i * QK_STC2, rot);
++        float sum2 = 0.0f;
++        for (int j = 0; j < QK_STC2; ++j) {
++            sum2 += rot[j] * rot[j];
++            negrot[j] = -rot[j];
++        }
++        const float rms = sqrtf(sum2 / (float) QK_STC2);
++        memset(y[i].a, 0, 16);
++        memset(y[i].b, 0, 16);
++        y[i].s0 = 0;
++        y[i].pad = 0;
++        if (rms == 0.0f) {
++            y[i].d = GGML_FP32_TO_FP16(0.0f);
++            continue;
++        }
++
++        float best_err = INFINITY;
++        float best_sc = rms;
++        int best_pol = 0;
++        uint8_t best_m[QK_STC2];
++        uint8_t best_s0 = 0;
++
++        for (int pol = 0; pol < 2; ++pol) {
++            const float * target = pol ? negrot : rot;
++            float sc = GGML_FP16_TO_FP32(GGML_FP32_TO_FP16(rms));
++            uint8_t m_out[QK_STC2];
++            uint8_t s0_out = 0;
++            stc2_dp_encode(target, sc, m_out, &s0_out);
++
++            float unit[QK_STC2];
++            stc2_pattern_error(target, m_out, s0_out, sc, unit);
++            float dot_tu = 0.0f;
++            float dot_uu = 0.0f;
++            for (int j = 0; j < QK_STC2; ++j) {
++                dot_tu += target[j] * unit[j];
++                dot_uu += unit[j] * unit[j];
++            }
++            if (dot_uu > 0.0f && dot_tu > 0.0f) {
++                sc = GGML_FP16_TO_FP32(GGML_FP32_TO_FP16(dot_tu / dot_uu));
++                stc2_dp_encode(target, sc, m_out, &s0_out);
++                stc2_pattern_error(target, m_out, s0_out, sc, unit);
++                dot_tu = 0.0f;
++                dot_uu = 0.0f;
++                for (int j = 0; j < QK_STC2; ++j) {
++                    dot_tu += target[j] * unit[j];
++                    dot_uu += unit[j] * unit[j];
++                }
++                if (dot_uu > 0.0f && dot_tu > 0.0f) {
++                    sc = GGML_FP16_TO_FP32(GGML_FP32_TO_FP16(dot_tu / dot_uu));
++                }
++            }
++
++            const float err = stc2_pattern_error(target, m_out, s0_out, sc, unit);
++            if (err < best_err) {
++                best_err = err;
++                best_sc = sc;
++                best_pol = pol;
++                best_s0 = s0_out;
++                memcpy(best_m, m_out, sizeof(best_m));
++            }
++        }
++
++        y[i].d = GGML_FP32_TO_FP16(best_pol ? -best_sc : best_sc);
++        y[i].s0 = best_s0 & 0x0Fu;
++        y[i].pad = 0;
++        for (int j = 0; j < QK_STC2; ++j) {
++            if (best_m[j] & 1) {
++                y[i].a[j / 8] |= (uint8_t) (1u << (j % 8));
++            }
++            if ((best_m[j] >> 1) & 1) {
++                y[i].b[j / 8] |= (uint8_t) (1u << (j % 8));
++            }
++        }
++    }
++}
++
++size_t quantize_stc2(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
++    GGML_UNUSED(imatrix);
++    assert(n_per_row % QK_STC2 == 0);
++    const size_t row_size = ggml_row_size(GGML_TYPE_STC2, n_per_row);
++    for (int64_t r = 0; r < nrows; ++r) {
++        quantize_row_stc2_ref(src + r * n_per_row, (block_stc2 *)((char *)dst + r * row_size), n_per_row);
++    }
++    return (size_t)nrows * row_size;
++}
+diff --git a/ggml/src/ggml-quants.h b/ggml/src/ggml-quants.h
+index 2572ae0..4684d9c 100644
+--- a/ggml/src/ggml-quants.h
++++ b/ggml/src/ggml-quants.h
+@@ -37,6 +37,7 @@ GGML_API void quantize_row_q8_K_ref(const float * GGML_RESTRICT x, block_q8_K *
+ GGML_API void quantize_row_tq1_0_ref(const float * GGML_RESTRICT x, block_tq1_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_tq2_0_ref(const float * GGML_RESTRICT x, block_tq2_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_ptq1_0_ref(const float * GGML_RESTRICT x, block_ptq1_0 * GGML_RESTRICT y, int64_t k);
++GGML_API void quantize_row_stc2_ref  (const float * GGML_RESTRICT x, block_stc2   * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void quantize_row_iq3_xxs_ref(const float * GGML_RESTRICT x, block_iq3_xxs * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_iq4_nl_ref (const float * GGML_RESTRICT x, block_iq4_nl  * GGML_RESTRICT y, int64_t k);
+@@ -68,6 +69,7 @@ GGML_API void dequantize_row_q8_K(const block_q8_K * GGML_RESTRICT x, float * GG
+ GGML_API void dequantize_row_tq1_0(const block_tq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_ptq1_0(const block_ptq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
++GGML_API void dequantize_row_stc2  (const block_stc2   * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void dequantize_row_iq2_xxs(const block_iq2_xxs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_iq2_xs (const block_iq2_xs  * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+@@ -93,6 +95,7 @@ GGML_API size_t quantize_iq3_s  (const float * GGML_RESTRICT src, void * GGML_RE
+ GGML_API size_t quantize_tq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_tq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_ptq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
++GGML_API size_t quantize_stc2  (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ 
+ GGML_API size_t quantize_q2_K(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_q3_K(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+diff --git a/ggml/src/ggml-stc2-impl.h b/ggml/src/ggml-stc2-impl.h
+new file mode 100644
+index 0000000..03f0671
+--- /dev/null
++++ b/ggml/src/ggml-stc2-impl.h
+@@ -0,0 +1,72 @@
++#pragma once
++// Auto-generated exact seed=42 FWHT-128 sign vectors + STC2 (nu=4, D=128) unpackers.
++// Bit-exact with OhRats-Technologies/stcquant (`make_rht_signs(128, seed=42)`).
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++
++static const float STC2_MAGS[4] = {0.1767f, 0.6035f, 1.0558f, 1.8525f};
++static const float STC2_RHT128_S0[128] = {
++     1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f,  1.0f,  1.0f, -1.0f,
++     1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,
++     1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,
++     1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,
++     1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f,  1.0f,
++    -1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f, -1.0f, -1.0f,
++     1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f,
++     1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f
++};
++static const float STC2_RHT128_S1[128] = {
++     1.0f, -1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f,
++    -1.0f,  1.0f,  1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f, -1.0f,
++     1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f,
++    -1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,  1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,
++     1.0f,  1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f, -1.0f, -1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++    -1.0f,  1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,
++    -1.0f,  1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f,  1.0f,  1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,
++     1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f
++};
++
++static inline void stc2_fwht128_inplace(float * x) {
++    for (int len = 1; len < 128; len <<= 1) {
++        for (int i = 0; i < 128; i += (len << 1)) {
++            for (int j = 0; j < len; ++j) {
++                float u = x[i + j];
++                float v = x[i + j + len];
++                x[i + j]       = u + v;
++                x[i + j + len] = u - v;
++            }
++        }
++    }
++    const float inv_sqrt128 = 0.08838834764831845f;
++    for (int i = 0; i < 128; ++i) x[i] *= inv_sqrt128;
++}
++
++// Forward 2-stage RHT-128: H * diag(S1) * H * diag(S0) * x
++static inline void stc2_apply_rht128(const float * src, float * dst) {
++    for (int i = 0; i < 128; ++i) dst[i] = src[i] * STC2_RHT128_S0[i];
++    stc2_fwht128_inplace(dst);
++    for (int i = 0; i < 128; ++i) dst[i] *= STC2_RHT128_S1[i];
++    stc2_fwht128_inplace(dst);
++}
++
++// Inverse 2-stage RHT-128: diag(S0) * H * diag(S1) * H * y
++static inline void stc2_apply_inv_rht128_inplace(float * y) {
++    stc2_fwht128_inplace(y);
++    for (int i = 0; i < 128; ++i) y[i] *= STC2_RHT128_S1[i];
++    stc2_fwht128_inplace(y);
++    for (int i = 0; i < 128; ++i) y[i] *= STC2_RHT128_S0[i];
++}
++
++// Feedback taps (11, 7), with tau = a xor b (Lean: aluTauRollout_chunk8_hom).
++static inline uint16_t stc2_nu4_step8(uint8_t s, uint8_t tau8) {
++    uint8_t ym = 0;
++    uint8_t cur = s & 0x0Fu;
++    for (int j = 0; j < 8; ++j) {
++        uint8_t y0 = cur & 1u;
++        ym |= (uint8_t)(y0 << j);
++        uint8_t tj = (tau8 >> j) & 1u;
++        cur = (uint8_t)((cur >> 1) ^ (y0 ? 0x0Cu : 0u) ^ (tj ? 0x07u : 0u));
++    }
++    return (uint16_t)(((uint16_t)ym << 8) | (uint16_t)cur);
++}
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 2fb0da7..6afc0c9 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -950,6 +950,14 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+         .to_float                 = (ggml_to_float_t) dequantize_row_ptq1_0,
+         .from_float_ref           = (ggml_from_float_t) quantize_row_ptq1_0_ref,
+     },
++    [GGML_TYPE_STC2] = {
++        .type_name                = "stc2",
++        .blck_size                = QK_STC2,
++        .type_size                = sizeof(block_stc2),
++        .is_quantized             = true,
++        .to_float                 = (ggml_to_float_t) dequantize_row_stc2,
++        .from_float_ref           = (ggml_from_float_t) quantize_row_stc2_ref,
++    },
+     [36] = { // GGML_TYPE_IQ4_NL_4_4
+         .type_name                = "TYPE_IQ4_NL_4_4 REMOVED, use IQ4_NL with runtime repacking",
+         .blck_size                = 0,
+@@ -1477,6 +1485,7 @@ enum ggml_type ggml_ftype_to_ggml_type(enum ggml_ftype ftype) {
+         case GGML_FTYPE_MOSTLY_Q1_0:          wtype = GGML_TYPE_Q1_0;  break;
+         case GGML_FTYPE_MOSTLY_Q2_0:          wtype = GGML_TYPE_Q2_0;  break;
+         case GGML_FTYPE_MOSTLY_PTQ1_0:        wtype = GGML_TYPE_PTQ1_0; break;
++        case GGML_FTYPE_MOSTLY_STC2:          wtype = GGML_TYPE_STC2;   break;
+         case GGML_FTYPE_MOSTLY_Q5_0:          wtype = GGML_TYPE_Q5_0;  break;
+         case GGML_FTYPE_MOSTLY_Q5_1:          wtype = GGML_TYPE_Q5_1;  break;
+         case GGML_FTYPE_MOSTLY_Q8_0:          wtype = GGML_TYPE_Q8_0;  break;
+@@ -8397,6 +8406,7 @@ size_t ggml_quantize_chunk(
+         case GGML_TYPE_TQ1_0:   result = quantize_tq1_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_TQ2_0:   result = quantize_tq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_PTQ1_0:  result = quantize_ptq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
++        case GGML_TYPE_STC2:    result = quantize_stc2   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ3_XXS: result = quantize_iq3_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+diff --git a/gguf-py/gguf/constants.py b/gguf-py/gguf/constants.py
+index fb3914e..fa96fb4 100644
+--- a/gguf-py/gguf/constants.py
++++ b/gguf-py/gguf/constants.py
+@@ -7749,6 +7749,7 @@ class GGMLQuantizationType(IntEnum):
+     Q2_0    = 42
+     F8_E4M3 = 43
+     PTQ1_0  = 143
++    STC2    = 144
+ 
+ 
+ class ExpertGatingFuncType(IntEnum):
+@@ -7807,6 +7808,7 @@ class LlamaFileType(IntEnum):
+     MOSTLY_Q2_0          = 41  # except 1d tensors
+     MOSTLY_F8_E4M3       = 42  # except 1d tensors
+     MOSTLY_PTQ1_0        = 143  # except 1d tensors
++    MOSTLY_STC2          = 144  # except 1d tensors
+ 
+     GUESSED              = 1024  # not specified in the model file
+ 
+@@ -8007,6 +8009,7 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
+     GGMLQuantizationType.Q2_0:    (64, 2 + 16),
+     GGMLQuantizationType.F8_E4M3: (1, 1),
+     GGMLQuantizationType.PTQ1_0:  (128, 2 + 24 + 2),
++    GGMLQuantizationType.STC2:    (128, 4 + 32),
+ }
+ 
+ 
+diff --git a/include/llama.h b/include/llama.h
+index 3fb2bb3..eddc471 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -160,6 +160,7 @@ extern "C" {
+         LLAMA_FTYPE_MOSTLY_Q2_0          = 41, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_F8_E4M3       = 42, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_PTQ1_0        = 143, // except 1d tensors
++        LLAMA_FTYPE_MOSTLY_STC2          = 144, // except 1d tensors
+ 
+         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
+     };
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index d076412..5a93b44 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -61,6 +61,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_TQ1_0:     name = LLAMA_FTYPE_PREFIX "TQ1_0 - 1.69 bpw ternary"; break;
+         case LLAMA_FTYPE_MOSTLY_TQ2_0:     name = LLAMA_FTYPE_PREFIX "TQ2_0 - 2.06 bpw ternary"; break;
+         case LLAMA_FTYPE_MOSTLY_PTQ1_0:    name = LLAMA_FTYPE_PREFIX "PTQ1_0 - 1.75 bpw ternary"; break;
++        case LLAMA_FTYPE_MOSTLY_STC2:      name = LLAMA_FTYPE_PREFIX "STC2 - 2.25 bpw spherical trellis"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XXS:   name = LLAMA_FTYPE_PREFIX "IQ2_XXS - 2.0625 bpw"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XS:    name = LLAMA_FTYPE_PREFIX "IQ2_XS - 2.3125 bpw"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_S:     name = LLAMA_FTYPE_PREFIX "IQ2_S - 2.5 bpw"; break;
+@@ -856,6 +857,7 @@ llama_model_loader::llama_model_loader(
+             case GGML_TYPE_TQ1_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ1_0;   break;
+             case GGML_TYPE_TQ2_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;   break;
+             case GGML_TYPE_PTQ1_0:  ftype = LLAMA_FTYPE_MOSTLY_PTQ1_0;  break;
++            case GGML_TYPE_STC2:    ftype = LLAMA_FTYPE_MOSTLY_STC2;    break;
+             case GGML_TYPE_IQ2_XXS: ftype = LLAMA_FTYPE_MOSTLY_IQ2_XXS; break;
+             case GGML_TYPE_IQ2_XS:  ftype = LLAMA_FTYPE_MOSTLY_IQ2_XS;  break;
+             case GGML_TYPE_IQ2_S:   ftype = LLAMA_FTYPE_MOSTLY_IQ2_S;   break;
+diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
+index 81101bf..3e0c74c 100644
+--- a/src/llama-quant.cpp
++++ b/src/llama-quant.cpp
+@@ -475,6 +475,7 @@ static ggml_type fallback_type_for(const ggml_type target_type) {
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0: return GGML_TYPE_Q4_0;
++        case GGML_TYPE_STC2:   return GGML_TYPE_STC2;
+         case GGML_TYPE_Q4_K:   return GGML_TYPE_Q5_0;
+         case GGML_TYPE_Q5_K:   return GGML_TYPE_Q5_1;
+         case GGML_TYPE_Q6_K:   return GGML_TYPE_Q8_0;
+@@ -3186,6 +3187,7 @@ ggml_type llama_ftype_get_default_type(const llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_TQ1_0:   return GGML_TYPE_TQ1_0;
+         case LLAMA_FTYPE_MOSTLY_TQ2_0:   return GGML_TYPE_TQ2_0;
+         case LLAMA_FTYPE_MOSTLY_PTQ1_0:  return GGML_TYPE_PTQ1_0;
++        case LLAMA_FTYPE_MOSTLY_STC2:    return GGML_TYPE_STC2;
+         // Lattice and Non-linear quants
+         case LLAMA_FTYPE_MOSTLY_IQ2_XXS: return GGML_TYPE_IQ2_XXS;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XS:  return GGML_TYPE_IQ2_XS;
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index d59b09b..2824c90 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -13025,6 +13025,7 @@ static const ggml_type all_types[] = {
+     GGML_TYPE_TQ2_0,
+     GGML_TYPE_TQ1_0,
+     GGML_TYPE_PTQ1_0,
++    GGML_TYPE_STC2,
+     GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
+     GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M,
+     GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
+@@ -13055,6 +13056,7 @@ static const ggml_type other_types[] = {
+     GGML_TYPE_TQ2_0,
+     GGML_TYPE_TQ1_0,
+     GGML_TYPE_PTQ1_0,
++    GGML_TYPE_STC2,
+     GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
+     GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M,
+     GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
+diff --git a/tests/test-quantize-fns.cpp b/tests/test-quantize-fns.cpp
+index 646e411..857c738 100644
+--- a/tests/test-quantize-fns.cpp
++++ b/tests/test-quantize-fns.cpp
+@@ -341,6 +341,7 @@ static int test_vec_dot_q(bool verbose) {
+                 type == GGML_TYPE_TQ2_0   ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
+                 type == GGML_TYPE_Q2_0    ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
+                 type == GGML_TYPE_PTQ1_0  ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
++                type == GGML_TYPE_STC2    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                 type == GGML_TYPE_Q2_K    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                 type == GGML_TYPE_IQ2_S   ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                 type == GGML_TYPE_Q3_K    ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
+@@ -366,7 +367,7 @@ static int test_vec_dot_q(bool verbose) {
+                 ? MAX_DOT_PRODUCT_ERROR_LOWBIT
+                 : type == GGML_TYPE_Q1_0
+                 ? MAX_DOT_PRODUCT_ERROR_BINARY
+-                : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0 || type == GGML_TYPE_PTQ1_0
++                : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0 || type == GGML_TYPE_PTQ1_0 || type == GGML_TYPE_STC2
+                 ? MAX_DOT_PRODUCT_ERROR_TERNARY
+                 : type == GGML_TYPE_NVFP4
+                 ? MAX_DOT_PRODUCT_ERROR_FP4
+diff --git a/tools/quantize/quantize.cpp b/tools/quantize/quantize.cpp
+index 3d3f916..75a403c 100644
+--- a/tools/quantize/quantize.cpp
++++ b/tools/quantize/quantize.cpp
+@@ -49,6 +49,7 @@ static const std::vector<quant_option> QUANT_OPTIONS = {
+     { "TQ1_0",    LLAMA_FTYPE_MOSTLY_TQ1_0,    " 1.69 bpw ternarization",           },
+     { "TQ2_0",    LLAMA_FTYPE_MOSTLY_TQ2_0,    " 2.06 bpw ternarization",           },
+     { "PTQ1_0",   LLAMA_FTYPE_MOSTLY_PTQ1_0,   " 1.75 bpw ternarization (group 128)", },
++    { "STC2",     LLAMA_FTYPE_MOSTLY_STC2,     " 2.25 bpw spherical trellis (group 128)", },
+     { "Q2_K",     LLAMA_FTYPE_MOSTLY_Q2_K,     " 2.96G, +3.5199 ppl @ Llama-3-8B",  },
+     { "Q2_K_S",   LLAMA_FTYPE_MOSTLY_Q2_K_S,   " 2.96G, +3.1836 ppl @ Llama-3-8B",  },
+     { "IQ3_XXS",  LLAMA_FTYPE_MOSTLY_IQ3_XXS,  " 3.06 bpw quantization",            },

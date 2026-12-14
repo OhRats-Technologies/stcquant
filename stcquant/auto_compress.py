@@ -10,8 +10,8 @@ Implements the formally verified Energy-Flow & Hardware-Math Morphisms
      6/7 online rotations per Transformer layer. Not used by `auto_compress_causal_lm`,
      which keeps the standard residual basis and rotates each linear's input online.
      Final-norm scale is absorbed into `lm_head` (untying tied weights when required).
-  3. Standalone utility `solve_global_kl_waterfilling`: closed-form KKT rates
-     (`global_kl_frontier_attains`). The shipped STC2 packer uses a uniform fixed rate
+  3. Standalone utility `solve_global_kl_waterfilling`: bounded KKT rates
+     via a common water level. The shipped STC2 packer uses a uniform fixed rate
      (36 B / 128 weights) for every linear; continuous per-tensor rates require a
      variable-rate codebook and are not wired into `ldlq_pack_stc2_walsh`.
   4. Drop-in `STC2WalshLinear` PyTorch module backed by our compiled zero-multiply
@@ -153,28 +153,14 @@ def _mags_to_planes(M_T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     (two mag words x two halves); byte `c` holds bit0 (A) / bit1 (B) of
     8 consecutive weights. Same total bits as the interleaved v1 layout.
     """
-    x = M_T.view(torch.uint32).to(torch.int64)
-    planes_a, planes_b = [], []
-    for wi in range(8):
-        w = x[wi]
-        for half in range(2):
-            h = (w >> (16 * half)) & 0xFFFF
-            ba = torch.zeros_like(h)
-            bb = torch.zeros_like(h)
-            for j in range(8):
-                ba |= ((h >> (2 * j)) & 1) << j
-                bb |= ((h >> (2 * j + 1)) & 1) << j
-            planes_a.append(ba)
-            planes_b.append(bb)
-
-    def pack4(planes):
-        out = torch.stack([
-            planes[4 * s] | (planes[4 * s + 1] << 8) | (planes[4 * s + 2] << 16) | (planes[4 * s + 3] << 24)
-            for s in range(4)
-        ])
-        return out.to(torch.uint32).contiguous()
-
-    return pack4(planes_a), pack4(planes_b)
+    # Compact the even and odd bits of each word in parallel, then concatenate
+    # adjacent 16-bit results. The first mask discards sign extension.
+    x = M_T.view(torch.int32)
+    planes = torch.stack((x, x >> 1)) & 0x55555555
+    for shift, mask in ((1, 0x33333333), (2, 0x0F0F0F0F), (4, 0x00FF00FF), (8, 0xFFFF)):
+        planes = (planes | (planes >> shift)) & mask
+    words = planes[:, 0::2] | (planes[:, 1::2] << 16)
+    return words[0].view(torch.uint32), words[1].view(torch.uint32)
 
 
 def _planes_to_mags(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
@@ -317,26 +303,43 @@ def solve_global_kl_waterfilling(
     sensitivities: dict,
     target_avg_rate: float,
     *,
-    shrink_p: float = 0.5,
-    r_min: float = 1.35,
-    r_max: float = 3.75,
+    shrink_p: float,
+    r_min: float,
+    r_max: float,
 ) -> dict:
     """
-    Closed-form parameter-weighted KKT reverse water-filling (`global_kl_frontier_attains`).
+    Minimize sum_i count_i * sensitivity_i**shrink_p * 4**(-rate_i)
+    at a fixed count-weighted mean rate, subject to common finite bounds.
+    Sensitivities are per parameter, not tensor totals.
     """
     keys = list(param_counts.keys())
     counts = np.array([param_counts[k] for k in keys], dtype=np.float64)
-    scores = np.array([max(float(sensitivities[k]), 1e-18) for k in keys], dtype=np.float64)
+    scores = np.array([sensitivities[k] for k in keys], dtype=np.float64)
+    if not keys or not np.all(np.isfinite(counts) & (counts > 0)) or not np.isfinite(counts.sum()):
+        raise ValueError("Expected positive finite parameter counts")
+    if not np.all(np.isfinite(scores) & (scores > 0)):
+        raise ValueError("Expected positive finite per-parameter sensitivities")
+    if not np.isfinite([r_min, r_max, target_avg_rate, shrink_p]).all() or not (
+        0 <= r_min <= target_avg_rate <= r_max and 0 <= shrink_p <= 1
+    ):
+        raise ValueError("Expected a feasible nonnegative rate and shrink_p in [0, 1]")
+    if target_avg_rate in (r_min, r_max) or shrink_p == 0:
+        return dict.fromkeys(keys, float(target_avg_rate))
     w_frac = counts / counts.sum()
-    log_s = np.log2(scores)
-    mean_log_s = float(np.sum(w_frac * log_s))
-    rates = target_avg_rate + 0.5 * shrink_p * (log_s - mean_log_s)
-    for _ in range(12):
-        rates = np.clip(rates, r_min, r_max)
-        active = (rates > r_min) & (rates < r_max)
-        if active.any():
-            diff = (target_avg_rate - float(np.sum(w_frac * rates))) / float(np.sum(w_frac[active]))
-            rates[active] += diff
+    offsets = 0.5 * shrink_p * np.log2(scores)
+    # Recompute the active set at each water level. Clipping once can pin every
+    # rate to a bound even when the requested budget requires an interior rate.
+    lo, hi = r_min - offsets.max(), r_max - offsets.min()
+    while True:
+        level = lo + (hi - lo) / 2
+        rates = np.clip(offsets + level, r_min, r_max)
+        mean = w_frac @ rates
+        if mean == target_avg_rate or level == lo or level == hi:
+            break
+        if mean < target_avg_rate:
+            lo = level
+        else:
+            hi = level
     return {k: float(r) for k, r in zip(keys, rates)}
 
 
@@ -363,6 +366,7 @@ class STC2WalshLinear(nn.Module):
         B_u32: torch.Tensor | None = None,
         layout: str = "v1",
         rht128_seed: int = 500,
+        gguf_basis: bool = False,
         input_butterfly_seed: int | None = None,
         input_butterfly_block: int = 512,
         bias: torch.Tensor | None = None,
@@ -374,6 +378,7 @@ class STC2WalshLinear(nn.Module):
         self.out_features = out_features
         self.k_blk128 = in_features // 128
         self.rht128_seed = rht128_seed
+        self.gguf_basis = gguf_basis
         self.input_butterfly_seed = input_butterfly_seed
         self.input_butterfly_block = input_butterfly_block
         if layout == "v2":
@@ -414,7 +419,7 @@ class STC2WalshLinear(nn.Module):
 
     def _get_rht_signs(self, device: torch.device):
         if self._rht_signs is None or self._rht_signs[0].device != device:
-            self._rht_signs = make_rht_signs(128, seed=self.rht128_seed, device=device)
+            self._rht_signs = _block_signs(self.rht128_seed, device, self.gguf_basis)
         return self._rht_signs
 
     def _dequantize_weight(self) -> torch.Tensor:
@@ -502,6 +507,13 @@ class STC2WalshLinear(nn.Module):
         return out.reshape(*orig_shape[:-1], self.out_features).to(orig_dtype)
 
 
+def _block_signs(seed, device, gguf_basis):
+    # GGUF type 144 fixes the CPU RNG sequence, even when packing on CUDA.
+    if gguf_basis:
+        return [s.to(device) for s in make_rht_signs(128, seed=42, device="cpu")]
+    return make_rht_signs(128, seed=seed, device=device)
+
+
 @torch.no_grad()
 def ldlq_pack_stc2_walsh(
     W: torch.Tensor,
@@ -514,6 +526,7 @@ def ldlq_pack_stc2_walsh(
     antipodal: bool = True,
     bias: torch.Tensor | None = None,
     layout: str = "v1",
+    gguf_basis: bool = False,
 ) -> STC2WalshLinear:
     """
     Quantize a single linear weight matrix `W` (already in the rotated basis of `C`) using
@@ -523,7 +536,7 @@ def ldlq_pack_stc2_walsh(
     m, n = W.shape
     device = W.device
     nb = n // 128
-    signs128 = make_rht_signs(128, seed=rht128_seed, device=device)
+    signs128 = _block_signs(rht128_seed, device, gguf_basis)
 
     W_f = W.float()
     Wh = torch.zeros_like(W_f)
@@ -561,6 +574,7 @@ def ldlq_pack_stc2_walsh(
         B_u32=B_u32,
         layout=layout,
         rht128_seed=rht128_seed,
+        gguf_basis=gguf_basis,
         input_butterfly_seed=input_butterfly_seed,
         input_butterfly_block=input_butterfly_block,
         bias=bias,
@@ -577,6 +591,8 @@ def auto_compress_causal_lm(
     antipodal: bool = True,
     device: torch.device | str = "cuda",
     verbose: bool = True,
+    gguf_basis: bool = False,
+    down_only: bool = False,
 ) -> dict:
     """
     Zero-Dataset Riemannian Auto-Compression for any HuggingFace CausalLM (Qwen3 / Llama-3 style).
@@ -584,6 +600,9 @@ def auto_compress_causal_lm(
     2. Captures layer-by-layer self-induced Hessians `H_self` across all 4 projection groups.
     3. Replaces ALL `7 * n_layers` linear layers in-place with live `STC2WalshLinear` modules
        (`2.25` aligned bpw, zero-multiply 4-plane Walsh-LUT CUDA GEMV).
+    Set `gguf_basis` to use only the fixed type-144 block rotation for both
+    encoding and reconstruction. The input Hessian then stays in its original basis.
+    `down_only` restricts calibration, replacement and byte totals to MLP down projections.
     Returns a summary dict with compression stats and timings.
     """
     import time
@@ -636,12 +655,12 @@ def auto_compress_causal_lm(
         d_o = layer.self_attn.o_proj.in_features
         d_down = layer.mlp.down_proj.in_features
 
-        H_map = {
-            "attn_in": torch.zeros(d_hidden, d_hidden, device=dev, dtype=torch.float64),
-            "o_in": torch.zeros(d_o, d_o, device=dev, dtype=torch.float64),
-            "mlp_in": torch.zeros(d_hidden, d_hidden, device=dev, dtype=torch.float64),
-            "down_in": torch.zeros(d_down, d_down, device=dev, dtype=torch.float64),
-        }
+        inputs = {"attn_in": layer.self_attn.q_proj, "o_in": layer.self_attn.o_proj,
+                  "mlp_in": layer.mlp.gate_proj, "down_in": layer.mlp.down_proj}
+        if down_only:
+            inputs = {"down_in": inputs["down_in"]}
+        H_map = {key: torch.zeros(mod.in_features, mod.in_features, device=dev, dtype=torch.float64)
+                 for key, mod in inputs.items()}
         l_hooks = []
 
         def mk_h(key):
@@ -650,10 +669,8 @@ def auto_compress_causal_lm(
                 H_map[key] += x.T @ x
             return fn
 
-        l_hooks.append(layer.self_attn.q_proj.register_forward_hook(mk_h("attn_in")))
-        l_hooks.append(layer.self_attn.o_proj.register_forward_hook(mk_h("o_in")))
-        l_hooks.append(layer.mlp.gate_proj.register_forward_hook(mk_h("mlp_in")))
-        l_hooks.append(layer.mlp.down_proj.register_forward_hook(mk_h("down_in")))
+        for key, mod in inputs.items():
+            l_hooks.append(mod.register_forward_hook(mk_h(key)))
 
         next_cal_h = []
         for r in range(len(cal_h)):
@@ -672,15 +689,22 @@ def auto_compress_causal_lm(
             ("down_in", d_down,   0.05, [("mlp", "down_proj")]),
         ]
         for gkey, dim_n, damp, projs in groups:
+            if gkey not in H_map:
+                continue
             H = (H_map[gkey] / cal_ids.numel()).float()
             seed_q = 777 + li * 10 + (dim_n % 97)
             block_b = 512 if (dim_n % 512 == 0) else 128
-            HQ = apply_q_butterfly(H, block_b=block_b, seed=seed_q, inverse=False)
-            H_rot = apply_q_butterfly(HQ.T, block_b=block_b, seed=seed_q, inverse=False).T
+            if gguf_basis:
+                # llama.cpp does not apply a tensor-wide butterfly before the block RHT.
+                H_rot = H
+            else:
+                HQ = apply_q_butterfly(H, block_b=block_b, seed=seed_q, inverse=False)
+                H_rot = apply_q_butterfly(HQ.T, block_b=block_b, seed=seed_q, inverse=False).T
+                del HQ
             H_rot = 0.5 * (H_rot + H_rot.T)
             diag_mean = H_rot.diag().mean().clamp(min=1e-8)
             C = torch.linalg.cholesky(H_rot + (damp * diag_mean) * torch.eye(dim_n, device=dev))
-            del H, HQ, H_rot
+            del H, H_rot
 
             for sub, pname in projs:
                 parent = getattr(layer, sub)
@@ -689,12 +713,13 @@ def auto_compress_causal_lm(
                 bias = orig_lin.bias.detach().clone().to(dev) if orig_lin.bias is not None else None
                 total_orig_bytes += orig_lin.weight.numel() * orig_lin.weight.element_size()
 
-                W_rot = apply_q_butterfly(W, block_b=block_b, seed=seed_q, inverse=False)
+                W_rot = W if gguf_basis else apply_q_butterfly(W, block_b=block_b, seed=seed_q, inverse=False)
                 stc_mod = ldlq_pack_stc2_walsh(
                     W_rot, C,
                     codec=codec,
                     rht128_seed=500 + li,
-                    input_butterfly_seed=seed_q,
+                    input_butterfly_seed=None if gguf_basis else seed_q,
+                    gguf_basis=gguf_basis,
                     input_butterfly_block=block_b,
                     antipodal=antipodal,
                     bias=bias,

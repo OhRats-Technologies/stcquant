@@ -769,4 +769,55 @@ theorem softmax_kl_second_order_fisher {T : ℕ}
       rw [hzero, add_zero, hkeep]
     rw [hlhs]; linarith
 
+/-! ### Discrete updates under a diagonal quadratic loss model -/
+
+/-- The model cost of any candidate update is its weighted squared distance
+    from the continuous step, minus a path-independent improvement budget. -/
+theorem update_energy_identity {ι : Type*} [Fintype ι] (g h δ : ι → ℝ)
+    (hh : ∀ i, 0 < h i) :
+    2 * (∑ i, (g i * δ i + h i * δ i ^ 2 / 2)) =
+      (∑ i, h i * (δ i + g i / h i) ^ 2) - ∑ i, g i ^ 2 / h i := by
+  rw [Finset.mul_sum, ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  have hi := (hh i).ne'
+  field_simp
+  ring
+
+/-- A sufficient descent test, including for approximate path searches.
+    The quadratic must upper-bound the actual loss change at this candidate. -/
+theorem update_descent_certificate {ι : Type*} [Fintype ι] (g h δ : ι → ℝ)
+    (hh : ∀ i, 0 < h i) (change : ℝ)
+    (hupper : change ≤ ∑ i, (g i * δ i + h i * δ i ^ 2 / 2))
+    (hpath : (∑ i, h i * (δ i + g i / h i) ^ 2) < ∑ i, g i ^ 2 / h i) :
+    change < 0 := by
+  linarith [update_energy_identity g h δ hh]
+
+/-- Translate additive path-search regret into loss regret. The error bound
+    only needs to hold at the chosen path and its comparator. -/
+theorem update_path_regret {C : Type*} (loss model : C → ℝ) (chosen comparator : C)
+    (ε η : ℝ) (hchosen : loss chosen ≤ model chosen + ε)
+    (hcomp : model comparator ≤ loss comparator + ε)
+    (hsearch : model chosen ≤ model comparator + η) :
+    loss chosen - loss comparator ≤ 2 * ε + η := by
+  linarith
+
+/-- A fixed trellis shape and a single predictor of a future feature solve the
+    same weighted projection problem. In the latter case center the observations
+    first; summing the reductions over target coordinates gives the gate score. -/
+theorem predictive_projection_gain {ι : Type*} [Fintype ι] (x y h : ι → ℝ)
+    (hx : 0 < ∑ i, h i * x i ^ 2) (a : ℝ) :
+    let A := ∑ i, h i * x i ^ 2
+    let B := ∑ i, h i * x i * y i
+    (∑ i, h i * (y i - a * x i) ^ 2) =
+      (∑ i, h i * y i ^ 2) - B ^ 2 / A + A * (a - B / A) ^ 2 := by
+  intro A B
+  have hA : A ≠ 0 := hx.ne'
+  calc
+    _ = (∑ i, h i * y i ^ 2) - 2 * a * B + a ^ 2 * A := by
+      unfold A B
+      rw [Finset.mul_sum, Finset.mul_sum, ← Finset.sum_sub_distrib, ← Finset.sum_add_distrib]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      ring
+    _ = _ := by field_simp; ring
+
 end OPQ.MetricTransformCoding
