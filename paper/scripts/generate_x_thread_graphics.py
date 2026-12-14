@@ -201,72 +201,61 @@ def make_01_pareto() -> None:
 
 
 # ==============================================================================
-# 02: At the Shannon Limit (d=1536 Unbiased Inner-Product Error D_prod)
+# 02: Real Qwen3-4B 16K Long-Context KV-Cache Drift (1K..16K Rolling KL)
 # ==============================================================================
-def make_02_shannon_bounds() -> None:
+def make_02_16k_drift() -> None:
     fig, ax = plt.subplots(figsize=(12.8, 7.2), dpi=125)
-    fig.subplots_adjust(left=0.11, right=0.775, top=0.825, bottom=0.145)
+    fig.subplots_adjust(left=0.10, right=0.76, top=0.825, bottom=0.145)
     style_axes(ax, horizontal_grid=True)
 
-    tqf = hero["turboquant_fig3_d1536"]
-    bits = np.array(tqf["bits"], dtype=float)
-    m = tqf["methods"]
-    shannon_prod = (1.0 / float(tqf["d"])) * (4.0 ** (-bits))
+    accum = json.loads((RES / "kvarn_fig5_accum_3090.json").read_text())
+    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
 
-    curves = [
-        ("turboquant_prod", "TurboQuant", CRIMSON, "s", "--", 2.3, 6.5),
-        ("polarquant", "PolarQuant", GRAY, "^", ":", 2.3, 7.0),
-        ("nested_e8", "Nested E8", MUTED, "D", "-.", 2.2, 6.0),
-        ("cstar_s64_unbiased", "STCQuant", TERRACOTTA, "o", "-", 3.8, 8.5),
+    win_chunks = 8  # 8 * 128 = 1024-token rolling window
+    tok_x = np.arange(win_chunks, 129) * 128.0 / 1024.0
+    ckpts_k = np.array([1, 4, 8, 12, 16], dtype=float)
+
+    specs = [
+        (accum["methods"]["kivi_2b"], "KIVI 2b", GRAY, ":", "s", 2.3, 6.5, "normal"),
+        (accum["methods"]["kvarn_2b"], "KVarN 2b", CRIMSON, "--", "X", 2.6, 8.0, "normal"),
+        (unified["qwen3_16k_kl"], "STCQuant 2b", TERRACOTTA, "-", "o", 3.8, 8.5, "bold"),
     ]
 
-    for key, _, col, mk, ls, lw, ms in curves:
-        ys = np.array(m[key]["dprod_iso"], dtype=float)
-        ax.semilogy(
-            bits, ys, color=col, marker=mk, ls=ls, lw=lw,
-            markersize=ms, markeredgecolor=BG, markeredgewidth=1.0,
-            zorder=6 if key == "cstar_s64_unbiased" else 4,
+    for src, label, col, ls, mk, lw, ms, weight in specs:
+        ckls = np.array(src["chunk_kls"], dtype=float)
+        win_kl = np.convolve(ckls, np.ones(win_chunks) / win_chunks, mode="valid")
+        ax.plot(tok_x, win_kl, color=col, ls=ls, lw=lw, zorder=6 if weight == "bold" else 4)
+        ckpt_vals = [src["checkpoints"][str(int(k * 1024))]["window_1k_kl"] for k in ckpts_k]
+        ax.scatter(
+            ckpts_k, ckpt_vals, color=col, marker=mk, s=ms * ms,
+            edgecolor=BG, linewidth=0.6 if mk == "X" else 1.1,
+            zorder=7 if weight == "bold" else 5,
         )
-
-    ax.semilogy(bits, shannon_prod, color=GREEN, ls="--", lw=2.3, zorder=5)
-
-    # Right-end direct labels (nudged gently in log space to eliminate any overlap)
-    end_vals = {
-        "TurboQuant": (m["turboquant_prod"]["dprod_iso"][-1], 3.7e-6, CRIMSON, "normal"),
-        "PolarQuant": (m["polarquant"]["dprod_iso"][-1], 2.1e-6, "#756f66", "normal"),
-        "Nested E8": (m["nested_e8"]["dprod_iso"][-1], 1.18e-6, MUTED, "normal"),
-        "STCQuant": (m["cstar_s64_unbiased"]["dprod_iso"][-1], 7.4e-7, TERRACOTTA, "bold"),
-        "Shannon limit": (float(shannon_prod[-1]), 4.1e-7, GREEN, "bold"),
-    }
-
-    for label, (true_y, label_y, col, weight) in end_vals.items():
-        if abs(np.log10(label_y / true_y)) > 0.04:
-            ax.plot(
-                [5.05, 5.14], [true_y, label_y],
-                color=col, lw=0.9, alpha=0.55, clip_on=False, zorder=3,
-            )
+        cum_kl = src["checkpoints"]["16384"]["cum_kl"]
         ax.text(
-            5.17, label_y, label,
-            fontsize=15.5 if weight == "bold" else 14.5,
-            fontweight=weight, color=col, va="center", ha="left", clip_on=False,
+            16.35, ckpt_vals[-1], f"{label}\n{cum_kl:.3f} cum. KL",
+            fontsize=16 if weight == "bold" else 14.5,
+            fontweight=weight, color=col, va="center", ha="left",
+            linespacing=1.22, clip_on=False,
         )
 
-    # One clean hero callout
-    ratio_b5 = m["cstar_s64_unbiased"]["dprod_iso"][-1] / shannon_prod[-1]
+    cum_kv = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
+    cum_st = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
     ax.text(
-        2.45, 2.8e-6, f"{ratio_b5:.2f}× Shannon",
-        fontsize=23, fontweight="bold", color=TERRACOTTA, ha="left", va="center",
+        11.2, 0.022, f"{cum_kv / cum_st:.2f}× lower drift vs KVarN",
+        fontsize=20, fontweight="bold", color=TERRACOTTA, ha="center", va="center",
     )
 
-    ax.set_xlim(0.85, 5.08)
-    ax.set_ylim(2.8e-7, 1.1e-3)
-    ax.set_xticks([1, 2, 3, 4, 5])
-    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{int(x)}"))
-    ax.set_xlabel("Bits per Coordinate", fontsize=15, labelpad=10, color=INK)
-    ax.set_ylabel("Inner-Product Error ($D_{\\mathrm{prod}}$)", fontsize=15, labelpad=10, color=INK)
+    ax.set_xlim(0.7, 16.25)
+    ax.set_ylim(0.0, 0.185)
+    ax.set_xticks([1, 4, 8, 12, 16])
+    ax.set_xticklabels(["1K", "4K", "8K", "12K", "16K"], fontsize=14, color=INK)
+    ax.set_yticks([0.0, 0.04, 0.08, 0.12, 0.16])
+    ax.set_xlabel("Qwen3-4B Context Length (tokens)", fontsize=15, labelpad=10, color=INK)
+    ax.set_ylabel("1K-Window KL Divergence (lower = better)", fontsize=15, labelpad=10, color=INK)
 
-    add_editorial_frame(fig, "At the Shannon Limit")
-    fig.savefig(OUT / "02_shannon_bounds.png", dpi=125)
+    add_editorial_frame(fig, "1.46× Lower 16K Long-Context Drift")
+    fig.savefig(OUT / "02_16k_drift.png", dpi=125)
     plt.close(fig)
 
 
@@ -496,7 +485,7 @@ def make_06_summary() -> None:
 
 if __name__ == "__main__":
     make_01_pareto()
-    make_02_shannon_bounds()
+    make_02_16k_drift()
     make_03_norm_error()
     make_04_llm_quality()
     make_05_flashdecode()
