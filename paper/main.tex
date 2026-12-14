@@ -332,17 +332,18 @@ All experiments ran on one NVIDIA RTX~3090 (24~GB) using STCQuant at exact $\del
 \end{itemize}
 
 \subsection{Theoretical Bound Verification \& GPU Throughput}\label{sec:exp_synth}
-Figure~\ref{fig:rd}(a) verifies that STCQuant tracks the finite-$D$ spherical-cap lower bound $\mathrm{SphLB}_2$ across $D \in \{64, 128, 256, 1536\}$ (full state-count sweep in Table~\ref{tab:synth_gap}, Appendix~\ref{app:aux}): every configuration surpasses the asymptotic Zador--Gersho limits of $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$, reaching within $+0.086$~dB ($1.020\times$) of $\mathrm{SphLB}_2$ at $D{=}128, R{=}5$ and below $0.003$~dB shaping loss at $D{=}1536$.
+Figure~\ref{fig:rd_gaussian} verifies that STCQuant tracks the finite-$D$ spherical-cap lower bound $\mathrm{SphLB}_2$ across $D \in \{64, 128, 256, 1536\}$ (full state-count sweep in Table~\ref{tab:synth_gap}, Appendix~\ref{app:aux}): every configuration surpasses the asymptotic Zador--Gersho limits of $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$, reaching within $+0.086$~dB ($1.020\times$) of $\mathrm{SphLB}_2$ at $D{=}128, R{=}5$ and below $0.003$~dB shaping loss at $D{=}1536$.
 
-\begin{figure*}[t]
+\begin{figure}[!htb]
   \centering
-  \includegraphics[width=0.90\textwidth]{figures/fig_rate_distortion_limits.pdf}
+  \includegraphics[width=\columnwidth]{figures/fig_rd_gaussian.pdf}
   \vspace{-4pt}
-  \caption{\textbf{Finite-$D$ rate-distortion and retrieval efficiency.} \textbf{(a)}~Fixed-rate distortion of STCQuant relative to $4^{-R}$ on $\mathcal{N}(0, I_D)$, surpassing $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$ and tracking $\mathrm{SphLB}_2$ to $+0.086$~dB at $D{=}128, R{=}5, S{=}256$. \textbf{(b)}~Ratio $D_{\mathrm{prod}} / D_{\mathrm{prod}}^*$ on OpenAI3-1536 relative to $D_{\mathrm{prod}}^* = \frac{1}{D(4^R-1)}$: STCQuant ($S{=}64$) stays within $1.05\times$--$1.08\times$ under both Haar and $H_3 \otimes H_{512}$, strictly below rotated Nested $E_8$ ($1.88\times$), unbiased TurboQuant-MSE / PolarQuant ($2.41\times$), and Extended RaBitQ ($2.94\times$).}
-  \label{fig:rd}
-\end{figure*}
+  \caption{\textbf{Gaussian rate-distortion gap.} Fixed-rate distortion relative to $4^{-R}$ on $\mathcal{N}(0, I_D)$: STCQuant surpasses $E_8$, $\Lambda_{16}$, and $\Lambda_{24}$ and tracks the finite-$D$ spherical-cap lower bound $\mathrm{SphLB}_2$.}
+  \label{fig:rd_gaussian}
+  \vspace{-4pt}
+\end{figure}
 
-Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode and decompression throughput at $R{=}3$. Fused 32-bit Gibbs-rANS and $O(D)$ trellis reconstruction makes STCQuant ($S{=}64$) faster to decompress than PolarQuant at $D{=}128$ and faster than both TurboQuant-MSE and PolarQuant at $D{=}1536$, replacing offline big-integer Schalkwijk unranking ($39.1\,\mu$s/vec on CPU) with sub-millisecond GPU unpacking. With single-pass zero-synchronization encoding ($0.640$~ms per $128$-token chunk, Table~\ref{tab:flashdecode}), exact STCQuant serves both prefill-bound and decode-bound long-context KV caches with one unified codebook.
+Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode and decompression throughput at $R{=}3$. Fused 32-bit Gibbs-rANS and $O(D)$ trellis reconstruction makes STCQuant ($S{=}64$) faster to decompress than PolarQuant at $D{=}128$ and faster than both TurboQuant-MSE and PolarQuant at $D{=}1536$, replacing offline big-integer Schalkwijk unranking ($39.1\,\mu$s/vec on CPU) with sub-millisecond GPU unpacking. With single-pass encoding ($0.640$~ms per $128$-token chunk, Table~\ref{tab:flashdecode}), exact STCQuant serves both prefill-bound and decode-bound long-context KV caches with one unified codebook.
 
 \begin{figure}[!htb]
   \centering
@@ -374,7 +375,16 @@ Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode 
 \end{table*}
 
 \subsection{High-Dimensional Retrieval (OpenAI3-1536)}\label{sec:exp_openai}
-Table~\ref{tab:openai3} and Figure~\ref{fig:rd}(b) report unbiased inner-product retrieval on OpenAI3-1536. Zero-matrix $H_3 \otimes H_{512}$ preconditioning matches dense Haar rotations within $0.033\%$ across all rates, and at $R{=}4$ STCQuant ($S{=}64$) sits within $1.05\times$ ($+0.21$~dB) of the unbiased Shannon wall while achieving the highest R@1 and R@10. All scalar and polar baselines cluster $2.3\times$--$2.8\times$ above STCQuant (and rotated Nested $E_8$ sits $1.8\times$ higher), while $\mathrm{TurboQuant}_{\mathrm{prod}}$ degrades further on real semantic queries because large true inner products amplify its 1-bit residual variance.
+Table~\ref{tab:openai3} and Figure~\ref{fig:rd_retrieval} report unbiased inner-product retrieval on OpenAI3-1536. Zero-matrix $H_3 \otimes H_{512}$ preconditioning matches dense Haar rotations within $0.033\%$ across all rates, and at $R{=}4$ STCQuant ($S{=}64$) sits within $1.05\times$ ($+0.21$~dB) of the unbiased Shannon wall while achieving the highest R@1 and R@10. All scalar and polar baselines cluster $2.3\times$--$2.8\times$ above STCQuant (and rotated Nested $E_8$ sits $1.8\times$ higher), while $\mathrm{TurboQuant}_{\mathrm{prod}}$ degrades further on real semantic queries because large true inner products amplify its 1-bit residual variance.
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_rd_retrieval.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{OpenAI3-1536 unbiased inner-product efficiency.} Ratio $D_{\mathrm{prod}} / D_{\mathrm{prod}}^*$ relative to the unbiased Shannon floor $D_{\mathrm{prod}}^* = \frac{1}{D(4^R-1)}$ across $R \in \{1, \dots, 4\}$.}
+  \label{fig:rd_retrieval}
+  \vspace{-4pt}
+\end{figure}
 
 \begin{table*}[t]
   \centering

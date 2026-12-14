@@ -244,10 +244,8 @@ fig.savefig(OUT / "fig_gpu_decomp_pareto.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
-# Figure 3 (Two-Column, Section 5): Finite-D Rate-Distortion & Retrieval Ladder
+# Figure (Single-Column, Section 5.2): Finite-D Gaussian Rate-Distortion Gap
 # ==============================================================================
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.55), dpi=300)
-
 rates = [1, 2, 3, 4, 5]
 s16_128 = [canon["track1_synthetic"]["scaling"]["D128"]["S16"][f"R{r}"]["gap_db"] for r in rates]
 s64_128 = [canon["track1_synthetic"]["scaling"]["D128"]["S64"][f"R{r}"]["gap_db"] for r in rates]
@@ -255,24 +253,30 @@ s256_128 = [canon["track1_synthetic"]["scaling"]["D128"]["S256"][f"R{r}"]["gap_d
 s64_1536 = [canon["track1_synthetic"]["scaling"]["D1536"]["S64"][f"R{r}"]["gap_db"] for r in [1, 2, 3, 4]]
 sphlb_128 = [sphere_cap_lb2_db(128, canon["track1_synthetic"]["scaling"]["D128"]["S64"][f"R{r}"]["exact_R"]) for r in rates]
 
+fig, ax1 = plt.subplots(figsize=(3.42, 2.18), dpi=300)
 ax1.axhline(0.0, color="#111111", lw=0.9, ls="-", label="Asymptotic $4^{-R}$")
-ax1.plot(rates, sphlb_128, "--", color="#374151", lw=1.15, label="$\\mathrm{SphLB}_2$ ($D=128$)")
-ax1.axhline(1.38, color="#B91C1C", lw=0.9, ls=":", label="$E_8$ (+1.38 dB)")
-ax1.axhline(0.93, color="#D97706", lw=0.9, ls=":", label="$\\Lambda_{16}$ (+0.93 dB)")
-ax1.axhline(0.68, color="#6B7280", lw=0.9, ls="-.", label="Leech $\\Lambda_{24}$ (+0.68 dB)")
+ax1.plot(rates, sphlb_128, "--", color="#374151", lw=1.15, label="$\\mathrm{SphLB}_2$ ($D{=}128$)")
+ax1.axhline(1.38, color="#B91C1C", lw=0.9, ls=":", label="$E_8$")
+ax1.axhline(0.93, color="#D97706", lw=0.9, ls=":", label="$\\Lambda_{16}$")
+ax1.axhline(0.68, color="#6B7280", lw=0.9, ls="-.", label="Leech $\\Lambda_{24}$")
 
-ax1.plot(rates, s16_128, "s-", color="#60A5FA", lw=1.35, ms=4.0, label="STCQuant ($S=16, D=128$)")
-ax1.plot(rates, s64_128, "o-", color="#1D4ED8", lw=1.7, ms=4.4, label="STCQuant ($S=64, D=128$)")
-ax1.plot(rates, s256_128, "^-", color="#0F172A", lw=1.45, ms=4.4, label="STCQuant ($S=256, D=128$)")
-ax1.plot([1, 2, 3, 4], s64_1536, "D--", color="#059669", lw=1.35, ms=4.0, label="STCQuant ($S=64, D=1536$)")
+ax1.plot(rates, s16_128, "s-", color="#60A5FA", lw=1.35, ms=3.8, label="STCQuant ($S{=}16, D{=}128$)")
+ax1.plot(rates, s64_128, "o-", color="#1D4ED8", lw=1.7, ms=4.2, label="STCQuant ($S{=}64, D{=}128$)")
+ax1.plot(rates, s256_128, "^-", color="#0F172A", lw=1.45, ms=4.2, label="STCQuant ($S{=}256, D{=}128$)")
+ax1.plot([1, 2, 3, 4], s64_1536, "D--", color="#059669", lw=1.35, ms=3.8, label="STCQuant ($S{=}64, D{=}1536$)")
 
 ax1.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax1.set_ylabel("Distortion relative to $4^{-R}$ (dB)")
-ax1.set_title("(a) Gaussian Rate-Distortion Gap", fontweight="bold")
 ax1.set_xticks(rates)
 ax1.set_ylim(-0.22, 1.98)
-ax1.legend(loc="upper right", frameon=True, framealpha=0.94, ncol=2, fontsize=5.8, columnspacing=0.8, handlelength=1.6)
+ax1.legend(loc="upper right", frameon=True, framealpha=0.94, ncol=2, fontsize=5.5, columnspacing=0.6, handlelength=1.5)
+fig.tight_layout()
+fig.savefig(OUT / "fig_rd_gaussian.pdf", bbox_inches="tight")
+plt.close(fig)
 
+# ==============================================================================
+# Figure (Single-Column, Section 5.3): OpenAI3-1536 Unbiased IP Efficiency
+# ==============================================================================
 t2 = canon["track2_openai3_1536"]["haar_10seed"]
 t2_k = canon["track2_openai3_1536"]["kronecker_h3_h512_3seed"]
 rb_all = comp["openai3_1536_10seed_e8_and_rabitq"]["haar_10seed_summary"]
@@ -288,26 +292,25 @@ ratio_rb = [rb_all[f"{r}b"]["rabitq_fixed"]["dprod_mean"] / shan_floor[i] for i,
 ratio_tq_prod = [comp["openai3_1536_sec41"][f"turboquant_prod_{r}b"]["ip_mse_dprod"] / shan_floor[i] for i, r in enumerate(rs)]
 ratio_pq9 = mb_oai["polarquant_L9_4.025b_sip"]["dprod_mean"] / shan_floor[3]
 
-ax2.axhline(1.0, color="#111111", lw=1.0, ls="--", label="Unbiased Shannon floor ($1.00\\times$)")
+fig, ax2 = plt.subplots(figsize=(3.42, 2.18), dpi=300)
+ax2.axhline(1.0, color="#111111", lw=1.0, ls="--", label="Shannon floor")
 ax2.semilogy(rs, ratio_tq_prod, "x:", color="#9CA3AF", lw=1.1, ms=4.5, label="$\\mathrm{TurboQuant}_{\\mathrm{prod}}$")
-ax2.semilogy(rs, ratio_rb, "s--", color="#D97706", lw=1.3, ms=4.0, label="Extended RaBitQ")
-ax2.semilogy(rs, ratio_1d, "v--", color="#7C3AED", lw=1.25, ms=4.0, label="1D Lloyd-Max / TQ-MSE ($+s_{\\mathrm{ip}}$)")
-ax2.semilogy([4], [ratio_pq9], "P", color="#DC2626", ms=5.5, label="PolarQuant ($L{=}9, +s_{\\mathrm{ip}}$)")
-ax2.semilogy(rs, ratio_e8, "^-.", color="#0D9488", lw=1.35, ms=4.2, label="Rotated Nested $E_8$ ($+s_{\\mathrm{ip}}$)")
-ax2.semilogy(rs, ratio_ss64, "o-", color="#1D4ED8", lw=1.8, ms=4.6, label="STCQuant ($S=64$, Haar)")
-ax2.semilogy(rs, ratio_ss64_k, "D", color="#059669", ms=4.3, fillstyle="none", mew=1.2, label="STCQuant ($S=64$, $H_3 \\otimes H_{512}$)")
+ax2.semilogy(rs, ratio_rb, "s--", color="#D97706", lw=1.3, ms=3.8, label="Extended RaBitQ")
+ax2.semilogy(rs, ratio_1d, "v--", color="#7C3AED", lw=1.25, ms=3.8, label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
+ax2.semilogy([4], [ratio_pq9], "P", color="#DC2626", ms=5.2, label="PolarQuant")
+ax2.semilogy(rs, ratio_e8, "^-.", color="#0D9488", lw=1.35, ms=4.0, label="Rotated Nested $E_8$")
+ax2.semilogy(rs, ratio_ss64, "o-", color="#1D4ED8", lw=1.8, ms=4.4, label="STCQuant (Haar)")
+ax2.semilogy(rs, ratio_ss64_k, "D", color="#059669", ms=4.1, fillstyle="none", mew=1.2, label="STCQuant ($H_3 \\otimes H_{512}$)")
 
 ax2.set_xlabel("Exact fixed rate $R$ (bits / coord)")
 ax2.set_ylabel("Excess factor $D_{\\mathrm{prod}} / D_{\\mathrm{prod}}^*$ (log)")
-ax2.set_title("(b) OpenAI3-1536 Unbiased IP Efficiency", fontweight="bold")
 ax2.set_xticks(rs)
 ax2.set_yticks([1, 2, 4, 8, 16])
 ax2.get_yaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
 ax2.set_ylim(0.92, 24.0)
-ax2.legend(loc="upper left", frameon=True, framealpha=0.94, ncol=2, fontsize=5.3, columnspacing=0.6, handlelength=1.4)
-
-fig.tight_layout(w_pad=1.6)
-fig.savefig(OUT / "fig_rate_distortion_limits.pdf", bbox_inches="tight")
+ax2.legend(loc="upper left", frameon=True, framealpha=0.94, ncol=2, fontsize=5.4, columnspacing=0.6, handlelength=1.4)
+fig.tight_layout()
+fig.savefig(OUT / "fig_rd_retrieval.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # ==============================================================================
