@@ -273,9 +273,7 @@ Because codebook size depends only on $K_{\max}$, STCQuant matches any target ra
 While the magnitude sequence $m$ can in principle be indexed at zero overhead via enumerative coding~\cite{schalkwijk1972algorithm}, unranking requires slow $RD$-bit big-integer arithmetic. For fast GPU decoding, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
 
 \begin{lemmabox}{Deterministic Fixed-Slot 32-Bit Gibbs-rANS}{lem:gibbs_rans}{proof:lem_rans}
-For every $m \in \mathbb{Z}_{\ge 0}^D$ with $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ and quantized frequencies $f_a \ge 1$ ($\sum_a f_a = Q$) satisfying $f_a L \le x_{\mathrm{ren}} Q$, integer rANS is bijective and obeys
-$x_D \cdot B^{\sum_t r_t} \le x_0 (1 + Q/L)^D \prod_{t=0}^{D-1} (Q / f_{m_t})$
-for any renormalization radix $B$ with $Q \mid B$ and $B \mid L$, yielding a deterministic fixed byte-slot ceiling with zero overflow exceptions and strictly 32-bit arithmetic.
+For any quantized integer frequency table $f_a \ge 1$ ($\sum_a f_a = Q$) and renormalization radix $B$ ($Q \mid B \mid L$), integer rANS is bijective in 32-bit unsigned arithmetic. Because every valid codeword obeys $\sum_t \mathrm{tri}(m_t) \le K_{\max}$, its total code length under the Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$ is uniformly bounded, guaranteeing a deterministic fixed byte-slot ceiling with zero overflow exceptions (exact renormalization bound in Appendix~\ref{app:rans}).
 \end{lemmabox}
 
 Because $\sum_t \mathrm{tri}(m_t) \le K_{\max}$ uniformly bounds inverse Gibbs probabilities, every vector fits a fixed byte slot with zero overflow checks; Section~\ref{sec:gpu_decode} fuses this layout into GPU attention.
@@ -304,13 +302,13 @@ In Transformer KV caches, keys and values (as well as different layers) have mar
 For water level $\theta > 0$, $d_i^*(\theta) := \min(\lambda_i, \theta)$ and $r_i^*(\theta) := \tfrac{1}{2}\log_2(\lambda_i / d_i^*(\theta))$ uniquely minimize $\sum_i d_i$ over all feasible $0 < d_i \le \lambda_i$ with $\sum_i \tfrac{1}{2}\log_2(\lambda_i / d_i) \le \sum_i r_i^*(\theta)$, solvable in $O(n \log n)$ with natural zero-bit pruning.
 \end{lemmabox}
 
-For global key/value sensitivity ratio $\gamma = A_K/A_V$ under $D(b_K, b_V) = A_K 4^{-b_K} + A_V 4^{-b_V}$, two probes recover $\gamma$ in closed form. When per-layer sensitivities $\hat{g}_l$ are estimated from single-pass gradients, we apply shrinkage $\hat{g}_l^{0.5}$ to damp estimator bias relative to the noiseless optimum $p{=}1$.
+Two probes recover the relative key-vs-value sensitivity in closed form, and square-root shrinkage ($\hat{g}_l^{0.5}$) damps noise when estimating per-layer sensitivities from single-pass gradients (Appendix~\ref{app:waterfilling}).
 
 \subsection{Autoregressive Magnitude Control}\label{sec:ar_mag}
 Recent work~\cite{muller2026kvarn} shows that per-token magnitude error $E_M = (\|y\|_2 - \|\hat{y}\|_2)^2$ drives long-context KV-cache drift in autoregressive decoding. Per-token spherical scaling controls $E_M$ in closed form:
 
 \begin{lemmabox}{Magnitude Control, Affine Norm Preservation, and Softmax KL}{lem:autoregressive}{proof:lem_ar}
-For any rotated vector $y \in \mathbb{R}^D \setminus \{0\}$ and codeword $c \in \mathcal{C}^*$ with cosine alignment $a = \langle y, c\rangle/(\|y\|_2\|c\|_2) \in (0, 1)$: (i)~under $s^*(0)$, $E_M / E_T = (1-a)/(1+a) \le \tfrac{4}{9}\mathrm{NMSE}$ for $a \ge \tfrac{1}{2}$, and both quantities are invariant to arbitrary per-token rescaling $\alpha > 0$; (ii)~setting $\mu_{\mathrm{norm}} = 1/a$ gives exact norm preservation $E_M \equiv 0$, and for prefix-centered keys $\hat{K} = c_K + s u$, a single closed-form quadratic root $s_{\mathrm{aff}}$ preserves $\|\hat{K}\|_2 = \|K\|_2$ identically whenever a real root exists (exact formula in Appendix~\ref{app:autoregressive}); (iii)~softmax attention obeys $\mathrm{KL}(p\|\hat{p}) \le \frac{\|q\|_2^2}{2D} \max_i \|K_i - \hat{K}_i\|_2^2$.
+For any rotated vector $y \in \mathbb{R}^D \setminus \{0\}$ and codeword $c \in \mathcal{C}^*$ with cosine alignment $a = \langle y, c\rangle/(\|y\|_2\|c\|_2) \in (0, 1)$: (i)~under MSE scaling $s^*(0)$, the magnitude error share $E_M / E_T = (1-a)/(1+a)$ is scale-invariant and strictly second-order in $\mathrm{NMSE}$ (exact bound in Appendix~\ref{app:autoregressive}); (ii)~setting $\mu_{\mathrm{norm}} = 1/a$ gives exact norm preservation $E_M \equiv 0$, and for prefix-centered keys $\hat{K} = c_K + s u$, a closed-form quadratic root $s_{\mathrm{aff}}$ preserves $\|\hat{K}\|_2 = \|K\|_2$ identically whenever a real root exists; (iii)~softmax attention obeys $\mathrm{KL}(p\|\hat{p}) \le \frac{\|q\|_2^2}{2D} \max_i \|K_i - \hat{K}_i\|_2^2$.
 \end{lemmabox}
 
 \subsection{Zero-Materialization GPU Decoding}\label{sec:gpu_decode}
