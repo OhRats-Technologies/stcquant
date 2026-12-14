@@ -204,63 +204,61 @@ def make_02_geometry() -> None:
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Left Card: Standard Cube / Block Grids (pure geometry, zero dot clutter)
+    # Left Card: Standard Cube / Block Grids (clean title + crisp visual only)
     c_left = patches.FancyBboxPatch(
         (2, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
         facecolor=CARD_BG, edgecolor=ESPRESSO, linewidth=1.1, zorder=1,
     )
     ax.add_patch(c_left)
-    ax.text(30.0, 53.5, "Standard Grids", fontsize=23, fontweight="bold", color=INK, ha="center", va="center", zorder=4)
-    ax.text(30.0, 48.0, "Cubes waste bits in empty corners", fontsize=16, color=MUTED, ha="center", va="center", zorder=4)
+    ax.text(30.0, 52.0, "Standard Grids", fontsize=25, fontweight="bold", color=INK, ha="center", va="center", zorder=4)
 
-    cx1, cy1, rad = 30.0, 27.8, 14.5
+    cx1, cy1, rad = 30.0, 26.5, 17.5
     sq = patches.Rectangle(
         (cx1 - rad, cy1 - rad), 2 * rad, 2 * rad,
-        facecolor="#f2dede", edgecolor=CRIMSON, linewidth=2.4, ls="--", zorder=2,
+        facecolor="#f2dede", edgecolor=CRIMSON, linewidth=2.2, zorder=2,
     )
     ax.add_patch(sq)
-    circ_in = patches.Circle((cx1, cy1), rad, facecolor=CARD_BG, edgecolor=MUTED, linewidth=1.5, ls=":", zorder=3)
+    circ_in = patches.Circle((cx1, cy1), rad, facecolor=CARD_BG, edgecolor=GRID, linewidth=1.2, zorder=3)
     ax.add_patch(circ_in)
-    # Subtle inner grid lines inside the cube to convey Cartesian grid cleanly without dots
-    for off in (-9.6, -4.8, 0.0, 4.8, 9.6):
-        ax.plot([cx1 - rad, cx1 + rad], [cy1 + off, cy1 + off], color=GRID, lw=0.9, alpha=0.8, zorder=3.5)
-        ax.plot([cx1 + off, cx1 + off], [cy1 - rad, cy1 + rad], color=GRID, lw=0.9, alpha=0.8, zorder=3.5)
-    ax.text(30.0, 7.6, "Wasted corner volume", fontsize=17, fontweight="bold", color=CRIMSON, ha="center", va="center", zorder=5)
+    gx = np.linspace(cx1 - rad + 2.9, cx1 + rad - 2.9, 6)
+    gy = np.linspace(cy1 - rad + 2.9, cy1 + rad - 2.9, 6)
+    GXX, GYY = np.meshgrid(gx, gy)
+    dist_sq = np.hypot(GXX - cx1, GYY - cy1)
+    inside = dist_sq <= rad - 0.3
+    ax.scatter(GXX[inside], GYY[inside], s=78, color=GRAY, zorder=4)
+    ax.scatter(GXX[~inside], GYY[~inside], s=95, color=CRIMSON, marker="x", lw=2.5, zorder=5)
 
     # Center arrow
     ax.annotate(
         "", xy=(68.5, 30.5), xytext=(59.5, 30.5),
-        arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.6, mutation_scale=24),
+        arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.8, mutation_scale=26),
         zorder=6,
     )
 
-    # Right Card: STCQuant Full-D Spherical Ball (pure clean concentric spherical shells)
+    # Right Card: STCQuant Full-D Spherical Ball (clean title + crisp visual only)
     c_right = patches.FancyBboxPatch(
         (70, 3), 56, 55, boxstyle="round,pad=0.6,rounding_size=1.8",
         facecolor=CARD_BG, edgecolor=TERRACOTTA, linewidth=2.2, zorder=1,
     )
     ax.add_patch(c_right)
-    ax.text(98.0, 53.5, "STCQuant: Full-D Sphere", fontsize=23, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=4)
-    ax.text(98.0, 48.0, "Closed-loop trellis fills the ball tightly", fontsize=16, color=MUTED, ha="center", va="center", zorder=4)
+    ax.text(98.0, 52.0, "STCQuant: Full-D Sphere", fontsize=25, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=4)
 
-    cx2, cy2 = 98.0, 27.8
+    cx2, cy2 = 98.0, 26.5
     ball = patches.Circle(
-        (cx2, cy2), rad, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=3.0, zorder=2,
+        (cx2, cy2), rad, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=2.8, zorder=2,
     )
     ax.add_patch(ball)
-    for r_frac in (0.72, 0.44):
-        shell = patches.Circle(
-            (cx2, cy2), rad * r_frac, facecolor="none", edgecolor=TERRACOTTA,
-            linewidth=1.2, ls="--", alpha=0.45, zorder=3,
-        )
-        ax.add_patch(shell)
-
-    cum_kv = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
-    cum_st = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
-    ax.text(
-        98.0, 7.6, f"{cum_kv / cum_st:.2f}× less error at 16K context",
-        fontsize=17, fontweight="bold", color=GREEN, ha="center", va="center", zorder=5,
-    )
+    pts_x, pts_y = [], []
+    step = 5.0
+    for row_i in range(-4, 5):
+        yy = cy2 + row_i * step * 0.866
+        shift = (step * 0.5) if (row_i % 2 != 0) else 0.0
+        for col_i in range(-4, 5):
+            xx = cx2 + col_i * step + shift
+            if np.hypot(xx - cx2, yy - cy2) <= rad - 1.4:
+                pts_x.append(xx)
+                pts_y.append(yy)
+    ax.scatter(pts_x, pts_y, s=86, color=TERRACOTTA, edgecolor=BG, linewidth=0.9, zorder=4)
 
     add_editorial_frame(fig, "Why Shape Beats Bitwidth")
     fig.savefig(OUT / "02_geometry.png", dpi=125)
