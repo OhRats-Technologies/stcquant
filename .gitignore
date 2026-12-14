@@ -12,3 +12,4 @@ paper/*.fls
 paper/*.log
 paper/*.out
 *.egg-info/
+patches/libstc2_walsh_gemv.so

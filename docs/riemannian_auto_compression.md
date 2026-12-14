@@ -65,6 +65,12 @@ All statements above are machine-checked in Lean 4 with zero `sorry`s and standa
 | `minimum_rate_for_kl_target` | Sec. 5 (KL Frontier) | Equivalence `kappa * 4^{-R_bar} <= eps <-> log(kappa/eps)/log 4 <= R_bar` |
 | `domain_shift_kl_bound` | Sec. 5 (KL Frontier) | Downstream `KL_q <= eps` certificate under shift factor `rho > 0` |
 | `analytic_bottleneck_rate_gap` | Sec. 5 (KL Frontier) | Zero-data rate gap `R_i* - R_j* = log(N_j / N_i) / log 4` |
+| `recursive_self_compression_bound` | Sec. 7 (Recursive Self-Compression) | Two-stage bound `sqrt(KL_tot) <= sqrt(kappa) * (2^{-R1} + sqrt(rho) * 2^{-R2})` and squared form, conditional on the stated `sqrt(KL)` triangle hypothesis |
+| `recursive_self_compression_fixed_point` | Sec. 7 (Recursive Self-Compression) | Exact collapse to single-stage wall `KL_tot <= rho * kappa * 4^{-R2}` when stage 1 is lossless (`KL_1 = 0`) |
+
+### 2.5 Recursive Self-Auto-Compression Operator
+
+Let $\mathcal{T}_B(\theta) = \arg\min_{\hat\theta \in \Theta_B} \tfrac{1}{2}(\hat\theta - \theta)^\top F(\theta)(\hat\theta - \theta)$ be the Riemannian projection of a model $\theta$ onto the Platonic manifold $\Theta_B$ at memory budget $B$, where $F(\theta) = \mathbb{E}_{x \sim p_\theta}[\nabla \log p_\theta \nabla \log p_\theta^\top]$ is intrinsic (zero external data). Theorem `recursive_self_compression_fixed_point` certifies idempotence in KL terms: an already-exact stage ($KL_1 = 0$) contributes nothing to a second stage. Theorem `recursive_self_compression_bound` bounds two-stage recursion by $2^{-R_1} + \sqrt{\rho}\, 2^{-R_2}$ in root-KL, conditional on the $\sqrt{KL}$ triangle hypothesis stated in the theorem (the Hellinger triangle inequality for the underlying distributions is standard; $\sqrt{KL}$ domination of Hellinger distance is used as an explicit hypothesis, not proved here). By the data processing inequality no recursion breaks the $\kappa(\theta) 4^{-\bar R}$ wall: self-compression is hardware-adaptive reallocation on that wall, not information creation.
 
 ## 3. Verified Empirical Measurements on `Qwen3-4B-Instruct-2507`
 
@@ -115,6 +121,7 @@ Measured across all 252 linear layers (`3.633B` weights) plus tied `embed_tokens
 | **Zero-Data A: Uniform `LDLQ(H_self) + STC` (`S=64`) + `4.0b` Emb** | `1.250` | `13.3618` | `0.38921` | `74.79%` | `3.3659` | `0.31054` | `85.20%` |
 | **Zero-Data B: Analytic `1/N_i` WF + `LDLQ(H_self)` (`S=64`)** | `1.250` | `12.7619` | `0.37219` | `74.94%` | `3.6246` | `0.29227` | `85.10%` |
 | **Zero-Data C: Self-Fisher KKT WF + `LDLQ(H_self)` (`S=64`)** | `1.250` | `12.8845` | `0.38587` | `74.84%` | `3.4022` | `0.27444` | `86.13%` |
+| Live CLI `auto_compress_causal_lm` (uniform STC2 `nu=4` antipodal, `H_self`, BF16 emb) | `1.800` | `17.3363` | `0.65774` | `65.90%` | - | - | - |
 
 ### 3.5 Zero-Dataset KL, Top-1, Top-5, and Top-p Scaling Sweep (`R_lin` from `1.25` to `3.00`)
 Measured on `Qwen3-4B-Instruct-2507` (all 252 linear layers, `S=16`, `4.0b` STCQuant embeddings = `203.6 MB`, calibrated purely on 4,096 self-sampled tokens from `p_theta` with zero external data):
@@ -132,6 +139,10 @@ Key empirical scaling confirmations:
 - **Exact `4^{-R}` KL slope above the cliff:** From `R_lin = 2.50` to `3.00` (`+0.5` b/w), WT KL drops `2.007x` (`0.19021 -> 0.09477`, vs. theoretical `2.000x` / `-3.01 dB`) and GSM8K KL drops `2.062x` (`0.17602 -> 0.08536`).
 - **Low-rate breakdown cliff:** Cubic/higher-order error takes over below `R_lin <= 1.50` (`0.970 GB`). At `R_lin = 1.75` (`1.084 GB`, `171 MB` smaller than Unsloth `UD-IQ2_XXS`), zero-dataset self-auto-compression already outperforms Unsloth `UD-IQ2_XXS` on both WikiText-103 and GSM8K.
 - **Top-1 vs Top-p scaling laws:** Top-1 disagreement scales linearly with `sqrt(KL) ~ 2^{-R}` (`(1 - Top1) / sqrt(KL) ~ 0.41` to `0.46` on WT103), while Top-p (`p=0.9`) nucleus mass leakage scales linearly with `KL ~ 4^{-R}` (`(1 - Top_p) / KL ~ 0.29` to `0.33` across `R = 1.75` to `3.00`).
+
+### 3.6 Live Zero-Dataset CLI End-to-End (`scripts/auto_compress_llm.py`, RTX 3090)
+
+Measured live on `Qwen3-4B-Instruct-2507` (2048 held-out WikiText-103 tokens, BF16 reference PPL `9.3776`): self-sampling 4,096 tokens from $p_\theta$ took `8.0-8.2 s` (zero external data); compression of all 252 linear layers took `226.8 s` with the reference scalar decoder and `118.8 s` with the vectorized $\mathbb{F}_2$-superposition decoder (bit-exact replacement, identical PPL/KL/Top-1). Linear weights `7.267 GB -> 1.022 GB` (`7.11x`), total GPU memory `8.04 GB -> 1.81 GB`. Held-out WikiText-103: PPL `17.3363`, KL `0.65774`, Top-1 `65.90%` (total packed checkpoint `1.800 GB` including the uncompressed BF16 tied embedding, vs Unsloth `UD-IQ2_XXS` `1.255 GB` at PPL `20.6076`). Live greedy generation from the compressed model is coherent; the script timer (39.16 s / 64 tokens with the vectorized decoder, 147.37 s before) includes a full prefill dequantization sweep and must not be read as decode throughput (see §4.3).
 
 ## 4. Hardware-Math Morphisms (Zero-Materialization Execution)
 
@@ -152,6 +163,8 @@ All three runtime speedups follow one unified rule across the hardware hierarchy
 | `down_proj` | `2560x9728` | `64.5 us` | `47.1 us` | `38.9 us` | `35.8 us` | `1.80x` | `1.32x` |
 | **36-Layer Sum** | **3.633B wts** | `27.13 ms` (`37 tok/s`) | `8.96 ms` (`112 tok/s`) | `7.56 ms` (`132 tok/s`) | **`6.82 ms` (`147 tok/s`)** | **`3.98x`** | **`1.31x`** |
 
+**Correction (2026-12-14, repo pairing):** the table above was verified against a scratch packing. As committed, `patches/stc2_walsh_gemv.cu` fed bit0 instead of the Gray bits $\tau = \text{bit0} \oplus \text{bit1}$ into `hom_t8` and read the state/sign bytes of `comb` in swapped order relative to `_build_hom8_tables` (next state = low byte, sign mask `ym` = high byte, neg mask = `ym` XOR bit0 plane). Both kernels are fixed to the repo convention. Re-benchmarked on RTX 3090 with the corrected kernel (pre-rotated fp16 activations, kernel-only launch vs `torch` FP16 GEMV vs dequantized GEMM): 36-layer sums are kernel `6.20 ms` (161 tok/s linear-only), FP16 GEMV `12.53 ms`, dequant GEMM `12.68 ms`; kernel-vs-dequant max abs error $\le 1.6 \times 10^{-3}$ (fp16 activation cast). Full `STC2WalshLinear` batch-1 forward (block-128 RHT Triton launch + Walsh launch, no butterfly) sums to `22.85 ms`: the per-linear Triton launch overhead ($\approx$50-70 us $\times$ 252) exceeds the kernel time and is the current decode bottleneck, ahead of the prefill issue in §4.3.
+
 3. **Dynamic Sparse HBM-Skip Across Nonlinearities (`down_proj`, all 36 layers of `Qwen3-4B`):**
    Where `SiLU` breaks orthogonal symmetry, it creates strong coordinate sparsity (`97.5%` to `99.3%` of energy in top 25% of neurons). Skipping inactive columns of `down_proj` from HBM gives:
 
@@ -162,3 +175,14 @@ All three runtime speedups follow one unified rule across the hardware hierarchy
 | `65%` HBM Skip (`3405/9728` cols) | `9.7475` | `0.04421` | `90.18%` | `3.2532` | `0.05817` | `93.89%` |
 | `75%` HBM Skip (`2432/9728` cols) | `10.1208` | `0.10026` | `86.47%` | `3.3628` | `0.11617` | `92.23%` |
 | `85%` HBM Skip (`1459/9728` cols) | `11.6661` | `0.26835` | `77.97%` | `3.4007` | `0.25773` | `86.13%` |
+
+### 4.3 Why Prefill Is Slow in the Live Module, and the Platonic Fix
+
+`STC2WalshLinear.forward` dispatches on row count: batch-1 decode uses the Walsh CUDA kernel, but any call with more than one row (prefill, batched eval) falls back to `_dequantize_weight()` on every call. One full sweep decodes 6,624 packed blocks (252 linears), materializes FP32 weights in HBM (14.5 GB written, then re-read by the GEMM, vs 1.022 GB packed), and issues on the order of $10^6$ small kernel launches from a single CPU thread. Measured symptoms match: CPU pinned at 101% (one core), GPU at ~37%, and the script timer for 64 generated tokens dominated by one prefill sweep (147.37 s with the scalar decoder, 39.16 s with the vectorized decoder). Decode itself is launch-bound for a separate reason: the block-128 RHT Triton launch costs $\approx$50-70 us per linear (252 linears), exceeding the 6.20 ms kernel sum (§4.2 correction).
+
+The platonic invariant already used by the decode kernel generalizes directly: **weights stay packed in HBM and are decoded only in registers/shared memory, never materialized in HBM.** For prefill this means a tiled GEMM over the packed format instead of a GEMV fallback:
+
+1. **Large-$S$ prefill:** decode a packed weight tile (output tile $\times$ K-tile) into shared-memory FP16 once, then run tensor-core MMA against the $S$ activation rows. HBM reads the packed 1.022 GB once regardless of $S$; compute approaches BF16 GEMM time (a 2,048-token prefill is $\approx$14.9 TFLOP, $\approx$0.2-0.4 s at tensor-core rates on RTX 3090) instead of paying FP32 write-plus-read traffic.
+2. **Small/medium $S$ (chunked prefill, batched decode):** row-batched Walsh LUT GEMM. Extend the current kernel block to $128$ output rows $\times$ $B_S$ activation columns ($B_S \approx 8$): each packed word is loaded once and applied to $B_S$ signed-sum LUTs (2 KB each in shared memory), preserving zero float multiplies in the weight loop.
+3. **Fold activation transforms into kernel staging:** the block-128 RHT of each activation block can be performed by the loading threads while building the LUT, removing the per-linear Triton launch. For the five residual-input projections (`q/k/v/gate/up`), the composite input transform ($Q_{butterfly}$ at the group seed composed with block-128 RHT at the layer seed) is identical within a layer, so the verified residual-gauge absorption (`absorb_residual_q_butterfly`, §4.1) removes both online transforms; `o_proj`/`down_proj` inputs keep an in-kernel RHT only.
+4. **Interim non-platonic shortcut (not recommended as the serving path):** cache dequantized BF16 weights after the first prefill. Subsequent prefills become plain tensor-core GEMMs, at the cost of 7.3 GB resident FP16 weights, which defeats the packed resident size that motivates the format.

@@ -480,4 +480,68 @@ theorem rmsnorm_orthogonal_commute {n : Type*} [Fintype n] [DecidableEq n]
     dsimp only [rms]; rw [hnorm]
   rw [hrms, Matrix.mulVec_smul]
 
+/-! ### 7. Recursive Self-Auto-Compression Contraction Bound -/
+
+/-- Helper identity: `sqrt(4^{-R}) = 2^{-R}` for any real rate `R`. -/
+lemma sqrt_four_rpow_neg (R : ℝ) : Real.sqrt ((4 : ℝ) ^ (-R)) = (2 : ℝ) ^ (-R) := by
+  have h2 : (0 : ℝ) < 2 := by norm_num
+  have h4eq : (4 : ℝ) ^ (-R) = ((2 : ℝ) ^ (-R)) ^ 2 := by
+    rw [← Real.rpow_natCast ((2 : ℝ) ^ (-R)) 2, ← Real.rpow_mul h2.le]
+    have h4 : (4 : ℝ) = (2 : ℝ) ^ (2 : ℝ) := by norm_num
+    rw [h4, ← Real.rpow_mul h2.le]
+    congr 1
+    ring
+  rw [h4eq, Real.sqrt_sq (Real.rpow_pos_of_pos h2 _).le]
+
+/-- **Recursive self-auto-compression contraction bound**: if a model compresses in two
+recursive stages `θ → θ₁ → θ₂` at rates `R₁, R₂` obeying the KL-scaling wall
+`KL₁ ≤ κ * 4^{-R₁}`, `KL₂ ≤ ρ * κ * 4^{-R₂}`, and the Riemannian/Hellinger triangle
+inequality `sqrt(KL_tot) ≤ sqrt(KL₁) + sqrt(KL₂)`, then
+`sqrt(KL_tot) ≤ sqrt(κ) * (2^{-R₁} + sqrt(ρ) * 2^{-R₂})` and
+`KL_tot ≤ κ * (2^{-R₁} + sqrt(ρ) * 2^{-R₂})²`. -/
+theorem recursive_self_compression_bound {κ ρ R₁ R₂ KL₁ KL₂ KL_tot : ℝ}
+    (hκ : 0 < κ) (hρ : 0 < ρ) (hKLtot_nn : 0 ≤ KL_tot)
+    (h1 : KL₁ ≤ κ * (4 : ℝ) ^ (-R₁))
+    (h2 : KL₂ ≤ ρ * (κ * (4 : ℝ) ^ (-R₂)))
+    (htri : Real.sqrt KL_tot ≤ Real.sqrt KL₁ + Real.sqrt KL₂) :
+    Real.sqrt KL_tot ≤ Real.sqrt κ * ((2 : ℝ) ^ (-R₁) + Real.sqrt ρ * (2 : ℝ) ^ (-R₂)) ∧
+      KL_tot ≤ κ * ((2 : ℝ) ^ (-R₁) + Real.sqrt ρ * (2 : ℝ) ^ (-R₂)) ^ 2 := by
+  have h4pos1 : 0 ≤ (4 : ℝ) ^ (-R₁) := (Real.rpow_pos_of_pos (by norm_num : (0 : ℝ) < 4) _).le
+  have h4pos2 : 0 ≤ (4 : ℝ) ^ (-R₂) := (Real.rpow_pos_of_pos (by norm_num : (0 : ℝ) < 4) _).le
+  have hs1 : Real.sqrt KL₁ ≤ Real.sqrt κ * (2 : ℝ) ^ (-R₁) := by
+    calc Real.sqrt KL₁ ≤ Real.sqrt (κ * (4 : ℝ) ^ (-R₁)) := Real.sqrt_le_sqrt h1
+      _ = Real.sqrt κ * Real.sqrt ((4 : ℝ) ^ (-R₁)) := Real.sqrt_mul hκ.le _
+      _ = Real.sqrt κ * (2 : ℝ) ^ (-R₁) := by rw [sqrt_four_rpow_neg]
+  have hs2 : Real.sqrt KL₂ ≤ Real.sqrt κ * (Real.sqrt ρ * (2 : ℝ) ^ (-R₂)) := by
+    calc Real.sqrt KL₂ ≤ Real.sqrt (ρ * (κ * (4 : ℝ) ^ (-R₂))) := Real.sqrt_le_sqrt h2
+      _ = Real.sqrt ρ * Real.sqrt (κ * (4 : ℝ) ^ (-R₂)) := Real.sqrt_mul hρ.le _
+      _ = Real.sqrt ρ * (Real.sqrt κ * Real.sqrt ((4 : ℝ) ^ (-R₂))) := by rw [Real.sqrt_mul hκ.le _]
+      _ = Real.sqrt κ * (Real.sqrt ρ * (2 : ℝ) ^ (-R₂)) := by rw [sqrt_four_rpow_neg]; ring
+  have hsqrt : Real.sqrt KL_tot ≤ Real.sqrt κ * ((2 : ℝ) ^ (-R₁) + Real.sqrt ρ * (2 : ℝ) ^ (-R₂)) := by
+    linarith
+  refine ⟨hsqrt, ?_⟩
+  have hsq := pow_le_pow_left₀ (Real.sqrt_nonneg KL_tot) hsqrt 2
+  rw [Real.sq_sqrt hKLtot_nn, mul_pow, Real.sq_sqrt hκ.le] at hsq
+  exact hsq
+
+/-- **Exact fixed-point preservation**: when the first stage is already exact (`KL₁ = 0`),
+the recursive bound collapses to the single-stage wall `KL_tot ≤ ρ * κ * 4^{-R₂}`. -/
+theorem recursive_self_compression_fixed_point {κ ρ R₂ KL₂ KL_tot : ℝ}
+    (hκ : 0 < κ) (hρ : 0 < ρ) (hKLtot_nn : 0 ≤ KL_tot)
+    (h2 : KL₂ ≤ ρ * (κ * (4 : ℝ) ^ (-R₂)))
+    (htri : Real.sqrt KL_tot ≤ Real.sqrt 0 + Real.sqrt KL₂) :
+    KL_tot ≤ ρ * (κ * (4 : ℝ) ^ (-R₂)) := by
+  rw [Real.sqrt_zero, zero_add] at htri
+  have hsq := pow_le_pow_left₀ (Real.sqrt_nonneg KL_tot) htri 2
+  rw [Real.sq_sqrt hKLtot_nn] at hsq
+  have hKL2_le : Real.sqrt KL₂ ^ 2 ≤ ρ * (κ * (4 : ℝ) ^ (-R₂)) := by
+    by_cases hnn : 0 ≤ KL₂
+    · rw [Real.sq_sqrt hnn]; exact h2
+    · push_neg at hnn
+      rw [Real.sqrt_eq_zero_of_nonpos hnn.le]
+      have hrhs : 0 ≤ ρ * (κ * (4 : ℝ) ^ (-R₂)) :=
+        mul_nonneg hρ.le (mul_nonneg hκ.le (Real.rpow_pos_of_pos (by norm_num : (0 : ℝ) < 4) _).le)
+      linarith
+  exact hsq.trans hKL2_le
+
 end STCQuant.EnergyFlowMorphisms

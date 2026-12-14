@@ -124,9 +124,15 @@ __global__ void stc2_coalesced_gemv_kernel(
                         | ((h16 >> 6) & 64u)
                         | ((h16 >> 7) & 128u);
 
-                    uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[p_word]);
-                    st = (int)((comb >> 8) & 15u);
-                    uint32_t smask = comb & 255u;
+                    // Repo convention (`_build_hom8_tables` / Triton decode):
+                    // tau8 = Gray bits (bit0 XOR bit1); comb low byte = next state,
+                    // high byte = ym sign bits; neg mask = ym XOR bit0 plane.
+                    uint32_t b8 =
+                        ((h16 >> 1) & 1u) | ((h16 >> 2) & 2u) | ((h16 >> 3) & 4u) | ((h16 >> 4) & 8u)
+                        | ((h16 >> 5) & 16u) | ((h16 >> 6) & 32u) | ((h16 >> 7) & 64u) | ((h16 >> 8) & 128u);
+                    uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[p_word ^ b8]);
+                    st = (int)(comb & 255u);
+                    uint32_t smask = (comb >> 8) ^ p_word;
                     int xb = w * 16 + half_i * 8;
 
                     #pragma unroll
@@ -221,9 +227,11 @@ __global__ void stc2_walsh_lut_gemv_kernel(
                         ((h16 >> 1) & 1u) | ((h16 >> 2) & 2u) | ((h16 >> 3) & 4u) | ((h16 >> 4) & 8u)
                         | ((h16 >> 5) & 16u) | ((h16 >> 6) & 32u) | ((h16 >> 7) & 64u) | ((h16 >> 8) & 128u);
 
-                    uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[a8]);
-                    st = (int)((comb >> 8) & 15u);
-                    uint32_t s8 = comb & 255u;
+                    // Repo convention: tau8 = a8 XOR b8; next state = comb low byte;
+                    // neg mask s8 = ym (comb high byte) XOR a8 (see walsh plane derivation).
+                    uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[a8 ^ b8]);
+                    st = (int)(comb & 255u);
+                    uint32_t s8 = (comb >> 8) ^ a8;
 
                     // 4 binary sign planes (computed in 3 XORs, ZERO multiplies!):
                     uint32_t pl0 = s8;

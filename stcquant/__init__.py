@@ -54,3 +54,11 @@ from .fused_attention import (
     TURBO_UNIVERSAL_MAGS_2B,
     build_minimax_2sym_table,
 )
+from .auto_compress import (
+    STC2WalshLinear,
+    absorb_residual_q_butterfly,
+    apply_q_butterfly,
+    auto_compress_causal_lm,
+    ldlq_pack_stc2_walsh,
+    solve_global_kl_waterfilling,
+)
