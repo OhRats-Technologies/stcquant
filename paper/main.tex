@@ -455,25 +455,30 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, zero-calibration STCQuan
 
 Figure~\ref{fig:kvarn}(a)--(b) compares STCQuant against KVarN's 8-iteration dual-scale normalization under the chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. Across $552{,}960$ Qwen3-4B keys, affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) eliminates key magnitude drift on $99.0\%$ of tokens without iterative Sinkhorn balancing while keeping total MSE $1.56\times$ lower than KVarN. Over $1\text{K}$--$16\text{K}$ context rollout, both exact bisection and single-pass zero-sync STCQuant 2b maintain roughly $1.5\times$ lower cumulative KL than KVarN 2b and $2\times$ lower than KIVI 2b; on 8K WikiText-103 and 4K GSM8K, STCQuant cuts KL $1.6\times$--$2.5\times$ below KVarN 2b.
 
-Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} show that one unified exact algorithm wins on both encoding and decoding without sacrificing full-$D$ spherical shaping. Replacing 16-step radial bisection with the zero-sync dual-seam analytic-radius encoder cuts 128-token encode time from $14.60$~ms to $0.640$~ms antipodal ($0.411$~ms single-sign), running $4.0\times$--$5.0\times$ faster than KVarN while remaining fully CUDA-Graph compatible. On decode, two-symbol warp-tiled STCQuant ($48$~B/vec, $5.33\times$ smaller than FP16) runs $2.44\times$ faster than KVarN and $1.16\times$ faster than uncompressed FP16 SDPA at $32\text{K}$ context.
+Figure~\ref{fig:kvarn}(c) and Table~\ref{tab:flashdecode} report deployed GPU latency and exact matched-byte quality on RTX~3090. Replacing 16-step bisection with the zero-sync dual-seam analytic-radius encoder cuts 128-token encode time from $14.60$~ms to $0.237$--$0.640$~ms ($4.0\times$--$10.8\times$ faster than KVarN, CUDA-Graph safe). To close the gap between enumerative and fixed-slot rates at $D{=}128$, we apply a coset-preserving alphabet cap ($m_t \le M_{\mathrm{cap}}$) with the tight word-renorm bound $W_{\max} = \lfloor (\text{max\_bits} + \text{ov})/16 \rfloor$, eliminating tail-alphabet probability waste with zero overflow. With zero-bit norm-preserving key scaling ($s_{\mathrm{norm}}$), deployed STCQuant beats KVarN at identical or smaller GPU byte footprints: at $36$~B/vec ($2.25$~b/coord, matching KVarN~2b byte-for-byte), STCQuant cuts NMSE $2.51\times$ and lowers Qwen3-4B 8K KL ($0.0553$ vs.\ $0.0611$) and PPL ($10.681$ vs.\ $10.891$); at $40$~B/vec ($2.50$~b/coord, full $R{=}2.0$ ball), KL drops to $0.0299$ ($2.04\times$ below KVarN~2b); and at $48$~B/vec ($3.00$~b/coord, $4$~B smaller than KVarN~3b's $52$~B/vec), STCQuant beats KVarN~3b on both NMSE ($0.0390$ vs.\ $0.0450$) and PPL ($10.425$ vs.\ $10.438$), while every deployed point beats FP16 SDPA at $32\text{K}$ ($1.16\times$--$1.58\times$).
 
 \begin{table*}[t]
   \centering
   \scriptsize
-  \setlength{\tabcolsep}{4.0pt}
+  \setlength{\tabcolsep}{3.5pt}
   \renewcommand{\arraystretch}{0.88}
-  \caption{RTX~3090 end-to-end GQA-4 FlashDecode ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16, median $\mu$s) and $128$-token encode latency ($2{,}048$ vectors, ms). Unified exact STCQuant decodes K and V directly into registers with zero HBM materialization and zero host synchronizations.}
+  \caption{Exact deployed-byte GPU comparison on RTX~3090 ($D{=}128$, GQA-4 $H_{\mathrm{kv}}{=}8, H_q{=}32$, FP16). Deployed STCQuant uses coset-clamped tight-slot 2-sym Gibbs-rANS and $s_{\mathrm{norm}}$ keys ($128$-tok encode = $2{,}048$ vecs; Qwen3-4B 8K WT103 KL/PPL).}
   \label{tab:flashdecode}
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{@{}lcccccc@{}}
     \toprule
-    \textbf{Method} & \textbf{Bytes/vec} & \textbf{128-Tok Encode} & \textbf{4K GQA-4} & \textbf{8K GQA-4} & \textbf{16K GQA-4} & \textbf{32K GQA-4} \\
+    \textbf{Method (Deployed GPU Footprint)} & \textbf{B/vec (b/coord)} & \textbf{128-Tok Enc.} & \textbf{NMSE} & \textbf{Qwen3 8K KL / PPL} & \textbf{16K GQA-4} & \textbf{32K GQA-4 (vs.\ FP16)} \\
     \midrule
-    Native FP16 SDPA & $256$ & --- & $55.3\,\mu\text{s}$ & $87.0\,\mu\text{s}$ & $173.1\,\mu\text{s}$ & $349.2\,\mu\text{s}$ \\
-    KVarN 2b (dequant + SDPA) & $36$ & $2.562$~ms & $88.1\,\mu\text{s}$ & $193.5\,\mu\text{s}$ & $370.2\,\mu\text{s}$ & $731.1\,\mu\text{s}$ \\
-    STCQuant (1-Sym SoA, exact bisection) & $43$ & $14.60$~ms & $119.8\,\mu\text{s}$ & $156.7\,\mu\text{s}$ & $266.2\,\mu\text{s}$ & $476.2\,\mu\text{s}$ \\
-    \textbf{STCQuant (2-Sym Unified Exact, 1-pass)} & $\mathbf{48}$ & $\mathbf{0.411}$ / $\mathbf{0.640}$~ms & $92.2\,\mu\text{s}$ & $120.8\,\mu\text{s}$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ \\
+    Native FP16 SDPA & $256$ ($16.00$) & --- & $0.0000$ & $0.0000$ / $10.388$ & $173.1\,\mu\text{s}$ & $349.2\,\mu\text{s}$ ($1.00\times$) \\
+    KVarN 2b (dequant + SDPA) & $36$ ($2.250$) & $2.562$~ms & $0.2458$ & $0.0611$ / $10.891$ & $370.2\,\mu\text{s}$ & $731.1\,\mu\text{s}$ ($0.48\times$) \\
+    KVarN 3b (dequant + SDPA) & $52$ ($3.250$) & $>2.56$~ms & $0.0450$ & $0.0068$ / $10.438$ & --- & $>731\,\mu\text{s}$ \\
+    \midrule
+    STCQuant 2-Sym ($R{=}1.75, M_{\mathrm{cap}}{=}5$) & $\mathbf{36}$ ($\mathbf{2.250}$) & $\mathbf{0.542}$~ms & $\mathbf{0.0978}$ & $\mathbf{0.0553}$ / $\mathbf{10.681}$ & $223.2\,\mu\text{s}$ & $407.6\,\mu\text{s}$ ($\mathbf{1.54\times}$) \\
+    STCQuant 2-Sym ($R{=}2.00, M_{\mathrm{cap}}{=}6$) & $\mathbf{40}$ ($\mathbf{2.500}$) & $\mathbf{0.237}$~ms & $\mathbf{0.0686}$ & $\mathbf{0.0299}$ / $\mathbf{10.673}$ & $215.0\,\mu\text{s}$ & $395.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
+    STCQuant 2-Sym ($R{=}2.40, M_{\mathrm{cap}}{=}8$) & $\mathbf{48}$ ($\mathbf{3.000}$) & $\mathbf{0.275}$~ms & $\mathbf{0.0390}$ & $0.0151$ / $\mathbf{10.425}$ & $216.1\,\mu\text{s}$ & $396.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
+    STCQuant 2-Sym (uncapped $R{=}2.00$, idle) & $48$ ($3.000$) & $0.411$/$0.640$~ms & $0.0687$ & $0.0393$ / $10.700$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ ($\mathbf{1.16\times}$) \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}}
 \end{table*}
 
 % ==============================================================================

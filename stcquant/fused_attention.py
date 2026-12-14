@@ -54,10 +54,11 @@ def build_minimax_2sym_table(
     q_bits: int = 11,
     b_bits: int = 16,
     l_bits: int = 16,
+    m_cap: int | None = None,
 ) -> dict:
     """
     Build an exact minimax worst-case 2-symbol 16-bit word-renormalized Gibbs-rANS table
-    for all feasible magnitude pairs `(a, b)` with `tri(a) + tri(b) <= K_max`.
+    for all feasible magnitude pairs `(a, b)` with `tri(a) + tri(b) <= K_max` and `a, b <= M_max`.
     Requires `Q | B` and `B | L` (matching `rans_word_renorm_enc` / `rans_word_renorm_dec`).
     """
     Q = 1 << q_bits
@@ -71,6 +72,8 @@ def build_minimax_2sym_table(
     ref1 = GibbsRANSCodec(D=D, K_max=K_max, nu=6, q_bits=12, l_bits=16, device="cpu")
     beta = float(ref1.beta)
     M_max = int(math.floor((math.sqrt(1 + 8 * K_max) - 1) / 2))
+    if m_cap is not None:
+        M_max = min(M_max, int(m_cap))
     if M_max >= 32:
         raise ValueError(f"5-bit symbol packing requires M_max < 32, got M_max={M_max} (K_max={K_max}).")
 
@@ -169,7 +172,8 @@ def build_minimax_2sym_table(
     exact_max_bits = float(np.max(dp))
     overhead = (D // 2) * math.log2(1.0 + Q / L)
     # Exact bound from rans_fixed_slot_capacity: L * B^W <= x_final * B^W <= L * (1 + Q/L)^(D/2) * prod(Q/f)
-    max_emit_u16 = int(math.floor((exact_max_bits + overhead) / b_bits)) + 1
+    # Since x_final >= L, B^W <= 2^(exact_max_bits + overhead), so W <= floor((exact_max_bits + overhead) / b_bits).
+    max_emit_u16 = int(math.floor((exact_max_bits + overhead) / b_bits))
 
     C = np.zeros(n_sym, dtype=np.int64)
     C[1:] = np.cumsum(f[:-1])
@@ -822,15 +826,25 @@ def _generate_exact_cstar_wava_s16_kernels():
     out_dst = [[int(next_s[s, 0]), int(next_s[s, 1])] for s in range(16)]
     out_c = [[int(next_c[s, 0]), int(next_c[s, 1])] for s in range(16)]
 
-    def emit_fwd_step(indent: str, t_expr: str, save_bp: bool, y_row_var: str, bp_col_var: str):
+    def emit_fwd_step(indent: str, t_expr: str, save_bp: bool, y_row_var: str, bp_col_var: str, clamp_u: bool = False):
         out = [
             f"{indent}y = tl.load(Y_ptr + {y_row_var} * D + ({t_expr}), mask=rmask, other=0.0)",
             f"{indent}z = y * alpha",
-            f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
-            f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
-            f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
-            f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
         ]
+        if clamp_u:
+            out.extend([
+                f"{indent}u0 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5, U0_LO), U0_HI); d0 = (z - u0) * (z - u0)",
+                f"{indent}u1 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5, U1_LO), U1_HI); d1 = (z - u1) * (z - u1)",
+                f"{indent}u2 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5, U2_LO), U2_HI); d2 = (z - u2) * (z - u2)",
+                f"{indent}u3 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5, U3_LO), U3_HI); d3 = (z - u3) * (z - u3)",
+            ])
+        else:
+            out.extend([
+                f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
+                f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
+                f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
+                f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
+            ])
         if save_bp:
             out.append(f"{indent}bp_bits = tl.zeros([BLOCK_N], dtype=tl.uint32)")
         for sp in range(16):
@@ -847,15 +861,25 @@ def _generate_exact_cstar_wava_s16_kernels():
             out.append(f"{indent}tl.store(BP_ptr + ({t_expr}) * BP_STRIDE + {bp_col_var}, bp_bits.to(tl.uint16), mask=rmask)")
         return out
 
-    def emit_bwd_step(indent: str, t_expr: str, y_row_var: str):
+    def emit_bwd_step(indent: str, t_expr: str, y_row_var: str, clamp_u: bool = False):
         out = [
             f"{indent}y = tl.load(Y_ptr + {y_row_var} * D + ({t_expr}), mask=rmask, other=0.0)",
             f"{indent}z = y * alpha",
-            f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
-            f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
-            f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
-            f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
         ]
+        if clamp_u:
+            out.extend([
+                f"{indent}u0 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5, U0_LO), U0_HI); d0 = (z - u0) * (z - u0)",
+                f"{indent}u1 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5, U1_LO), U1_HI); d1 = (z - u1) * (z - u1)",
+                f"{indent}u2 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5, U2_LO), U2_HI); d2 = (z - u2) * (z - u2)",
+                f"{indent}u3 = tl.minimum(tl.maximum(4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5, U3_LO), U3_HI); d3 = (z - u3) * (z - u3)",
+            ])
+        else:
+            out.extend([
+                f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
+                f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
+                f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
+                f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
+            ])
         for s in range(16):
             d0s, d1s = out_dst[s]
             cs0, cs1 = out_c[s]
@@ -983,6 +1007,10 @@ def _generate_exact_cstar_wava_s16_kernels():
         "def stcquant_exact_cstar_s16_zerosync_kernel(",
         "    Y_ptr, M_BEST_ptr, M_TRY_ptr, K_OUT_ptr, SCALE_OUT_ptr, P1_OK_ptr, BP_ptr,",
         "    N, K_MAX: tl.constexpr, GAMMA1, R_MAX, SIGMA_K, MU,",
+        "    U0_LO: tl.constexpr, U0_HI: tl.constexpr,",
+        "    U1_LO: tl.constexpr, U1_HI: tl.constexpr,",
+        "    U2_LO: tl.constexpr, U2_HI: tl.constexpr,",
+        "    U3_LO: tl.constexpr, U3_HI: tl.constexpr,",
         "    ANTIPODAL: tl.constexpr, MU_IS_ZERO: tl.constexpr, MU_IS_INF: tl.constexpr,",
         "    D: tl.constexpr, WARMUP: tl.constexpr, BLOCK_N: tl.constexpr,",
         "):",
@@ -1027,18 +1055,18 @@ def _generate_exact_cstar_wava_s16_kernels():
     for s in range(16):
         zs.append(f"            c{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
     zs.append("            for w in range(0, WARMUP):")
-    zs.extend(emit_fwd_step("                ", "D - WARMUP + w", save_bp=False, y_row_var="row", bp_col_var="row"))
+    zs.extend(emit_fwd_step("                ", "D - WARMUP + w", save_bp=False, y_row_var="row", bp_col_var="row", clamp_u=True))
     for s in range(16):
         zs.append(f"            b{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
     zs.append("            for w in range(0, WARMUP):")
-    zs.extend(emit_bwd_step("                ", "WARMUP - 1 - w", y_row_var="row"))
+    zs.extend(emit_bwd_step("                ", "WARMUP - 1 - w", y_row_var="row", clamp_u=True))
     zs.append("            bc = c0 + b0; s_pin = tl.zeros([BLOCK_N], dtype=tl.int32)")
     for s in range(1, 16):
         zs.append(f"            ts = c{s} + b{s}; btk = ts < bc; bc = tl.where(btk, ts, bc); s_pin = tl.where(btk, {s}, s_pin)")
     for s in range(16):
         zs.append(f"            c{s} = tl.where(s_pin == {s}, 0.0, 1.0e20)")
     zs.append("            for t in range(0, D):")
-    zs.extend(emit_fwd_step("                ", "t", save_bp=True, y_row_var="row", bp_col_var="row"))
+    zs.extend(emit_fwd_step("                ", "t", save_bp=True, y_row_var="row", bp_col_var="row", clamp_u=True))
     zs.append("            cur = s_pin")
     zs.append("            k_acc = tl.zeros([BLOCK_N], dtype=tl.int32)")
     zs.append("            dot_acc = tl.zeros([BLOCK_N], dtype=tl.float32)")
@@ -1058,7 +1086,10 @@ def _generate_exact_cstar_wava_s16_kernels():
         zs.append(f"                coset = tl.where(is_s, tl.where(k_bit != 0, {cs1}, {cs0}), coset)")
     zs.extend([
         "                off = coset.to(tl.float32) + 0.5",
-        "                u = 4.0 * tl.floor((z - off) * 0.25 + 0.5) + off",
+        "                u_raw = 4.0 * tl.floor((z - off) * 0.25 + 0.5) + off",
+        "                u_lo = tl.where(coset == 0, U0_LO, tl.where(coset == 1, U1_LO, tl.where(coset == 2, U2_LO, U3_LO)))",
+        "                u_hi = tl.where(coset == 0, U0_HI, tl.where(coset == 1, U1_HI, tl.where(coset == 2, U2_HI, U3_HI)))",
+        "                u = tl.minimum(tl.maximum(u_raw, u_lo), u_hi)",
         "                m = tl.floor(tl.abs(u)).to(tl.int32)",
         "                if phase == 0:",
         "                    tl.store(M_BEST_ptr + row * D + t, m.to(tl.int16), mask=rmask)",
@@ -1098,7 +1129,7 @@ def _generate_exact_cstar_wava_s16_kernels():
         "    tl.store(SCALE_OUT_ptr + row, sc_out.to(tl.float16), mask=rmask)",
         "    tl.store(P1_OK_ptr + row, p1_ok.to(tl.int8), mask=rmask)",
     ])
-    mod_zs = _load_generated_triton_module("stcquant_exact_cstar_s16_zs_gen", "stcquant_exact_cstar_s16_zs_gen.py", "\n".join(zs))
+    mod_zs = _load_generated_triton_module("stcquant_exact_cstar_s16_zs_v2_gen", "stcquant_exact_cstar_s16_zs_v2_gen.py", "\n".join(zs))
     return (
         mod.stcquant_exact_cstar_s16_wava_kernel,
         mod.stcquant_exact_cstar_s16_wava_indexed_kernel,
@@ -1129,18 +1160,33 @@ class STCQuant2SymCodec:
     and Zero-Materialization GQA FlashDecode (beats FP16 SDPA at 16K-32K on RTX 3090).
     """
 
-    def __init__(self, D: int = 128, rate_bpe: float = 2.0, nu: int = 6, q_bits: int = 11, device: str = "cuda"):
+    def __init__(
+        self,
+        D: int = 128,
+        rate_bpe: float = 2.0,
+        nu: int = 6,
+        q_bits: int = 11,
+        m_cap: int | None = None,
+        device: str = "cuda",
+    ):
         assert D % 8 == 0
         self.D = D
         self.rate_bpe = rate_bpe
         self.nu = nu
         self.device = torch.device(device)
         self.K_max, self.exact_rate = find_kmax_for_rate(D, rate_bpe)
-        tbl = build_minimax_2sym_table(D, self.K_max, q_bits=q_bits, b_bits=16, l_bits=16)
+        tbl = build_minimax_2sym_table(D, self.K_max, q_bits=q_bits, b_bits=16, l_bits=16, m_cap=m_cap)
         self.tbl = tbl
         self.q_bits = tbl["q_bits"]
         self.L = tbl["L"]
         self.M_max = tbl["M_max"]
+        self._coset_bounds = tuple(
+            (
+                float(4 * math.ceil((-self.M_max - 0.5 - (c + 0.5)) / 4.0) + (c + 0.5)),
+                float(4 * math.floor((self.M_max + 0.5 - (c + 0.5)) / 4.0) + (c + 0.5)),
+            )
+            for c in range(4)
+        )
         self.hdr_u16 = tbl["hdr_u16"]
         self.slot_u16 = tbl["slot_u16"]
         self.slot_bytes = tbl["slot_bytes"]
@@ -1239,6 +1285,7 @@ class STCQuant2SymCodec:
 
         bn = 32
         sigma_k = 0.5 * math.sqrt(2.0 * D)
+        (u0_lo, u0_hi), (u1_lo, u1_hi), (u2_lo, u2_hi), (u3_lo, u3_hi) = self._coset_bounds
         k_zs[(triton.cdiv(N, bn),)](
             Y, m_best, m_try, k_best, scales_buf, p1_ok, bp_buf,
             N,
@@ -1247,6 +1294,10 @@ class STCQuant2SymCodec:
             R_MAX=r_max,
             SIGMA_K=sigma_k,
             MU=0.0 if (mu == 0.0 or math.isinf(mu)) else float(mu),
+            U0_LO=u0_lo, U0_HI=u0_hi,
+            U1_LO=u1_lo, U1_HI=u1_hi,
+            U2_LO=u2_lo, U2_HI=u2_hi,
+            U3_LO=u3_lo, U3_HI=u3_hi,
             ANTIPODAL=antipodal,
             MU_IS_ZERO=(mu == 0.0),
             MU_IS_INF=math.isinf(mu),
