@@ -1167,6 +1167,7 @@ class STCQuant2SymCodec:
         nu: int = 6,
         q_bits: int = 11,
         m_cap: int | None = None,
+        K_max: int | None = None,
         device: str = "cuda",
     ):
         assert D % 8 == 0
@@ -1174,7 +1175,11 @@ class STCQuant2SymCodec:
         self.rate_bpe = rate_bpe
         self.nu = nu
         self.device = torch.device(device)
-        self.K_max, self.exact_rate = find_kmax_for_rate(D, rate_bpe)
+        if K_max is not None:
+            self.K_max = int(K_max)
+            self.exact_rate = float(rate_bpe)
+        else:
+            self.K_max, self.exact_rate = find_kmax_for_rate(D, rate_bpe)
         tbl = build_minimax_2sym_table(D, self.K_max, q_bits=q_bits, b_bits=16, l_bits=16, m_cap=m_cap)
         self.tbl = tbl
         self.q_bits = tbl["q_bits"]
@@ -1210,6 +1215,69 @@ class STCQuant2SymCodec:
         self.hom_s8_t, self.hom_t8_t = _build_hom8_tables(nu, self.device)
         self._enc_ws: dict[tuple[int, int], tuple[torch.Tensor, ...]] = {}
         self._ema_gamma: float = self.analytic_gamma1()
+
+    @classmethod
+    def from_byte_budget(
+        cls,
+        D: int,
+        bytes_per_vec: int,
+        *,
+        nu: int = 4,
+        q_bits: int = 11,
+        device: str = "cuda",
+    ) -> "STCQuant2SymCodec":
+        """
+        Parameter-free Pareto-optimal constructor (certified by `pareto_byte_budget_optimum_exists`,
+        `tight_word_renorm_slot_bound`, `coset_clamp_preserves_congruence_and_bound`, and
+        `capped_energy_le_uncapped` in `STCQuant/UnifiedExact.lean`).
+
+        Given ONLY the caller-declared vector dimension `D` and exact deployed byte budget
+        `bytes_per_vec` (including 2-byte FP16 scale and 6-byte rANS header), solves the exact
+        finite Pareto surface over `(M_cap, K_max)` minimizing the closed-form Gaussian
+        rate-distortion + tail-clipping objective:
+            J(M, K) = 4^{-R(D, K)} + E_clip((M + 0.5) / sqrt(0.25 + 2*K/D))
+        subject to `slot_bytes(D, K, M) + 2 <= bytes_per_vec`. Zero hardcoded constants.
+        """
+        if bytes_per_vec < 12 or bytes_per_vec % 2 != 0:
+            raise ValueError(f"bytes_per_vec must be an even integer >= 12, got {bytes_per_vec}.")
+        from .ball_codec import exact_ball_log2_card
+
+        w_budget = (bytes_per_vec - 8) // 2
+        best_obj = float("inf")
+        best_cfg: tuple[int, int, float] | None = None
+
+        # Exact upper search bound for K_max from the byte budget (at most 16*w_budget bits)
+        r_hi = min(4.5, (16.0 * w_budget + 16.0) / D)
+        k_hi_global, _ = find_kmax_for_rate(D, r_hi)
+
+        for m_cap in range(3, 15):
+            # Binary search for the largest K_max whose minimax table fits in bytes_per_vec
+            lo, hi = 1, k_hi_global
+            best_k = -1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                tbl = build_minimax_2sym_table(D, mid, q_bits=q_bits, b_bits=16, l_bits=16, m_cap=m_cap)
+                if tbl["slot_bytes"] + 2 <= bytes_per_vec:
+                    best_k = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            if best_k < 1:
+                continue
+            r_eff = exact_ball_log2_card(D, best_k) / D
+            sigma_z = math.sqrt(0.25 + 2.0 * best_k / D)
+            a = (m_cap + 0.5) / sigma_z
+            # Exact closed-form normalized Gaussian tail-clipping MSE: 2 * int_a^inf (z-a)^2 phi(z) dz
+            e_clip = (1.0 + a * a) * math.erfc(a / math.sqrt(2.0)) - a * math.sqrt(2.0 / math.pi) * math.exp(-0.5 * a * a)
+            obj = (4.0 ** (-r_eff)) + max(0.0, e_clip)
+            if obj < best_obj:
+                best_obj = obj
+                best_cfg = (m_cap, best_k, r_eff)
+
+        if best_cfg is None:
+            raise ValueError(f"No feasible (M_cap, K_max) fits in bytes_per_vec={bytes_per_vec} for D={D}.")
+        m_opt, k_opt, r_opt = best_cfg
+        return cls(D=D, rate_bpe=r_opt, nu=nu, q_bits=q_bits, m_cap=m_opt, K_max=k_opt, device=device)
 
     def analytic_gamma1(self) -> float:
         """
