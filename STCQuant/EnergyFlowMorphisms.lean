@@ -747,4 +747,138 @@ theorem spec_acceptance_of_kl {α c₁ κ R KL : ℝ}
   rw [e] at hmul
   linarith
 
+/-! ### 10. Mixed-Bit Allocation: 1-Bit Sign Stage + Residual vs Direct Coding -/
+
+/-- Per-coordinate identity for the 1-bit sign code: with `s = boolSign (x < 0)`,
+`(x - α·s)² = (|x| - α)²` exactly (the signed error depends only on `|x|`). -/
+lemma onebit_term_eq (x α : ℝ) :
+    (x - α * boolSign (decide (x < 0))) ^ 2 = (|x| - α) ^ 2 := by
+  by_cases h : x < 0
+  · have hs : boolSign (decide (x < 0)) = -1 := by simp [h, boolSign]
+    rw [hs, abs_of_neg h]; ring
+  · have hs : boolSign (decide (x < 0)) = 1 := by simp [h, boolSign]
+    rw [hs, abs_of_nonneg (not_lt.mp h)]; ring
+
+/-- **1-bit sign-code distortion expansion**: coding each coordinate by
+`α·boolSign(xᵢ)` (one bit per coordinate plus a shared scale `α`) incurs squared
+error `‖x‖² - 2α·∑|xᵢ| + d·α²`, where `d` is the dimension. -/
+theorem onebit_sign_distortion_expand {ι : Type*} [Fintype ι] (x : ι → ℝ) (α : ℝ) :
+    (∑ i, (x i - α * boolSign (decide (x i < 0))) ^ 2) =
+      (∑ i, (x i) ^ 2) - 2 * α * (∑ i, |x i|) + (Fintype.card ι : ℝ) * α ^ 2 := by
+  have hterm : ∀ i : ι, (x i - α * boolSign (decide (x i < 0))) ^ 2 =
+      (x i) ^ 2 - 2 * α * |x i| + α ^ 2 := by
+    intro i
+    rw [onebit_term_eq]
+    have hsq : |x i| ^ 2 = (x i) ^ 2 := sq_abs _
+    linear_combination hsq
+  simp_rw [hterm, Finset.sum_add_distrib, Finset.sum_sub_distrib, Finset.mul_sum,
+    Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
+
+/-- **Optimal 1-bit sign scale**: the distortion-optimal shared scale is
+`α* = (∑|xᵢ|)/d`, with distortion `‖x‖² - (∑|xᵢ|)²/d`. The relative distortion
+factor of the optimal 1-bit stage is therefore
+`δ₁(x) = 1 - (∑|xᵢ|)² / (d·‖x‖²)` (for isotropic Gaussian `x`, classicaly
+`δ₁ = 1 - 2/π ≈ 0.363`; that expectation is cited, not formalized here). -/
+theorem onebit_sign_optimal {ι : Type*} [Fintype ι] (x : ι → ℝ) (α : ℝ)
+    (hd : (0 : ℝ) < Fintype.card ι) :
+    (∑ i, (x i - ((∑ j, |x j|) / (Fintype.card ι : ℝ)) *
+      boolSign (decide (x i < 0))) ^ 2) ≤
+      ∑ i, (x i - α * boolSign (decide (x i < 0))) ^ 2 := by
+  rw [onebit_sign_distortion_expand, onebit_sign_distortion_expand]
+  have hdne : (Fintype.card ι : ℝ) ≠ 0 := hd.ne'
+  have hstar : (Fintype.card ι : ℝ) * ((∑ j, |x j|) / (Fintype.card ι : ℝ)) = ∑ j, |x j| :=
+    mul_div_cancel₀ _ hdne
+  have hdiff : (0 : ℝ) ≤ (Fintype.card ι : ℝ) *
+      (α - (∑ j, |x j|) / (Fintype.card ι : ℝ)) ^ 2 :=
+    mul_nonneg hd.le (sq_nonneg _)
+  have hexp : (Fintype.card ι : ℝ) * (α - (∑ j, |x j|) / (Fintype.card ι : ℝ)) ^ 2 =
+      (Fintype.card ι : ℝ) * α ^ 2 - 2 * α * (∑ j, |x j|) +
+        (∑ j, |x j|) ^ 2 / (Fintype.card ι : ℝ) := by
+    field_simp
+    nlinarith [hstar]
+  have e2 : (Fintype.card ι : ℝ) * ((∑ j, |x j|) / (Fintype.card ι : ℝ)) ^ 2 =
+      (∑ j, |x j|) ^ 2 / (Fintype.card ι : ℝ) := by
+    field_simp
+  have e3 : 2 * ((∑ j, |x j|) / (Fintype.card ι : ℝ)) * (∑ j, |x j|) =
+      2 * ((∑ j, |x j|) ^ 2 / (Fintype.card ι : ℝ)) := by
+    field_simp
+  rw [e2, e3]
+  linarith [hdiff, hexp]
+
+/-- **Successive-refinement invariance (ideal codes)**: when the first stage is
+itself rate-distortion ideal (`δ₁ = 4^{-R₁}`) and the residual code factor equals
+the direct code factor, two-stage residual coding at total rate `R₁ + R₂` achieves
+exactly the direct distortion. Any residual advantage must therefore come from
+code-factor differences (`δ₁·4^{R₁}` vs the direct factor), quantified next. -/
+theorem successive_refinement_eq {σ2 c R₁ R₂ : ℝ} :
+    (4 : ℝ) ^ (-R₁) * c * (4 : ℝ) ^ (-R₂) * σ2 = c * (4 : ℝ) ^ (-(R₁ + R₂)) * σ2 := by
+  have hsplit : (4 : ℝ) ^ (-(R₁ + R₂)) = (4 : ℝ) ^ (-R₁) * (4 : ℝ) ^ (-R₂) := by
+    rw [← Real.rpow_add (by norm_num : (0 : ℝ) < 4)]; congr 1; ring
+  rw [hsplit]; ring
+
+/-- **Residual-vs-direct dominance criterion (exact)**: two-stage coding with
+first-stage distortion factor `δ₁` at rate `R₁` and a residual code of factor
+`c₂` at rate `R₂` beats direct coding with factor `c_dir` at total rate
+`R₁ + R₂` (same signal energy `σ2 > 0`) iff `δ₁ · c₂ · 4^{R₁} < c_dir`.
+Instantiated at the optimal 1-bit sign stage (`R₁ = 1`, Gaussian factor
+`δ₁ = 1 - 2/π`), residual coding wins iff `c_dir / c₂ > 4·δ₁ ≈ 1.45`: with
+near-Shannon direct codes (`c_dir ≈ c₂ ≈ 1.02` for spherical trellis codes)
+direct coding strictly dominates; residual coding wins only when the first
+stage is cheaper than 1 bit/coordinate (e.g. sparse support, Morphism A) or
+the direct code factor at the operating rate is large. -/
+theorem residual_vs_direct_iff {σ2 c_dir c₂ δ₁ R₁ R₂ : ℝ} (hσ : 0 < σ2) :
+    δ₁ * c₂ * (4 : ℝ) ^ (-R₂) * σ2 < c_dir * (4 : ℝ) ^ (-(R₁ + R₂)) * σ2 ↔
+      δ₁ * c₂ * (4 : ℝ) ^ (R₁) < c_dir := by
+  have hsplit : (4 : ℝ) ^ (-(R₁ + R₂)) = (4 : ℝ) ^ (-R₁) * (4 : ℝ) ^ (-R₂) := by
+    rw [← Real.rpow_add (by norm_num : (0 : ℝ) < 4)]; congr 1; ring
+  have hA : (0 : ℝ) < (4 : ℝ) ^ (-R₂) * σ2 :=
+    mul_pos (Real.rpow_pos_of_pos (by norm_num) _) hσ
+  have eL : δ₁ * c₂ * (4 : ℝ) ^ (-R₂) * σ2 = (δ₁ * c₂) * ((4 : ℝ) ^ (-R₂) * σ2) := by ring
+  have eR : c_dir * ((4 : ℝ) ^ (-R₁) * (4 : ℝ) ^ (-R₂)) * σ2 =
+      (c_dir * (4 : ℝ) ^ (-R₁)) * ((4 : ℝ) ^ (-R₂) * σ2) := by ring
+  rw [hsplit, eL, eR]
+  have hB : (0 : ℝ) < (4 : ℝ) ^ (R₁) := Real.rpow_pos_of_pos (by norm_num) _
+  have hB' : (0 : ℝ) < (4 : ℝ) ^ (-R₁) := Real.rpow_pos_of_pos (by norm_num) _
+  have e1 : (c_dir * (4 : ℝ) ^ (-R₁)) * (4 : ℝ) ^ (R₁) = c_dir := by
+    calc (c_dir * (4 : ℝ) ^ (-R₁)) * (4 : ℝ) ^ (R₁)
+        = c_dir * ((4 : ℝ) ^ (-R₁) * (4 : ℝ) ^ (R₁)) := by ring
+      _ = c_dir * (4 : ℝ) ^ (-R₁ + R₁) := by rw [← Real.rpow_add (by norm_num : (0 : ℝ) < 4)]
+      _ = c_dir := by simp
+  have e2 : (δ₁ * c₂ * (4 : ℝ) ^ (R₁)) * (4 : ℝ) ^ (-R₁) = δ₁ * c₂ := by
+    calc (δ₁ * c₂ * (4 : ℝ) ^ (R₁)) * (4 : ℝ) ^ (-R₁)
+        = (δ₁ * c₂) * ((4 : ℝ) ^ (R₁) * (4 : ℝ) ^ (-R₁)) := by ring
+      _ = (δ₁ * c₂) * (4 : ℝ) ^ (R₁ + -R₁) := by rw [← Real.rpow_add (by norm_num : (0 : ℝ) < 4)]
+      _ = δ₁ * c₂ := by simp
+  constructor
+  · intro h
+    have hlt : δ₁ * c₂ < c_dir * (4 : ℝ) ^ (-R₁) := by
+      by_contra hc
+      push_neg at hc
+      have hle := mul_le_mul_of_nonneg_right hc hA.le
+      linarith
+    have h2 := mul_lt_mul_of_pos_right hlt hB
+    rwa [e1] at h2
+  · intro h
+    have hlt : δ₁ * c₂ < c_dir * (4 : ℝ) ^ (-R₁) := by
+      have h2 := mul_lt_mul_of_pos_right h hB'
+      rwa [e2] at h2
+    exact mul_lt_mul_of_pos_right hlt hA
+
+/-- **1-bit-stage residual criterion (combined)**: with the optimal 1-bit sign
+stage on a specific vector `x` (relative factor
+`δ₁(x) = 1 - (∑|xᵢ|)²/(d·‖x‖²)` from `onebit_sign_optimal`), residual coding at
+residual rate `R₂` beats direct coding at total rate `1 + R₂` iff
+`δ₁(x) · c₂ · 4 < c_dir`. -/
+theorem onebit_residual_vs_direct {ι : Type*} [Fintype ι] (x : ι → ℝ)
+    (hx : 0 < ∑ i, (x i) ^ 2) {c_dir c₂ R₂ : ℝ} :
+    (1 - (∑ i, |x i|) ^ 2 / ((Fintype.card ι : ℝ) * (∑ i, (x i) ^ 2))) * c₂ *
+        (4 : ℝ) ^ (-R₂) * (∑ i, (x i) ^ 2) <
+      c_dir * (4 : ℝ) ^ (-(1 + R₂)) * (∑ i, (x i) ^ 2) ↔
+    (1 - (∑ i, |x i|) ^ 2 / ((Fintype.card ι : ℝ) * (∑ i, (x i) ^ 2))) * c₂ * 4 < c_dir := by
+  have h := residual_vs_direct_iff (σ2 := ∑ i, (x i) ^ 2)
+    (c_dir := c_dir) (c₂ := c₂)
+    (δ₁ := 1 - (∑ i, |x i|) ^ 2 / ((Fintype.card ι : ℝ) * (∑ i, (x i) ^ 2)))
+    (R₁ := 1) (R₂ := R₂) hx
+  simpa using h
+
 end STCQuant.EnergyFlowMorphisms

@@ -75,6 +75,8 @@ All statements above are machine-checked in Lean 4 with zero `sorry`s and standa
 | `spec_expected_tokens_eq`, `spec_expected_mono`, `spec_expected_bounds` | Sec. 9 (Speculative Decoding) | Expected tokens per cycle geometric form `(1 - α^(k+1))/(1 - α)`, monotone in `α`, bounded in `[1, k+1]` |
 | `spec_speedup_mono`, `spec_optimal_depth_exists` | Sec. 9 (Speculative Decoding) | Speedup `E(α,k)/(k·c+1)` monotone in `α`; an optimal finite draft depth `k ≤ K` exists |
 | `spec_acceptance_of_kl` | Sec. 9 (Speculative Decoding) | Conditional acceptance bound `α ≥ 1 - c₁√κ·2^{-R}` from the measured `1 - α ≤ c₁√KL` law (hypothesis) plus the KL wall |
+| `onebit_term_eq`, `onebit_sign_distortion_expand`, `onebit_sign_optimal` | Sec. 10 (Mixed-Bit Allocation) | Exact 1-bit sign-code distortion identity and optimal scale `α* = (∑|xᵢ|)/d`; relative factor `δ₁(x) = 1 - (∑|xᵢ|)²/(d‖x‖²)` |
+| `successive_refinement_eq`, `residual_vs_direct_iff`, `onebit_residual_vs_direct` | Sec. 10 (Mixed-Bit Allocation) | Ideal successive refinement is rate-additive (no gain); two-stage residual coding beats direct coding iff `δ₁·c₂·4^{R₁} < c_dir` |
 
 ### 2.5 Recursive Self-Auto-Compression Operator
 
@@ -166,6 +168,18 @@ Plain target cache greedy: `33.6 tok/s`. Findings:
 - **Acceptance law validated, with a free-running correction.** Implied per-token acceptance from accepted counts via `E = Σ_{i≥1} α^i` is `α ≈ 0.79-0.81`, above the teacher-forced Top-1 `0.66`: conditioned on the draft's own prefix, target and draft tend to continue coherently together. Tokens/cycle match the Sec. 9 geometric prediction at `α = 0.79` (`3.30` predicted vs `3.20` measured at `k=4`; `4.19` vs `4.57` at `k=8`, within run variation from split-K atomic accumulation order in the draft kernels).
 - **Output equivalence holds up to BF16 numerics.** One run matched plain target greedy on all 96 tokens; other runs diverge at a near-tie argmax (23/96, 54/96) because verification forwards (sequence `k`) and plain steps (sequence 1) round differently. The plain references themselves differ across execution shapes (full-sequence vs cache greedy already disagree on a digit token). Greedy verification is exact by construction under identical numerics; token identity across different kernel shapes is subject to tie flips.
 - **HF wall-clock speedup is negative, as the cost model predicts.** Draft step measured 70 ms vs target step 30 ms in the HF harness: the draft pays 504 Triton butterfly launches per step (online $Q_{butterfly}$ per linear) plus Python overhead, while CUDA kernel time is only ~11 ms. (A sign-regeneration bug costing ~39 ms/step was found by profiling and fixed by caching RHT signs; steps went 108 ms → 69 ms.) Kernel-level projection with the gauge-absorbed draft (bench condition of §4.2: 10.19 ms linears) and an engine loop gives cost ratio $c \approx 0.4$ against an HF-class target step, for an expected speedup near $E/(kc+1) \approx 1.2\times$ at `k=4`. Same-shape quantized drafts are not cheaper per token by a large factor (FP16 GEMV is already near bandwidth limits); the remaining levers are architectural draft cost (layer truncation, gauge absorption at pack time removing 5/7 online butterflies, fused engine loop removing per-linear launches).
+
+### 3.8 Mixed-Bit Allocation: 1-Bit Stages and Residual Quantization vs Continuous-Rate Direct Coding
+
+Sec. 10 formalizes the discrete alternative and rejects it for near-Shannon codes. The optimal 1-bit sign stage on a vector `x` has exact relative distortion `δ₁(x) = 1 - (∑|xᵢ|)²/(d‖x‖²)` (`onebit_sign_optimal`). Two-stage residual coding at total rate `R₁ + R₂` beats direct coding at the same total rate iff `δ₁·c₂·4^{R₁} < c_dir` (`residual_vs_direct_iff`), and with ideal first-stage codes (`δ₁ = 4^{-R₁}`) the two are exactly equal (`successive_refinement_eq`): residual staging cannot beat the wall, it can only lose the first-stage code-factor gap. Measured on RTX 3090 (Turbo trellis codec at 2 bpw as the direct/residual code family, RHT domain):
+
+| Source (128-dim blocks) | δ₁ (energy-weighted) | Threshold 4δ₁ | Direct code factor c_dir | Predicted D_res/D_dir at matched rate |
+| :--- | :--- | :--- | :--- | :--- |
+| Gaussian synthetic | `0.3605` (theory `1 - 2/π = 0.3634`) | `1.44` | `1.324` | `1.44x` worse |
+| Qwen3 hidden states L12 | `0.9553` | `3.82` | `1.511` | `3.54x` worse |
+| Qwen3 MLP down-input L12 (post-SiLU) | `0.6303` | `2.52` | `1.355` | `2.56x` worse |
+
+Real activation blocks are far from sign-capturable (per-block coordinate sparsity makes `(∑|xᵢ|)²/(d‖x‖²)` small), so a 1-bit first stage wastes its rate. The dynamic conclusion matches the rest of the framework: keep one continuous-rate code on the Pareto wall (`R_i(B)` by water-filling, Sec. 2/5) and spend bits directly at the operating rate. Residual-style staging wins only when the first stage costs much less than 1 bit/coordinate, which is exactly Morphism A (sparse support selection at `R_mask ≈ 0.25` bpw structured), already covered by the two-tier dominance criterion in Sec. 1/2.3.
 
 ## 4. Hardware-Math Morphisms (Zero-Materialization Execution)
 
