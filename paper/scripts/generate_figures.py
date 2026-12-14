@@ -86,11 +86,11 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.05, 2.34), dpi=300)
 ax1.semilogy(bs, ub_ip, "--", color="#DC2626", lw=1.15, alpha=0.85,
              label="TQ upper: $\\sqrt{3}\\frac{\\pi^2}{d} 4^{-b}$")
 ax1.semilogy(bs, m3["turboquant_prod"]["dprod_iso"], "s-", color="#9333EA", lw=1.25, ms=3.8, alpha=0.72,
-             label="$\\mathrm{TurboQuant}_{\\mathrm{prod}}$ (unbiased)")
+             label="$\\mathrm{TurboQuant}_{\\mathrm{prod}}$")
 ax1.semilogy(bs, m3["polarquant"]["dprod_iso"], "^:", color="#F97316", lw=1.15, ms=3.6, alpha=0.68,
-             label="PolarQuant ($L{=}9$)")
+             label="PolarQuant")
 ax1.semilogy(bs, m3["turboquant_mse"]["dprod_iso"], "v--", color="#64748B", lw=1.15, ms=3.6, alpha=0.72,
-             label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$ (biased)")
+             label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
 ax1.semilogy(bs, m3["nested_e8"]["dprod_iso"], "D-.", color="#0D9488", lw=1.15, ms=3.5, alpha=0.72,
              label="Rotated Nested $E_8$")
 ax1.semilogy(bs, lb_ip, "--", color="#15803D", lw=1.25, alpha=0.92,
@@ -120,7 +120,7 @@ ax1.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=5.4, handl
 ax2.semilogy(bs, ub_mse, "--", color="#DC2626", lw=1.15, alpha=0.85,
              label="Panter\u2013Dite: $\\sqrt{3}\\frac{\\pi}{2} 4^{-b}$")
 ax2.semilogy(bs, m3["polarquant"]["mse"], "^:", color="#F97316", lw=1.15, ms=3.6, alpha=0.68,
-             label="PolarQuant ($L{=}9$)")
+             label="PolarQuant")
 ax2.semilogy(bs, m3["turboquant_mse"]["mse"], "v--", color="#64748B", lw=1.25, ms=3.8, alpha=0.78,
              label="$\\mathrm{TurboQuant}_{\\mathrm{mse}}$")
 ax2.semilogy(bs, m3["nested_e8"]["mse"], "D-.", color="#0D9488", lw=1.15, ms=3.5, alpha=0.72,
