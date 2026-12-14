@@ -1,24 +1,35 @@
 #!/usr/bin/env python3
-"""Render a 60-second 1080p60 OhRats Light-Creme 3b1b-style mathematical theatre video for STCQuant.
+"""Render a 60-second 1080p60 OhRats Light-Creme 3b1b-style Socratic video for STCQuant.
 
-High-contrast light creme editorial palette matching the X thread graphics,
-zero eyebrows, large mobile-readable typography, zero layout shift, high-D spiky
-hypercube paradox, live closed-form formula derivations, and 9.40s beat-synced transitions.
+Features:
+- Real Computer Modern TeX equations (matplotlib mathtext -> cached transparent PNGs)
+- Zero Unicode middle dots anywhere
+- Zero eyebrows, zero layout shift, large mobile-readable typography
+- High-D spiky hypercube paradox with big steady sphere
+- True constant-arc-length circular trellis bending (zero bow-tie self-collapse)
+- Live integer coordinates + running triangular-energy budget -> 1:1 sphere point
+- Hypnotic Option B register unpack: live bitstream -> XOR state -> live q * k_hat dot product
+- Sculptural sphere + orbiting closed-loop trellis finale
 """
 
 from __future__ import annotations
 
+import io
 import math
 import multiprocessing as mp
 import subprocess
 from pathlib import Path
 
 import cairo
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 from scipy.io import wavfile
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIO_WAV = Path("/tmp/stcquant_song_60s.wav")
+TEX_DIR = Path("/tmp/stcquant_tex_cache")
 OUT_MP4 = ROOT / "paper" / "social" / "05_stcquant_60s.mp4"
 
 W, H = 1920, 1080
@@ -26,35 +37,56 @@ FPS = 60
 DURATION = 60.0
 N_FRAMES = int(DURATION * FPS)  # 3600
 
-# Exact musical phrase boundaries detected from onset analysis (9.40s / 2 bars)
+# Beat-synced musical phrase boundaries (tight, zero wasted dead-air fades)
 T0 = 0.00
 T_ROT = 4.80    # Phrase 1 hit: Hadamard matrix sweeps across X -> Y = Hx
-T1 = 14.20      # Phrase 2 hit: High-D Spiky Hypercube Paradox -> Why Spheres?
-T2 = 23.60      # Phrase 3 hit: Closed-Loop Trellis + Energy Bijection -> 1:1 Sphere
-T3 = 33.00      # Phrase 4 hit: Live Closed-Form Scale Derivation + Norm Lock
-T4 = 42.40      # Phrase 5 hit: Fused Register Attention
-T5 = 51.85      # Phrase 6 climax: Sculptural Sphere + Orbiting Trellis Finale
+T1 = 13.80      # Phrase 2: High-D Spiky Hypercube Paradox (big steady sphere)
+T2 = 23.60      # Phrase 3: True-arc trellis loop -> live integers & energy -> 1:1 sphere
+T3 = 34.40      # Phrase 4: Socratic closed-form scale derivation + norm lock
+T4 = 43.40      # Phrase 5: Option B hypnotic live bitstream -> register unpack -> dot product
+T5 = 52.20      # Phrase 6: Sculptural finale
 
-# High-contrast OhRats Light-Creme Editorial Palette (RGB in 0..1)
-C_BG_EDGE = (0.914, 0.902, 0.867)    # #e9e6dd warm creme edge
-C_BG_MID = (0.973, 0.965, 0.941)     # #f8f6f0 luminous parchment center
-C_CARD = (0.988, 0.984, 0.969)       # #fcfbf7 crisp card fill
-C_GRID = (0.388, 0.286, 0.212)       # #634936 subtle espresso grid
-C_INK = (0.090, 0.090, 0.098)        # #171719 deep charcoal-black ink (15:1 contrast)
-C_MUTED = (0.345, 0.302, 0.267)      # #584d44 rich warm slate-brown
-C_TERRA = (0.776, 0.310, 0.125)      # #c64f20 deep punchy terracotta
-C_TERRA_HI = (0.859, 0.388, 0.169)   # #db632b warm vibrant terracotta
-C_CYAN = (0.094, 0.435, 0.565)       # #186f90 deep high-contrast cerulean
-C_GREEN = (0.102, 0.506, 0.294)      # #1a814b rich emerald green
-C_RED = (0.745, 0.165, 0.176)        # #be2a2d vivid crimson
-C_GOLD = (0.647, 0.431, 0.055)       # #a56e0e deep editorial ochre-gold
+# High-contrast OhRats Light-Creme Editorial Palette (RGB 0..1)
+C_BG_EDGE = (0.914, 0.902, 0.867)    # #e9e6dd
+C_BG_MID = (0.973, 0.965, 0.941)     # #f8f6f0
+C_CARD = (0.988, 0.984, 0.969)       # #fcfbf7
+C_GRID = (0.388, 0.286, 0.212)       # #634936
+C_INK = (0.090, 0.090, 0.098)        # #171719
+C_MUTED = (0.345, 0.302, 0.267)      # #584d44
+C_TERRA = (0.776, 0.310, 0.125)      # #c64f20
+C_TERRA_HI = (0.859, 0.388, 0.169)   # #db632b
+C_CYAN = (0.094, 0.435, 0.565)       # #186f90
+C_GREEN = (0.102, 0.506, 0.294)      # #1a814b
+C_RED = (0.745, 0.165, 0.176)        # #be2a2d
+C_GOLD = (0.647, 0.431, 0.055)       # #a56e0e
 
-# Shared worker state (populated via Pool initializer)
+HEX_INK = "#171719"
+HEX_TERRA = "#c64f20"
+HEX_CYAN = "#186f90"
+HEX_GREEN = "#1a814b"
+HEX_RED = "#be2a2d"
+HEX_GOLD = "#a56e0e"
+
+# Shared worker state
 ENV_60HZ: np.ndarray = np.zeros(N_FRAMES, dtype=np.float64)
 MAT_RAW: np.ndarray = np.zeros((8, 16), dtype=np.float64)
 MAT_ROT: np.ndarray = np.zeros((8, 16), dtype=np.float64)
 H_MAT: np.ndarray = np.zeros((8, 8), dtype=np.float64)
 FIB_SPHERE: np.ndarray = np.zeros((1, 3), dtype=np.float64)
+TEX_SURFS: dict[str, cairo.ImageSurface] = {}
+
+# Real integer trellis path (16 steps) with half-integer coordinates and exact triangular energy
+LOOP_STATES = [1, 2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 1, 2, 1, 0, 1]
+LOOP_MAGS = [0, 1, 2, 0, 1, 0, 1, 2, 0, 1, 0, 1, 1, 0, 1, 0]       # m_t in {0, 1, 2}
+LOOP_SIGNS = [1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1]
+LOOP_COORDS = [s * (m + 0.5) for s, m in zip(LOOP_SIGNS, LOOP_MAGS)]  # signed half-integers
+LOOP_TRI = [m * (m + 1) // 2 for m in LOOP_MAGS]                      # tri(m_t) = 0, 1, 3
+LOOP_KMAX = 16
+
+# Live Option B unpack vectors (8 real coordinates)
+LIVE_BITS = ["10", "11", "01", "00", "10", "11", "01", "10"]
+LIVE_Q = [0.72, -1.15, 0.44, 0.88, -0.62, 1.08, -0.35, 0.81]
+LIVE_K = [0.5, -1.5, 0.5, 0.5, -0.5, 1.5, -0.5, 0.5]
 
 
 def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -87,8 +119,40 @@ def sylvester_hadamard(n: int) -> np.ndarray:
     return h / math.sqrt(n)
 
 
+def render_tex_pngs() -> None:
+    """Pre-render every mathematical formula using real Computer Modern TeX into PNGs."""
+    TEX_DIR.mkdir(parents=True, exist_ok=True)
+    plt.rcParams["mathtext.fontset"] = "cm"
+    plt.rcParams["font.family"] = "serif"
+
+    specs: list[tuple[str, str, float, str]] = [
+        ("act1_cons", r"$\|H x\|_2 = \|x\|_2 \qquad \langle H q, H k \rangle = \langle q, k \rangle$", 26, HEX_INK),
+        ("act1_H", r"$H$", 32, HEX_CYAN),
+        ("act1_X", r"$X \;\; \mathrm{(KV\;Cache)}$", 26, HEX_RED),
+        ("act1_Y", r"$Y = H X \;\; \mathrm{(Isotropic)}$", 26, HEX_GREEN),
+        ("act2_corner_eq", r"$\mathrm{corner} = \sqrt{D}\, r$", 26, HEX_RED),
+        ("act2_vol_eq", r"$\frac{\mathrm{Vol}(B_D)}{\mathrm{Vol}([-1,1]^D)}$", 28, HEX_GOLD),
+        ("act2_vol_low", r"$\approx 0.79$", 26, HEX_GOLD),
+        ("act2_vol_mid", r"$\approx 10^{-18}$", 26, HEX_GOLD),
+        ("act2_vol_hi", r"$\approx 10^{-96}$", 26, HEX_GOLD),
+        ("act3_bij", r"$\sum_{t=1}^{D} \mathrm{tri}(m_t) \leq K_{\max} \;\Longleftrightarrow\; \|c\|_2^2 \leq R^2$", 26, HEX_INK),
+        ("act4_obj", r"$\min_{s}\; \|k - s c\|_2^2 + \mu\left(\|s c\|_2 - \|k\|_2\right)^2$", 24, HEX_INK),
+        ("act4_sol", r"$s^*(\mu) = \frac{\langle k, c \rangle + \mu \|k\|_2 \|c\|_2}{(1 + \mu)\|c\|_2^2}$", 28, HEX_TERRA),
+        ("act4_lock", r"$\|\hat{k}\|_2 = \|k\|_2$", 32, HEX_GREEN),
+        ("act5_dot", r"$\langle q, \hat{k} \rangle = \sum_{t} q_t \hat{k}_t$", 28, HEX_INK),
+    ]
+
+    for name, expr, fsize, color in specs:
+        fig = plt.figure(figsize=(8.0, 1.6), dpi=220)
+        fig.patch.set_alpha(0.0)
+        fig.text(0.5, 0.5, expr, ha="center", va="center", fontsize=fsize, color=color)
+        out = TEX_DIR / f"{name}.png"
+        fig.savefig(out, format="png", transparent=True, bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
+
+
 def init_globals() -> None:
-    global ENV_60HZ, MAT_RAW, MAT_ROT, H_MAT, FIB_SPHERE
+    global ENV_60HZ, MAT_RAW, MAT_ROT, H_MAT, FIB_SPHERE, TEX_SURFS
 
     sr, data = wavfile.read(AUDIO_WAV)
     mono = data.mean(axis=1).astype(np.float64) / 32768.0
@@ -126,6 +190,31 @@ def init_globals() -> None:
         np.sin(phi) * np.sin(theta),
     ], axis=1)
 
+    TEX_SURFS = {}
+    for p in TEX_DIR.glob("*.png"):
+        TEX_SURFS[p.stem] = cairo.ImageSurface.create_from_png(str(p))
+
+
+def draw_tex(ctx: cairo.Context, name: str, cx: float, cy: float, scale: float = 0.62, alpha: float = 1.0, align: str = "center") -> None:
+    if alpha <= 0.005:
+        return
+    surf = TEX_SURFS[name]
+    sw = surf.get_width() * scale
+    sh = surf.get_height() * scale
+    if align == "center":
+        ox = cx - sw / 2.0
+    elif align == "left":
+        ox = cx
+    else:
+        ox = cx - sw
+    oy = cy - sh / 2.0
+    ctx.save()
+    ctx.translate(ox, oy)
+    ctx.scale(scale, scale)
+    ctx.set_source_surface(surf, 0, 0)
+    ctx.paint_with_alpha(clamp(alpha))
+    ctx.restore()
+
 
 def rot_3d(pts: np.ndarray, yaw: float, pitch: float) -> np.ndarray:
     cy, sy = math.cos(yaw), math.sin(yaw)
@@ -153,8 +242,7 @@ def draw_bg(ctx: cairo.Context, pulse: float) -> None:
     ctx.rectangle(0, 0, W, H)
     ctx.fill()
 
-    # Crisp subtle graph-paper grid
-    ctx.set_source_rgba(C_GRID[0], C_GRID[1], C_GRID[2], 0.055 + 0.012 * pulse)
+    ctx.set_source_rgba(C_GRID[0], C_GRID[1], C_GRID[2], 0.052 + 0.012 * pulse)
     ctx.set_line_width(1.0)
     for x in range(0, W + 1, 60):
         ctx.move_to(x, 0)
@@ -215,9 +303,8 @@ def draw_crisp_line(
     if alpha <= 0.005:
         return
     ctx.set_line_cap(cairo.LINE_CAP_ROUND)
-    # Soft warm halo + razor-sharp ink stroke (tuned for light background)
     ctx.set_source_rgba(color[0], color[1], color[2], clamp(alpha * 0.16))
-    ctx.set_line_width(width * 2.5)
+    ctx.set_line_width(width * 2.4)
     ctx.move_to(x0, y0)
     ctx.line_to(x1, y1)
     ctx.stroke()
@@ -238,16 +325,13 @@ def draw_crisp_dot(
 ) -> None:
     if alpha <= 0.005 or r <= 0.2:
         return
-    # Soft halo
     ctx.set_source_rgba(color[0], color[1], color[2], clamp(alpha * 0.18))
-    ctx.arc(x, y, r * 1.9, 0, 2 * math.pi)
+    ctx.arc(x, y, r * 1.85, 0, 2 * math.pi)
     ctx.fill()
-
     if ring:
         ctx.set_source_rgba(C_CARD[0], C_CARD[1], C_CARD[2], clamp(alpha))
         ctx.arc(x, y, r + 2.0, 0, 2 * math.pi)
         ctx.fill()
-
     ctx.set_source_rgba(color[0], color[1], color[2], clamp(alpha))
     ctx.arc(x, y, r, 0, 2 * math.pi)
     ctx.fill()
@@ -276,10 +360,9 @@ def draw_arrow(
 
 
 def draw_caption(ctx: cairo.Context, subtitle: str, alpha: float) -> None:
-    """Large, high-contrast bottom caption — ZERO top-left eyebrow."""
     if alpha <= 0.005 or not subtitle:
         return
-    draw_text(ctx, subtitle, W * 0.5, H - 74, 44, C_INK, alpha * 0.96, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, subtitle, W * 0.5, H - 68, 44, C_INK, alpha * 0.96, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
 
 
 def draw_wireframe_sphere(
@@ -295,7 +378,6 @@ def draw_wireframe_sphere(
 ) -> None:
     if alpha <= 0.005:
         return
-    # Soft dimensional sphere shading (light-creme friendly!)
     pat = cairo.RadialGradient(cx - scale * 0.30, cy - scale * 0.30, scale * 0.08, cx, cy, scale * 1.05)
     pat.add_color_stop_rgba(0.0, 1.0, 0.99, 0.97, alpha * 0.55)
     pat.add_color_stop_rgba(0.65, color[0], color[1], color[2], alpha * (0.10 + 0.03 * pulse))
@@ -316,10 +398,8 @@ def draw_wireframe_sphere(
         for i in range(n_seg):
             zm = 0.5 * (rr[i, 2] + rr[i + 1, 2])
             depth = clamp((zm + 1.0) * 0.5)
-            a_seg = alpha * (0.14 + 0.42 * depth)
-            lw = 1.2 + 1.4 * depth
-            ctx.set_source_rgba(color[0], color[1], color[2], a_seg)
-            ctx.set_line_width(lw)
+            ctx.set_source_rgba(color[0], color[1], color[2], alpha * (0.14 + 0.42 * depth))
+            ctx.set_line_width(1.2 + 1.4 * depth)
             ctx.move_to(sx[i], sy[i])
             ctx.line_to(sx[i + 1], sy[i + 1])
             ctx.stroke()
@@ -342,15 +422,12 @@ def draw_wireframe_sphere(
         for i in range(len(rr) - 1):
             zm = 0.5 * (rr[i, 2] + rr[i + 1, 2])
             depth = clamp((zm + 1.0) * 0.5)
-            a_seg = alpha * (0.12 + 0.36 * depth)
-            lw = 1.1 + 1.3 * depth
-            ctx.set_source_rgba(color[0], color[1], color[2], a_seg)
-            ctx.set_line_width(lw)
+            ctx.set_source_rgba(color[0], color[1], color[2], alpha * (0.12 + 0.36 * depth))
+            ctx.set_line_width(1.1 + 1.3 * depth)
             ctx.move_to(sx[i], sy[i])
             ctx.line_to(sx[i + 1], sy[i + 1])
             ctx.stroke()
 
-    # Crisp outer rim
     ctx.set_source_rgba(color[0], color[1], color[2], alpha * 0.90)
     ctx.set_line_width(3.2)
     ctx.arc(cx, cy, scale * 1.022, 0, 2 * math.pi)
@@ -364,41 +441,39 @@ def draw_wireframe_sphere(
             z = rr[idx, 2]
             depth = clamp((z + 1.0) * 0.5)
             rad = (2.6 + 3.6 * depth) * persp[idx]
-            a_pt = alpha * (0.20 + 0.80 * depth)
             col = lerp_rgb(C_MUTED, color, 0.35 + 0.65 * depth)
-            ctx.set_source_rgba(col[0], col[1], col[2], a_pt)
+            ctx.set_source_rgba(col[0], col[1], col[2], alpha * (0.20 + 0.80 * depth))
             ctx.arc(sx[idx], sy[idx], rad, 0, 2 * math.pi)
             ctx.fill()
 
 
 def render_act1_matrix(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """0.0s -> 14.2s: Fixed-anchor KV Matrix X transformed in place by H -> Y = Hx."""
-    fade_in = smoothstep((t - T0) / 0.9)
-    fade_out = 1.0 - smoothstep((t - (T1 - 0.8)) / 0.8)
+    """0.0s -> 13.8s: Socratic outlier problem -> Hadamard transform H X (real TeX, zero layout shift)."""
+    fade_in = smoothstep((t - T0) / 0.55)
+    fade_out = 1.0 - smoothstep((t - (T1 - 0.45)) / 0.45)
     alpha = fade_in * fade_out
 
-    p_h_in = smootherstep((t - (T_ROT - 1.3)) / 1.2)
-    p_rot = smootherstep((t - T_ROT) / 3.8)
-    p_eq = smootherstep((t - (T_ROT + 2.0)) / 1.2)
+    p_h_in = smootherstep((t - (T_ROT - 1.1)) / 1.0)
+    p_rot = smootherstep((t - T_ROT) / 3.5)
+    p_eq = smootherstep((t - (T_ROT + 1.8)) / 1.0)
 
-    if t < T_ROT + 1.0:
-        sub = "Raw KV-cache matrices have extreme outlier channels"
+    if t < T_ROT + 0.8:
+        sub = "How do you tame huge outliers without losing any dot product?"
     else:
-        sub = "Hadamard rotation spreads energy evenly with zero distortion"
+        sub = "A fast Hadamard rotation spreads energy evenly across every coordinate"
     draw_caption(ctx, sub, alpha)
 
-    # Top conservation law (large, high-contrast serif)
     if p_eq > 0.01:
-        draw_text(ctx, "‖ H x ‖₂  =  ‖ x ‖₂     ·     ⟨ H q , H k ⟩  =  ⟨ q , k ⟩", W * 0.50, 118, 36, C_INK, alpha * p_eq, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_tex(ctx, "act1_cons", W * 0.50, 108, scale=0.68, alpha=alpha * p_eq)
 
-    # FIXED ANCHORS (zero layout shift!)
+    # Fixed anchors (zero layout shift!)
     cell = 52.0
     gap = 6.0
     step = cell + gap
     mat_w = 16 * step - gap
     mat_h = 8 * step - gap
     cx_main = W * 0.635
-    cy_main = H * 0.525
+    cy_main = H * 0.53
     x0_m = cx_main - mat_w / 2.0
     y0_m = cy_main - mat_h / 2.0
 
@@ -413,7 +488,7 @@ def render_act1_matrix(ctx: cairo.Context, t: float, pulse: float) -> None:
 
     if p_h_in > 0.01:
         ha = alpha * p_h_in
-        draw_text(ctx, "H", hx0 + hw / 2.0, hy0 - 42, 46, C_CYAN, ha, align="center", family="DejaVu Serif", slant=cairo.FONT_SLANT_ITALIC, weight=cairo.FONT_WEIGHT_BOLD)
+        draw_tex(ctx, "act1_H", hx0 + hw / 2.0, hy0 - 46, scale=0.68, alpha=ha)
         ctx.set_source_rgba(C_CYAN[0], C_CYAN[1], C_CYAN[2], ha * 0.85)
         ctx.set_line_width(3.8)
         for bx, sgn in ((hx0 - 16, 1), (hx0 + hw + 16, -1)):
@@ -428,17 +503,18 @@ def render_act1_matrix(ctx: cairo.Context, t: float, pulse: float) -> None:
                 val = H_MAT[r, c]
                 col = C_CYAN if val > 0 else C_TERRA
                 wave = math.sin((t - T_ROT) * 6.0 - (r + c) * 0.45) * 0.5 + 0.5 if t > T_ROT else 0.0
-                a_cell = ha * (0.20 + 0.25 * wave * (1.0 - p_rot * 0.6))
                 draw_round_rect(ctx, hx0 + c * h_step, hy0 + r * h_step, h_cell, h_cell, 5.0)
-                ctx.set_source_rgba(col[0], col[1], col[2], a_cell)
+                ctx.set_source_rgba(col[0], col[1], col[2], ha * (0.20 + 0.25 * wave * (1.0 - p_rot * 0.6)))
                 ctx.fill()
-                draw_text(ctx, "+" if val > 0 else "−", hx0 + c * h_step + h_cell / 2, hy0 + r * h_step + h_cell / 2, 22, C_INK, ha * 0.90, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+                draw_text(ctx, "+" if val > 0 else "-", hx0 + c * h_step + h_cell / 2, hy0 + r * h_step + h_cell / 2, 22, C_INK, ha * 0.90, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
-        draw_text(ctx, "·", (hx0 + hw + x0_m) * 0.5, cy_main, 60, C_INK, ha * 0.90, family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+        # Clean multiplication cross (no unicode middot!)
+        draw_text(ctx, "×", (hx0 + hw + x0_m) * 0.5, cy_main, 44, C_INK, ha * 0.85, family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
 
-    lbl_m = "X   (KV Cache)" if p_rot < 0.5 else "Y  =  H · X   (Isotropic)"
-    lbl_col = lerp_rgb(C_RED, C_GREEN, p_rot)
-    draw_text(ctx, lbl_m, cx_main, y0_m - 44, 38, lbl_col, alpha, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+    if p_rot < 0.5:
+        draw_tex(ctx, "act1_X", cx_main, y0_m - 46, scale=0.68, alpha=alpha)
+    else:
+        draw_tex(ctx, "act1_Y", cx_main, y0_m - 46, scale=0.68, alpha=alpha)
 
     ctx.set_source_rgba(C_INK[0], C_INK[1], C_INK[2], alpha * 0.80)
     ctx.set_line_width(4.0)
@@ -483,43 +559,44 @@ def render_act1_matrix(ctx: cairo.Context, t: float, pulse: float) -> None:
 
 
 def render_act2_spiky_hypercube(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """14.2s -> 23.6s: High-D Spiky Hypercube Paradox -> Why Spheres Are Optimal."""
-    fade_in = smoothstep((t - T1) / 0.8)
-    fade_out = 1.0 - smoothstep((t - (T2 - 0.8)) / 0.8)
+    """13.8s -> 23.6s: Big steady sphere + exploding spiky hypercube -> Socratic question (tight pace)."""
+    fade_in = smoothstep((t - T1) / 0.45)
+    fade_out = 1.0 - smoothstep((t - (T2 - 0.45)) / 0.45)
     alpha = fade_in * fade_out
     u = (t - T1) / (T2 - T1)
 
-    p_spike = smootherstep((u - 0.08) / 0.44)
-    p_evap = smootherstep((u - 0.58) / 0.24)
-    p_sphere_bloom = smootherstep((u - 0.62) / 0.25)
+    # Tighter pacing: spikes grow smoothly u=0.05..0.60, evaporate u=0.64..0.82, crisp hook at end
+    p_spike = smootherstep((u - 0.05) / 0.52)
+    p_evap = smootherstep((u - 0.64) / 0.18)
+    p_hook = smootherstep((u - 0.72) / 0.16)
 
-    if u < 0.56:
-        sub = "In high dimensions, cubes explode into empty spikes"
+    if u < 0.66:
+        sub = "What happens to a square grid in 128 dimensions?"
     else:
-        sub = "The optimal shape is a sphere. How do we build one from integers?"
+        sub = "A sphere is optimal. How do we build one from integers?"
     draw_caption(ctx, sub, alpha)
 
-    # Fixed geometry center-left & fixed math theatre on right (ZERO layout shift!)
+    # BIG, ROCK-STEADY sphere from frame 1 (r = 192px, zero growing/shrinking!)
     cx, cy = W * 0.34, H * 0.47
-    r_sphere = 148.0
+    r_sphere = 192.0
 
     d_val = 2.0 * (64.0 ** p_spike)
     d_int = int(round(d_val))
     corner_ratio = math.sqrt(d_val)
 
-    # Iconic morphing Spiky Hypercube
+    # Exploding Spiky Hypercube around the big steady sphere
     spike_alpha = alpha * (1.0 - p_evap)
     if spike_alpha > 0.01:
         n_pts = 320
         th = np.linspace(0, 2 * math.pi, n_pts, endpoint=False)
         r_sq = r_sphere / np.maximum(np.abs(np.cos(th)), np.abs(np.sin(th)))
         c4 = np.maximum(0.0, -np.cos(4.0 * th))
-        sharpness = lerp(1.0, 5.5, p_spike)
-        spike_reach = r_sphere * lerp(0.0, 1.42, p_spike) * (c4 ** sharpness)
-        pinch = r_sphere * lerp(0.0, 0.24, p_spike) * ((1.0 - c4) ** 1.4)
-        r_curve = (r_sq + spike_reach - pinch) * (1.0 + 0.14 * p_evap)
+        sharpness = lerp(1.0, 5.8, p_spike)
+        spike_reach = r_sphere * lerp(0.0, 1.15, p_spike) * (c4 ** sharpness)
+        pinch = r_sphere * lerp(0.0, 0.22, p_spike) * ((1.0 - c4) ** 1.4)
+        r_curve = (r_sq + spike_reach - pinch) * (1.0 + 0.12 * p_evap)
 
-        rot_ang = 0.08 * math.sin((t - T1) * 0.7)
+        rot_ang = 0.06 * math.sin((t - T1) * 0.7)
         xs = cx + r_curve * np.cos(th + rot_ang)
         ys = cy + r_curve * np.sin(th + rot_ang)
 
@@ -529,7 +606,7 @@ def render_act2_spiky_hypercube(ctx: cairo.Context, t: float, pulse: float) -> N
         for i in range(1, n_pts):
             ctx.line_to(xs[i], ys[i])
         ctx.close_path()
-        ctx.set_source_rgba(col_cube[0], col_cube[1], col_cube[2], spike_alpha * (0.11 + 0.09 * p_spike))
+        ctx.set_source_rgba(col_cube[0], col_cube[1], col_cube[2], spike_alpha * (0.10 + 0.10 * p_spike))
         ctx.fill_preserve()
 
         ctx.set_source_rgba(col_cube[0], col_cube[1], col_cube[2], spike_alpha * 0.95)
@@ -538,188 +615,203 @@ def render_act2_spiky_hypercube(ctx: cairo.Context, t: float, pulse: float) -> N
 
         for k_tip in range(4):
             ang_t = math.pi / 4.0 + k_tip * math.pi / 2.0 + rot_ang
-            r_tip = (r_sphere * math.sqrt(2.0) + r_sphere * lerp(0.0, 1.42, p_spike)) * (1.0 + 0.14 * p_evap)
-            draw_crisp_dot(ctx, cx + r_tip * math.cos(ang_t), cy + r_tip * math.sin(ang_t), 7.5 + 2.5 * p_spike, col_cube, spike_alpha)
+            r_tip = (r_sphere * math.sqrt(2.0) + r_sphere * lerp(0.0, 1.15, p_spike)) * (1.0 + 0.12 * p_evap)
+            draw_crisp_dot(ctx, cx + r_tip * math.cos(ang_t), cy + r_tip * math.sin(ang_t), 7.5 + 2.0 * p_spike, col_cube, spike_alpha)
 
-    # Central inscribed sphere (smooth bloom once spikes dissolve)
     yaw = 0.4 + (t - T1) * 0.45
     pitch = 0.25
-    r_sph_now = lerp(r_sphere, 215.0, p_sphere_bloom)
     draw_wireframe_sphere(
-        ctx, cx, cy, r_sph_now, yaw, pitch,
+        ctx, cx, cy, r_sphere, yaw, pitch,
         C_TERRA, alpha, pulse=pulse,
-        draw_points=(p_sphere_bloom > 0.15),
+        draw_points=(p_evap > 0.1),
         n_lat=5, n_lon=8,
     )
 
-    # Right side: Large high-contrast live math theatre
-    rx = W * 0.73
-    draw_text(ctx, f"Dimension   D  =  {d_int}", rx, H * 0.25, 48, C_INK, alpha, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+    # Right side: Real Computer Modern TeX readouts (zero fake Unicode!)
+    rx = W * 0.725
+    draw_text(ctx, f"D = {d_int}", rx, H * 0.25, 58, C_INK, alpha, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
 
-    eq1_col = lerp_rgb(C_CYAN, C_RED, p_spike)
-    draw_text(ctx, f"corner  =  √D · r  =  {corner_ratio:.1f}× r", rx, H * 0.39, 36, eq1_col, alpha * (1.0 - 0.50 * p_evap), align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+    a_metrics = alpha * (1.0 - 0.55 * p_evap)
+    draw_tex(ctx, "act2_corner_eq", rx - 105, H * 0.40, scale=0.68, alpha=a_metrics, align="center")
+    draw_text(ctx, f"= {corner_ratio:.1f} r", rx + 145, H * 0.40, 40, C_RED, a_metrics, align="left", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
 
-    log10_ratio = (d_val / 2.0) * math.log10(math.pi) - d_val * math.log10(2.0) - math.lgamma(d_val / 2.0 + 1.0) / math.log(10.0)
-    ratio_str = f"{10.0 ** log10_ratio:.2f}" if d_int <= 4 else f"10^{int(round(log10_ratio))}"
-    draw_text(ctx, f"Vol(Sphere) / Vol(Cube)  ≈  {ratio_str}", rx, H * 0.51, 34, C_GOLD, alpha * (1.0 - 0.50 * p_evap), align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_tex(ctx, "act2_vol_eq", rx - 95, H * 0.54, scale=0.68, alpha=a_metrics, align="center")
+    vol_key = "act2_vol_low" if d_int < 10 else ("act2_vol_mid" if d_int < 64 else "act2_vol_hi")
+    draw_tex(ctx, vol_key, rx + 130, H * 0.54, scale=0.68, alpha=a_metrics, align="center")
 
-    if p_sphere_bloom > 0.05:
-        draw_text(ctx, "99.999999% of a 128D cube is empty spikes.", rx, H * 0.65, 30, C_MUTED, alpha * p_sphere_bloom, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
-        draw_text(ctx, "Optimal Codebook  =  Sphere", rx, H * 0.74, 42, C_TERRA, alpha * p_sphere_bloom, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
+    if p_hook > 0.02:
+        draw_text(ctx, "Cubes waste 99.999999% in spikes.", rx, H * 0.69, 32, C_MUTED, alpha * p_hook, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_text(ctx, "Optimal shape: a sphere.", rx, H * 0.77, 42, C_TERRA, alpha * p_hook, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
 
 
 def render_act3_trellis_to_sphere(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """23.6s -> 33.0s: Fixed-anchor open trellis bends into closed ring + Energy Bijection -> 1:1 Sphere."""
-    fade_in = smoothstep((t - T2) / 0.8)
-    fade_out = 1.0 - smoothstep((t - (T3 - 0.8)) / 0.8)
+    """23.6s -> 34.4s: Constant-arc-length circular trellis bending + LIVE integer coordinates & energy -> Sphere."""
+    fade_in = smoothstep((t - T2) / 0.45)
+    fade_out = 1.0 - smoothstep((t - (T3 - 0.45)) / 0.45)
     alpha = fade_in * fade_out
     u = (t - T2) / (T3 - T2)
 
-    p_bend = smootherstep((u - 0.14) / 0.30)
-    p_trace = smootherstep((u - 0.44) / 0.34)
-    p_eq = smootherstep((u - 0.32) / 0.24)
-    p_map = smootherstep((u - 0.46) / 0.30)
+    p_bend = smootherstep((u - 0.06) / 0.24)      # Smooth physical arc bend (zero bow-tie!)
+    p_trace = smootherstep((u - 0.30) / 0.44)     # Step-by-step integer emission + energy sum
+    p_map = smootherstep((u - 0.36) / 0.22)       # Sphere + live coordinate landing
 
-    if u < 0.42:
-        sub = "Close a trellis into a loop: start = end, zero lookup tables"
+    if u < 0.30:
+        sub = "Bend a trellis into a closed loop so every path wraps smoothly"
     else:
-        sub = "Bounded path energy maps every closed loop 1:1 onto a sphere"
+        sub = "Each step emits an integer; bounded energy lands right on the sphere"
     draw_caption(ctx, sub, alpha)
 
-    # Top mathematical theatre: exact triangular-energy bijection formula (BIG!)
-    if p_eq > 0.01:
-        draw_text(
-            ctx,
-            "∑  tri(mₜ)  ≤  K_max     ⟺     ‖ c ‖₂²  ≤  R²",
-            W * 0.50, 118, 40, C_INK, alpha * p_eq,
-            align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD,
-        )
+    # Top real LaTeX bijection formula
+    draw_tex(ctx, "act3_bij", W * 0.50, 96, scale=0.66, alpha=alpha * smootherstep((u - 0.18) / 0.18))
 
-    # FIXED left anchor
-    cx_t = W * 0.285
-    cy_t = H * 0.51
+    # TRUE CONSTANT-ARC-LENGTH CIRCULAR BENDING (zero self-collapse!)
+    cx_t = W * 0.28
+    cy_t = H * 0.48
     n_steps = 16
-    loop_states = [1, 2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 1, 2, 1, 0, 1]
+    r_mid = 148.0
+    arc_len = 2.0 * math.pi * r_mid  # ~930 px -> curls smoothly into radius 148px!
+    kappa = p_bend * (2.0 * math.pi / arc_len)
 
     def trellis_pos(step_i: int, state_j: int) -> tuple[float, float]:
-        ox = cx_t + (step_i - (n_steps - 1) / 2.0) * 32.0
-        oy = cy_t + (state_j - 1) * 58.0
-        ang = math.pi / 2.0 - 2.0 * math.pi * (step_i / n_steps)
-        rad = 142.0 + state_j * 42.0
-        rx = cx_t + rad * math.cos(ang)
-        ry = cy_t - rad * math.sin(ang)
-        return lerp(ox, rx, p_bend), lerp(oy, ry, p_bend)
+        # s in [-L/2, +L/2]; ends step_i=0 and step_i=16 kiss smoothly at the bottom!
+        s = (step_i / n_steps - 0.5) * arc_len
+        v = (state_j - 1) * 34.0
+        # Keep centroid visually anchored at (cx_t, cy_t)
+        if kappa < 1e-4:
+            return cx_t + s * 0.72, cy_t - v
+        r_curv = 1.0 / kappa
+        theta = s * kappa
+        # Center of curvature sits below top anchor; blend top anchor so final circle centers at cy_t
+        y_top = cy_t - r_mid * p_bend
+        px = cx_t + (r_curv + v) * math.sin(theta)
+        py = (y_top + r_curv) - (r_curv + v) * math.cos(theta)
+        # Smoothly blend horizontal width from compact straight bar (0.72) to full circle (1.0)
+        sx_scale = lerp(0.72, 1.0, smoothstep(p_bend * 1.4))
+        return cx_t + (px - cx_t) * sx_scale, py
 
-    n_edges = n_steps if p_bend > 0.85 else n_steps - 1
-    for k in range(n_edges):
-        k_next = (k + 1) % n_steps
+    # Draw trellis grid edges (steps 0..16; when closed, step 16 coincides with step 0!)
+    for k in range(n_steps):
         for s0 in range(3):
             x0, y0 = trellis_pos(k, s0)
             for s1 in (s0, (s0 + 1) % 3):
-                x1, y1 = trellis_pos(k_next, s1)
-                ctx.set_source_rgba(C_MUTED[0], C_MUTED[1], C_MUTED[2], alpha * 0.25)
-                ctx.set_line_width(1.8)
+                x1, y1 = trellis_pos(k + 1, s1)
+                ctx.set_source_rgba(C_MUTED[0], C_MUTED[1], C_MUTED[2], alpha * 0.24)
+                ctx.set_line_width(1.7)
                 ctx.move_to(x0, y0)
                 ctx.line_to(x1, y1)
                 ctx.stroke()
 
-    if p_bend > 0.5:
-        a_ring = alpha * smoothstep((p_bend - 0.5) / 0.5) * 0.20
-        for s in range(3):
-            ctx.set_source_rgba(C_GRID[0], C_GRID[1], C_GRID[2], a_ring)
-            ctx.set_line_width(1.4)
-            ctx.arc(cx_t, cy_t, 142.0 + s * 42.0, 0, 2 * math.pi)
-            ctx.stroke()
+    # Active terracotta path tracing step-by-step around the loop
+    active_steps = p_trace * n_steps if p_bend > 0.85 else 0.0
+    n_emitted = min(n_steps, int(active_steps))
 
-    active_edges = p_trace * n_steps if p_bend > 0.7 else 0.0
     for k in range(n_steps):
-        k_next = (k + 1) % n_steps
-        x0, y0 = trellis_pos(k, loop_states[k])
-        x1, y1 = trellis_pos(k_next, loop_states[k_next])
-        seg_p = clamp(active_edges - k)
+        x0, y0 = trellis_pos(k, LOOP_STATES[k])
+        x1, y1 = trellis_pos(k + 1, LOOP_STATES[(k + 1) % n_steps])
+        seg_p = clamp(active_steps - k)
         if seg_p > 0.01:
-            draw_crisp_line(ctx, x0, y0, lerp(x0, x1, seg_p), lerp(y0, y1, seg_p), C_TERRA, 5.5, alpha)
+            draw_crisp_line(ctx, x0, y0, lerp(x0, x1, seg_p), lerp(y0, y1, seg_p), C_TERRA, 5.2, alpha)
 
-    for k in range(n_steps):
-        x, y = trellis_pos(k, loop_states[k])
-        lit = active_edges >= k - 0.1
-        if k == 0:
-            col = C_GREEN if p_bend > 0.85 else C_RED
-            draw_crisp_dot(ctx, x, y, 12.0 if p_bend > 0.85 else 9.0, col, alpha)
+    # Nodes + live integer coordinate badges popping right next to active nodes!
+    for k in range(n_steps + (0 if p_bend > 0.96 else 1)):
+        st_k = LOOP_STATES[k % n_steps]
+        x, y = trellis_pos(k, st_k)
+        lit = active_steps >= k - 0.05
+        if k == 0 or (k == n_steps and p_bend <= 0.96):
+            col = C_GREEN if p_bend > 0.92 else C_RED
+            draw_crisp_dot(ctx, x, y, 11.0 if p_bend > 0.92 else 8.5, col, alpha)
         elif lit:
-            draw_crisp_dot(ctx, x, y, 8.0, C_TERRA, alpha)
+            draw_crisp_dot(ctx, x, y, 7.5, C_TERRA, alpha)
+            # Show crisp signed half-integer coordinate outside every other lit node
+            if k < n_steps and k % 2 == 1:
+                dx, dy = x - cx_t, y - cy_t
+                dn = math.hypot(dx, dy) + 1e-6
+                lx = x + (dx / dn) * 34.0
+                ly = y + (dy / dn) * 34.0
+                draw_text(ctx, f"{LOOP_COORDS[k]:+.1f}", lx, ly, 18, C_INK, alpha * 0.88, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
         else:
-            ctx.set_source_rgba(C_MUTED[0], C_MUTED[1], C_MUTED[2], alpha * 0.60)
-            ctx.arc(x, y, 5.0, 0, 2 * math.pi)
+            ctx.set_source_rgba(C_MUTED[0], C_MUTED[1], C_MUTED[2], alpha * 0.55)
+            ctx.arc(x, y, 4.5, 0, 2 * math.pi)
             ctx.fill()
 
-    lbl_t = "Open Trellis" if p_bend < 0.75 else "Closed Loop  (start = end)"
-    col_t = C_MUTED if p_bend < 0.75 else C_GREEN
-    draw_text(ctx, lbl_t, cx_t, cy_t + 275, 34, col_t, alpha, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+    # Live Running Energy Budget Bar directly under the closed loop!
+    cum_energy = sum(LOOP_TRI[:n_emitted])
+    bar_x, bar_y, bar_w, bar_h = cx_t - 185, cy_t + 250, 370.0, 20.0
+    if p_bend > 0.8:
+        a_bar = alpha * smoothstep((p_bend - 0.8) / 0.2)
+        draw_text(ctx, f"Path Energy:  {cum_energy} / {LOOP_KMAX}", cx_t, bar_y - 24, 26, C_INK, a_bar, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_round_rect(ctx, bar_x, bar_y, bar_w, bar_h, 10.0)
+        ctx.set_source_rgba(C_GRID[0], C_GRID[1], C_GRID[2], a_bar * 0.16)
+        ctx.fill()
+        fill_w = bar_w * clamp(cum_energy / LOOP_KMAX)
+        if fill_w > 2.0:
+            draw_round_rect(ctx, bar_x, bar_y, fill_w, bar_h, 10.0)
+            ctx.set_source_rgba(C_GREEN[0], C_GREEN[1], C_GREEN[2], a_bar * 0.90)
+            ctx.fill()
 
+    # Right half: Live emitted coordinate vector -> big 3D sphere point!
     if p_map > 0.01:
-        draw_arrow(ctx, W * 0.455, cy_t, W * 0.555, cy_t, C_TERRA, width=6.0, head=24.0, alpha=alpha * p_map)
-        draw_text(ctx, "1 : 1", W * 0.505, cy_t - 42, 38, C_TERRA, alpha * p_map, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_arrow(ctx, W * 0.455, cy_t, W * 0.545, cy_t, C_TERRA, width=5.5, head=22.0, alpha=alpha * p_map)
+        draw_text(ctx, "1 : 1", W * 0.500, cy_t - 38, 36, C_TERRA, alpha * p_map, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
 
-        cx_s, cy_s, sc_s = W * 0.735, cy_t, 232.0
-        yaw = 0.6 + (t - T2) * 0.55
-        pitch = 0.28
+        cx_s, cy_s, sc_s = W * 0.74, cy_t, 222.0
+        yaw = 0.55 + (t - T2) * 0.50
+        pitch = 0.26
         draw_wireframe_sphere(ctx, cx_s, cy_s, sc_s, yaw, pitch, C_TERRA, alpha * p_map, pulse=pulse, draw_points=True)
 
-        pt = rot_3d(np.array([[0.62, 0.54, 0.57]]), yaw, pitch)
+        # Glowing mapped codeword point on the sphere
+        pt = rot_3d(np.array([[0.60, 0.55, 0.58]]), yaw, pitch)
         px, py, _ = project_3d(pt, cx_s, cy_s, sc_s)
-        draw_crisp_dot(ctx, float(px[0]), float(py[0]), 12.0 + 2.5 * pulse, C_GREEN, alpha * p_map)
-        draw_text(ctx, "High-D Sphere", cx_s, cy_s + 275, 34, C_TERRA, alpha * p_map, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_crisp_dot(ctx, float(px[0]), float(py[0]), 11.5 + 2.5 * pulse, C_GREEN, alpha * p_map)
+
+        # Show the live growing coordinate tuple under the sphere!
+        shown = LOOP_COORDS[:min(5, max(1, n_emitted))]
+        tup_str = "c = (" + ", ".join(f"{v:+.1f}" for v in shown) + (", ...)" if n_emitted >= 5 else ")")
+        draw_text(ctx, tup_str, cx_s, cy_s + 265, 26, C_TERRA, alpha * p_map, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
 
 def render_act4_exact_scale(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """33.0s -> 42.4s: Live Closed-Form Scale Derivation + Norm Lock (BIG text, ZERO overlap)."""
-    fade_in = smoothstep((t - T3) / 0.8)
-    fade_out = 1.0 - smoothstep((t - (T4 - 0.8)) / 0.8)
+    """34.4s -> 43.4s: Real Computer Modern LaTeX closed-form scale derivation + live norm lock."""
+    fade_in = smoothstep((t - T3) / 0.45)
+    fade_out = 1.0 - smoothstep((t - (T4 - 0.45)) / 0.45)
     alpha = fade_in * fade_out
     u = (t - T3) / (T4 - T3)
 
-    p_step1 = smootherstep((u - 0.04) / 0.16)
-    p_step2 = smootherstep((u - 0.24) / 0.18)
-    p_snap = smootherstep((u - 0.45) / 0.26)
+    p_step1 = smootherstep((u - 0.02) / 0.16)
+    p_step2 = smootherstep((u - 0.22) / 0.18)
+    p_snap = smootherstep((u - 0.44) / 0.26)
     snapped = p_snap > 0.96
 
     if not snapped:
-        sub = "Rounding shrinks key lengths and scrambles attention"
+        sub = "Rounding shrinks key lengths. Can one scalar fix it?"
     else:
         sub = "One closed-form scale locks exact key length (0.000 error)"
     draw_caption(ctx, sub, alpha)
 
-    # LEFT HALF (FIXED ANCHOR): Live 3-step closed-form derivation
+    # Left half: Real Computer Modern TeX derivation (zero fake Unicode!)
     lx = W * 0.295
     if p_step1 > 0.01:
-        draw_text(ctx, "1. Joint MSE + Norm Objective", lx, H * 0.21, 28, C_MUTED, alpha * p_step1, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
-        draw_text(ctx, "min_s  ‖ k − s·c ‖² + μ(‖ s·c ‖ − ‖ k ‖)²", lx, H * 0.285, 34, C_INK, alpha * p_step1, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_text(ctx, "Joint MSE + Length Objective", lx, H * 0.20, 28, C_MUTED, alpha * p_step1, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_tex(ctx, "act4_obj", lx, H * 0.29, scale=0.68, alpha=alpha * p_step1)
 
     if p_step2 > 0.01:
-        draw_text(ctx, "2. Exact Closed-Form Solution", lx, H * 0.415, 28, C_CYAN, alpha * p_step2, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
-        draw_text(ctx, "s*(μ) =", lx - 235, H * 0.52, 36, C_CYAN, alpha * p_step2, align="right", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
-        draw_text(ctx, "⟨ k , c ⟩  +  μ · ‖ k ‖ · ‖ c ‖", lx + 48, H * 0.482, 33, C_TERRA, alpha * p_step2, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
-        ctx.set_source_rgba(C_INK[0], C_INK[1], C_INK[2], alpha * p_step2 * 0.90)
-        ctx.set_line_width(3.0)
-        ctx.move_to(lx - 210, H * 0.52)
-        ctx.line_to(lx + 305, H * 0.52)
-        ctx.stroke()
-        draw_text(ctx, "( 1 + μ ) · ‖ c ‖²", lx + 48, H * 0.560, 33, C_INK, alpha * p_step2, align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_text(ctx, "Exact Closed-Form Optimum", lx, H * 0.42, 28, C_CYAN, alpha * p_step2, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
+        draw_tex(ctx, "act4_sol", lx, H * 0.54, scale=0.72, alpha=alpha * p_step2)
 
     err_val = lerp(0.351, 0.000, p_snap)
     col_res = lerp_rgb(C_TERRA, C_GREEN, smootherstep((p_snap - 0.78) / 0.22))
-    draw_text(ctx, "‖ k̂ ‖   =   ‖ k ‖", lx, H * 0.70, 46, col_res, alpha * (0.45 + 0.55 * p_snap), align="center", family="DejaVu Serif", weight=cairo.FONT_WEIGHT_BOLD)
-    draw_text(ctx, f"norm error :  {err_val:.3f}", lx, H * 0.775, 32, col_res, alpha, align="center", family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+    if p_snap > 0.4:
+        draw_tex(ctx, "act4_lock", lx, H * 0.71, scale=0.70, alpha=alpha * smoothstep((p_snap - 0.4) / 0.4))
+    draw_text(ctx, f"norm error: {err_val:.3f}", lx, H * 0.79, 32, col_res, alpha, align="center", family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
-    # RIGHT HALF (FIXED ANCHOR): Sphere + dashed norm shell + snapping vector
-    cx, cy = W * 0.73, H * 0.48
-    r_target = 255.0
-    r_init = 158.0
+    # Right half: Translucent sphere + dashed exact-norm target shell + snapping vector
+    cx, cy = W * 0.735, H * 0.48
+    r_target = 250.0
+    r_init = 156.0
     r_cur = lerp(r_init, r_target, p_snap)
     ang = -0.58
 
-    draw_wireframe_sphere(ctx, cx, cy, r_target * 0.96, 0.4 + (t - T3) * 0.25, 0.25, C_CYAN, alpha * 0.35, pulse=pulse, draw_points=False, n_lat=3, n_lon=6)
+    draw_wireframe_sphere(ctx, cx, cy, r_target * 0.96, 0.4 + (t - T3) * 0.25, 0.25, C_CYAN, alpha * 0.34, pulse=pulse, draw_points=False, n_lat=3, n_lon=6)
 
     shell_col = lerp_rgb(C_MUTED, C_GREEN, smootherstep((p_snap - 0.85) / 0.15))
     ctx.save()
@@ -731,11 +823,11 @@ def render_act4_exact_scale(ctx: cairo.Context, t: float, pulse: float) -> None:
     ctx.restore()
 
     if p_snap > 0.90:
-        ring_p = clamp((u - 0.69) / 0.20)
+        ring_p = clamp((u - 0.68) / 0.20)
         if 0.0 < ring_p < 1.0:
             ctx.set_source_rgba(C_GREEN[0], C_GREEN[1], C_GREEN[2], alpha * (1.0 - ring_p) * 0.70)
             ctx.set_line_width(5.0 * (1.0 - ring_p))
-            ctx.arc(cx, cy, r_target + 65.0 * ring_p, 0, 2 * math.pi)
+            ctx.arc(cx, cy, r_target + 62.0 * ring_p, 0, 2 * math.pi)
             ctx.stroke()
 
     vx = cx + r_cur * math.cos(ang)
@@ -764,73 +856,113 @@ def render_act4_exact_scale(ctx: cairo.Context, t: float, pulse: float) -> None:
     ctx.stroke()
 
 
-def render_act5_fused_attention(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """42.4s -> 51.85s: Compact bitstreams unpack on the fly inside fused register attention."""
-    fade_in = smoothstep((t - T4) / 0.8)
-    fade_out = 1.0 - smoothstep((t - (T5 - 0.8)) / 0.8)
+def render_act5_live_unpack(ctx: cairo.Context, t: float, pulse: float) -> None:
+    """43.4s -> 52.2s: Option B Hypnotic Live Bitstream -> Register Unpack -> Live Dot Product (NO boxes!)."""
+    fade_in = smoothstep((t - T4) / 0.45)
+    fade_out = 1.0 - smoothstep((t - (T5 - 0.45)) / 0.45)
     alpha = fade_in * fade_out
     u = (t - T4) / (T5 - T4)
 
-    sub = "Packed caches unpack straight inside registers, zero extra memory trips"
+    sub = "Compressed bits unpack directly into live attention dot products"
     draw_caption(ctx, sub, alpha)
 
-    cy = H * 0.46
-    bh = 230.0
-    by = cy - bh / 2.0
+    # Top TeX formula for inner product
+    draw_tex(ctx, "act5_dot", W * 0.50, 108, scale=0.68, alpha=alpha)
 
-    boxes = [
-        (140.0, 410.0, "Packed KV", "Compressed in HBM", C_TERRA),
-        (700.0, 520.0, "Unpack + Attention", "Fused inside registers", C_CYAN),
-        (1370.0, 410.0, "Output", "Ready in one pass", C_GREEN),
-    ]
+    # 8 parallel live coordinate lanes across the center of the canvas!
+    n_lanes = 8
+    x_start = 260.0
+    x_step = 165.0
+    y_bits = 265.0
+    y_k = 445.0
+    y_q = 605.0
+    y_prod = 765.0
 
-    for bx, bw, title, cap, col in boxes:
-        draw_round_rect(ctx, bx, by, bw, bh, 24.0)
-        ctx.set_source_rgba(C_CARD[0], C_CARD[1], C_CARD[2], alpha * 0.96)
+    # Left-margin row labels (crisp, zero clutter)
+    draw_text(ctx, "Bits", 120, y_bits, 28, C_TERRA, alpha, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, "Unpack", 120, y_k, 28, C_CYAN, alpha, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, "Query", 120, y_q, 28, C_MUTED, alpha, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, "Score", 120, y_prod, 28, C_GREEN, alpha, align="center", weight=cairo.FONT_WEIGHT_BOLD)
+
+    # Progressive left-to-right wave processing all 8 lanes in registers
+    wave = smootherstep((u - 0.05) / 0.72) * n_lanes
+    running_sum = 0.0
+
+    for i in range(n_lanes):
+        xc = x_start + i * x_step
+        p_i = clamp(wave - i)
+        done_i = p_i > 0.65
+
+        # 1. Packed 2-bit token at top
+        draw_round_rect(ctx, xc - 46, y_bits - 30, 92, 60, 12.0)
+        ctx.set_source_rgba(C_TERRA[0], C_TERRA[1], C_TERRA[2], alpha * (0.12 + 0.16 * p_i))
         ctx.fill()
-        draw_round_rect(ctx, bx, by, bw, bh, 24.0)
-        ctx.set_source_rgba(col[0], col[1], col[2], alpha * (0.08 + 0.04 * pulse))
+        draw_round_rect(ctx, xc - 46, y_bits - 30, 92, 60, 12.0)
+        ctx.set_source_rgba(C_TERRA[0], C_TERRA[1], C_TERRA[2], alpha * 0.85)
+        ctx.set_line_width(2.6)
+        ctx.stroke()
+        draw_text(ctx, LIVE_BITS[i], xc, y_bits, 28, C_TERRA, alpha, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+
+        # Flowing vertical unpack connector (Bits -> Unpacked k_hat)
+        if p_i > 0.02:
+            y_mid = lerp(y_bits + 34, y_k - 34, clamp(p_i * 2.0))
+            draw_crisp_line(ctx, xc, y_bits + 34, xc, y_mid, C_CYAN, 3.6, alpha * clamp(p_i * 2.0))
+            if p_i < 0.55:
+                draw_crisp_dot(ctx, xc, y_mid, 6.5, C_TERRA, alpha)
+
+        # 2. Unpacked Key float in register
+        a_k = alpha * smoothstep((p_i - 0.25) / 0.35)
+        if a_k > 0.01:
+            draw_round_rect(ctx, xc - 54, y_k - 30, 108, 60, 12.0)
+            ctx.set_source_rgba(C_CARD[0], C_CARD[1], C_CARD[2], a_k * 0.96)
+            ctx.fill()
+            draw_round_rect(ctx, xc - 54, y_k - 30, 108, 60, 12.0)
+            ctx.set_source_rgba(C_CYAN[0], C_CYAN[1], C_CYAN[2], a_k * 0.90)
+            ctx.set_line_width(2.8)
+            ctx.stroke()
+            draw_text(ctx, f"{LIVE_K[i]:+.1f}", xc, y_k, 27, C_INK, a_k, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+
+        # 3. Live Query coordinate (always ready in register)
+        draw_round_rect(ctx, xc - 54, y_q - 28, 108, 56, 12.0)
+        ctx.set_source_rgba(C_GRID[0], C_GRID[1], C_GRID[2], alpha * 0.08)
         ctx.fill()
-        draw_round_rect(ctx, bx, by, bw, bh, 24.0)
-        ctx.set_source_rgba(col[0], col[1], col[2], alpha * 0.90)
-        ctx.set_line_width(3.8)
-        ctx.stroke()
-        draw_text(ctx, title, bx + bw / 2, cy - 26, 42, C_INK, alpha, weight=cairo.FONT_WEIGHT_BOLD)
-        draw_text(ctx, cap, bx + bw / 2, cy + 36, 27, C_MUTED, alpha, weight=cairo.FONT_WEIGHT_BOLD)
+        draw_text(ctx, f"{LIVE_Q[i]:+.2f}", xc, y_q, 24, C_MUTED, alpha * 0.95, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
-    draw_arrow(ctx, 565.0, cy, 685.0, cy, C_TERRA, width=6.0, head=22.0, alpha=alpha)
-    draw_arrow(ctx, 1235.0, cy, 1355.0, cy, C_GREEN, width=6.0, head=22.0, alpha=alpha)
+        # Multiply symbol between k_hat and q
+        draw_text(ctx, "×", xc, (y_k + y_q) * 0.5, 26, C_MUTED, alpha * (0.35 + 0.65 * (a_k / max(alpha, 1e-6))), weight=cairo.FONT_WEIGHT_BOLD)
 
-    for lane_i, y_off in enumerate((-28.0, 0.0, 28.0)):
-        yr = by + bh + 80.0 + y_off
-        ctx.set_source_rgba(C_MUTED[0], C_MUTED[1], C_MUTED[2], alpha * 0.24)
-        ctx.set_line_width(2.4)
-        ctx.move_to(240.0, yr)
-        ctx.line_to(1680.0, yr)
-        ctx.stroke()
+        # 4. Pairwise product feeding into live score accumulator
+        if done_i:
+            prod = LIVE_Q[i] * LIVE_K[i]
+            running_sum += prod
+            a_p = alpha * smoothstep((p_i - 0.65) / 0.35)
+            draw_crisp_line(ctx, xc, y_q + 30, xc, y_prod - 32, C_GREEN, 3.2, a_p * 0.8)
+            draw_text(ctx, f"{prod:+.2f}", xc, y_prod, 25, C_GREEN, a_p, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
-        for p_i in range(3):
-            prog = (u * 2.1 + p_i / 3.0 + lane_i * 0.11) % 1.0
-            px = lerp(240.0, 1680.0, prog)
-            pcol = C_TERRA if prog < 0.35 else (C_CYAN if prog < 0.72 else C_GREEN)
-            tx = max(240.0, px - 78.0)
-            draw_crisp_line(ctx, tx, yr, px, yr, pcol, 4.5, alpha * 0.90)
-            draw_crisp_dot(ctx, px, yr, 7.5, pcol, alpha)
+    # Right-side live accumulating dot-product total (big, bold emerald!)
+    ax_tot = 1710.0
+    draw_round_rect(ctx, ax_tot - 135, y_prod - 46, 270, 92, 18.0)
+    ctx.set_source_rgba(C_GREEN[0], C_GREEN[1], C_GREEN[2], alpha * 0.12)
+    ctx.fill()
+    draw_round_rect(ctx, ax_tot - 135, y_prod - 46, 270, 92, 18.0)
+    ctx.set_source_rgba(C_GREEN[0], C_GREEN[1], C_GREEN[2], alpha * 0.90)
+    ctx.set_line_width(3.4)
+    ctx.stroke()
+    draw_text(ctx, "Sum", ax_tot, y_prod - 18, 22, C_MUTED, alpha, weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, f"{running_sum:+.2f}", ax_tot, y_prod + 18, 36, C_GREEN, alpha, family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
 
 def render_act6_finale(ctx: cairo.Context, t: float, pulse: float) -> None:
-    """51.85s -> 60.0s: Sculptural centered 3D Sphere + Orbiting Trellis Halo + Editorial Lockup."""
-    fade_in = smoothstep((t - T5) / 1.0)
-    fade_out = 1.0 - smoothstep((t - 58.2) / 1.8)
+    """52.2s -> 60.0s: Sculptural Sphere + Orbiting Closed-Loop Trellis Halo (zero middots!)."""
+    fade_in = smoothstep((t - T5) / 0.75)
+    fade_out = 1.0 - smoothstep((t - 58.3) / 1.7)
     alpha = fade_in * fade_out
 
-    # Centered sculptural 3D sphere in upper-center
-    cx_s, cy_s, sc_s = W * 0.50, H * 0.40, 235.0
+    cx_s, cy_s, sc_s = W * 0.50, H * 0.40, 238.0
     yaw = 0.2 + (t - T5) * 0.45
     pitch = 0.26 + 0.05 * math.sin((t - T5) * 0.6)
     draw_wireframe_sphere(ctx, cx_s, cy_s, sc_s, yaw, pitch, C_TERRA, alpha, pulse=pulse, draw_points=True, n_lat=7, n_lon=10)
 
-    # Delicate orbiting closed-loop trellis halo around the sphere!
     n_ring = 16
     halo_rx = sc_s * 1.48
     halo_ry = sc_s * 0.40
@@ -847,7 +979,6 @@ def render_act6_finale(ctx: cairo.Context, t: float, pulse: float) -> None:
         ry = cy_s + lx * st + ly * ct
         ring_pts.append((rx, ry, math.sin(a)))
 
-    # Draw closed-loop halo edges
     for k in range(n_ring):
         x0, y0, z0 = ring_pts[k]
         x1, y1, z1 = ring_pts[(k + 1) % n_ring]
@@ -865,11 +996,10 @@ def render_act6_finale(ctx: cairo.Context, t: float, pulse: float) -> None:
         else:
             draw_crisp_dot(ctx, rx, ry, 4.5 + 3.0 * depth, C_TERRA, alpha * (0.35 + 0.65 * depth), ring=False)
 
-    # Bold centered editorial typography underneath (NO dash, NO eyebrow, BIG!)
-    a_line1 = alpha * smoothstep((t - (T5 + 0.35)) / 0.75)
-    a_line2 = alpha * smoothstep((t - (T5 + 0.95)) / 0.75)
+    a_line1 = alpha * smoothstep((t - (T5 + 0.30)) / 0.65)
+    a_line2 = alpha * smoothstep((t - (T5 + 0.85)) / 0.65)
     draw_text(ctx, "A sphere built from integers.", W * 0.50, H * 0.745, 68, C_INK, a_line1, align="center", family="Fira Sans", weight=cairo.FONT_WEIGHT_BOLD)
-    draw_text(ctx, "STCQuant   ·   stcquant.ohrats.party", W * 0.50, H * 0.855, 38, C_TERRA, a_line2, align="center", family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
+    draw_text(ctx, "STCQuant   |   stcquant.ohrats.party", W * 0.50, H * 0.855, 38, C_TERRA, a_line2, align="center", family="DejaVu Sans Mono", weight=cairo.FONT_WEIGHT_BOLD)
 
 
 def render_frame_bytes(frame_idx: int) -> bytes:
@@ -891,7 +1021,7 @@ def render_frame_bytes(frame_idx: int) -> bytes:
     elif t < T4:
         render_act4_exact_scale(ctx, t, pulse)
     elif t < T5:
-        render_act5_fused_attention(ctx, t, pulse)
+        render_act5_live_unpack(ctx, t, pulse)
     else:
         render_act6_finale(ctx, t, pulse)
 
@@ -899,6 +1029,7 @@ def render_frame_bytes(frame_idx: int) -> bytes:
 
 
 def main() -> None:
+    render_tex_pngs()
     init_globals()
     OUT_MP4.parent.mkdir(parents=True, exist_ok=True)
 
