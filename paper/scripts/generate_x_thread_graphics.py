@@ -204,11 +204,11 @@ def make_02_geometry() -> None:
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # 3 clean cards: Open Trellis | Closed Loop | Full-D Sphere
+    # 3 clean cards: Open Trellis | Closed Loop | High-D Sphere (zero bottom slop text)
     cards = [
         (1.5, 36.5, "Open Trellis", INK, ESPRESSO, 1.1),
         (45.5, 37.0, "Closed Loop", TERRACOTTA, TERRACOTTA, 2.0),
-        (90.0, 36.5, "Full-D Sphere", TERRACOTTA, TERRACOTTA, 2.0),
+        (90.0, 36.5, "High-D Sphere", TERRACOTTA, TERRACOTTA, 2.0),
     ]
     for x0, w, title, tcol, ecol, lw in cards:
         card = patches.FancyBboxPatch(
@@ -218,15 +218,13 @@ def make_02_geometry() -> None:
         ax.add_patch(card)
         ax.text(x0 + w / 2.0, 51.5, title, fontsize=21, fontweight="bold", color=tcol, ha="center", va="center", zorder=4)
 
-    # --- Panel 1: Open Trellis (4 states x 5 time steps, showing open ends) ---
+    # --- Panel 1: Open Trellis (4 states x 5 time steps, centered vertically) ---
     tx = np.linspace(6.5, 33.0, 5)
-    ty = np.linspace(14.5, 39.5, 4)
-    # 4-state shift-register transitions: s -> (s>>1) and (s>>1)|2
+    ty = np.linspace(12.5, 39.5, 4)
     for t_i in range(4):
         for s in range(4):
             for nxt in (s >> 1, (s >> 1) | 2):
                 ax.plot([tx[t_i], tx[t_i + 1]], [ty[s], ty[nxt]], color=GRID, lw=1.5, zorder=2)
-    # Highlight one open path with mismatched endpoints (s=0 -> 2 -> 3 -> 1 -> 2)
     open_path = [0, 2, 3, 1, 2]
     for t_i in range(4):
         ax.plot(
@@ -237,24 +235,26 @@ def make_02_geometry() -> None:
         for s in range(4):
             is_end = (t_i in (0, 4)) and (s == open_path[t_i])
             col = CRIMSON if is_end else (INK if s == open_path[t_i] else GRAY)
-            sz = 110 if is_end else (75 if s == open_path[t_i] else 42)
+            sz = 115 if is_end else (75 if s == open_path[t_i] else 42)
             ax.scatter([tx[t_i]], [ty[s]], s=sz, color=col, edgecolor=CARD_BG, linewidth=1.0, zorder=5)
-    ax.text(19.75, 8.2, "start ≠ end", fontsize=15.5, fontweight="bold", color=CRIMSON, ha="center", va="center", zorder=5)
 
     # Arrow 1 -> 2
     ax.annotate(
-        "", xy=(44.6, 30.5), xytext=(38.8, 30.5),
+        "", xy=(44.6, 26.5), xytext=(38.8, 26.5),
         arrowprops=dict(arrowstyle="-|>", color=ESPRESSO, lw=3.0, mutation_scale=20),
         zorder=6,
     )
 
-    # --- Panel 2: Closed Loop Ring Trellis (bent into a circle, s0 = sD) ---
-    cx_r, cy_r = 64.0, 27.5
-    n_steps = 8
-    radii = [9.8, 13.0, 16.2]  # 3 concentric state rings for clean visual clarity
+    # --- Panel 2: Smooth 16-Step Closed-Loop Ring Trellis ---
+    cx_r, cy_r = 64.0, 26.0
+    n_steps = 16
+    radii = [10.8, 13.8, 16.8]
     angles = np.linspace(np.pi / 2, np.pi / 2 - 2 * np.pi, n_steps, endpoint=False)
 
-    # Background ring trellis edges
+    # Subtle circular guide rings so the ring geometry reads immediately
+    for r in radii:
+        ax.add_patch(patches.Circle((cx_r, cy_r), r, facecolor="none", edgecolor=GRID, lw=0.8, alpha=0.65, zorder=1.5))
+
     for k in range(n_steps):
         a0, a1 = angles[k], angles[(k + 1) % n_steps]
         for s0_i, r0 in enumerate(radii):
@@ -263,18 +263,17 @@ def make_02_geometry() -> None:
                 ax.plot(
                     [cx_r + r0 * np.cos(a0), cx_r + r1 * np.cos(a1)],
                     [cy_r + r0 * np.sin(a0), cy_r + r1 * np.sin(a1)],
-                    color=GRID, lw=1.25, zorder=2,
+                    color=GRID, lw=1.0, alpha=0.75, zorder=2,
                 )
 
-    # Highlighted closed-loop cycle (starts and ends at the exact same terracotta node)
-    loop_states = [1, 2, 2, 1, 0, 1, 2, 1]
+    loop_states = [1, 2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 1, 2, 1, 0, 1]
     for k in range(n_steps):
         a0, a1 = angles[k], angles[(k + 1) % n_steps]
         r0, r1 = radii[loop_states[k]], radii[loop_states[(k + 1) % n_steps]]
         ax.plot(
             [cx_r + r0 * np.cos(a0), cx_r + r1 * np.cos(a1)],
             [cy_r + r0 * np.sin(a0), cy_r + r1 * np.sin(a1)],
-            color=TERRACOTTA, lw=3.6, zorder=4,
+            color=TERRACOTTA, lw=3.4, zorder=4,
         )
     for k in range(n_steps):
         a = angles[k]
@@ -282,38 +281,41 @@ def make_02_geometry() -> None:
             on_loop = (s_i == loop_states[k])
             is_seam = (k == 0 and on_loop)
             col = GREEN if is_seam else (TERRACOTTA if on_loop else GRAY)
-            sz = 145 if is_seam else (85 if on_loop else 34)
-            ax.scatter([cx_r + r * np.cos(a)], [cy_r + r * np.sin(a)], s=sz, color=col, edgecolor=CARD_BG, linewidth=1.0, zorder=6)
-    ax.text(64.0, 8.2, "start = end", fontsize=15.5, fontweight="bold", color=GREEN, ha="center", va="center", zorder=5)
+            sz = 135 if is_seam else (62 if on_loop else 20)
+            ax.scatter([cx_r + r * np.cos(a)], [cy_r + r * np.sin(a)], s=sz, color=col, edgecolor=CARD_BG, linewidth=0.9, zorder=6)
 
-    # Arrow 2 -> 3 labeled "1-to-1"
+    # Arrow 2 -> 3 labeled "1:1"
     ax.annotate(
-        "", xy=(89.1, 30.5), xytext=(83.3, 30.5),
+        "", xy=(89.1, 26.5), xytext=(83.3, 26.5),
         arrowprops=dict(arrowstyle="-|>", color=TERRACOTTA, lw=3.2, mutation_scale=22),
         zorder=6,
     )
-    ax.text(86.2, 33.8, "1:1", fontsize=14.5, fontweight="bold", color=TERRACOTTA, ha="center", va="bottom", zorder=7)
+    ax.text(86.2, 29.8, "1:1", fontsize=14.5, fontweight="bold", color=TERRACOTTA, ha="center", va="bottom", zorder=7)
 
-    # --- Panel 3: Full-D Spherical Ball (tightly packed codewords) ---
-    cx_s, cy_s, rad_s = 108.25, 27.5, 15.2
+    # --- Panel 3: True 3D-Cued High-D Sphere (equator + meridian + packed points) ---
+    cx_s, cy_s, rad_s = 108.25, 26.0, 16.0
     ball = patches.Circle(
         (cx_s, cy_s), rad_s, facecolor="#f4e6dc", edgecolor=TERRACOTTA, linewidth=2.8, zorder=2,
     )
     ax.add_patch(ball)
+    # 3D sphere latitude & longitude cues (reads unmistakably as a sphere, not a flat disk)
+    eq = patches.Ellipse((cx_s, cy_s), 2 * rad_s, 0.56 * rad_s, facecolor="none", edgecolor=TERRACOTTA, lw=1.4, ls="--", alpha=0.50, zorder=3)
+    mer = patches.Ellipse((cx_s, cy_s), 0.62 * rad_s, 2 * rad_s, facecolor="none", edgecolor=TERRACOTTA, lw=1.2, ls="--", alpha=0.38, zorder=3)
+    ax.add_patch(eq)
+    ax.add_patch(mer)
     pts_x, pts_y = [], []
-    step = 4.6
+    step = 4.9
     for row_i in range(-4, 5):
         yy = cy_s + row_i * step * 0.866
         shift = (step * 0.5) if (row_i % 2 != 0) else 0.0
         for col_i in range(-4, 5):
             xx = cx_s + col_i * step + shift
-            if np.hypot(xx - cx_s, yy - cy_s) <= rad_s - 1.3:
+            if np.hypot(xx - cx_s, yy - cy_s) <= rad_s - 1.5:
                 pts_x.append(xx)
                 pts_y.append(yy)
-    ax.scatter(pts_x, pts_y, s=74, color=TERRACOTTA, edgecolor=BG, linewidth=0.8, zorder=4)
-    ax.text(108.25, 8.2, "no wasted corners", fontsize=15.5, fontweight="bold", color=TERRACOTTA, ha="center", va="center", zorder=5)
+    ax.scatter(pts_x, pts_y, s=72, color=TERRACOTTA, edgecolor=BG, linewidth=0.8, zorder=5)
 
-    add_editorial_frame(fig, "Closing Trellises Into a Full-D Sphere")
+    add_editorial_frame(fig, "Closing Trellises Into a High-D Sphere")
     fig.savefig(OUT / "02_geometry.png", dpi=125)
     plt.close(fig)
 
