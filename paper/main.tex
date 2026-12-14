@@ -143,7 +143,7 @@
     \item\relax
     \small
     \noindent\textbf{Abstract.}\;
-    We introduce \textsc{STCQuant}, an online, lookup-table-free vector quantizer for high-dimensional embeddings and Transformer key-value (KV) caches. Prior algebraic quantizers face a structural trade-off between packing and shaping: low-dimensional lattices such as $E_8$ partition vectors into small blocks with faceted boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but still factors into one-dimensional marginals and forfeits spherical shaping. STCQuant resolves both limits by aligning half-integer Ungerboeck cosets with $\mathbb{F}_2$-invertible tail-biting trellises, mapping nonnegative integer sequences bijectively onto a $D$-dimensional Euclidean ball. This unifies full-$D$ trellis packing and spherical shaping at any real rate with zero calibration, paired with certified cyclic decoding, fixed-slot Gibbs-rANS coding, and optimal per-vector scaling. On Gaussian vectors ($D{=}128, R{=}5$), STCQuant reaches within $+0.086$~dB of the finite-$D$ spherical-cap lower bound. Against modern rotated quantizers (TurboQuant, PolarQuant, Extended RaBitQ, Nested $E_8$, and KVarN), it cuts 1536D retrieval error $1.8\times$ below rotated Nested $E_8$ (and up to $2.8\times$ below Extended RaBitQ) at $4$~bits/coord, and cuts 8K LLM KV-cache KL up to $3.8\times$ at matched bit budgets. On GPU, zero-materialization FlashDecode surpasses uncompressed FP16 SDPA latency by up to $1.58\times$ at $32\text{K}$ context.
+    We introduce \textsc{STCQuant}, an online, lookup-table-free vector quantizer for high-dimensional embeddings and Transformer key-value (KV) caches. Prior algebraic quantizers face a structural trade-off between packing and shaping: low-dimensional lattices such as $E_8$ partition vectors into small blocks with faceted boundaries, whereas standard trellis-coded quantization packs across all $D$ coordinates but still factors into one-dimensional marginals and forfeits spherical shaping. STCQuant resolves both limits by aligning half-integer Ungerboeck cosets with $\mathbb{F}_2$-invertible tail-biting trellises, mapping nonnegative integer sequences bijectively onto a $D$-dimensional Euclidean ball. This unifies full-$D$ trellis packing and spherical shaping at any real rate with zero calibration, paired with exact cyclic decoding, fixed-slot Gibbs-rANS coding, and optimal per-vector scaling. On Gaussian vectors ($D{=}128, R{=}5$), STCQuant reaches within $+0.086$~dB of the finite-$D$ spherical-cap lower bound. Against modern rotated quantizers (TurboQuant, PolarQuant, Extended RaBitQ, Nested $E_8$, and KVarN), it cuts 1536D retrieval error $1.8\times$ below rotated Nested $E_8$ (and up to $2.8\times$ below Extended RaBitQ) at $4$~bits/coord, and cuts 8K LLM KV-cache KL up to $3.8\times$ at matched bit budgets. On GPU, zero-materialization FlashDecode surpasses uncompressed FP16 SDPA latency by up to $1.58\times$ at $32\text{K}$ context.
   \end{list}
   \vspace{2pt}
   \begin{center}
@@ -163,7 +163,7 @@
       \qquad
       \mathcal{C}_{\mathrm{TB}} \cap (-\mathcal{C}_{\mathrm{TB}}) = \emptyset,
     \]
-    with cardinality independent of state count $S$, shift-invariant coordinate distortion, and certified $(1+\delta)$-optimal cyclic decoding for all $\delta \ge 0$.
+    with cardinality independent of state count $S$, shift-invariant coordinate distortion, and $(1+\delta)$-optimal cyclic decoding for all $\delta \ge 0$.
   \end{theorembox}
   \vfill
   \noindent\rule{2.2in}{0.4pt}\par\vspace{3pt}
@@ -198,7 +198,7 @@ where $G(\Lambda)$ is the normalized second moment of the lattice Voronoi cell a
 
 \paragraph{Contributions.} We close both factors in~\eqref{eq:gap_factorization} at full dimension $D$ without lookup tables or offline calibration:
 \begin{enumerate}
-  \item \textbf{Spherical tail-biting codebook (Section~\ref{sec:main}):} A closed-loop trellis bijection onto a $D$-dimensional Euclidean ball with exact, certified cyclic decoding (Theorem~\ref{thm:main}).
+  \item \textbf{Spherical tail-biting codebook (Section~\ref{sec:main}):} A closed-loop trellis bijection onto a $D$-dimensional Euclidean ball with exact cyclic decoding (Theorem~\ref{thm:main}).
   \item \textbf{Fused GPU codec and optimal scaling (Sections~\ref{sec:codec}--\ref{sec:scaling}):} Deterministic 32-bit Gibbs-rANS decompression fused into zero-materialization FlashDecode, paired with closed-form scaling, rate allocation, and key-norm preservation.
   \item \textbf{Empirical validation (Section~\ref{sec:experiments}):} Across synthetic, retrieval, and long-context LLM KV-cache benchmarks, STCQuant approaches finite-$D$ spherical limits while outperforming rotated baselines in both distortion and GPU decode speed.
 \end{enumerate}
@@ -259,11 +259,11 @@ Standard trellises start at a pinned state $s_0 = 0$, restricting early coordina
 
 Three key properties follow (Lemmas~\ref{lem:bijection}--\ref{lem:card_antipodal}, Appendix~\ref{app:thm1}): (i)~closing the loop restores cyclic symmetry and removes the boundary spike; (ii)~codebook size depends only on $K_{\max}$, independent of state count $S$; and (iii)~because $\mathcal{C}_{\mathrm{TB}}$ and $-\mathcal{C}_{\mathrm{TB}}$ are disjoint, flipping the stored scalar scale sign doubles the codebook without adding bits.
 
-\subsection{Certified Dual-Bound Cyclic Decoding}\label{sec:dualsplit}
+\subsection{Dual-Bound Cyclic Decoding}\label{sec:dualsplit}
 Naively finding the nearest closed loop in $\mathcal{C}^*$ requires running $2S$ separate $D$-step Viterbi searches (one per sign $\sigma \in \{\pm 1\}$ and starting state $s$). Instead, we cut the loop in half at midpoint $M_{\mathrm{mid}} := \lfloor D/2 \rfloor$ and price the two open halves with a shared midpoint potential $\phi$ that cancels on every valid closed loop (Lemma~\ref{lem:dualsplit}, Appendix~\ref{app:thm1}). Evaluating both halves once produces a valid lower bound $L_\phi(\sigma, s)$ for all $2S$ loops simultaneously, pruning any loop with $(1+\delta) L_\phi(\sigma, s) \ge U$ (for current best feasible cost $U$) without losing $(1+\delta)$-optimality. In practice, this prunes nearly all candidate loops before exact verification. Combining Sections~\ref{sec:defs}--\ref{sec:dualsplit} proves Theorem~\ref{thm:main}.
 
 \subsection{Ball Encoding and Fixed-Slot Gibbs-rANS}\label{sec:codec}
-Because codebook size depends only on $K_{\max}$, STCQuant hits any target rate $R > 0$ at $1/D$-bit granularity by choosing the largest $K_{\max}$ within the bit budget. To project a rotated vector $y \in \mathbb{R}^D$ onto the ball, ball-constrained Viterbi reduces to a 1D radial scale search: exact bisection offline, or a single-pass GPU encoder (Section~\ref{sec:gpu_decode}).
+Because codebook size depends only on $K_{\max}$, STCQuant matches any target rate $R > 0$ at $1/D$-bit granularity by choosing the largest $K_{\max}$ within the bit budget. To project a rotated vector $y \in \mathbb{R}^D$ onto the ball, ball-constrained Viterbi reduces to a 1D radial scale search: exact bisection offline, or a single-pass GPU encoder (Section~\ref{sec:gpu_decode}).
 
 While the magnitude sequence $m$ can in principle be indexed at zero overhead via enumerative coding~\cite{schalkwijk1972algorithm}, unranking requires slow $RD$-bit big-integer arithmetic. For fast GPU decoding, STCQuant encodes $m$ with 32-bit rANS driven by a 4~KB maximum-entropy Gibbs table $p_\beta(a) \propto e^{-\beta\,\mathrm{tri}(a)}$:
 
@@ -318,7 +318,7 @@ Although the closing state $s_0(m)$ is uniquely determined by $m$, computing it 
 Instantiating Lemma~\ref{lem:gibbs_rans} with 16-bit word renormalization decodes two magnitude symbols per step inside a warp-tiled L1 layout, halving the serial rANS dependency chain. Because the Hadamard transform is orthogonal, absorbing it offline into the value and output projection matrices leaves attention outputs identical and removes the online inverse transform on values. Together, these allow FlashDecode to decompress keys and values directly inside registers and compute attention on the fly.
 
 \paragraph{Single-pass encoding for prefill-bound workloads.}
-A single warp-resident kernel replaces multi-step radial bisection using an analytic concentration radius $\alpha_1(y)$ and dual-seam boundary pinning ($W{=}4\nu$). Both antipodal signs share one CUDA-Graph-safe pass, resolving the small overflow tail in-kernel via strictly contracting energy-ratio retries (Appendix~\ref{app:rans}).
+A single warp-resident kernel replaces multi-step radial bisection using an analytic concentration radius $\alpha_1(y)$ and dual-seam boundary pinning ($W{=}4\nu$). Both antipodal signs share one CUDA-Graph-compatible pass, resolving the small overflow tail in-kernel via strictly contracting energy-ratio retries (Appendix~\ref{app:rans}).
 
 % ==============================================================================
 \section{Experiments}\label{sec:experiments}
@@ -359,7 +359,7 @@ Table~\ref{tab:latency} and Figure~\ref{fig:gpu_decomp} compare RTX~3090 encode 
   \scriptsize
   \setlength{\tabcolsep}{3.5pt}
   \renewcommand{\arraystretch}{0.90}
-  \caption{Head-to-head RTX~3090 GPU encode and decompression latency at $R{=}3$ (warm clocks, FP32 output). STCQuant decompression reads packed 32-bit fixed-slot Gibbs-rANS bytes ($3.438$b at $D{=}128$, $3.094$b at $D{=}1536$), reconstructs $\Phi_{\mathcal{T}}^{\mathrm{TB}}(m)$ in $O(D)$, and applies the fused inverse two-stage RHT / $H_3 \otimes H_{512}$.}
+  \caption{RTX~3090 GPU encode and decompression latency at $R{=}3$ (FP32 output). STCQuant decompression reads packed 32-bit fixed-slot Gibbs-rANS bytes ($3.438$b at $D{=}128$, $3.094$b at $D{=}1536$), reconstructs $\Phi_{\mathcal{T}}^{\mathrm{TB}}(m)$ in $O(D)$, and applies the fused inverse two-stage RHT / $H_3 \otimes H_{512}$.}
   \label{tab:latency}
   \begin{tabular}{@{}lcccc@{}}
     \toprule
@@ -479,7 +479,7 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, uncalibrated STCQuant ($
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_kvarn_norm.pdf}
   \vspace{-4pt}
-  \caption{\textbf{Per-token key norm error} across $552{,}960$ Qwen3-4B keys (4K WikiText-103). Closed-form affine scaling ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) hits exact $0.000$ error on $99.0\%$ of keys ($247\times$ lower mean error than KVarN~\cite{muller2026kvarn}).}
+  \caption{\textbf{Per-token key norm error} across $552{,}960$ Qwen3-4B keys (4K WikiText-103). Closed-form affine scaling ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) achieves exact $0.000$ error on $99.0\%$ of keys ($247\times$ lower mean error than KVarN~\cite{muller2026kvarn}).}
   \label{fig:kvarn_norm}
   \vspace{-4pt}
 \end{figure}
@@ -497,14 +497,14 @@ Table~\ref{tab:llms} evaluates strictly \emph{uniform}, uncalibrated STCQuant ($
   \centering
   \includegraphics[width=\columnwidth]{figures/fig_kvarn_flashdecode.pdf}
   \vspace{-4pt}
-  \caption{\textbf{RTX~3090 GQA-4 FlashDecode latency} ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16). Unified exact STCQuant ($48$~B/vec) beats both KVarN 2b ($2.44\times$) and uncompressed FP16 SDPA ($1.16\times$) at $32\text{K}$ context.}
+  \caption{\textbf{RTX~3090 GQA-4 FlashDecode latency} ($H_{\mathrm{kv}}{=}8, H_q{=}32, D{=}128$, FP16). STCQuant ($48$~B/vec) outperforms both KVarN 2b ($2.44\times$) and uncompressed FP16 SDPA ($1.16\times$) at $32\text{K}$ context.}
   \label{fig:kvarn_flash}
   \vspace{-4pt}
 \end{figure}
 
 Figures~\ref{fig:kvarn_norm} and~\ref{fig:kvarn_drift} compare STCQuant against KVarN's 8-iteration dual-scale normalization under the chunk-128 pseudo-decode protocol~\cite{muller2026kvarn}. Across $552{,}960$ Qwen3-4B keys, affine-norm-preserving STCQuant 2b ($s_{\mathrm{aff}}$, Lemma~\ref{lem:autoregressive}) eliminates key magnitude drift on $99.0\%$ of tokens without iterative Sinkhorn balancing while keeping total MSE $1.56\times$ lower than KVarN. Over $1\text{K}$--$16\text{K}$ context rollout, both exact bisection and single-pass zero-sync STCQuant 2b maintain roughly $1.5\times$ lower cumulative KL than KVarN 2b and $2\times$ lower than KIVI 2b; on 8K WikiText-103 and 4K GSM8K, STCQuant cuts KL $1.6\times$--$2.5\times$ below KVarN 2b.
 
-Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU latency and exact matched-byte quality on RTX~3090. Replacing 16-step bisection with the zero-sync single-pass encoder cuts 128-token encode latency from $14.60$~ms to $0.237$--$0.640$~ms ($4.0\times$--$10.8\times$ faster than KVarN, CUDA-Graph safe). Given only a target GPU byte budget $B_{\mathrm{target}}$, a parameter-free Pareto solver automatically chooses the optimal coset-clamped alphabet cap and energy budget $(M_{\mathrm{cap}}^*, K_{\max}^*)$ under the tight 16-bit word-renormalization ceiling (formulation in Appendix~\ref{app:rans}). Paired with norm-preserving key scaling ($s_{\mathrm{norm}}$), deployed STCQuant beats KVarN at matched or smaller GPU footprints across the entire frontier ($2.5\times$--$3.8\times$ lower NMSE at $36$--$40$~B/vec, and lower NMSE and perplexity than KVarN~3b at $48$~B vs.\ $52$~B/vec) while surpassing uncompressed FP16 SDPA at $32\text{K}$ context ($1.16\times$--$1.58\times$).
+Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU latency and exact matched-byte quality on RTX~3090. Replacing 16-step bisection with the single-pass encoder cuts 128-token encode latency from $14.60$~ms to $0.237$--$0.640$~ms ($4.0\times$--$10.8\times$ faster than KVarN). Given only a target GPU byte budget $B_{\mathrm{target}}$, a parameter-free Pareto solver automatically chooses the optimal coset-clamped alphabet cap and energy budget $(M_{\mathrm{cap}}^*, K_{\max}^*)$ under the tight 16-bit word-renormalization ceiling (formulation in Appendix~\ref{app:rans}). Paired with norm-preserving key scaling ($s_{\mathrm{norm}}$), deployed STCQuant outperforms KVarN at matched or smaller GPU footprints across the entire frontier ($2.5\times$--$3.8\times$ lower NMSE at $36$--$40$~B/vec, and lower NMSE and perplexity than KVarN~3b at $48$~B vs.\ $52$~B/vec) while surpassing uncompressed FP16 SDPA at $32\text{K}$ context ($1.16\times$--$1.58\times$).
 
 \begin{table*}[t]
   \centering
@@ -525,7 +525,7 @@ Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU
     STCQuant 2-Sym ($R{=}1.75, M_{\mathrm{cap}}{=}5$) & $\mathbf{36}$ ($\mathbf{2.250}$) & $\mathbf{0.542}$~ms & $\mathbf{0.0978}$ & $\mathbf{0.0553}$ / $\mathbf{10.681}$ & $223.2\,\mu\text{s}$ & $407.6\,\mu\text{s}$ ($\mathbf{1.54\times}$) \\
     STCQuant 2-Sym ($R{=}2.00, M_{\mathrm{cap}}{=}6$) & $\mathbf{40}$ ($\mathbf{2.500}$) & $\mathbf{0.237}$~ms & $\mathbf{0.0686}$ & $\mathbf{0.0299}$ / $\mathbf{10.673}$ & $215.0\,\mu\text{s}$ & $395.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
     STCQuant 2-Sym ($R{=}2.40, M_{\mathrm{cap}}{=}8$) & $\mathbf{48}$ ($\mathbf{3.000}$) & $\mathbf{0.275}$~ms & $\mathbf{0.0390}$ & $0.0151$ / $\mathbf{10.425}$ & $216.1\,\mu\text{s}$ & $396.3\,\mu\text{s}$ ($\mathbf{1.58\times}$) \\
-    STCQuant 2-Sym (uncapped $R{=}2.00$, idle) & $48$ ($3.000$) & $0.411$/$0.640$~ms & $0.0687$ & $0.0393$ / $10.700$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ ($\mathbf{1.16\times}$) \\
+    STCQuant 2-Sym (uncapped $R{=}2.00$) & $48$ ($3.000$) & $0.411$/$0.640$~ms & $0.0687$ & $0.0393$ / $10.700$ & $\mathbf{171.0\,\mu\text{s}}$ & $\mathbf{300.0\,\mu\text{s}}$ ($\mathbf{1.16\times}$) \\
     \bottomrule
   \end{tabular}}
 \end{table*}
@@ -533,7 +533,7 @@ Figure~\ref{fig:kvarn_flash} and Table~\ref{tab:flashdecode} report deployed GPU
 % ==============================================================================
 \section{Conclusion}\label{sec:conclusion}
 % ==============================================================================
-We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises (Theorem~\ref{thm:main}, Appendix~\ref{app:thm1}): STCQuant achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling without lookup tables or offline calibration. Paired with 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), rational conformal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}), STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$, stays within $1.05\times$ of the unbiased Shannon wall on 1536D retrieval, and surpasses PolarQuant and TurboQuant-MSE in both distortion and high-dimensional GPU decompression speed. With zero-sync dual-seam analytic-radius encoding, two-symbol warp-tiled decoding, and $K{=}8$ $\mathbb{F}_2$-superposition, one unified exact STCQuant codec beats KVarN on both encode and decode latency while surpassing uncompressed FP16 SDPA at $16\text{K}$--$32\text{K}$ context. Three directions remain open for future work: (i)~head-to-head kernel comparisons against fused KVarN and fused Nested~$E_8$ FlashDecode implementations, (ii)~full generative long-context reasoning evaluations (e.g., LongEval, GSM8K, and MATH500), and (iii)~exploiting cross-token temporal correlation along KV sequences.
+We constructed an exact spherical shaping bijection for $\mathbb{F}_2$-invertible tail-biting Ungerboeck trellises (Theorem~\ref{thm:main}, Appendix~\ref{app:thm1}): STCQuant achieves state-count-independent ball cardinality, cyclic coordinate symmetry, and free antipodal doubling without lookup tables or offline calibration. Paired with 32-bit fixed-slot Gibbs-rANS decompression fused with $O(D)$ trellis reconstruction (Lemma~\ref{lem:gibbs_rans}), rational conformal scaling (Lemma~\ref{lem:conformal}), continuous reverse water-filling (Lemma~\ref{lem:waterfilling}), and exact magnitude control (Lemma~\ref{lem:autoregressive}), STCQuant tracks finite-$D$ spherical-cap limits within $+0.086$~dB at $D{=}128$, stays within $1.05\times$ of the unbiased Shannon wall on 1536D retrieval, and surpasses PolarQuant and TurboQuant-MSE in both distortion and high-dimensional GPU decompression speed. With single-pass dual-seam encoding, two-symbol warp-tiled decoding, and $K{=}8$ $\mathbb{F}_2$-superposition, STCQuant outperforms KVarN on both encode and decode latency while surpassing uncompressed FP16 SDPA at $16\text{K}$--$32\text{K}$ context. Three directions remain open for future work: (i)~direct kernel comparisons against fused KVarN and fused Nested~$E_8$ FlashDecode implementations, (ii)~full generative long-context reasoning evaluations (e.g., LongEval, GSM8K, and MATH500), and (iii)~exploiting cross-token temporal correlation along KV sequences.
 
 {\footnotesize
 \bibliographystyle{plainnat}
