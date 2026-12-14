@@ -1,69 +1,220 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STCQuant: a sphere built from integers</title>
-<meta name="description" content="An interactive, narrated explanation of STCQuant: exact quantization with spherical tail-biting trellis codes, from one number to a full-dimensional sphere.">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://stcquant.ohrats.party/">
-<meta property="og:title" content="STCQuant: A sphere built from integers">
-<meta property="og:description" content="Exact spherical trellis quantization for LLM KV caches and vector search. Interactive walkthrough, technical writeup, and open-source kernels.">
-<meta property="og:image" content="https://stcquant.ohrats.party/assets/og-card.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="STCQuant: A sphere built from integers">
-<meta name="twitter:description" content="Exact spherical trellis quantization for LLM KV caches and vector search. Interactive walkthrough, writeup, and open-source kernels.">
-<meta name="twitter:image" content="https://stcquant.ohrats.party/assets/og-card.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STCQuant | OhRats Technologies</title>
+  <meta name="description" content="Exact quantization with spherical tail-biting trellis codes. Up to 7.1x smaller KV caches, 1.6x faster decode than FP16, 0.19 dB from the Shannon limit.">
+  <meta property="og:title" content="STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes">
+  <meta property="og:description" content="Lookup-table-free spherical quantization for high-dimensional embeddings and LLM KV caches, formally verified in Lean 4.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://stcquant.ohrats.party/">
+  <meta property="og:image" content="https://stcquant.ohrats.party/assets/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes">
+  <meta name="twitter:description" content="Up to 7.1x smaller KV caches, 1.6x faster decode than FP16, and 0.19 dB from the Shannon limit.">
+  <meta name="twitter:image" content="https://stcquant.ohrats.party/assets/og-card.png">
+  <link rel="icon" type="image/svg+xml" href="https://assets.ohrats.party/v1/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #efede5;
+      --surface: #e6e3d8;
+      --ink: #1a1a1b;
+      --muted: #5e5951;
+      --border: #d2cdc0;
+      --accent: #c95b2b;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 2rem clamp(1.5rem, 5vw, 4rem);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+    }
+
+    header a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+
+    header a:hover { color: var(--ink); }
+
+    .brand {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    main {
+      max-width: 760px;
+      width: 100%;
+      margin: auto 0;
+      padding: 4rem 0;
+    }
+
+    h1 {
+      font-size: clamp(2.8rem, 7vw, 4.75rem);
+      font-weight: 500;
+      letter-spacing: -0.045em;
+      line-height: 0.98;
+      margin: 0 0 1.4rem;
+    }
+
+    .lead {
+      font-size: clamp(1.1rem, 2.2vw, 1.35rem);
+      line-height: 1.55;
+      color: var(--muted);
+      max-width: 48ch;
+      margin: 0 0 2.5rem;
+    }
+
+    .metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.75rem 3rem;
+      padding: 1.4rem 0;
+      margin: 0 0 2.5rem;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--ink);
+      display: block;
+    }
+
+    .metric-val.accent { color: var(--accent); }
+
+    .metric-lbl {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.8rem 1.35rem;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      border-color: var(--ink);
+      background: var(--surface);
+    }
+
+    .btn.primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--bg);
+    }
+
+    .btn.primary:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem 2rem;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+
+    footer a:hover { color: var(--accent); }
+  </style>
 </head>
 <body>
-<canvas id="stage"></canvas>
-<div id="tex"></div>
+  <header>
+    <a href="https://ohrats.party/" class="brand">OhRats</a>
+    <a href="https://ohrats.party/blog/stcquant">Blog</a>
+  </header>
 
-<div id="chapter"><span class="num"></span><span class="name"></span></div>
+  <main>
+    <h1>STCQuant</h1>
+    <p class="lead">
+      Exact quantization with spherical tail-biting trellis codes. Zero lookup tables, zero calibration, formally verified in Lean 4.
+    </p>
 
-<nav id="rail" aria-label="Chapters"></nav>
-
-<div id="narr">
-  <canvas id="scope" width="120" height="44"></canvas>
-  <div class="body">
-    <div class="who">wire://narrator <span class="state"></span></div>
-    <div class="line"></div>
-    <div class="cont">your turn. <b>enter</b> or click here to continue</div>
-  </div>
-</div>
-
-<div id="hud">
-  <button data-act="voice" class="voice">voice <i>on</i></button>
-  <a href="https://ohrats.party/blog/stcquant" style="color:inherit;text-decoration:none;border-bottom:1px solid currentColor;opacity:.85">writeup</a>
-  <span>space pause</span><span>&larr; &rarr; step</span><span>drag to play</span>
-</div>
-
-<div id="gate">
-  <canvas id="gatenoise"></canvas>
-  <div class="inner">
-    <div class="kicker">present day. present memory.</div>
-    <h1 data-text="STCQuant">STCQuant</h1>
-    <div class="sub">exact quantization with spherical tail-biting trellis codes</div>
-    <div class="choices">
-      <button data-go="voice">connect <em>with voice</em></button>
-      <button data-go="silent">connect <em>silently</em></button>
+    <div class="metrics">
+      <div>
+        <span class="metric-val accent">7.1x</span>
+        <span class="metric-lbl">Smaller KV cache</span>
+      </div>
+      <div>
+        <span class="metric-val">1.6x</span>
+        <span class="metric-lbl">Faster than FP16 at 32K</span>
+      </div>
+      <div>
+        <span class="metric-val">0.19 dB</span>
+        <span class="metric-lbl">From Shannon limit</span>
+      </div>
     </div>
-    <div class="fine">about 25 minutes. headphones help. everything you see is computed live in your browser. <a href="https://ohrats.party/blog/stcquant" style="color:var(--phos);text-decoration:none;border-bottom:1px solid currentColor;margin-left:6px">read the writeup &rarr;</a></div>
-  </div>
-</div>
 
-<div class="fx scan"></div>
-<canvas class="fx grain" id="grain" width="160" height="160"></canvas>
-<div class="fx vignette"></div>
+    <div class="actions">
+      <a href="https://ohrats.party/blog/stcquant" class="btn primary">Read the Blog</a>
+      <a href="https://github.com/OhRats-Technologies/stcquant/blob/main/paper/main.pdf" class="btn">Read the Paper</a>
+      <a href="https://github.com/OhRats-Technologies/stcquant" class="btn">GitHub</a>
+    </div>
+  </main>
 
-<script type="module" src="js/main.js"></script>
+  <footer>
+    <span>OhRats Technologies</span>
+    <a href="https://x.com/ohratsparty/status/2132345210877473048">Announcement on X</a>
+  </footer>
 </body>
 </html>
