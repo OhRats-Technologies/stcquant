@@ -552,6 +552,115 @@ extern "C" void launch_stc2_walsh_lut_batched(
         (float *)Y_f32, M, K_blk128, split_k, S);
 }
 
+// ============================================================================
+// 6. Walsh-LUT GEMV, plane-SoA layout v2 (hyper-optimized decode kernel).
+//    Same 36 B / 128 weights as v1, but bit0/bit1 mag planes are stored as
+//    bytes (A_u32/B_u32: (K_blk128, 4, M) each, byte = 8 weights' bit plane),
+//    eliminating the per-word bit-gather ALU (a8/b8 extraction) entirely:
+//    tau8, sign planes, and LUT indices are byte ops. Target: bandwidth-bound
+//    decode (v1 measured ~176 GB/s effective vs ~900 GB/s HBM peak).
+//    X_f16 is in the block-128 RHT basis (same contract as the v1 kernels).
+// ============================================================================
+__global__ void stc2_walsh_lut_v2_kernel(
+    const uint32_t * __restrict__ A_u32,
+    const uint32_t * __restrict__ B_u32,
+    const uint32_t * __restrict__ HDR_u32,
+    const half     * __restrict__ X_f16,
+    float          * __restrict__ Y_f32,
+    int M, int K_blk128, int split_k
+) {
+    __shared__ uint16_t s_hom_s8[16];
+    __shared__ uint16_t s_hom_t8[256];
+    __shared__ float    s_xlut[32][16];
+
+    int tid = threadIdx.x;
+    if (tid < 16) s_hom_s8[tid] = c_hom_s8[tid];
+    s_hom_t8[tid]       = c_hom_t8[tid];
+    s_hom_t8[tid + 128] = c_hom_t8[tid + 128];
+
+    int row = blockIdx.x * 128 + tid;
+    int sk = blockIdx.y;
+    int kb_start = (sk * K_blk128) / split_k;
+    int kb_end   = ((sk + 1) * K_blk128) / split_k;
+
+    const float c0 = c_walsh[0], c1 = c_walsh[1], c2 = c_walsh[2], c3 = c_walsh[3];
+    float acc = 0.0f;
+
+    for (int kb = kb_start; kb < kb_end; ++kb) {
+        #pragma unroll
+        for (int u = 0; u < 4; ++u) {
+            int idx = tid + u * 128;
+            int g = idx >> 4;
+            int mask = idx & 15;
+            float x0 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 0]));
+            float x1 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 1]));
+            float x2 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 2]));
+            float x3 = __half2float(__ldg(&X_f16[kb * 128 + g * 4 + 3]));
+            float s = ((mask & 1) ? -x0 : x0)
+                    + ((mask & 2) ? -x1 : x1)
+                    + ((mask & 4) ? -x2 : x2)
+                    + ((mask & 8) ? -x3 : x3);
+            s_xlut[g][mask] = s;
+        }
+        __syncthreads();
+
+        if (row < M) {
+            uint32_t hdr = __ldg(&HDR_u32[(size_t)kb * M + row]);
+            float sc = __half2float(__ushort_as_half((uint16_t)(hdr & 0xFFFFu)));
+            int st = (int)((hdr >> 16) & 15u);
+            const uint32_t * a_blk = A_u32 + ((size_t)kb * 4) * M + row;
+            const uint32_t * b_blk = B_u32 + ((size_t)kb * 4) * M + row;
+
+            float p0 = 0.0f, p1 = 0.0f, p2 = 0.0f, p3 = 0.0f;
+
+            #pragma unroll
+            for (int sub = 0; sub < 4; ++sub) {
+                uint32_t aw = __ldg(&a_blk[(size_t)sub * M]);
+                uint32_t bw = __ldg(&b_blk[(size_t)sub * M]);
+                #pragma unroll
+                for (int chunk = 0; chunk < 4; ++chunk) {
+                    uint32_t a8 = (aw >> (chunk * 8)) & 0xFFu;
+                    uint32_t b8 = (bw >> (chunk * 8)) & 0xFFu;
+                    uint32_t comb = (uint32_t)(s_hom_s8[st] ^ s_hom_t8[a8 ^ b8]);
+                    st = (int)(comb & 255u);
+                    uint32_t s8 = (comb >> 8) ^ a8;
+
+                    uint32_t pl0 = s8;
+                    uint32_t pl1 = s8 ^ a8;
+                    uint32_t pl2 = s8 ^ b8;
+                    uint32_t pl3 = pl1 ^ b8;
+
+                    int g0 = sub * 8 + chunk * 2;
+                    int g1 = g0 + 1;
+                    p0 += s_xlut[g0][pl0 & 15u] + s_xlut[g1][pl0 >> 4];
+                    p1 += s_xlut[g0][pl1 & 15u] + s_xlut[g1][pl1 >> 4];
+                    p2 += s_xlut[g0][pl2 & 15u] + s_xlut[g1][pl2 >> 4];
+                    p3 += s_xlut[g0][pl3 & 15u] + s_xlut[g1][pl3 >> 4];
+                }
+            }
+            float blk = c0 * p0 + c1 * p1 + c2 * p2 + c3 * p3;
+            acc = fmaf(blk, sc, acc);
+        }
+        __syncthreads();
+    }
+
+    if (row < M) {
+        if (split_k == 1) Y_f32[row] = acc;
+        else atomicAdd(&Y_f32[row], acc);
+    }
+}
+
+extern "C" void launch_stc2_walsh_v2(
+    const void * A_u32, const void * B_u32, const void * HDR_u32,
+    const void * X_f16, void * Y_f32, int M, int K_blk128, int split_k) {
+    if (split_k > 1) cudaMemsetAsync(Y_f32, 0, (size_t)M * sizeof(float));
+    dim3 block(128);
+    dim3 grid((M + 127) / 128, split_k);
+    stc2_walsh_lut_v2_kernel<<<grid, block>>>(
+        (const uint32_t *)A_u32, (const uint32_t *)B_u32, (const uint32_t *)HDR_u32,
+        (const half *)X_f16, (float *)Y_f32, M, K_blk128, split_k);
+}
+
 extern "C" void launch_stc2_walsh_lut_rht(
     const void * W_u32, const void * HDR_u32, const void * X_f16,
     const void * S1, const void * S2, void * Y_f32,
