@@ -153,7 +153,7 @@ def make_01_pareto() -> None:
     ]
 
     series = [
-        (tq_x, tq_y, "TurboQuant", CRIMSON, "s", "--", 2.2, 7.5, "normal"),
+        (tq_x, tq_y, "TurboQuant-MSE", CRIMSON, "s", "--", 2.2, 7.5, "normal"),
         (pq_x, pq_y, "PolarQuant", "#a46a3a", "v", "-.", 2.2, 8.0, "normal"),
         (e8_x, e8_y, "Nested E8", GRAY, "D", ":", 2.3, 7.5, "normal"),
         (kv_x, kv_y, "KVarN", INK, "X", "--", 2.4, 8.5, "normal"),
@@ -340,7 +340,7 @@ def make_04_llm_quality() -> None:
     st = canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_3.10b"]["wt8k_kl"]
 
     # Ordered top-to-bottom descending so eye lands cleanly on shortest terracotta bar
-    labels = ["STCQuant", "KVarN", "Nested E8", "PolarQuant", "TurboQuant"]
+    labels = ["STCQuant", "KVarN", "Nested E8", "PolarQuant", "TurboQuant-MSE"]
     values = [st, kv, e8, pq, tq]
     colors = [TERRACOTTA, CRIMSON, GRAY, GRAY, GRAY]
     y_pos = np.arange(len(labels))
