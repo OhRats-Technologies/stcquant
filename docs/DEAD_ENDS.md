@@ -83,3 +83,8 @@ This log records every candidate mechanism tested during the development of the 
 * **Idea:** Scale columns of $W$ by $d_j = \sqrt{H_{jj}}$ (AWQ/SmoothQuant style, absorbed offline into RMSNorm with zero runtime overhead) before block-128 STCQuant.
 * **Measured result (Qwen3-4B `gate_proj`, $R=2.0$ b/w):** `0.86x–1.14x` vs plain STCQuant across L0, L12, L24, L35.
 * **Exact cause:** $\mathrm{AM}/\mathrm{GM}(\mathrm{diag}(H))$ is only `1.28x–3.35x`, whereas full-matrix $\mathrm{AM}/\mathrm{GM}(\lambda_H)$ is `1,756x–3,349x`. Input activation energy flow is subspace-correlated (off-diagonal), not axis-aligned; capturing it requires full Cholesky/LDLQ error feedback.
+
+## 17. Gate-Only Pre-Multiply Sparse Skip (`|SiLU(W_gate x)|` Before `up_proj`)
+* **Idea:** Threshold on `|SiLU(W_gate x)|` alone across all 36 layers of `Qwen3-4B-Instruct-2507` to skip reading both `up_proj` rows and `down_proj` columns simultaneously (saving 50% of all linear weight traffic).
+* **Measured result (Qwen3-4B, held-out WikiText-103 and GSM8K, 2048 tokens):** `50%` gate-only skip yields `WT KL = 0.25262` (`10.43` PPL, `79.14%` Top-1) and `GSM KL = 0.19329`; `65%` skip yields `WT KL = 0.69303` (`15.19` PPL, `67.02%` Top-1) — `15x–19x` worse KL than post-multiply `down_proj`-only skip (`0.01301` at `50%`, `0.04421` at `65%`).
+* **Exact cause:** Unlike `ReLU`, `SiLU` has a smooth non-zero negative lobe and `up_proj` carries high dynamic range, so moderate `|SiLU(gate_j)|` multiplied by large `|up_j|` carries substantial output energy. Sparse HBM skipping belongs strictly after `SiLU(gate) * up` on `down_proj` only.

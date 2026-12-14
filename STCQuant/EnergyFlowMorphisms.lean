@@ -881,4 +881,50 @@ theorem onebit_residual_vs_direct {ι : Type*} [Fintype ι] (x : ι → ℝ)
     (R₁ := 1) (R₂ := R₂) hx
   simpa using h
 
+/-! ### 11. Zero-LDS SWAR Bit-Spread & No-Carry 4-Byte Negation (`patches/stc2_swar_dp4a.cu`) -/
+
+/-- Exact 4-bit SWAR bit-spread into byte lanes 0..3 using magic multiplier `0x00204081`. -/
+def swarSpread4 (v : UInt32) : UInt32 :=
+  (v * 0x00204081) &&& 0x01010101
+
+/-- Exact zero-LDS SWAR 4-byte signed INT8 packing of STC2 magnitudes `{12, 41, 72, 127}`
+from 4-bit bit-planes `(a4, b4, s4)` for Ampere `__dp4a`. -/
+def swarPack4Stc2 (a4 b4 s4 : UInt32) : UInt32 :=
+  let a_b := swarSpread4 a4
+  let b_b := swarSpread4 b4
+  let s_b := swarSpread4 s4
+  let mag4 := 0x0C0C0C0C + a_b * 29 + b_b * 60 + (a_b &&& b_b) * 26
+  let xor4 := s_b * 0xFF
+  (mag4 ^^^ xor4) + s_b
+
+/-- Reference single-lane signed INT8 byte for STC2 code `(a, b, s)`. -/
+def stc2LaneByte (a b s : Bool) : UInt32 :=
+  let m : UInt32 := match a, b with
+    | false, false => 12
+    | true,  false => 41
+    | false, true  => 72
+    | true,  true  => 127
+  if s then (256 - m) &&& 0xFF else m
+
+/-- **SWAR 4-bit spread exactness**: for all 16 4-bit nibbles `v` and all 4 byte lanes `j`,
+byte `j` of `(v * 0x00204081) &&& 0x01010101` equals bit `j` of `v` with zero carry bleed. -/
+theorem swar_spread4_exact :
+    ∀ v : Fin 16, ∀ j : Fin 4,
+      ((swarSpread4 v.val.toUInt32 >>> (j.val.toUInt32 * 8)) &&& 0xFF) =
+        ((v.val.toUInt32 >>> j.val.toUInt32) &&& 1) := by
+  decide
+
+/-- **SWAR 4-byte STC2 pack and no-carry negation exactness**: across all `16 × 16 × 16 = 4096`
+4-weight plane triples `(a4, b4, s4)` and all 4 byte lanes `j`, `swarPack4Stc2` produces the
+exact 8-bit two's-complement signed magnitude `±{12, 41, 72, 127}` in every byte lane with
+zero cross-byte carry bleed and zero shared-memory LUT lookups. -/
+theorem swar_pack4_stc2_exact :
+    ∀ a4 : Fin 16, ∀ b4 : Fin 16, ∀ s4 : Fin 16, ∀ j : Fin 4,
+      ((swarPack4Stc2 a4.val.toUInt32 b4.val.toUInt32 s4.val.toUInt32 >>> (j.val.toUInt32 * 8)) &&& 0xFF) =
+        stc2LaneByte
+          (((a4.val.toUInt32 >>> j.val.toUInt32) &&& 1) == 1)
+          (((b4.val.toUInt32 >>> j.val.toUInt32) &&& 1) == 1)
+          (((s4.val.toUInt32 >>> j.val.toUInt32) &&& 1) == 1) := by
+  decide
+
 end STCQuant.EnergyFlowMorphisms
