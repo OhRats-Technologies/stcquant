@@ -409,4 +409,75 @@ theorem analytic_bottleneck_rate_gap {N_i N_j α_i α_j GM R_bar : ℝ}
     field_simp
   rw [hcancel, hratio]
 
+/-! ### 6. Hardware-Math Morphisms: Exact 4-Plane Walsh Factorization & Residual-Stream Absorption -/
+
+/-- Bipolar sign map `false ↦ +1`, `true ↦ -1`. -/
+def boolSign (b : Bool) : ℝ := if b then -1 else 1
+
+/-- XOR of booleans multiplies their bipolar signs: `boolSign (a ^^ b) = boolSign a * boolSign b`. -/
+lemma boolSign_xor (a b : Bool) : boolSign (xor a b) = boolSign a * boolSign b := by
+  cases a <;> cases b <;> norm_num [boolSign]
+
+/-- 4-level magnitude lookup indexed by `(bit0, bit1) : Bool × Bool`. -/
+def mag4 (m₀ m₁ m₂ m₃ : ℝ) (a b : Bool) : ℝ :=
+  match a, b with
+  | false, false => m₀
+  | true,  false => m₁
+  | false, true  => m₂
+  | true,  true  => m₃
+
+/-- **Exact 4-level Walsh-Hadamard expansion**: any 4-level codebook `(m₀, m₁, m₂, m₃)`
+expands identically over the 4 bipolar Walsh characters `(1, a, b, a ⊕ b)`. -/
+theorem walsh_4level_exact (m₀ m₁ m₂ m₃ : ℝ) (a b : Bool) :
+    let c₀ := (m₀ + m₁ + m₂ + m₃) / 4
+    let c₁ := (m₀ - m₁ + m₂ - m₃) / 4
+    let c₂ := (m₀ + m₁ - m₂ - m₃) / 4
+    let c₃ := (m₀ - m₁ - m₂ + m₃) / 4
+    mag4 m₀ m₁ m₂ m₃ a b =
+      c₀ + c₁ * boolSign a + c₂ * boolSign b + c₃ * boolSign (xor a b) := by
+  cases a <;> cases b <;> simp [mag4, boolSign] <;> ring
+
+/-- **Exact 4-plane Walsh inner-product factorization**: any signed 2-bit trellis-coded dot
+product `∑ t, boolSign (s t) * mag4(a t, b t) * x t` factorizes identically into 4 pure
+1-bit binary sign-plane dot products (`s`, `s ⊕ a`, `s ⊕ b`, `s ⊕ a ⊕ b`), certifying
+multiplication-free Walsh-LUT GEMV (`STC2-Walsh`). -/
+theorem walsh_signed_dot_factorization {ι : Type*} [Fintype ι]
+    (m₀ m₁ m₂ m₃ : ℝ) (s a b : ι → Bool) (x : ι → ℝ) :
+    let c₀ := (m₀ + m₁ + m₂ + m₃) / 4
+    let c₁ := (m₀ - m₁ + m₂ - m₃) / 4
+    let c₂ := (m₀ + m₁ - m₂ - m₃) / 4
+    let c₃ := (m₀ - m₁ - m₂ + m₃) / 4
+    (∑ t : ι, boolSign (s t) * mag4 m₀ m₁ m₂ m₃ (a t) (b t) * x t) =
+      c₀ * (∑ t : ι, boolSign (s t) * x t) +
+      c₁ * (∑ t : ι, boolSign (xor (s t) (a t)) * x t) +
+      c₂ * (∑ t : ι, boolSign (xor (s t) (b t)) * x t) +
+      c₃ * (∑ t : ι, boolSign (xor (xor (s t) (a t)) (b t)) * x t) := by
+  intro c₀ c₁ c₂ c₃
+  have hterm : ∀ t : ι,
+      boolSign (s t) * mag4 m₀ m₁ m₂ m₃ (a t) (b t) * x t =
+        c₀ * (boolSign (s t) * x t) +
+        c₁ * (boolSign (xor (s t) (a t)) * x t) +
+        c₂ * (boolSign (xor (s t) (b t)) * x t) +
+        c₃ * (boolSign (xor (xor (s t) (a t)) (b t)) * x t) := by
+    intro t
+    rw [walsh_4level_exact m₀ m₁ m₂ m₃ (a t) (b t)]
+    simp only [boolSign_xor]
+    ring
+  simp_rw [hterm, Finset.sum_add_distrib, ← Finset.mul_sum]
+
+/-- **Residual-stream RMSNorm orthogonal commutation**: for any orthogonal matrix `Q`
+(`Qᵀ * Q = 1`) and any scalar `ε > 0`, unscaled RMSNorm commutes identically with `Q.mulVec`,
+certifying zero-loss offline absorption of `Q_butterfly` into the residual stream (eliminating
+online rotations on `q/k/v/o/gate/up`). -/
+theorem rmsnorm_orthogonal_commute {n : Type*} [Fintype n] [DecidableEq n]
+    (Q : Matrix n n ℝ) (hQ : Qᵀ * Q = 1) (x : n → ℝ) (d ε : ℝ) :
+    let rms (v : n → ℝ) : ℝ := (Real.sqrt (dotProduct v v / d + ε))⁻¹
+    rms (Q.mulVec x) • (Q.mulVec x) = Q.mulVec (rms x • x) := by
+  intro rms
+  have hnorm : dotProduct (Q.mulVec x) (Q.mulVec x) = dotProduct x x := by
+    rw [Matrix.dotProduct_mulVec, ← Matrix.mulVec_transpose, Matrix.mulVec_mulVec, hQ, Matrix.one_mulVec]
+  have hrms : rms (Q.mulVec x) = rms x := by
+    dsimp only [rms]; rw [hnorm]
+  rw [hrms, Matrix.mulVec_smul]
+
 end STCQuant.EnergyFlowMorphisms

@@ -132,3 +132,33 @@ Key empirical scaling confirmations:
 - **Exact `4^{-R}` KL slope above the cliff:** From `R_lin = 2.50` to `3.00` (`+0.5` b/w), WT KL drops `2.007x` (`0.19021 -> 0.09477`, vs. theoretical `2.000x` / `-3.01 dB`) and GSM8K KL drops `2.062x` (`0.17602 -> 0.08536`).
 - **Low-rate breakdown cliff:** Cubic/higher-order error takes over below `R_lin <= 1.50` (`0.970 GB`). At `R_lin = 1.75` (`1.084 GB`, `171 MB` smaller than Unsloth `UD-IQ2_XXS`), zero-dataset self-auto-compression already outperforms Unsloth `UD-IQ2_XXS` on both WikiText-103 and GSM8K.
 - **Top-1 vs Top-p scaling laws:** Top-1 disagreement scales linearly with `sqrt(KL) ~ 2^{-R}` (`(1 - Top1) / sqrt(KL) ~ 0.41` to `0.46` on WT103), while Top-p (`p=0.9`) nucleus mass leakage scales linearly with `KL ~ 4^{-R}` (`(1 - Top_p) / KL ~ 0.29` to `0.33` across `R = 1.75` to `3.00`).
+
+## 4. Hardware-Math Morphisms (Zero-Materialization Execution)
+
+All three runtime speedups follow one unified rule across the hardware hierarchy: **stay in the natural algebraic basis of each layer, and never materialize intermediate representations.**
+
+1. **Residual-Stream Orthogonal Absorption (`rmsnorm_orthogonal_commute`):**
+   Absorb diagonal RMSNorm weights offline into downstream linear layers and keep the residual stream permanently in the $Q_{\text{butterfly}}$ spherical basis. Verified on `Qwen3-4B` Layer 12 (`FP32` `max_abs_err = 1.192e-5`, `rel_err = 1.335e-6`), eliminating 6 out of 7 online rotations per layer (`q/k/v/o/gate/up`) at zero mathematical loss.
+
+2. **Exact 4-Plane Walsh-LUT GEMV (`walsh_4level_exact`, `walsh_signed_dot_factorization`, `patches/stc2_walsh_gemv.cu`):**
+   Any 4-level signed trellis block factorizes identically into 4 binary sign planes (`s`, `s xor a`, `s xor b`, `s xor a xor b`). Precomputing all 16 signed sums of 4 consecutive activations once into 2 KB shared memory evaluates the entire GEMV via XORs and shared-memory additions (zero float multiplications in the inner loop, `max_abs_err = 2.384e-7` vs FP32 reference). Measured on RTX 3090 (batch=1 decode across all 5 `Qwen3-4B` layer shapes, P0 warm clocks):
+
+| Projection | Shape | cuBLAS FP16 (`16b`) | CUDA `q4_0` (`4.5b`) | `STC2-Coal` | `STC2-Walsh` (`0-mul`) | Walsh vs FP16 | Walsh vs `q4_0` |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `q_proj` | `4096x2560` | `342.0 us` | `51.2 us` | `41.0 us` | `33.8 us` | `10.12x` | `1.51x` |
+| `k/v_proj` | `1024x2560` | `91.1 us` | `19.5 us` | `17.4 us` | `16.4 us` | `5.55x` | `1.19x` |
+| `o_proj` | `2560x4096` | `33.8 us` | `21.5 us` | `17.4 us` | `15.4 us` | `2.19x` | `1.40x` |
+| `gate/up` | `9728x2560` | `65.5 us` | `45.1 us` | `38.9 us` | `35.8 us` | `1.83x` | `1.26x` |
+| `down_proj` | `2560x9728` | `64.5 us` | `47.1 us` | `38.9 us` | `35.8 us` | `1.80x` | `1.32x` |
+| **36-Layer Sum** | **3.633B wts** | `27.13 ms` (`37 tok/s`) | `8.96 ms` (`112 tok/s`) | `7.56 ms` (`132 tok/s`) | **`6.82 ms` (`147 tok/s`)** | **`3.98x`** | **`1.31x`** |
+
+3. **Dynamic Sparse HBM-Skip Across Nonlinearities (`down_proj`, all 36 layers of `Qwen3-4B`):**
+   Where `SiLU` breaks orthogonal symmetry, it creates strong coordinate sparsity (`97.5%` to `99.3%` of energy in top 25% of neurons). Skipping inactive columns of `down_proj` from HBM gives:
+
+| `down_proj` HBM Skip (All 36 Layers) | WT PPL | WT KL | WT Top-1 | GSM PPL | GSM KL | GSM Top-1 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `0%` Skip (BF16 dense) | `9.3776` | `0.00000` | `100.00%` | `3.2893` | `0.00000` | `100.00%` |
+| `50%` HBM Skip (`4864/9728` cols) | `9.4990` | `0.01301` | `95.65%` | `3.2657` | `0.01580` | `97.02%` |
+| `65%` HBM Skip (`3405/9728` cols) | `9.7475` | `0.04421` | `90.18%` | `3.2532` | `0.05817` | `93.89%` |
+| `75%` HBM Skip (`2432/9728` cols) | `10.1208` | `0.10026` | `86.47%` | `3.3628` | `0.11617` | `92.23%` |
+| `85%` HBM Skip (`1459/9728` cols) | `11.6661` | `0.26835` | `77.97%` | `3.4007` | `0.25773` | `86.13%` |
