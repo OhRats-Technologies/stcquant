@@ -553,39 +553,38 @@ plt.close(fig)
 # ==============================================================================
 # Figure (Single-Column, Section 3.1): Two Shifted Half-Integer Rulers (Cosets)
 # ==============================================================================
-fig, ax = plt.subplots(figsize=(3.42, 1.38), dpi=300)
+fig, ax = plt.subplots(figsize=(3.42, 1.24), dpi=300)
 
 y_a, y_b = 1.0, 0.0
 ax.axvline(0.0, color="#94A3B8", lw=0.8, ls=":", zorder=1)
-ax.plot([-4.15, 2.25], [y_a, y_a], color="#CBD5E1", lw=1.1, zorder=1)
-ax.plot([-4.15, 2.25], [y_b, y_b], color="#CBD5E1", lw=1.1, zorder=1)
+ax.plot([-4.2, 5.1], [y_a, y_a], color="#CBD5E1", lw=1.1, zorder=1)
+ax.plot([-4.2, 5.1], [y_b, y_b], color="#CBD5E1", lw=1.1, zorder=1)
 
-# State emitting D_0 (Type A: -3.5, +0.5) and D_1 (Type B: -2.5, +1.5)
-pts_a = [(-3.5, "$-3.5$", "$m{=}3$"), (0.5, "$+0.5$", "$m{=}0$")]
-pts_b = [(-2.5, "$-2.5$", "$m{=}2$"), (1.5, "$+1.5$", "$m{=}1$")]
+# Exact state (y_0=0) outgoing cosets: D_0 (Type A, step 4) and D_2 (Type B, shifted by 2)
+pts_a = [(-3.5, "$-3.5$", "$m{=}3$"), (0.5, "$+0.5$", "$m{=}0$"), (4.5, "$+4.5$", "$m{=}4$")]
+pts_b = [(-1.5, "$-1.5$", "$m{=}1$"), (2.5, "$+2.5$", "$m{=}2$")]
 
 for x, val_lbl, m_lbl in pts_a:
-    ax.scatter([x], [y_a], s=42, color="#1D4ED8", edgecolor="#0F172A", lw=0.65, zorder=4)
-    ax.text(x, y_a + 0.24, val_lbl, ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#1D4ED8")
-    ax.text(x, y_a - 0.24, m_lbl, ha="center", va="top", fontsize=6.4, color="#334155")
+    ax.scatter([x], [y_a], s=40, color="#1D4ED8", edgecolor="#0F172A", lw=0.65, zorder=4)
+    ax.text(x, y_a + 0.24, val_lbl, ha="center", va="bottom", fontsize=6.9, fontweight="bold", color="#1D4ED8")
+    ax.text(x, y_a - 0.24, m_lbl, ha="center", va="top", fontsize=6.3, color="#334155")
 
 for x, val_lbl, m_lbl in pts_b:
-    ax.scatter([x], [y_b], s=42, color="#EA580C", edgecolor="#0F172A", lw=0.65, zorder=4)
-    ax.text(x, y_b + 0.24, val_lbl, ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#EA580C")
-    ax.text(x, y_b - 0.24, m_lbl, ha="center", va="top", fontsize=6.4, color="#334155")
+    ax.scatter([x], [y_b], s=40, color="#EA580C", edgecolor="#0F172A", lw=0.65, zorder=4)
+    ax.text(x, y_b + 0.24, val_lbl, ha="center", va="bottom", fontsize=6.9, fontweight="bold", color="#EA580C")
+    ax.text(x, y_b - 0.24, m_lbl, ha="center", va="top", fontsize=6.3, color="#334155")
 
-ax.text(2.45, y_a, "Ruler A\n(Type A)", ha="left", va="center", fontsize=6.8, fontweight="bold", color="#1D4ED8")
-ax.text(2.45, y_b, "Ruler B\n(Type B)", ha="left", va="center", fontsize=6.8, fontweight="bold", color="#EA580C")
-ax.text(0.0, -0.58, "$0$", ha="center", va="top", fontsize=6.5, color="#64748B")
+ax.text(5.35, y_a, "Ruler A\n(Type A)", ha="left", va="center", fontsize=6.7, fontweight="bold", color="#1D4ED8")
+ax.text(5.35, y_b, "Ruler B\n(Type B)", ha="left", va="center", fontsize=6.7, fontweight="bold", color="#EA580C")
+ax.text(0.0, -0.58, "$0$", ha="center", va="top", fontsize=6.4, color="#64748B")
 
-ax.set_xlim(-4.3, 4.15)
-ax.set_ylim(-0.62, 1.62)
+ax.set_xlim(-4.35, 7.25)
+ax.set_ylim(-0.62, 1.58)
 ax.set_xticks([])
 ax.set_yticks([])
 for sp in ax.spines.values():
     sp.set_visible(False)
 ax.grid(False)
-ax.set_title("Each magnitude $m$ fixes one ruler and sign", fontweight="bold", fontsize=8.0, pad=2)
 
 fig.savefig(OUT / "fig_coset_rulers.pdf", bbox_inches="tight")
 plt.close(fig)

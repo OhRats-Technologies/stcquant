@@ -225,22 +225,22 @@ In online vector and KV-cache compression, random orthogonal preconditioning app
 
 Figure~\ref{fig:spherical_motivation} illustrates why Cartesian codebooks lose shaping efficiency in high dimensions: almost all grid volume sits in empty corners outside the inscribed ball. To restrict trellis paths to a $D$-dimensional sphere without searching over a state graph, we decouple coordinate magnitudes from signs so that total squared energy depends only on an integer magnitude sequence.
 
-\begin{figure}[!htb]
-  \centering
-  \includegraphics[width=\columnwidth]{figures/fig_coset_rulers.pdf}
-  \vspace{-4pt}
-  \caption{\textbf{Two-ruler coset alignment (one trellis state).} Every state offers one Type-A and one Type-B shifted half-integer ruler, so each integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$ uniquely selects both the ruler (trellis branch) and the coordinate sign.}
-  \label{fig:coset_rulers}
-  \vspace{-4pt}
-\end{figure}
-
 Each coordinate is quantized onto the shifted half-integer grid $u_t = \pm(m_t + \tfrac{1}{2})$ with integer magnitude $m_t \in \mathbb{Z}_{\ge 0}$, whose squared energy depends only on $m_t$:
 \begin{equation}\label{eq:tri_energy}
   u_t^2 = \tfrac{1}{4} + 2\,\mathrm{tri}(m_t),
   \quad
   \mathrm{tri}(m) := \tfrac{m(m+1)}{2} \in \mathbb{Z}_{\ge 0}.
 \end{equation}
-In a rate-$1/2$ Ungerboeck trellis~\cite{ungerboeck1982channel} with $S = 2^\nu$ states, each state offers two interleaved half-integer rulers: one \emph{Type~A} and one \emph{Type~B} (Figure~\ref{fig:coset_rulers}). Because every magnitude $m_t$ belongs to exactly one ruler with a unique sign, choosing $m = (m_0, \dots, m_{D-1})$ automatically fixes every branch transition and sign along the trellis (explicit $\mathbb{F}_2$-affine recursion and octal taps for $\nu \in \{4,6,8\}$ in Appendix~\ref{app:thm1}).
+In a rate-$1/2$ Ungerboeck trellis~\cite{ungerboeck1982channel} with $S = 2^\nu$ states, each state offers two half-integer rulers spaced by $4$ and offset halfway apart by $2$: one \emph{Type~A} and one \emph{Type~B} (Figure~\ref{fig:coset_rulers}). Because every magnitude $m_t$ belongs to exactly one ruler with a unique sign, choosing $m = (m_0, \dots, m_{D-1})$ automatically fixes every branch transition and sign along the trellis (explicit $\mathbb{F}_2$-affine recursion and octal taps for $\nu \in \{4,6,8\}$ in Appendix~\ref{app:thm1}).
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_coset_rulers.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{Two-ruler coset alignment (one trellis state).} Every state offers one Type-A and one Type-B ruler spaced by $4$ and offset halfway apart by $2$, so each integer magnitude $m \in \mathbb{Z}_{\ge 0}$ uniquely selects both the ruler (trellis branch) and the coordinate sign.}
+  \label{fig:coset_rulers}
+  \vspace{-4pt}
+\end{figure}
 
 Standard trellises start at a pinned state $s_0 = 0$, restricting early coordinates and causing a $1.65\times$ boundary distortion spike (Figure~\ref{fig:mechanism}(a)). Instead, we close the trellis into a \emph{tail-biting} loop $\mathcal{T}_{\mathrm{TB}}$ with $s_D = s_0$. For every $D \in \{2^k, 3 \cdot 2^k\}$, the closed-loop condition has a unique starting state $s_0(m)$ for every magnitude vector $m \in \mathbb{Z}_{\ge 0}^D$, defining an energy-preserving bijection $\Phi_{\mathcal{T}}^{\mathrm{TB}} : \mathbb{Z}_{\ge 0}^D \xrightarrow{\sim} \mathcal{T}_{\mathrm{TB}}$. Truncating by an integer energy budget $K_{\max} \ge 0$ gives the spherical tail-biting codebook and its antipodal double:
 \begin{align}
