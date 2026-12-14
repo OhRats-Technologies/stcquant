@@ -376,30 +376,31 @@ ax1.set_xticks([-20, -10, 0, 10, 20])
 ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=4.6, handlelength=1.1, borderpad=0.20, labelspacing=0.18)
 
 # --- Panel (b): 1K--16K KL Accumulation (1K-token rolling window) ---
+unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
 chunk_size = 128
 win_chunks = 8  # 8 * 128 = 1024 tokens
 tok_x = np.arange(win_chunks, 129) * chunk_size / 1024.0  # 1.0K .. 16.0K
 ckpts_k = np.array([1, 2, 4, 8, 12, 16], dtype=float)
 
 accum_specs = [
-    ("kivi_2b", "KIVI 2b", "#D97706", ":", "s", 1.15, 3),
-    ("stcquant_turbo_2b", "STCQuant-Turbo", "#0D9488", "-.", "^", 1.25, 4),
-    ("kvarn_2b", "KVarN 2b", "#9333EA", "--", "D", 1.35, 4),
-    ("stcquant_exact_2b", "STCQuant exact 2b", "#1D4ED8", "-", "o", 1.75, 6),
+    ("kivi_2b", "KIVI 2b", "#D97706", ":", "s", 1.15, 3, accum["methods"]["kivi_2b"]),
+    ("kvarn_2b", "KVarN 2b", "#9333EA", "--", "D", 1.35, 4, accum["methods"]["kvarn_2b"]),
+    ("unified_exact", "STCQuant 2b (1-pass)", "#0D9488", "-.", "^", 1.40, 5, unified["qwen3_16k_kl"]),
+    ("stcquant_exact_2b", "STCQuant 2b (exact)", "#1D4ED8", "-", "o", 1.75, 6, accum["methods"]["stcquant_exact_2b"]),
 ]
 
-for key, label, color, ls, mk, lw, zo in accum_specs:
-    ckls = np.array(accum["methods"][key]["chunk_kls"], dtype=float)
+for key, label, color, ls, mk, lw, zo, src in accum_specs:
+    ckls = np.array(src["chunk_kls"], dtype=float)
     win_kl = np.convolve(ckls, np.ones(win_chunks) / win_chunks, mode="valid")
     ax2.plot(tok_x, win_kl, ls=ls, color=color, lw=lw, zorder=zo, label=label)
-    ckpt_vals = [accum["methods"][key]["checkpoints"][str(int(k * 1024))]["window_1k_kl"] for k in ckpts_k]
+    ckpt_vals = [src["checkpoints"][str(int(k * 1024))]["window_1k_kl"] for k in ckpts_k]
     ax2.scatter(ckpts_k, ckpt_vals, marker=mk, s=16, color=color, zorder=zo + 1)
 
 cum_kv = accum["methods"]["kvarn_2b"]["checkpoints"]["16384"]["cum_kl"]
-cum_st = accum["methods"]["stcquant_exact_2b"]["checkpoints"]["16384"]["cum_kl"]
+cum_uni = unified["qwen3_16k_kl"]["checkpoints"]["16384"]["cum_kl"]
 ax2.annotate(
-    f"{cum_kv / cum_st:.2f}$\\times$ lower\ncum. KL vs KVarN",
-    xy=(16.0, accum["methods"]["stcquant_exact_2b"]["checkpoints"]["16384"]["window_1k_kl"]),
+    f"{cum_kv / cum_uni:.2f}$\\times$ lower\ncum. KL vs KVarN",
+    xy=(16.0, unified["qwen3_16k_kl"]["checkpoints"]["16384"]["window_1k_kl"]),
     xytext=(10.2, 0.017),
     arrowprops=dict(arrowstyle="->", color="#1D4ED8", lw=0.85, connectionstyle="arc3,rad=0.14"),
     fontsize=5.6, color="#1D4ED8", fontweight="bold", ha="center",
@@ -412,7 +413,7 @@ ax2.set_xlim(0.5, 16.7)
 ax2.set_ylim(0.0, 0.188)
 ax2.set_xticks([1, 4, 8, 12, 16])
 ax2.set_xticklabels(["1K", "4K", "8K", "12K", "16K"])
-ax2.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.94, fontsize=4.85, columnspacing=0.55, handlelength=1.25, borderpad=0.25)
+ax2.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.94, fontsize=4.75, columnspacing=0.55, handlelength=1.25, borderpad=0.25)
 
 # --- Panel (c): 4K--32K GQA-4 FlashDecode Latency (RTX 3090) ---
 fd = flash["gqa4_flashdecode"]
@@ -422,33 +423,24 @@ x_idx = np.arange(len(ctx_labels))
 lat_kvarn = [fd[c]["kvarn_2b_e2e_us"] for c in ctx_labels]
 lat_fp16 = [fd[c]["fp16_sdpa_us"] for c in ctx_labels]
 lat_2sym = [fd[c]["stc_2sym_wt_46B_us"] for c in ctx_labels]
-lat_turbo = [fd[c]["stc_turbo_35B_us"] for c in ctx_labels]
 
 ax3.plot(x_idx, lat_kvarn, "s--", color="#9333EA", lw=1.35, ms=4.0, zorder=3,
          label="KVarN 2b (dequant+SDPA)")
 ax3.plot(x_idx, lat_fp16, "v:", color="#475569", lw=1.35, ms=4.2, zorder=4,
          label="Native FP16 SDPA")
-ax3.plot(x_idx, lat_2sym, "o-", color="#1D4ED8", lw=1.75, ms=4.5, zorder=6,
+ax3.plot(x_idx, lat_2sym, "o-", color="#1D4ED8", lw=1.85, ms=4.6, zorder=6,
          label="STCQuant (2-Sym, 48B)")
-ax3.plot(x_idx, lat_turbo, "^-", color="#0D9488", lw=1.65, ms=4.5, zorder=5,
-         label="STCQuant-Turbo (35B)")
 
 ax3.annotate(
     "", xy=(3.08, lat_2sym[-1] + 8.0), xytext=(3.08, lat_kvarn[-1] - 8.0),
     arrowprops=dict(arrowstyle="<->", color="#1D4ED8", lw=0.9),
 )
-ax3.text(3.00, 502.0, f"{fd['32k']['exact_2sym_vs_kvarn']:.2f}$\\times$",
-         fontsize=5.6, color="#1D4ED8", fontweight="bold", ha="right", va="center")
-ax3.text(3.00, 450.0, "vs KVarN",
-         fontsize=5.2, color="#1D4ED8", fontweight="bold", ha="right", va="center")
-ax3.text(3.00, 398.0, f"({fd['32k']['exact_2sym_vs_fp16']:.2f}$\\times$ FP16)",
+ax3.text(3.00, 515.0, f"{fd['32k']['exact_2sym_vs_kvarn']:.2f}$\\times$",
+         fontsize=5.8, color="#1D4ED8", fontweight="bold", ha="right", va="center")
+ax3.text(3.00, 462.0, "vs KVarN",
+         fontsize=5.3, color="#1D4ED8", fontweight="bold", ha="right", va="center")
+ax3.text(3.00, 408.0, f"({fd['32k']['exact_2sym_vs_fp16']:.2f}$\\times$ vs FP16)",
          fontsize=5.0, color="#1D4ED8", fontweight="bold", ha="right", va="center")
-ax3.annotate(
-    f"{fd['32k']['turbo_vs_fp16']:.2f}$\\times$ vs FP16",
-    xy=(3.0, lat_turbo[-1] - 10.0), xytext=(2.28, 36.0),
-    arrowprops=dict(arrowstyle="->", color="#0D9488", lw=0.85, connectionstyle="arc3,rad=0.14"),
-    fontsize=5.3, color="#0F766E", fontweight="bold", ha="center",
-)
 
 ax3.set_title("(c) GQA-4 FlashDecode (RTX 3090)", fontweight="bold", fontsize=8.4)
 ax3.set_xlabel("Context length")

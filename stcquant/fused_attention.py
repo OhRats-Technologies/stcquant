@@ -635,6 +635,7 @@ def _generate_turbo_wava_s16_kernel():
         "    pid = tl.program_id(0)",
         "    row = pid * BLOCK_N + tl.arange(0, BLOCK_N)",
         "    rmask = row < N",
+        "    BP_STRIDE = N",
     ]
     for s in range(16):
         lines.append(f"    c{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
@@ -746,6 +747,376 @@ def _get_turbo_s16_kernels():
     return _TURBO_S16_KERNELS
 
 
+if HAS_TRITON:
+    @triton.jit
+    def gibbs_rans_2sym_warptiled_dec_reconstruct_kernel(
+        TILE_U16_ptr, SCALE_ptr, LUT_PK_ptr, HOM_S8_ptr, HOM_T8_ptr, OUT_ptr,
+        N, D: tl.constexpr,
+        SLOT_U16: tl.constexpr, HDR_U16: tl.constexpr,
+        Q_BITS: tl.constexpr, L_VAL: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
+        """Decode warp-tiled 2-symbol Gibbs-rANS + K=8 ALU signs to float32 (N, D)."""
+        pid = tl.program_id(0)
+        row = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask = row < N
+        wg = row >> 5
+        lane = row & 31
+        tile_base = wg * (SLOT_U16 * 32) + lane
+
+        x = (tl.load(TILE_U16_ptr + tile_base + 0 * 32, mask=mask, other=0).to(tl.uint32)
+             | (tl.load(TILE_U16_ptr + tile_base + 1 * 32, mask=mask, other=0).to(tl.uint32) << 16))
+        h2 = tl.load(TILE_U16_ptr + tile_base + 2 * 32, mask=mask, other=0).to(tl.int32)
+        ptr = h2 >> 8
+        s = h2 & 0xFF
+        sc = tl.load(SCALE_ptr + row, mask=mask, other=0.0).to(tl.float32) * 0.5
+
+        for blk in range(0, D // 8):
+            x, ptr, m0, m1 = _decode_2sym_u16_step(x, ptr, tile_base, TILE_U16_ptr, LUT_PK_ptr, mask, HDR_U16, Q_BITS, L_VAL)
+            x, ptr, m2, m3 = _decode_2sym_u16_step(x, ptr, tile_base, TILE_U16_ptr, LUT_PK_ptr, mask, HDR_U16, Q_BITS, L_VAL)
+            x, ptr, m4, m5 = _decode_2sym_u16_step(x, ptr, tile_base, TILE_U16_ptr, LUT_PK_ptr, mask, HDR_U16, Q_BITS, L_VAL)
+            x, ptr, m6, m7 = _decode_2sym_u16_step(x, ptr, tile_base, TILE_U16_ptr, LUT_PK_ptr, mask, HDR_U16, Q_BITS, L_VAL)
+
+            tau8 = (
+                (((m0 ^ (m0 >> 1)) & 1) << 0)
+                | (((m1 ^ (m1 >> 1)) & 1) << 1)
+                | (((m2 ^ (m2 >> 1)) & 1) << 2)
+                | (((m3 ^ (m3 >> 1)) & 1) << 3)
+                | (((m4 ^ (m4 >> 1)) & 1) << 4)
+                | (((m5 ^ (m5 >> 1)) & 1) << 5)
+                | (((m6 ^ (m6 >> 1)) & 1) << 6)
+                | (((m7 ^ (m7 >> 1)) & 1) << 7)
+            )
+            comb = tl.load(HOM_S8_ptr + s, mask=mask, other=0) ^ tl.load(HOM_T8_ptr + tau8, mask=mask, other=0)
+            s = comb & 0xFF
+            ym = comb >> 8
+
+            d0 = blk * 8
+            n0 = (m0 & 1) ^ ((ym >> 0) & 1); tl.store(OUT_ptr + row * D + (d0 + 0), ((((m0 << 1) | 1) ^ (-n0)) + n0).to(tl.float32) * sc, mask=mask)
+            n1 = (m1 & 1) ^ ((ym >> 1) & 1); tl.store(OUT_ptr + row * D + (d0 + 1), ((((m1 << 1) | 1) ^ (-n1)) + n1).to(tl.float32) * sc, mask=mask)
+            n2 = (m2 & 1) ^ ((ym >> 2) & 1); tl.store(OUT_ptr + row * D + (d0 + 2), ((((m2 << 1) | 1) ^ (-n2)) + n2).to(tl.float32) * sc, mask=mask)
+            n3 = (m3 & 1) ^ ((ym >> 3) & 1); tl.store(OUT_ptr + row * D + (d0 + 3), ((((m3 << 1) | 1) ^ (-n3)) + n3).to(tl.float32) * sc, mask=mask)
+            n4 = (m4 & 1) ^ ((ym >> 4) & 1); tl.store(OUT_ptr + row * D + (d0 + 4), ((((m4 << 1) | 1) ^ (-n4)) + n4).to(tl.float32) * sc, mask=mask)
+            n5 = (m5 & 1) ^ ((ym >> 5) & 1); tl.store(OUT_ptr + row * D + (d0 + 5), ((((m5 << 1) | 1) ^ (-n5)) + n5).to(tl.float32) * sc, mask=mask)
+            n6 = (m6 & 1) ^ ((ym >> 6) & 1); tl.store(OUT_ptr + row * D + (d0 + 6), ((((m6 << 1) | 1) ^ (-n6)) + n6).to(tl.float32) * sc, mask=mask)
+            n7 = (m7 & 1) ^ ((ym >> 7) & 1); tl.store(OUT_ptr + row * D + (d0 + 7), ((((m7 << 1) | 1) ^ (-n7)) + n7).to(tl.float32) * sc, mask=mask)
+
+
+def _generate_exact_cstar_wava_s16_kernels():
+    """
+    Generate register-resident 16-state (nu=4) exact half-integer C* Dual-Seam
+    Optimal Boundary-Pinned Viterbi Triton kernels (100% tail-biting closed in
+    one single D-step pass, zero unclosed fallback, zero host sync for closure).
+
+    Algorithm (W = 4*nu = 16):
+      1. Forward W steps on [D-W, D-1] -> c_fwd(s)
+      2. Backward W steps on [W-1, 0]  -> c_bwd(s)
+      3. Dual-seam optimal boundary state: s_pin = argmin_s (c_fwd(s) + c_bwd(s))
+      4. Single D-step pinned Viterbi pass (s_pin -> s_pin) + fused K and <y, u> traceback.
+    """
+    from .triton_kernels import _load_generated_triton_module
+
+    prev_s, prev_c, next_s, next_c = build_trellis_tables(4)
+    in_src = [[int(prev_s[sp, 0]), int(prev_s[sp, 1])] for sp in range(16)]
+    in_c = [[int(prev_c[sp, 0]), int(prev_c[sp, 1])] for sp in range(16)]
+    out_dst = [[int(next_s[s, 0]), int(next_s[s, 1])] for s in range(16)]
+    out_c = [[int(next_c[s, 0]), int(next_c[s, 1])] for s in range(16)]
+
+    def emit_fwd_step(indent: str, t_expr: str, save_bp: bool, y_row_var: str, bp_col_var: str):
+        out = [
+            f"{indent}y = tl.load(Y_ptr + {y_row_var} * D + ({t_expr}), mask=rmask, other=0.0)",
+            f"{indent}z = y * alpha",
+            f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
+            f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
+            f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
+            f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
+        ]
+        if save_bp:
+            out.append(f"{indent}bp_bits = tl.zeros([BLOCK_N], dtype=tl.uint32)")
+        for sp in range(16):
+            s0, s1 = in_src[sp]
+            cs0, cs1 = in_c[sp]
+            out.append(f"{indent}v0 = c{s0} + d{cs0}; v1 = c{s1} + d{cs1}")
+            out.append(f"{indent}tk = v1 < v0")
+            out.append(f"{indent}nc{sp} = tl.where(tk, v1, v0)")
+            if save_bp:
+                out.append(f"{indent}bp_bits = bp_bits | (tk.to(tl.uint32) << {sp})")
+        for sp in range(16):
+            out.append(f"{indent}c{sp} = nc{sp}")
+        if save_bp:
+            out.append(f"{indent}tl.store(BP_ptr + ({t_expr}) * BP_STRIDE + {bp_col_var}, bp_bits.to(tl.uint16), mask=rmask)")
+        return out
+
+    def emit_bwd_step(indent: str, t_expr: str, y_row_var: str):
+        out = [
+            f"{indent}y = tl.load(Y_ptr + {y_row_var} * D + ({t_expr}), mask=rmask, other=0.0)",
+            f"{indent}z = y * alpha",
+            f"{indent}u0 = 4.0 * tl.floor((z - 0.5) * 0.25 + 0.5) + 0.5; d0 = (z - u0) * (z - u0)",
+            f"{indent}u1 = 4.0 * tl.floor((z - 1.5) * 0.25 + 0.5) + 1.5; d1 = (z - u1) * (z - u1)",
+            f"{indent}u2 = 4.0 * tl.floor((z - 2.5) * 0.25 + 0.5) + 2.5; d2 = (z - u2) * (z - u2)",
+            f"{indent}u3 = 4.0 * tl.floor((z - 3.5) * 0.25 + 0.5) + 3.5; d3 = (z - u3) * (z - u3)",
+        ]
+        for s in range(16):
+            d0s, d1s = out_dst[s]
+            cs0, cs1 = out_c[s]
+            out.append(f"{indent}nb{s} = tl.minimum(b{d0s} + d{cs0}, b{d1s} + d{cs1})")
+        for s in range(16):
+            out.append(f"{indent}b{s} = nb{s}")
+        return out
+
+    def emit_dual_seam_body(y_row_var: str, out_row_var: str, bp_col_var: str):
+        out = []
+        for s in range(16):
+            out.append(f"    c{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
+        out.append("    for w in range(0, WARMUP):")
+        out.extend(emit_fwd_step("        ", "D - WARMUP + w", save_bp=False, y_row_var=y_row_var, bp_col_var=bp_col_var))
+        for s in range(16):
+            out.append(f"    b{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
+        out.append("    for w in range(0, WARMUP):")
+        out.extend(emit_bwd_step("        ", "WARMUP - 1 - w", y_row_var=y_row_var))
+        out.append("    best_c = c0 + b0; s_pin = tl.zeros([BLOCK_N], dtype=tl.int32)")
+        for s in range(1, 16):
+            out.append(f"    tot_s = c{s} + b{s}; b_tk = tot_s < best_c; best_c = tl.where(b_tk, tot_s, best_c); s_pin = tl.where(b_tk, {s}, s_pin)")
+        for s in range(16):
+            out.append(f"    c{s} = tl.where(s_pin == {s}, 0.0, 1.0e20)")
+        out.append("    for t in range(0, D):")
+        out.extend(emit_fwd_step("        ", "t", save_bp=True, y_row_var=y_row_var, bp_col_var=bp_col_var))
+        out.append("    cur = s_pin")
+        out.extend(emit_traceback("    ", y_row_var=y_row_var, out_row_var=out_row_var, bp_col_var=bp_col_var, store_mask_var="rmask"))
+        return out
+
+    def emit_traceback(indent: str, y_row_var: str, out_row_var: str, bp_col_var: str, store_mask_var: str):
+        out = [
+            f"{indent}k_acc = tl.zeros([BLOCK_N], dtype=tl.int32)",
+            f"{indent}dot_acc = tl.zeros([BLOCK_N], dtype=tl.float32)",
+            f"{indent}for step in range(0, D):",
+            f"{indent}    t = D - 1 - step",
+            f"{indent}    bp_w = tl.load(BP_ptr + t * BP_STRIDE + {bp_col_var}, mask=rmask, other=0).to(tl.int32)",
+            f"{indent}    y = tl.load(Y_ptr + {y_row_var} * D + t, mask=rmask, other=0.0)",
+            f"{indent}    z = y * alpha",
+            f"{indent}    k_bit = (bp_w >> cur) & 1",
+            f"{indent}    prev = tl.zeros([BLOCK_N], dtype=tl.int32)",
+            f"{indent}    coset = tl.zeros([BLOCK_N], dtype=tl.int32)",
+        ]
+        for sp in range(16):
+            s0, s1 = in_src[sp]
+            cs0, cs1 = in_c[sp]
+            out.append(f"{indent}    is_s = cur == {sp}")
+            out.append(f"{indent}    prev = tl.where(is_s, tl.where(k_bit != 0, {s1}, {s0}), prev)")
+            out.append(f"{indent}    coset = tl.where(is_s, tl.where(k_bit != 0, {cs1}, {cs0}), coset)")
+        out.extend([
+            f"{indent}    off = coset.to(tl.float32) + 0.5",
+            f"{indent}    u = 4.0 * tl.floor((z - off) * 0.25 + 0.5) + off",
+            f"{indent}    m = tl.floor(tl.abs(u)).to(tl.int32)",
+            f"{indent}    tl.store(M_OUT_ptr + {out_row_var} * D + t, m.to(tl.int16), mask={store_mask_var})",
+            f"{indent}    k_acc += (m * (m + 1)) >> 1",
+            f"{indent}    dot_acc += y * u",
+            f"{indent}    cur = prev",
+            f"{indent}tl.store(K_OUT_ptr + {out_row_var}, k_acc, mask={store_mask_var})",
+            f"{indent}tl.store(DOT_OUT_ptr + {out_row_var}, dot_acc, mask={store_mask_var})",
+        ])
+        return out
+
+    lines = [
+        "import triton",
+        "import triton.language as tl",
+        "",
+        "@triton.jit",
+        "def stcquant_exact_cstar_s16_wava_kernel(",
+        "    Y_ptr, ALPHA_ptr, M_OUT_ptr, K_OUT_ptr, DOT_OUT_ptr, BP_ptr,",
+        "    N_orig, N_total, BP_STRIDE, D: tl.constexpr, WARMUP: tl.constexpr, BLOCK_N: tl.constexpr,",
+        "):",
+        "    pid = tl.program_id(0)",
+        "    row = pid * BLOCK_N + tl.arange(0, BLOCK_N)",
+        "    rmask = row < N_total",
+        "    y_row = tl.where(row >= N_orig, row - N_orig, row)",
+        "    alpha = tl.load(ALPHA_ptr + row, mask=rmask, other=0.0)",
+    ]
+    lines.extend(emit_dual_seam_body(y_row_var="y_row", out_row_var="row", bp_col_var="row"))
+
+    lines.extend([
+        "",
+        "@triton.jit",
+        "def stcquant_exact_cstar_s16_wava_indexed_kernel(",
+        "    Y_ptr, IDX_ptr, ALPHA_ptr, M_OUT_ptr, K_OUT_ptr, DOT_OUT_ptr, BP_ptr,",
+        "    N_orig, Nu, BP_STRIDE, D: tl.constexpr, WARMUP: tl.constexpr, BLOCK_N: tl.constexpr,",
+        "):",
+        "    pid = tl.program_id(0)",
+        "    u_idx = pid * BLOCK_N + tl.arange(0, BLOCK_N)",
+        "    rmask = u_idx < Nu",
+        "    row = tl.load(IDX_ptr + u_idx, mask=rmask, other=0)",
+        "    y_row = tl.where(row >= N_orig, row - N_orig, row)",
+        "    alpha = tl.load(ALPHA_ptr + u_idx, mask=rmask, other=0.0)",
+    ])
+    lines.extend(emit_dual_seam_body(y_row_var="y_row", out_row_var="row", bp_col_var="u_idx"))
+
+    lines.extend([
+        "",
+        "@triton.jit",
+        "def stcquant_exact_cstar_s16_pinned_kernel(",
+        "    Y_ptr, IDX_ptr, SPIN_ptr, ALPHA_ptr, M_OUT_ptr, K_OUT_ptr, DOT_OUT_ptr, BP_ptr,",
+        "    N_orig, Nu, BP_STRIDE, D: tl.constexpr, BLOCK_N: tl.constexpr,",
+        "):",
+        "    pid = tl.program_id(0)",
+        "    u_idx = pid * BLOCK_N + tl.arange(0, BLOCK_N)",
+        "    rmask = u_idx < Nu",
+        "    row = tl.load(IDX_ptr + u_idx, mask=rmask, other=0)",
+        "    y_row = tl.where(row >= N_orig, row - N_orig, row)",
+        "    s_pin = tl.load(SPIN_ptr + u_idx, mask=rmask, other=0)",
+        "    alpha = tl.load(ALPHA_ptr + u_idx, mask=rmask, other=0.0)",
+    ])
+    for s in range(16):
+        lines.append(f"    c{s} = tl.where(s_pin == {s}, 0.0, 1.0e20)")
+    lines.append("    for t in range(0, D):")
+    lines.extend(emit_fwd_step("        ", "t", save_bp=True, y_row_var="y_row", bp_col_var="u_idx"))
+    lines.append("    cur = s_pin")
+    lines.extend(emit_traceback("    ", y_row_var="y_row", out_row_var="row", bp_col_var="u_idx", store_mask_var="rmask"))
+
+    mod = _load_generated_triton_module("stcquant_exact_cstar_s16_v3_gen", "stcquant_exact_cstar_s16_v3_gen.py", "\n".join(lines))
+
+    # Zero-Sync Single-Loop Unified Exact C* Kernel (100% CUDA-Graph compatible, 0 host syncs)
+    zs = [
+        "import triton",
+        "import triton.language as tl",
+        "",
+        "@triton.jit",
+        "def stcquant_exact_cstar_s16_zerosync_kernel(",
+        "    Y_ptr, M_BEST_ptr, M_TRY_ptr, K_OUT_ptr, SCALE_OUT_ptr, P1_OK_ptr, BP_ptr,",
+        "    N, K_MAX: tl.constexpr, GAMMA1, R_MAX, SIGMA_K, MU,",
+        "    ANTIPODAL: tl.constexpr, MU_IS_ZERO: tl.constexpr, MU_IS_INF: tl.constexpr,",
+        "    D: tl.constexpr, WARMUP: tl.constexpr, BLOCK_N: tl.constexpr,",
+        "):",
+        "    pid = tl.program_id(0)",
+        "    row = pid * BLOCK_N + tl.arange(0, BLOCK_N)",
+        "    rmask = row < N",
+        "    BP_STRIDE = N",
+        "    yn2 = tl.zeros([BLOCK_N], dtype=tl.float32)",
+        "    for t in range(0, D):",
+        "        yt = tl.load(Y_ptr + row * D + t, mask=rmask, other=0.0)",
+        "        yn2 += yt * yt",
+        "    alpha_base = (GAMMA1 * R_MAX) / tl.sqrt(tl.maximum(yn2, 1.0e-24))",
+        "    best_sc = tl.full([BLOCK_N], -1.0, dtype=tl.float32)",
+        "    best_k = tl.full([BLOCK_N], K_MAX + 1, dtype=tl.int32)",
+        "    best_dot = tl.zeros([BLOCK_N], dtype=tl.float32)",
+        "    min_ov_k = tl.full([BLOCK_N], 1000000, dtype=tl.int32)",
+        "    retry_alpha = alpha_base",
+        "    p1_ok = tl.zeros([BLOCK_N], dtype=tl.int32)",
+        "    N_PHASES: tl.constexpr = 6 if ANTIPODAL else 5",
+        "    RETRY_START: tl.constexpr = 2 if ANTIPODAL else 1",
+        "    for phase in range(0, N_PHASES):",
+        "        need_retry = rmask & (best_sc < 0.0)",
+        "        run_phase = (phase < RETRY_START) or (tl.sum(need_retry.to(tl.int32)) > 0)",
+        "        if run_phase:",
+        "            if phase == 0:",
+        "                alpha = alpha_base",
+        "                lane_active = rmask",
+        "            elif ANTIPODAL and (phase == 1):",
+        "                alpha = -alpha_base",
+        "                lane_active = rmask",
+        "            elif phase < N_PHASES - 1:",
+        "                r_idx = phase - RETRY_START + 1",
+        "                k_tgt = tl.maximum(K_MAX - r_idx * SIGMA_K, 1.0)",
+        "                ratio = tl.minimum(tl.sqrt(k_tgt / tl.maximum(min_ov_k.to(tl.float32), 1.0)), tl.sqrt(k_tgt / (K_MAX + 1.0)))",
+        "                retry_alpha = tl.where(need_retry, retry_alpha * ratio, retry_alpha)",
+        "                alpha = retry_alpha",
+        "                lane_active = need_retry",
+        "            else:",
+        "                alpha = tl.zeros([BLOCK_N], dtype=tl.float32)",
+        "                lane_active = need_retry",
+    ]
+    for s in range(16):
+        zs.append(f"            c{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
+    zs.append("            for w in range(0, WARMUP):")
+    zs.extend(emit_fwd_step("                ", "D - WARMUP + w", save_bp=False, y_row_var="row", bp_col_var="row"))
+    for s in range(16):
+        zs.append(f"            b{s} = tl.zeros([BLOCK_N], dtype=tl.float32)")
+    zs.append("            for w in range(0, WARMUP):")
+    zs.extend(emit_bwd_step("                ", "WARMUP - 1 - w", y_row_var="row"))
+    zs.append("            bc = c0 + b0; s_pin = tl.zeros([BLOCK_N], dtype=tl.int32)")
+    for s in range(1, 16):
+        zs.append(f"            ts = c{s} + b{s}; btk = ts < bc; bc = tl.where(btk, ts, bc); s_pin = tl.where(btk, {s}, s_pin)")
+    for s in range(16):
+        zs.append(f"            c{s} = tl.where(s_pin == {s}, 0.0, 1.0e20)")
+    zs.append("            for t in range(0, D):")
+    zs.extend(emit_fwd_step("                ", "t", save_bp=True, y_row_var="row", bp_col_var="row"))
+    zs.append("            cur = s_pin")
+    zs.append("            k_acc = tl.zeros([BLOCK_N], dtype=tl.int32)")
+    zs.append("            dot_acc = tl.zeros([BLOCK_N], dtype=tl.float32)")
+    zs.append("            for step in range(0, D):")
+    zs.append("                t = D - 1 - step")
+    zs.append("                bp_w = tl.load(BP_ptr + t * N + row, mask=rmask, other=0).to(tl.int32)")
+    zs.append("                y = tl.load(Y_ptr + row * D + t, mask=rmask, other=0.0)")
+    zs.append("                z = y * alpha")
+    zs.append("                k_bit = (bp_w >> cur) & 1")
+    zs.append("                prev = tl.zeros([BLOCK_N], dtype=tl.int32)")
+    zs.append("                coset = tl.zeros([BLOCK_N], dtype=tl.int32)")
+    for sp in range(16):
+        s0, s1 = in_src[sp]
+        cs0, cs1 = in_c[sp]
+        zs.append(f"                is_s = cur == {sp}")
+        zs.append(f"                prev = tl.where(is_s, tl.where(k_bit != 0, {s1}, {s0}), prev)")
+        zs.append(f"                coset = tl.where(is_s, tl.where(k_bit != 0, {cs1}, {cs0}), coset)")
+    zs.extend([
+        "                off = coset.to(tl.float32) + 0.5",
+        "                u = 4.0 * tl.floor((z - off) * 0.25 + 0.5) + off",
+        "                m = tl.floor(tl.abs(u)).to(tl.int32)",
+        "                if phase == 0:",
+        "                    tl.store(M_BEST_ptr + row * D + t, m.to(tl.int16), mask=rmask)",
+        "                else:",
+        "                    tl.store(M_TRY_ptr + row * D + t, m.to(tl.int16), mask=lane_active)",
+        "                k_acc += (m * (m + 1)) >> 1",
+        "                dot_acc += y * u",
+        "                cur = prev",
+        "            ok = lane_active & (k_acc <= K_MAX)",
+        "            un2 = D * 0.25 + 2.0 * k_acc.to(tl.float32)",
+        "            sc = tl.where(ok, (dot_acc * dot_acc) / un2, -1.0)",
+        "            take = ok & (sc > best_sc)",
+        "            if phase > 0:",
+        "                if tl.sum(take.to(tl.int32)) > 0:",
+        "                    for t in range(0, D):",
+        "                        mt = tl.load(M_TRY_ptr + row * D + t, mask=take, other=0)",
+        "                        tl.store(M_BEST_ptr + row * D + t, mt, mask=take)",
+        "            best_sc = tl.where(take, sc, best_sc)",
+        "            best_k = tl.where(take, k_acc, best_k)",
+        "            best_dot = tl.where(take, dot_acc, best_dot)",
+        "            ov = lane_active & (k_acc > K_MAX)",
+        "            better_ov = ov & (k_acc < min_ov_k)",
+        "            min_ov_k = tl.where(better_ov, k_acc, min_ov_k)",
+        "            retry_alpha = tl.where(better_ov, alpha, retry_alpha)",
+        "            if phase == RETRY_START - 1:",
+        "                p1_ok = (best_sc >= 0.0).to(tl.int32)",
+        "    un2_f = D * 0.25 + 2.0 * best_k.to(tl.float32)",
+        "    if MU_IS_ZERO:",
+        "        sc_out = best_dot / tl.maximum(un2_f, 1.0e-30)",
+        "    elif MU_IS_INF:",
+        "        denom = tl.where(best_dot >= 0.0, tl.maximum(best_dot, 1.0e-12), tl.minimum(best_dot, -1.0e-12))",
+        "        sc_out = yn2 / denom",
+        "    else:",
+        "        denom = tl.maximum(un2_f + MU * (best_dot * best_dot) / tl.maximum(yn2, 1.0e-30), 1.0e-30)",
+        "        sc_out = (1.0 + MU) * best_dot / denom",
+        "    tl.store(K_OUT_ptr + row, best_k, mask=rmask)",
+        "    tl.store(SCALE_OUT_ptr + row, sc_out.to(tl.float16), mask=rmask)",
+        "    tl.store(P1_OK_ptr + row, p1_ok.to(tl.int8), mask=rmask)",
+    ])
+    mod_zs = _load_generated_triton_module("stcquant_exact_cstar_s16_zs_gen", "stcquant_exact_cstar_s16_zs_gen.py", "\n".join(zs))
+    return (
+        mod.stcquant_exact_cstar_s16_wava_kernel,
+        mod.stcquant_exact_cstar_s16_wava_indexed_kernel,
+        mod.stcquant_exact_cstar_s16_pinned_kernel,
+        mod_zs.stcquant_exact_cstar_s16_zerosync_kernel,
+    )
+
+
+_EXACT_CSTAR_S16_KERNELS = None
+
+
+def _get_exact_cstar_s16_kernels():
+    global _EXACT_CSTAR_S16_KERNELS
+    if _EXACT_CSTAR_S16_KERNELS is None:
+        _EXACT_CSTAR_S16_KERNELS = _generate_exact_cstar_wava_s16_kernels()
+    return _EXACT_CSTAR_S16_KERNELS
+
+
 # ==============================================================================
 # PART C: High-Level Unified Codec Classes
 # ==============================================================================
@@ -791,6 +1162,150 @@ class STCQuant2SymCodec:
             .contiguous()
         )
         self.hom_s8_t, self.hom_t8_t = _build_hom8_tables(nu, self.device)
+        self._enc_ws: dict[tuple[int, int], tuple[torch.Tensor, ...]] = {}
+        self._ema_gamma: float = self.analytic_gamma1()
+
+    def analytic_gamma1(self) -> float:
+        """
+        Analytic 1-sigma concentration-adjusted radial factor derived solely from (D, K_max):
+          gamma_1 = sqrt(max(2 * K_max - sqrt(2 * D), 1) / (D / 4 + 2 * K_max))
+        where D/4 is the half-integer lattice floor, 2*K_max is the triangular energy budget,
+        and sqrt(2*D) is the 1-sigma chi-squared_D energy fluctuation.
+        """
+        r_max_sq = self.D * 0.25 + 2.0 * self.K_max
+        return math.sqrt(max(2.0 * self.K_max - math.sqrt(2.0 * self.D), 1.0) / r_max_sq)
+
+    @torch.no_grad()
+    def encode_rotated_fast(
+        self,
+        y: torch.Tensor,
+        *,
+        antipodal: bool = True,
+        mu: float = 0.0,
+        gamma1: float | None = None,
+        max_retries: int = 4,
+        return_stats: bool = False,
+    ):
+        """
+        Unified Exact Spherical C* Encoder (1-Pass Analytic-Radius WAVA + Energy-Ratio Secant Retry):
+          - Encodes rotated vectors `y (N, D)` onto the exact half-integer Euclidean ball
+            `C*(D, K_max) = {+1, -1} * C_TB(D, K_max)` without 16-step binary-search bisection.
+          - Uses zero-copy antipodal signed-alpha WAVA (`nu=4` fused Triton S=16 kernel)
+            and retries only the small overflow tail via exact energy-ratio secant scaling,
+            guaranteeing 100% ball feasibility (`K <= K_max`).
+          - Packs magnitudes directly into warp-tiled `(ceil(N/32), slot_u16, 32)` uint16
+            2-symbol Gibbs-rANS tiles and computes signed FP16 conformal scales `s*(mu)`.
+        """
+        Y = y.float().reshape(-1, self.D).contiguous()
+        N, D = Y.shape
+        assert D == self.D
+        K_max = self.K_max
+        r_max_sq = D * 0.25 + 2.0 * K_max
+        r_max = math.sqrt(r_max_sq)
+        g1 = self.analytic_gamma1() if gamma1 is None else float(gamma1)
+
+        if self.nu != 4 or not Y.is_cuda or not HAS_TRITON:
+            from .quantizer import SphericalTrellisQuantizer
+
+            q = SphericalTrellisQuantizer(nu=self.nu, device=self.device, tol_delta=0.02)
+            u_tb, sgn = q._encode_ball_with_sign_certified(Y, K_max, tol_delta=0.02, gap_tol=0.02)
+            m_i16 = ((u_tb.abs() * 2.0 - 1.0) * 0.5).round().to(torch.int16)
+            dot = (Y * u_tb).sum(dim=-1)
+            un2 = (u_tb * u_tb).sum(dim=-1).clamp(min=1e-30)
+            yn2 = (Y * Y).sum(dim=-1)
+            scales = self._compute_conformal_scale(dot, un2, yn2, mu=mu).to(torch.float16)
+            tiles = self.pack_magnitudes(m_i16)
+            if return_stats:
+                K_val = ((m_i16.long() * (m_i16.long() + 1)) >> 1).sum(dim=-1)
+                return tiles, scales, {"pass1_feas_pct": 100.0, "all_feasible": bool((K_val <= K_max).all().item()), "mean_k_ratio": float(K_val.float().mean().item() / K_max)}
+            return tiles, scales
+
+        _, _, _, k_zs = _get_exact_cstar_s16_kernels()
+        ws_key = (N, D)
+        ws = self._enc_ws.get(ws_key)
+        if ws is None:
+            if len(self._enc_ws) >= 8:
+                self._enc_ws.clear()
+            ws = (
+                torch.empty((N, D), dtype=torch.int16, device=self.device),
+                torch.empty((N, D), dtype=torch.int16, device=self.device),
+                torch.empty((N,), dtype=torch.int32, device=self.device),
+                torch.empty((N,), dtype=torch.float16, device=self.device),
+                torch.empty((N,), dtype=torch.int8, device=self.device),
+                torch.empty((D, N), dtype=torch.uint16, device=self.device),
+            )
+            self._enc_ws[ws_key] = ws
+        m_best, m_try, k_best, scales_buf, p1_ok, bp_buf = ws
+
+        bn = 32
+        sigma_k = 0.5 * math.sqrt(2.0 * D)
+        k_zs[(triton.cdiv(N, bn),)](
+            Y, m_best, m_try, k_best, scales_buf, p1_ok, bp_buf,
+            N,
+            K_MAX=K_max,
+            GAMMA1=g1,
+            R_MAX=r_max,
+            SIGMA_K=sigma_k,
+            MU=0.0 if (mu == 0.0 or math.isinf(mu)) else float(mu),
+            ANTIPODAL=antipodal,
+            MU_IS_ZERO=(mu == 0.0),
+            MU_IS_INF=math.isinf(mu),
+            D=D,
+            WARMUP=16,
+            BLOCK_N=bn,
+            num_warps=1,
+        )
+        scales = scales_buf.clone()
+        tiles = self.pack_magnitudes(m_best)
+        if return_stats:
+            stats = {
+                "pass1_feas_pct": float(p1_ok.float().mean().item() * 100.0),
+                "all_feasible": bool((k_best <= K_max).all().item()),
+                "mean_k_ratio": float(k_best.float().mean().item() / K_max),
+                "gamma1": g1,
+            }
+            return tiles, scales, stats
+        return tiles, scales
+
+    @staticmethod
+    def _compute_conformal_scale(
+        dot: torch.Tensor, un2: torch.Tensor, yn2: torch.Tensor, *, mu: float = 0.0
+    ) -> torch.Tensor:
+        """Exact signed rational conformal scale s*(mu) (mu=0: MSE, mu=inf: unbiased IP)."""
+        if mu == 0.0:
+            return dot / un2.clamp(min=1e-30)
+        if math.isinf(mu):
+            denom = torch.where(dot >= 0.0, dot.clamp(min=1e-12), dot.clamp(max=-1e-12))
+            return yn2 / denom
+        # General rational conformal scale s*(mu) = (1 + mu) * dot / (un2 + mu * dot^2 / yn2)
+        denom = (un2 + mu * (dot * dot) / yn2.clamp(min=1e-30)).clamp(min=1e-30)
+        return (1.0 + mu) * dot / denom
+
+    @torch.no_grad()
+    def decode_to_float(
+        self, tiles: torch.Tensor, scales: torch.Tensor, n_vecs: int | None = None
+    ) -> torch.Tensor:
+        """Exact float32 reconstruction `(N, D)` from warp-tiled 2-symbol Gibbs-rANS tiles + signed scales."""
+        N = int(scales.shape[0]) if n_vecs is None else int(n_vecs)
+        out = torch.empty((N, self.D), dtype=torch.float32, device=self.device)
+        bn = 128
+        gibbs_rans_2sym_warptiled_dec_reconstruct_kernel[(triton.cdiv(N, bn),)](
+            tiles.contiguous(),
+            scales.contiguous(),
+            self.lut_pk_t,
+            self.hom_s8_t,
+            self.hom_t8_t,
+            out,
+            N,
+            D=self.D,
+            SLOT_U16=self.slot_u16,
+            HDR_U16=self.hdr_u16,
+            Q_BITS=self.q_bits,
+            L_VAL=self.L,
+            BLOCK_N=bn,
+            num_warps=4,
+        )
+        return out
 
     @torch.no_grad()
     def pack_magnitudes(self, m_i16: torch.Tensor) -> torch.Tensor:

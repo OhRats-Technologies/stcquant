@@ -82,23 +82,21 @@ def build_pareto(mode: str, th: dict):
     fp16 = g32["fp16_sdpa_us"]
     kvarn = g32["kvarn_2b_e2e_us"]
     ex2 = g32["stc_2sym_wt_46B_us"]
-    turbo = g32["stc_turbo_35B_us"]
 
-    ax.axhspan(1.0, 1.82, color=th["turbo"], alpha=0.07, zorder=0)
+    ax.axhspan(1.0, 1.48, color=th["turbo"], alpha=0.07, zorder=0)
     ax.axhline(1.0, color=th["muted"], ls="--", lw=1.1, alpha=0.75, zorder=1)
-    ax.text(8.15, 1.03, "FP16 SDPA (1.0x)", color=th["muted"], fontsize=8.5, ha="right")
+    ax.text(8.15, 1.02, "FP16 SDPA (1.0x)", color=th["muted"], fontsize=8.5, ha="right")
 
     pts = [
         ("FP16 SDPA\n(uncompressed)", 1.0, 1.0, th["muted"], "o", 150, (0.35, -0.02)),
-        ("KVarN 2b\n(36 B/vec, KL 0.074)", 256.0 / 36.0, fp16 / kvarn, th["neg"], "X", 180, (-0.25, 0.16)),
-        ("STCQuant 2-Sym Exact\n(48 B/vec, KL 0.049)", 256.0 / 48.0, fp16 / ex2, th["stc"], "*", 320, (-0.30, 0.17)),
-        ("STCQuant-Turbo\n(35 B/vec, 1.60x FP16)", 256.0 / 35.0, fp16 / turbo, th["turbo"], "*", 320, (-1.65, -0.17)),
+        ("KVarN 2b\n(36 B/vec, KL 0.074)", 256.0 / 36.0, fp16 / kvarn, th["neg"], "X", 180, (-0.25, 0.14)),
+        ("STCQuant Unified Exact\n(48 B/vec, KL 0.051, 1.16x FP16)", 256.0 / 48.0, fp16 / ex2, th["stc"], "*", 360, (-0.30, 0.14)),
     ]
     for lab, cx, ty, col, mk, sz, (dx, dy) in pts:
         ax.scatter([cx], [ty], s=sz, color=col, marker=mk, edgecolor=th["bg"], lw=1.0, zorder=6)
         ax.annotate(
             lab, xy=(cx, ty), xytext=(cx + dx, ty + dy),
-            fontsize=8.5, fontweight="bold" if col in (th["stc"], th["turbo"]) else "normal",
+            fontsize=8.5, fontweight="bold" if col == th["stc"] else "normal",
             color=th["text"],
             ha="center" if abs(dx) < 0.5 else ("left" if dx > 0 else "right"),
             bbox=dict(boxstyle="round,pad=0.32", facecolor=th["surf"], edgecolor=col, lw=1.1, alpha=0.95),
@@ -107,7 +105,7 @@ def build_pareto(mode: str, th: dict):
         )
 
     ax.set_xlim(0.4, 8.3)
-    ax.set_ylim(0.32, 1.82)
+    ax.set_ylim(0.32, 1.48)
     ax.set_title("32K GQA-4 FlashDecode Throughput vs. KV-Cache Capacity (RTX 3090)", fontsize=10.5, fontweight="bold", pad=10)
     ax.set_xlabel("KV-Cache Capacity Multiplier vs. FP16 (256 B / deployed bytes per 128D vector)", fontsize=9.2)
     ax.set_ylabel("32K Throughput (x FP16 SDPA)", fontsize=9.2)
@@ -190,15 +188,16 @@ def build_kvarn_3panel(mode: str, th: dict):
     ax1.legend(loc="upper left", frameon=True, facecolor=th["surf"], edgecolor=th["border"], fontsize=6.4)
 
     # Panel B: 1K-16K KL drift
+    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
     win = 8
     tok_x = np.arange(win, 129) * 128.0 / 1024.0
-    for key, lab, col, ls, lw in [
-        ("kivi_2b", "KIVI 2b", th["accent"], ":", 1.3),
-        ("stcquant_turbo_2b", "STCQuant-Turbo", th["turbo"], "-.", 1.4),
-        ("kvarn_2b", "KVarN 2b", th["purple"], "--", 1.5),
-        ("stcquant_exact_2b", "STCQuant exact 2b", th["stc"], "-", 2.1),
+    for src, lab, col, ls, lw in [
+        (accum["methods"]["kivi_2b"], "KIVI 2b", th["accent"], ":", 1.3),
+        (accum["methods"]["kvarn_2b"], "KVarN 2b", th["purple"], "--", 1.5),
+        (unified["qwen3_16k_kl"], "STCQuant 2b (1-pass)", th["turbo"], "-.", 1.7),
+        (accum["methods"]["stcquant_exact_2b"], "STCQuant 2b (exact)", th["stc"], "-", 2.1),
     ]:
-        ck = np.array(accum["methods"][key]["chunk_kls"], dtype=float)
+        ck = np.array(src["chunk_kls"], dtype=float)
         wk = np.convolve(ck, np.ones(win) / win, mode="valid")
         ax2.plot(tok_x, wk, color=col, ls=ls, lw=lw, label=lab)
     ax2.set_title("(b) 16K Qwen3-4B KL Drift", fontsize=9.0, fontweight="bold", pad=7)
@@ -215,8 +214,7 @@ def build_kvarn_3panel(mode: str, th: dict):
     for key, lab, col, mk, ls, lw in [
         ("kvarn_2b_e2e_us", "KVarN 2b (36B)", th["purple"], "X", "--", 1.5),
         ("fp16_sdpa_us", "FP16 SDPA (256B)", th["muted"], "o", ":", 1.5),
-        ("stc_2sym_wt_46B_us", "STCQuant 2-Sym (48B)", th["stc"], "s", "-", 2.1),
-        ("stc_turbo_35B_us", "STCQuant-Turbo (35B)", th["turbo"], "^", "-", 2.1),
+        ("stc_2sym_wt_46B_us", "STCQuant Unified Exact (48B)", th["stc"], "s", "-", 2.2),
     ]:
         ys = [fd[c][key] for c in ctxs]
         ax3.plot(xs, ys, color=col, marker=mk, ls=ls, lw=lw, markersize=4.5, label=lab)

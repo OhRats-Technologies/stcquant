@@ -287,3 +287,27 @@ for nu_t in [4, 6]:
     nmse_tb = ((K_gqa_raw - Kt_ref.reshape(-1, 128)) ** 2).sum().item() / (K_gqa_raw ** 2).sum().item()
     assert nmse_tb < 0.088, f"Turbo nu={nu_t} NMSE too high: {nmse_tb}"
 print(f"[PASS] Exact C* 2-Sym Warp-Tiled FlashDecode ({codec_2s.slot_bytes}B, err={err_2s:.2e}) & STCQuantTurboCodec (35B, err={err_tb:.2e}, NMSE={nmse_tb:.5f}).")
+
+# 11. Unified Exact C* Dual-Seam Boundary-Pinned Fast Encoder (STCQuant2SymCodec.encode_rotated_fast)
+codec_uni = STCQuant2SymCodec(D=128, rate_bpe=2.0, nu=4, q_bits=11, device=str(dev))
+kt_u, ks_u, st_k = codec_uni.encode_rotated_fast(K_gqa_raw, antipodal=True, mu=0.0, return_stats=True)
+vt_u, vs_u, st_v = codec_uni.encode_rotated_fast(V_gqa_raw, antipodal=True, mu=0.0, return_stats=True)
+assert st_k["all_feasible"] and st_v["all_feasible"], "Unified exact C* must guarantee 100% ball feasibility"
+K_u_dec = codec_uni.decode_to_float(kt_u, ks_u, H_kv_t * N_tok_t).view(H_kv_t, N_tok_t, 128)
+V_u_dec = codec_uni.decode_to_float(vt_u, vs_u, H_kv_t * N_tok_t).view(H_kv_t, N_tok_t, 128)
+nmse_uni = ((K_gqa_raw - K_u_dec.reshape(-1, 128)) ** 2).sum().item() / (K_gqa_raw ** 2).sum().item()
+assert nmse_uni < 0.071, f"Unified exact C* NMSE too high: {nmse_uni}"
+O_u = codec_uni.fused_gqa_decode_warptiled(Q_gqa, kt_u, ks_u, vt_u, vs_u, N_tok_t, out_dtype=torch.float32)
+O_u_ref = F.scaled_dot_product_attention(
+    Q_gqa.view(1, H_kv_t * G_rep_t, 1, 128),
+    K_u_dec.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+    V_u_dec.repeat_interleave(G_rep_t, dim=0).unsqueeze(0),
+).view(H_kv_t, G_rep_t, 128)
+err_u = (O_u - O_u_ref).abs().max().item()
+assert err_u < 1e-5, f"Unified exact C* FlashDecode mismatch: {err_u}"
+# Verify conformal scale s*(mu=inf) unbiased self-IP invariant
+kt_ip, ks_ip = codec_uni.encode_rotated_fast(K_gqa_raw, antipodal=True, mu=float("inf"))
+K_ip_dec = codec_uni.decode_to_float(kt_ip, ks_ip, H_kv_t * N_tok_t)
+ip_bias = (((K_gqa_raw * K_ip_dec).sum(-1) - (K_gqa_raw * K_gqa_raw).sum(-1)).abs() / (K_gqa_raw * K_gqa_raw).sum(-1)).mean().item()
+assert ip_bias < 2e-3, f"Unbiased IP scale s*(inf) self-IP error too high: {ip_bias}"
+print(f"[PASS] Unified Exact C* Dual-Seam Encoder (pass1={st_k['pass1_feas_pct']:.1f}%, NMSE={nmse_uni:.5f}, FlashDecode err={err_u:.2e}, IP-bias={ip_bias:.2e}).")

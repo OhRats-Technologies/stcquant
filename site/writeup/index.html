@@ -63,7 +63,7 @@
           <img class="img-light" src="/assets/pareto-light.png" alt="32K GQA-4 FlashDecode throughput versus KV-cache capacity multiplier on RTX 3090">
           <img class="img-dark" src="/assets/pareto-dark.png" alt="32K GQA-4 FlashDecode throughput versus KV-cache capacity multiplier on RTX 3090">
           <figcaption>
-            <strong>Figure 1: Upper-right speed-capacity Pareto (RTX 3090, 32K GQA-4).</strong> Both exact two-symbol STCQuant (48 B/vec) and zero-rANS STCQuant-Turbo (35 B/vec) run faster than uncompressed FP16 SDPA while delivering 5.3x to 7.3x KV-cache capacity.
+            <strong>Figure 1: Upper-right speed-capacity Pareto (RTX 3090, 32K GQA-4).</strong> Unified exact STCQuant (48 B/vec) runs faster than uncompressed FP16 SDPA while delivering 5.3x KV-cache capacity and full spherical shaping.
           </figcaption>
         </figure>
 
@@ -75,7 +75,7 @@
           Before encoding, we apply fast zero-storage randomized Hadamard rotations and prefix key centering to spread energy evenly across axes. We then use a fast bounded Viterbi search to find the best closed-loop path, paired with closed-form per-vector scaling (including an affine-norm-preserving scale that eliminates key magnitude drift) and flexible bit budgets across layers.
         </p>
         <p>
-          To run fast on GPUs, we avoid slow big-integer math by using a lightweight 32-bit entropy coder (two-symbol word-renormalized Gibbs-rANS) fused directly into trellis decoding, caching the start state in the header and collapsing 8 trellis steps into a single XOR lookup. We also build a zero-materialization FlashDecode kernel that unpacks keys and values straight into registers with offline-absorbed Hadamard weights, plus a simpler fixed-magnitude mode (STCQuant-Turbo) that skips entropy coding for faster encoding. The core bijection, kernel transformations, and autoregressive bounds are formally verified in Lean 4 (276 theorems, 0 sorrys).
+          To run fast on GPUs, we avoid slow big-integer math by using a lightweight 32-bit entropy coder (two-symbol word-renormalized Gibbs-rANS) fused directly into trellis decoding, caching the start state in the header and collapsing 8 trellis steps into a single XOR lookup. On the encode side, a single zero-synchronization kernel using our parameter-free concentration radius and dual-seam boundary pinning replaces 16-step radial bisection (making the encoder CUDA-Graph capture safe). Paired with our zero-materialization FlashDecode kernel and offline-absorbed Hadamard weights, one unified exact codec wins on both encode and decode speed. The core bijection, single-pass contraction bounds, kernel transformations, and autoregressive bounds are formally verified in Lean 4 (284 theorems, 0 sorrys).
         </p>
 
         <figure class="fig">
@@ -95,7 +95,7 @@
           <li><strong>High-dimensional retrieval:</strong> On OpenAI3-1536 at 4 bits (unbiased scaling), STCQuant achieves 2.80x lower inner-product error than Extended RaBitQ, 2.30x lower than TurboQuant-MSE and PolarQuant, and 1.80x lower than rotated Nested E8.</li>
           <li><strong>LLM KV-cache quality:</strong> On Qwen3-4B-Instruct and Llama-3.1-8B-Instruct (8K WikiText-103 and 4K GSM8K, all tokens quantized, strictly uniform bitrates), STCQuant achieves lower next-token KL than TurboQuant, PolarQuant, rotated Nested E8, and KVarN across 2-bit, 3-bit, and 4-bit regimes, while cutting 16K pseudo-decode drift 1.50x below KVarN 2b.</li>
           <li><strong>Key magnitude control:</strong> Across 552,960 real Qwen3-4B keys, our closed-form affine norm-preserving scale hits exact 0.000 norm error on 99.03% of tokens (247x lower mean norm error and 1.56x lower total MSE than KVarN 2b, with zero Sinkhorn iterations).</li>
-          <li><strong>GPU throughput &amp; FlashDecode:</strong> Standalone 3-bit decompression reaches 56.5M vecs/s at 128D and 4.04M vecs/s at 1536D, beating PolarQuant at both sizes and TurboQuant at 1536D. At 32K GQA-4 attention, exact two-symbol STCQuant (48 B/vec) runs 2.44x faster than KVarN and 1.16x faster than native FP16 PyTorch SDPA, while STCQuant-Turbo (35 B/vec) runs 1.60x faster than FP16 SDPA (3.35x faster than KVarN) and encodes 128 tokens in 0.54 to 1.00 ms.</li>
+          <li><strong>GPU throughput &amp; FlashDecode:</strong> Standalone 3-bit decompression reaches 56.5M vecs/s at 128D and 4.04M vecs/s at 1536D, beating PolarQuant at both sizes and TurboQuant at 1536D. At 32K GQA-4 attention, unified exact STCQuant (48 B/vec, 5.3x smaller than FP16) runs 2.44x faster than KVarN and 1.16x faster than native FP16 PyTorch SDPA, while our zero-sync single-pass encoder compresses 128 tokens in 0.41 to 0.64 ms (4.0x to 5.0x faster than KVarN, 22.8x faster than 16-step bisection).</li>
         </ul>
 
         <figure class="fig">
@@ -133,18 +133,11 @@
                 <td class="mono">0.48x / 1.00x</td>
               </tr>
               <tr class="hl">
-                <td>STCQuant 2-Sym Warp-Tiled (exact)</td>
+                <td>STCQuant (Unified Exact, 1-pass zero-sync)</td>
                 <td class="mono">48</td>
-                <td class="mono">14.60 ms</td>
+                <td class="mono">0.411 / 0.640 ms</td>
                 <td class="mono">300.0 &mu;s</td>
                 <td class="mono">1.16x / 2.44x</td>
-              </tr>
-              <tr class="hl">
-                <td>STCQuant-Turbo (S=16, zero-rANS)</td>
-                <td class="mono">35</td>
-                <td class="mono">0.543 / 0.998 ms</td>
-                <td class="mono">218.1 &mu;s</td>
-                <td class="mono">1.60x / 3.35x</td>
               </tr>
             </tbody>
           </table>
@@ -161,8 +154,8 @@
           All STCQuant experiments ran on a single NVIDIA RTX 3090 (24 GB) with no offline codebook training or dataset calibration:
         </p>
         <pre><code>git clone https://github.com/OhRats-Technologies/stcquant.git &amp;&amp; cd stcquant
-python scripts/test_sstcq.py                            # 11/11 GPU &amp; bit-exact test suites
-./scripts/verify_lean.sh                                # 276 Lean 4 theorems, 0 sorrys
+python scripts/test_sstcq.py                            # 12/12 GPU &amp; bit-exact test suites
+./scripts/verify_lean.sh                                # 284 Lean 4 theorems, 0 sorrys
 python benchmarks/bench_2sym_and_turbo_flashdecode.py   # 4K-32K GQA-4 FlashDecode
 python benchmarks/bench_kvarn_table4.py                 # Qwen3-4B &amp; Llama-3.1-8B vs KVarN</code></pre>
 

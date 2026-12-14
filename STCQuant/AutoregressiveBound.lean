@@ -601,4 +601,206 @@ theorem affine_norm_preserving_scale {D : ℕ} (c_k u K : Fin D → ℝ)
       ring
     nlinarith [sq_nonneg (s + B / A)]
 
+/-- **Theorem 12 (Triangular-Lagrangian Gauge Equivalence).**
+    Because every half-integer codeword `u : Fin D → ℝ` satisfies the triangular-energy
+    identity `∑ d, (u d)^2 = (D : ℝ)/4 + 2 * K`, penalizing ball energy by `2 * λ * K`
+    (`λ ≥ 0`) inside Viterbi search is algebraically identical to rescaling the target
+    vector by `α / (1 + λ)`:
+      `‖u - α y‖² + 2 λ K = (1 + λ) ‖u - (α / (1 + λ)) y‖² + C(α, λ, y)`
+    where `C(α, λ, y)` is independent of `u`. Hence the constrained Lagrangian argmin
+    equals the unweighted nearest-neighbor codeword of `(α / (1 + λ)) y`. -/
+theorem lagrangian_gauge_equivalence {D : ℕ} (y u : Fin D → ℝ)
+    (α lam K : ℝ) (hlam : 0 ≤ lam)
+    (hK : ∑ d : Fin D, (u d) ^ 2 = (D : ℝ) / 4 + 2 * K) :
+    (∑ d : Fin D, (u d - α * y d) ^ 2) + 2 * lam * K =
+    (1 + lam) * (∑ d : Fin D, (u d - (α / (1 + lam)) * y d) ^ 2) +
+    ((lam / (1 + lam)) * α ^ 2 * (∑ d : Fin D, (y d) ^ 2) - lam * (D : ℝ) / 4) := by
+  have h1 : (1 + lam) ≠ 0 := by linarith
+  have hL : ∑ d : Fin D, (u d - α * y d) ^ 2 =
+      (∑ d : Fin D, (u d) ^ 2) - 2 * α * (∑ d : Fin D, u d * y d) +
+      α ^ 2 * (∑ d : Fin D, (y d) ^ 2) := by
+    have hpt : ∀ d : Fin D, (u d - α * y d) ^ 2 =
+        (u d) ^ 2 + (-(2 * α)) * (u d * y d) + α ^ 2 * (y d) ^ 2 := fun d => by ring
+    simp_rw [hpt, Finset.sum_add_distrib, ← Finset.mul_sum]
+    ring
+  have hR : ∑ d : Fin D, (u d - (α / (1 + lam)) * y d) ^ 2 =
+      (∑ d : Fin D, (u d) ^ 2) - 2 * (α / (1 + lam)) * (∑ d : Fin D, u d * y d) +
+      (α / (1 + lam)) ^ 2 * (∑ d : Fin D, (y d) ^ 2) := by
+    have hpt : ∀ d : Fin D, (u d - (α / (1 + lam)) * y d) ^ 2 =
+        (u d) ^ 2 + (-(2 * (α / (1 + lam)))) * (u d * y d) + (α / (1 + lam)) ^ 2 * (y d) ^ 2 :=
+      fun d => by ring
+    simp_rw [hpt, Finset.sum_add_distrib, ← Finset.mul_sum]
+    ring
+  rw [hL, hR]
+  have h2K : 2 * K = (∑ d : Fin D, (u d) ^ 2) - (D : ℝ) / 4 := by linarith
+  have hlamK : 2 * lam * K = lam * ((∑ d : Fin D, (u d) ^ 2) - (D : ℝ) / 4) := by
+    calc 2 * lam * K = lam * (2 * K) := by ring
+      _ = lam * ((∑ d : Fin D, (u d) ^ 2) - (D : ℝ) / 4) := by rw [h2K]
+  rw [hlamK]
+  field_simp [h1]
+  ring
+
+/-- **Theorem 13 (Exact Radial Monotonicity of Ball Energy and Alignment).**
+    For any target `y : Fin D → ℝ` and radial scales `0 < α₁ < α₂`, if `u₁` minimizes
+    `‖u - α₁ y‖²` over a codebook `C` and `u₂` minimizes `‖u - α₂ y‖²` over `C`
+    (with `u₁, u₂ ∈ C`), then both inner-product alignment and Euclidean ball energy
+    are strictly monotone non-decreasing in `α`:
+      `⟨y, u₁⟩ ≤ ⟨y, u₂⟩`  and  `‖u₁‖² ≤ ‖u₂‖²`  (equivalently `K(u₁) ≤ K(u₂)`).
+    Consequently, the spherical ball constraint `K(u*(α)) ≤ K_max` defines a single
+    monotone threshold `α*(y)` with zero non-monotone local traps. -/
+theorem radial_energy_monotonicity {D : ℕ} (y u₁ u₂ : Fin D → ℝ)
+    (α₁ α₂ : ℝ) (hα₁ : 0 < α₁) (hα : α₁ < α₂)
+    (hopt₁ : ∑ d : Fin D, (u₁ d - α₁ * y d) ^ 2 ≤ ∑ d : Fin D, (u₂ d - α₁ * y d) ^ 2)
+    (hopt₂ : ∑ d : Fin D, (u₂ d - α₂ * y d) ^ 2 ≤ ∑ d : Fin D, (u₁ d - α₂ * y d) ^ 2) :
+    (∑ d : Fin D, y d * u₁ d ≤ ∑ d : Fin D, y d * u₂ d) ∧
+    (∑ d : Fin D, (u₁ d) ^ 2 ≤ ∑ d : Fin D, (u₂ d) ^ 2) := by
+  have hexp : ∀ (u : Fin D → ℝ) (α : ℝ), ∑ d : Fin D, (u d - α * y d) ^ 2 =
+      (∑ d : Fin D, (u d) ^ 2) - 2 * α * (∑ d : Fin D, y d * u d) +
+      α ^ 2 * (∑ d : Fin D, (y d) ^ 2) := by
+    intro u α
+    have hpt : ∀ d : Fin D, (u d - α * y d) ^ 2 =
+        (u d) ^ 2 + (-(2 * α)) * (y d * u d) + α ^ 2 * (y d) ^ 2 := fun d => by ring
+    simp_rw [hpt, Finset.sum_add_distrib, ← Finset.mul_sum]
+    ring
+  rw [hexp u₁ α₁, hexp u₂ α₁] at hopt₁
+  rw [hexp u₂ α₂, hexp u₁ α₂] at hopt₂
+  have hsum : 2 * (α₂ - α₁) * ((∑ d : Fin D, y d * u₁ d) - (∑ d : Fin D, y d * u₂ d)) ≤ 0 := by
+    linarith
+  have hdot : ∑ d : Fin D, y d * u₁ d ≤ ∑ d : Fin D, y d * u₂ d := by
+    nlinarith
+  refine ⟨hdot, ?_⟩
+  nlinarith
+
+/-- **Theorem 14 (EMA Convex-Hull Invariance and Exponential Tracking Bound).**
+    Inspired by e-means EMA stability: for any sequence of batch radial feasibility ratios
+    `γ : ℕ → ℝ` and step schedule `η : ℕ → ℝ` with `η t ∈ [0, 1]`, define the online EMA
+    state recursively by `ema 0 = γ₀` and `ema (t + 1) = (1 - η t) * ema t + η t * γ t`.
+      (a) *Convex-hull invariance:* If `γ₀ ∈ [a, b]` and `∀ t, γ t ∈ [a, b]`, then
+          `∀ t, ema t ∈ [a, b]` (impossible to overshoot or diverge at any batch size).
+      (b) *Exponential concentration tracking:* For constant step `η ∈ [0, 1]`, if
+          `∀ t, |γ t - γ*| ≤ ε`, then `∀ t, |ema t - γ*| ≤ ε + (1 - η)^t * |γ₀ - γ*|`. -/
+def emaSeq (γ₀ : ℝ) (η γ : ℕ → ℝ) : ℕ → ℝ
+  | 0 => γ₀
+  | t + 1 => (1 - η t) * emaSeq γ₀ η γ t + η t * γ t
+
+theorem ema_convex_hull_invariance (γ₀ a b : ℝ) (η γ : ℕ → ℝ)
+    (h0 : a ≤ γ₀ ∧ γ₀ ≤ b)
+    (hη : ∀ t, 0 ≤ η t ∧ η t ≤ 1)
+    (hγ : ∀ t, a ≤ γ t ∧ γ t ≤ b) :
+    ∀ t, a ≤ emaSeq γ₀ η γ t ∧ emaSeq γ₀ η γ t ≤ b := by
+  intro t
+  induction t with
+  | zero => exact h0
+  | succ k ih =>
+    simp only [emaSeq]
+    have hηk := hη k
+    have hγk := hγ k
+    constructor
+    · nlinarith
+    · nlinarith
+
+theorem ema_tracking_bound (γ₀ γstar ε η : ℝ) (γ : ℕ → ℝ)
+    (hη0 : 0 ≤ η) (hη1 : η ≤ 1) (hε : 0 ≤ ε)
+    (hγ : ∀ t, |γ t - γstar| ≤ ε) :
+    ∀ t, |emaSeq γ₀ (fun _ => η) γ t - γstar| ≤ ε + (1 - η) ^ t * |γ₀ - γstar| := by
+  intro t
+  induction t with
+  | zero =>
+    simp only [emaSeq, pow_zero, one_mul]
+    linarith
+  | succ k ih =>
+    simp only [emaSeq]
+    have hsplit : (1 - η) * emaSeq γ₀ (fun _ => η) γ k + η * γ k - γstar =
+        (1 - η) * (emaSeq γ₀ (fun _ => η) γ k - γstar) + η * (γ k - γstar) := by ring
+    rw [hsplit]
+    have htri := abs_add_le ((1 - η) * (emaSeq γ₀ (fun _ => η) γ k - γstar)) (η * (γ k - γstar))
+    rw [abs_mul, abs_mul, abs_of_nonneg (by linarith : 0 ≤ 1 - η), abs_of_nonneg hη0] at htri
+    have hγk := hγ k
+    have h1 : (1 - η) * |emaSeq γ₀ (fun _ => η) γ k - γstar| ≤
+        (1 - η) * (ε + (1 - η) ^ k * |γ₀ - γstar|) := by
+      exact mul_le_mul_of_nonneg_left ih (by linarith)
+    have h2 : η * |γ k - γstar| ≤ η * ε := mul_le_mul_of_nonneg_left hγk hη0
+    have hpow : (1 - η) ^ (k + 1) = (1 - η) * (1 - η) ^ k := by rw [pow_succ']
+    rw [hpow]
+    nlinarith
+
+/-- **Theorem 15 (Zero-Copy Antipodal Sign-Folding Exactness).**
+    For any target `y : Fin D → ℝ`, codeword `u : Fin D → ℝ`, and signed scale `s : ℝ`,
+    negating both `s` and `u` leaves every coordinate residual identically unchanged, and
+    the signed MSE-optimal scale `s_mse(y, u) = ⟨y, u⟩ / ‖u‖²` automatically absorbs the
+    antipodal sign (`s_mse(-y, u) * (-u) = s_mse(y, u) * u`). Hence zero-copy antipodal
+    encoding via signed `α` requires zero extra sign bits. -/
+theorem antipodal_sign_folding_mse_equiv {D : ℕ} (y u : Fin D → ℝ) (s : ℝ) :
+    (∑ d : Fin D, (y d - s * u d) ^ 2) =
+    (∑ d : Fin D, (y d - (-s) * (-u d)) ^ 2) ∧
+    (∀ d : Fin D,
+      ((∑ i : Fin D, (-y i) * u i) / (∑ i : Fin D, (u i) ^ 2)) * (-u d) =
+      ((∑ i : Fin D, y i * u i) / (∑ i : Fin D, (u i) ^ 2)) * u d) := by
+  constructor
+  · apply Finset.sum_congr rfl
+    intro d _
+    ring
+  · intro d
+    have hnum : (∑ i : Fin D, (-y i) * u i) = -(∑ i : Fin D, y i * u i) := by
+      rw [← Finset.sum_neg_distrib]
+      apply Finset.sum_congr rfl
+      intro i _
+      ring
+    rw [hnum]
+    ring
+
+/-- **Theorem 16 (Safeguarded Energy-Ratio Strict Geometric Contraction).**
+    Whenever a Pass-`r` codeword overflows the spherical ball (`K_ov ≥ K_max + 1`) and the
+    retry target satisfies `0 < K_tgt ≤ K_max`, the floor-adjusted energy-ratio update
+    `α_new = α * √(K_tgt / K_ov)` strictly contracts `α` by a uniform factor
+    `√(K_tgt / (K_max + 1)) < 1`, preventing stagnation and guaranteeing termination. -/
+theorem energy_ratio_strict_contraction (α K_tgt K_max K_ov : ℝ)
+    (hα : 0 < α) (hKt : 0 < K_tgt) (hKm : K_tgt ≤ K_max) (hKov : K_max + 1 ≤ K_ov) :
+    0 < α * Real.sqrt (K_tgt / K_ov) ∧
+    α * Real.sqrt (K_tgt / K_ov) ≤ α * Real.sqrt (K_tgt / (K_max + 1)) ∧
+    α * Real.sqrt (K_tgt / (K_max + 1)) < α := by
+  have hKm1_pos : 0 < K_max + 1 := by linarith
+  have hKov_pos : 0 < K_ov := by linarith
+  have hdiv_pos : 0 < K_tgt / K_ov := div_pos hKt hKov_pos
+  have hdiv_le : K_tgt / K_ov ≤ K_tgt / (K_max + 1) :=
+    div_le_div_of_nonneg_left (le_of_lt hKt) hKm1_pos hKov
+  have hdiv_lt_one : K_tgt / (K_max + 1) < 1 := by
+    rw [div_lt_one hKm1_pos]
+    linarith
+  have hsqrt_pos : 0 < Real.sqrt (K_tgt / K_ov) := Real.sqrt_pos.mpr hdiv_pos
+  have hsqrt_le : Real.sqrt (K_tgt / K_ov) ≤ Real.sqrt (K_tgt / (K_max + 1)) :=
+    Real.sqrt_le_sqrt hdiv_le
+  have hsqrt_lt_one : Real.sqrt (K_tgt / (K_max + 1)) < 1 := by
+    calc Real.sqrt (K_tgt / (K_max + 1))
+        < Real.sqrt 1 := Real.sqrt_lt_sqrt (le_of_lt (div_pos hKt hKm1_pos)) hdiv_lt_one
+      _ = 1 := Real.sqrt_one
+  refine ⟨mul_pos hα hsqrt_pos, mul_le_mul_of_nonneg_left hsqrt_le (le_of_lt hα), ?_⟩
+  nlinarith
+
+/-- **Theorem 17 (Analytic χ²-Concentration Pass-1 Radius Bounds).**
+    For any dimension `D > 0` and ball energy budget `K_max` with `√(2 D) < 2 K_max`,
+    the parameter-free Pass-1 radial factor `γ₁ = √((2 K_max - √(2 D)) / (D/4 + 2 K_max))`
+    satisfies `0 < γ₁ < 1` and places the squared target radius strictly below the
+    half-integer ball energy budget: `γ₁² * (D/4 + 2 K_max) = 2 K_max - √(2 D) < 2 K_max`. -/
+theorem analytic_gamma1_bounds (D K_max : ℝ)
+    (hD : 0 < D) (hK : Real.sqrt (2 * D) < 2 * K_max) :
+    let R_sq := D / 4 + 2 * K_max
+    let γ₁ := Real.sqrt ((2 * K_max - Real.sqrt (2 * D)) / R_sq)
+    0 < γ₁ ∧ γ₁ < 1 ∧ γ₁ ^ 2 * R_sq = 2 * K_max - Real.sqrt (2 * D) := by
+  intro R_sq γ₁
+  have hsq_pos : 0 < Real.sqrt (2 * D) := Real.sqrt_pos.mpr (by linarith)
+  have hnum_pos : 0 < 2 * K_max - Real.sqrt (2 * D) := by linarith
+  have hR_pos : 0 < R_sq := by dsimp [R_sq]; linarith
+  have hfrac_pos : 0 < (2 * K_max - Real.sqrt (2 * D)) / R_sq := div_pos hnum_pos hR_pos
+  have hfrac_lt_one : (2 * K_max - Real.sqrt (2 * D)) / R_sq < 1 := by
+    rw [div_lt_one hR_pos]
+    dsimp [R_sq]
+    linarith
+  refine ⟨Real.sqrt_pos.mpr hfrac_pos, ?_, ?_⟩
+  · rw [← Real.sqrt_one]
+    exact Real.sqrt_lt_sqrt (le_of_lt hfrac_pos) hfrac_lt_one
+  · dsimp [γ₁]
+    rw [Real.sq_sqrt (le_of_lt hfrac_pos)]
+    field_simp [ne_of_gt hR_pos]
+
 end STCQuant.AutoregressiveBound

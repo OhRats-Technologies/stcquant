@@ -80,7 +80,7 @@ canon = json.loads((RES / "canonical_sstcq_3090.json").read_text())
 
 
 def add_editorial_frame(fig: plt.Figure, headline: str) -> None:
-    """Minimalist OhRats editorial header + ultra-quiet footer."""
+    """Minimalist OhRats editorial header."""
     fig.text(
         0.06, 0.902, headline,
         fontsize=28, fontweight="bold", color=INK, ha="left", va="bottom",
@@ -90,11 +90,6 @@ def add_editorial_frame(fig: plt.Figure, headline: str) -> None:
         transform=fig.transFigure, color=ESPRESSO, linewidth=0.9,
     )
     fig.add_artist(rule)
-    fig.text(
-        0.94, 0.030, "stcquant.ohrats.party",
-        fontsize=11, color=MUTED, ha="right", va="bottom",
-        family="DejaVu Sans Mono",
-    )
 
 
 def style_axes(ax: plt.Axes, horizontal_grid: bool = True) -> None:
@@ -123,15 +118,13 @@ def make_01_pareto() -> None:
     fp16_us = g32["fp16_sdpa_us"]
     kvarn_us = g32["kvarn_2b_e2e_us"]
     exact_us = g32["stc_2sym_wt_46B_us"]
-    turbo_us = g32["stc_turbo_35B_us"]
 
     fp16_pt = (1.00, 1.00)
     kvarn_pt = (256.0 / 36.0, fp16_us / kvarn_us)
     stc_pt = (256.0 / 48.0, fp16_us / exact_us)
-    turbo_pt = (256.0 / float(flash["turbo_bytes_per_vec"]), fp16_us / turbo_us)
 
-    xlim = (0.35, 8.65)
-    ylim = (0.25, 1.92)
+    xlim = (0.35, 8.20)
+    ylim = (0.25, 1.48)
     ax.set_xlim(*xlim)
     ax.set_ylim(*ylim)
 
@@ -144,21 +137,19 @@ def make_01_pareto() -> None:
 
     # Dashed 1.0x FP16 reference line
     ax.axhline(1.0, color=MUTED, ls="--", lw=1.25, alpha=0.75, zorder=1)
-    ax.text(8.50, 1.035, "1.0× FP16", fontsize=13.5, color=MUTED, ha="right", va="bottom")
+    ax.text(8.05, 1.025, "1.0× FP16", fontsize=13.5, color=MUTED, ha="right", va="bottom")
 
     # Markers
     ax.scatter([fp16_pt[0]], [fp16_pt[1]], s=210, color=GRAY, marker="o",
                edgecolor=BG, linewidth=1.6, zorder=5)
     ax.scatter([kvarn_pt[0]], [kvarn_pt[1]], s=240, color=CRIMSON, marker="X",
                edgecolor=BG, linewidth=1.4, zorder=5)
-    ax.scatter([stc_pt[0]], [stc_pt[1]], s=640, color=TERRACOTTA, marker="*",
-               edgecolor=BG, linewidth=1.3, zorder=6)
-    ax.scatter([turbo_pt[0]], [turbo_pt[1]], s=660, color=GREEN, marker="*",
+    ax.scatter([stc_pt[0]], [stc_pt[1]], s=720, color=TERRACOTTA, marker="*",
                edgecolor=BG, linewidth=1.3, zorder=6)
 
     # Direct, unboxed labels
     ax.text(
-        fp16_pt[0] + 0.22, fp16_pt[1] - 0.09, "FP16",
+        fp16_pt[0] + 0.22, fp16_pt[1] - 0.06, "FP16",
         fontsize=16, fontweight="bold", color=MUTED, ha="left", va="top", zorder=7,
     )
     ax.text(
@@ -167,20 +158,14 @@ def make_01_pareto() -> None:
     )
     ax.text(
         stc_pt[0] - 0.36, stc_pt[1] + 0.03,
-        f"STCQuant\n{stc_pt[0]:.1f}× · {stc_pt[1]:.2f}×",
+        f"STCQuant\n{stc_pt[0]:.1f}× capacity · {stc_pt[1]:.2f}× speed",
         fontsize=17, fontweight="bold", color=TERRACOTTA,
-        ha="right", va="center", linespacing=1.25, zorder=7,
-    )
-    ax.text(
-        turbo_pt[0] - 0.36, turbo_pt[1] + 0.03,
-        f"STCQuant-Turbo\n{turbo_pt[0]:.1f}× · {turbo_pt[1]:.2f}×",
-        fontsize=17, fontweight="bold", color=GREEN,
         ha="right", va="center", linespacing=1.25, zorder=7,
     )
 
     ax.set_xticks([1, 2, 3, 4, 5, 6, 7, 8])
     ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{int(x)}×"))
-    ax.set_yticks([0.5, 1.0, 1.5])
+    ax.set_yticks([0.4, 0.7, 1.0, 1.3])
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:.1f}×"))
     ax.set_xlabel("KV-Cache Capacity (× FP16)", fontsize=15, labelpad=10, color=INK)
     ax.set_ylabel("Decode Speed (× FP16)", fontsize=15, labelpad=10, color=INK)
@@ -393,14 +378,12 @@ def make_05_flashdecode() -> None:
     kv_us = np.array([fd[c]["kvarn_2b_e2e_us"] for c in ctxs], dtype=float)
     fp16_spd = kv_us / np.array([fd[c]["fp16_sdpa_us"] for c in ctxs], dtype=float)
     stc_spd = kv_us / np.array([fd[c]["stc_2sym_wt_46B_us"] for c in ctxs], dtype=float)
-    turbo_spd = kv_us / np.array([fd[c]["stc_turbo_35B_us"] for c in ctxs], dtype=float)
     kvarn_spd = np.ones_like(kv_us)
 
     series = [
         (kvarn_spd, "KVarN", CRIMSON, "X", "--", 2.3, 8.0, f"KVarN · {kvarn_spd[-1]:.1f}×", "normal"),
         (fp16_spd, "FP16", GRAY, "o", ":", 2.5, 7.5, f"FP16 · {fp16_spd[-1]:.2f}×", "normal"),
-        (stc_spd, "STCQuant", TERRACOTTA, "s", "-", 3.7, 9.0, f"STCQuant · {stc_spd[-1]:.2f}×", "bold"),
-        (turbo_spd, "STCQuant-Turbo", GREEN, "^", "-", 3.8, 10.0, f"STCQuant-Turbo · {turbo_spd[-1]:.2f}×", "bold"),
+        (stc_spd, "STCQuant", TERRACOTTA, "s", "-", 3.9, 10.0, f"STCQuant · {stc_spd[-1]:.2f}×", "bold"),
     ]
 
     for ys, _, col, mk, ls, lw, ms, end_lab, weight in series:
@@ -419,13 +402,13 @@ def make_05_flashdecode() -> None:
     ax.set_xticks(xs)
     ax.set_xticklabels(["4K", "8K", "16K", "32K"], fontsize=14, color=INK)
     ax.set_xlim(-0.18, 3.08)
-    ax.set_ylim(0.55, 3.72)
-    ax.set_yticks([1.0, 1.5, 2.0, 2.5, 3.0, 3.5])
+    ax.set_ylim(0.75, 2.75)
+    ax.set_yticks([1.0, 1.5, 2.0, 2.5])
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda y, _: f"{y:.1f}×"))
     ax.set_xlabel("Context Length", fontsize=15, labelpad=10, color=INK)
     ax.set_ylabel("Decode Speedup (× KVarN)", fontsize=15, labelpad=10, color=INK)
 
-    add_editorial_frame(fig, f"{turbo_spd[-1]:.2f}× Faster Long-Context Decode")
+    add_editorial_frame(fig, f"{stc_spd[-1]:.2f}× Faster Long-Context Decode")
     fig.savefig(OUT / "05_flashdecode.png", dpi=125)
     plt.close(fig)
 
@@ -441,18 +424,20 @@ def make_06_summary() -> None:
     ax.set_ylim(0, 100)
     ax.axis("off")
 
-    cap_mult = 256.0 / float(flash["turbo_bytes_per_vec"])
+    unified = json.loads((RES / "unified_stcquant_3090.json").read_text())
+    cap_mult = 256.0 / float(unified["bytes_per_vec"])
     tq_4b = modern["llms_wt8k_gsm4k"]["Qwen3-4B"]["evals"]["turboquant_mse_4b_centered"]["wt8k_kl"]
     st_4b = canon["track3_dense_llms"]["Qwen3-4B"]["evals"]["sstcq64_unif_4.11b"]["wt8k_kl"]
     kl_mult = tq_4b / st_4b
     g32 = flash["gqa4_flashdecode"]["32k"]
-    spd_mult = g32["kvarn_2b_e2e_us"] / g32["stc_turbo_35B_us"]
+    spd_mult = g32["kvarn_2b_e2e_us"] / g32["stc_2sym_wt_46B_us"]
+    enc_mult = unified["encode_128tok_ms"]["speedup_antipodal_vs_kvarn"]
 
     cells = [
-        (f"{cap_mult:.1f}×", "Smaller KV Cache", TERRACOTTA, 0, 52),
-        (f"{kl_mult:.1f}×", "Lower LLM Error", TERRACOTTA, 52, 52),
-        (f"{spd_mult:.2f}×", "Faster Decode", GREEN, 0, 0),
-        ("276", "Lean 4 Proofs", INK, 52, 0),
+        (f"{cap_mult:.1f}×", "Smaller KV Cache (48 B/vec)", TERRACOTTA, 0, 52),
+        (f"{kl_mult:.1f}×", "Lower LLM Error vs TurboQuant", TERRACOTTA, 52, 52),
+        (f"{enc_mult:.1f}× / {spd_mult:.2f}×", "Faster Encode / Decode vs KVarN", GREEN, 0, 0),
+        ("284", "Verified Lean 4 Proofs", INK, 52, 0),
     ]
 
     w, h = 48.0, 46.5
