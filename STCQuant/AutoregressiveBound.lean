@@ -42,6 +42,7 @@ import Mathlib.Analysis.SpecialFunctions.Log.Deriv
 import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.Data.Matrix.Basic
 import STCQuant.ConformalSymmetry
+import STCQuant.ForwardAllocation
 
 open scoped BigOperators Matrix
 open Finset OPQ.ConformalSymmetry
@@ -471,18 +472,9 @@ theorem multilayer_gronwall_accumulation (e : ℕ → ℝ) (Λ η : ℝ)
     (hstep : ∀ l, e (l + 1) ≤ Λ * e l + η) :
     ∀ L : ℕ, e L ≤ η * ∑ l ∈ Finset.range L, Λ ^ l := by
   intro L
-  induction L with
-  | zero =>
-    simpa using h0
-  | succ k ih =>
-    have h1 : e (k + 1) ≤ Λ * (η * ∑ l ∈ Finset.range k, Λ ^ l) + η :=
-      (hstep k).trans (by nlinarith)
-    have hsum : ∑ l ∈ Finset.range (k + 1), Λ ^ l =
-        1 + Λ * ∑ l ∈ Finset.range k, Λ ^ l := by
-      rw [Finset.sum_range_succ']
-      simp [pow_succ', ← Finset.mul_sum, add_comm]
-    rw [hsum]
-    nlinarith
+  -- The constant-gain rollout envelope.
+  rw [← STCQuant.ForwardAllocation.rollout_const]
+  exact STCQuant.ForwardAllocation.rollout_comparison _ _ e 0 (fun _ => hΛ) h0 hstep L
 
 /-! ### Part III: Exact Transform-Free Rotated-Domain Decode & Roofline Bandwidth Bound -/
 

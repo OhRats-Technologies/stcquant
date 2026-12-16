@@ -1,0 +1,91 @@
+{
+  "description": "Phase 2 quality gate: native FP8 E4M3 dense (float32 block scales, no act_quant on attention o before wo_a) + per-row int8 lm_head vs BF16-dequantized dense + BF16 head (reference model.py attention path with act_quant), same stc2-2.19 routed STC2 experts. Teacher-forced next-token logits; KL is KL(ref || fp8) per position.",
+  "script": "scripts/dsv41_phase_eval.py --mode logits",
+  "reference_run": {
+    "host_gpu": "NVIDIA GeForce RTX 3090",
+    "artifact": "dsv41_local/stc2-2.19",
+    "dense_fp8": false,
+    "head_int8": false,
+    "expert_cache_gb": 4.0,
+    "ram_cache_gb": 40.0,
+    "load_s": 28.0,
+    "vram_after_load_gb": 20.71,
+    "peak_vram_gb": 21.35,
+    "arena_capacity": 401,
+    "vram_hits": 0,
+    "vram_misses": 15908,
+    "ram_hits": 0,
+    "ram_misses": 47724,
+    "disk_bytes": 153938916192
+  },
+  "reference_quality": [
+    {
+      "text": "prose",
+      "tokens": 124,
+      "prefill_s": 118.59,
+      "nll": 2.05621
+    },
+    {
+      "text": "code",
+      "tokens": 198,
+      "prefill_s": 136.92,
+      "nll": 0.40825
+    },
+    {
+      "text": "math",
+      "tokens": 169,
+      "prefill_s": 126.94,
+      "nll": 0.76559
+    }
+  ],
+  "test_run": {
+    "host_gpu": "NVIDIA GeForce RTX 3090",
+    "artifact": "dsv41_local/stc2-2.19",
+    "dense_fp8": true,
+    "head_int8": true,
+    "expert_cache_gb": 11.0,
+    "ram_cache_gb": 40.0,
+    "load_s": 27.0,
+    "vram_after_load_gb": 21.11
+  },
+  "test_quality": [
+    {
+      "text": "prose",
+      "tokens": 124,
+      "prefill_s": 120.99,
+      "nll": 2.01508,
+      "ref_nll": 2.05651,
+      "kl_ref_to_this_mean": 0.053559,
+      "kl_ref_to_this_max": 1.59885,
+      "top1_agreement": 0.9435
+    },
+    {
+      "text": "code",
+      "tokens": 198,
+      "prefill_s": 136.34,
+      "nll": 0.3807,
+      "ref_nll": 0.40828,
+      "kl_ref_to_this_mean": 0.03627,
+      "kl_ref_to_this_max": 4.58582,
+      "top1_agreement": 0.9697
+    },
+    {
+      "text": "math",
+      "tokens": 169,
+      "prefill_s": 126.64,
+      "nll": 0.77372,
+      "ref_nll": 0.76587,
+      "kl_ref_to_this_mean": 0.001443,
+      "kl_ref_to_this_max": 0.02366,
+      "top1_agreement": 1.0
+    }
+  ],
+  "summary": {
+    "tokens": 491,
+    "kl_mean_tokenweighted": 0.02864,
+    "top1_tokenweighted": 0.9735,
+    "nll_test_mean": 1.0565,
+    "nll_ref_mean": 1.0769
+  },
+  "note_logits_storage": "reference logits stored as fp16; ref_nll recomputed from fp16 differs from fp32 by <= 0.0003"
+}

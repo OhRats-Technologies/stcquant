@@ -1,0 +1,61 @@
+{
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "hyper": {
+  "accuracy_T5": {
+   "hn_bit_identical": true,
+   "m_rel_l2": 0.0,
+   "inj_rel_l2": 0.0,
+   "out_rel_l2": 0.0
+  },
+  "scout_T1_full_80_ms": 1.2943,
+  "prep_splitk_T5_ms": {
+   "4": 0.6667,
+   "8": 0.5399,
+   "12": 0.5252,
+   "16": 0.513
+  },
+  "best_sk": 16,
+  "tc_full_80_by_T_ms": {
+   "1": 1.1631,
+   "2": 1.2238,
+   "3": 1.2317,
+   "4": 1.2419,
+   "5": 1.2597,
+   "8": 1.2681
+  }
+ },
+ "gdn": {
+  "deferred_commit_accuracy": {
+   "bv32_state_max_abs_err": 2.9802322387695312e-08,
+   "bv32_out_rel_l2": 0.0,
+   "fusednorm_state_max_abs_err": 2.9802322387695312e-08,
+   "fusednorm_out_rel_l2": 0.0
+  },
+  "timings_30_layers_ms": {
+   "1": {
+    "fla_plus_norm_ms": 1.2737,
+    "deferred_bv32_plus_norm_ms": 1.4292,
+    "deferred_fusednorm_bv128_ms": 0.4002,
+    "full_conv_deferred_bv32_norm_ms": 0.4696
+   },
+   "3": {
+    "fla_plus_norm_ms": 0.3617,
+    "deferred_bv32_plus_norm_ms": 0.4936,
+    "deferred_fusednorm_bv128_ms": 0.5616,
+    "full_conv_deferred_bv32_norm_ms": 0.5367
+   },
+   "4": {
+    "fla_plus_norm_ms": 0.3733,
+    "deferred_bv32_plus_norm_ms": 0.504,
+    "deferred_fusednorm_bv128_ms": 0.6285,
+    "full_conv_deferred_bv32_norm_ms": 0.5553
+   },
+   "5": {
+    "fla_plus_norm_ms": 0.4002,
+    "deferred_bv32_plus_norm_ms": 0.5372,
+    "deferred_fusednorm_bv128_ms": 0.7036,
+    "full_conv_deferred_bv32_norm_ms": 0.6171
+   }
+  }
+ }
+}

@@ -244,6 +244,37 @@ def apply_q_butterfly(
     return X.to(M.dtype)
 
 
+PRISM_BLOCK = 512
+
+
+def prism_signs(n: int, device) -> torch.Tensor:
+    """Sign vector D for input width n. Exported verbatim as prism.hadamard sign_values."""
+    g = torch.Generator().manual_seed(1000 + n)
+    return (torch.randint(0, 2, (n,), generator=g) * 2 - 1).float().to(device)
+
+
+def _sylvester(block: int, device) -> torch.Tensor:
+    H = torch.ones(1, 1, device=device)
+    while H.shape[0] < block:
+        H = torch.cat([torch.cat([H, H], 1), torch.cat([H, -H], 1)], 0)
+    return H / block ** 0.5
+
+
+def apply_prism_hadamard(M: torch.Tensor, *, inverse: bool = False) -> torch.Tensor:
+    """llama.cpp prism.hadamard input transform on the last dim: x -> H_B (D x), where H_B is
+    the normalized natural-order Sylvester Hadamard on consecutive blocks of PRISM_BLOCK.
+    A weight W is stored as W D H_B so that W x = (W D H_B)(H_B D x)."""
+    *lead, n = M.shape
+    B = PRISM_BLOCK
+    D, H = prism_signs(n, M.device), _sylvester(B, M.device)
+    X = M.float()
+    if inverse:
+        X = (X.reshape(*lead, n // B, B) @ H).reshape(*lead, n) * D
+    else:
+        X = ((X * D).reshape(*lead, n // B, B) @ H.T).reshape(*lead, n)
+    return X.to(M.dtype)
+
+
 @torch.no_grad()
 def absorb_residual_q_butterfly(model: nn.Module, seed: int = 2026, block_b: int = 512) -> None:
     """
@@ -370,8 +401,10 @@ class STC2WalshLinear(nn.Module):
         input_butterfly_seed: int | None = None,
         input_butterfly_block: int = 512,
         bias: torch.Tensor | None = None,
+        input_prism: bool = False,
     ):
         super().__init__()
+        self.input_prism = input_prism
         assert layout in ("v1", "v2")
         self.layout = layout
         self.in_features = in_features
@@ -450,6 +483,8 @@ class STC2WalshLinear(nn.Module):
             x2d = apply_q_butterfly(
                 x2d.float(), block_b=self.input_butterfly_block, seed=self.input_butterfly_seed, inverse=False
             )
+        if self.input_prism:
+            x2d = apply_prism_hadamard(x2d.float())
         signs = self._get_rht_signs(x.device)
         if x2d.shape[0] == 1 and x.is_cuda:
             # In-kernel block-128 RHT staging (no separate transform launch):
@@ -527,6 +562,7 @@ def ldlq_pack_stc2_walsh(
     bias: torch.Tensor | None = None,
     layout: str = "v1",
     gguf_basis: bool = False,
+    input_prism: bool = False,
 ) -> STC2WalshLinear:
     """
     Quantize a single linear weight matrix `W` (already in the rotated basis of `C`) using
@@ -578,6 +614,7 @@ def ldlq_pack_stc2_walsh(
         input_butterfly_seed=input_butterfly_seed,
         input_butterfly_block=input_butterfly_block,
         bias=bias,
+        input_prism=input_prism,
     )
 
 
@@ -593,6 +630,7 @@ def auto_compress_causal_lm(
     verbose: bool = True,
     gguf_basis: bool = False,
     down_only: bool = False,
+    prism: bool = False,
 ) -> dict:
     """
     Zero-Dataset Riemannian Auto-Compression for any HuggingFace CausalLM (Qwen3 / Llama-3 style).
@@ -603,9 +641,15 @@ def auto_compress_causal_lm(
     Set `gguf_basis` to use only the fixed type-144 block rotation for both
     encoding and reconstruction. The input Hessian then stays in its original basis.
     `down_only` restricts calibration, replacement and byte totals to MLP down projections.
+    Set `prism` for the llama.cpp-deployable basis: the residual-stream butterfly is
+    absorbed into the weights here (norm scales become 1 and a tied head is untied), and
+    o_proj/down_proj inputs use the online prism.hadamard transform. Implies `gguf_basis`.
     Returns a summary dict with compression stats and timings.
     """
     import time
+    if prism:
+        gguf_basis = True
+        absorb_residual_q_butterfly(model, seed=2026, block_b=512)
     t0 = time.time()
     dev = torch.device(device)
     model.eval()
@@ -694,7 +738,12 @@ def auto_compress_causal_lm(
             H = (H_map[gkey] / cal_ids.numel()).float()
             seed_q = 777 + li * 10 + (dim_n % 97)
             block_b = 512 if (dim_n % 512 == 0) else 128
-            if gguf_basis:
+            online_prism = prism and gkey in ("o_in", "down_in")
+            if online_prism:
+                HQ = apply_prism_hadamard(H)
+                H_rot = apply_prism_hadamard(HQ.T).T
+                del HQ
+            elif gguf_basis:
                 # llama.cpp does not apply a tensor-wide butterfly before the block RHT.
                 H_rot = H
             else:
@@ -713,7 +762,10 @@ def auto_compress_causal_lm(
                 bias = orig_lin.bias.detach().clone().to(dev) if orig_lin.bias is not None else None
                 total_orig_bytes += orig_lin.weight.numel() * orig_lin.weight.element_size()
 
-                W_rot = W if gguf_basis else apply_q_butterfly(W, block_b=block_b, seed=seed_q, inverse=False)
+                if online_prism:
+                    W_rot = apply_prism_hadamard(W)
+                else:
+                    W_rot = W if gguf_basis else apply_q_butterfly(W, block_b=block_b, seed=seed_q, inverse=False)
                 stc_mod = ldlq_pack_stc2_walsh(
                     W_rot, C,
                     codec=codec,
@@ -724,6 +776,7 @@ def auto_compress_causal_lm(
                     antipodal=antipodal,
                     bias=bias,
                     layout="v2",
+                    input_prism=online_prism,
                 )
                 total_packed_bytes += stc_mod.packed_bytes()
                 setattr(parent, pname, stc_mod)

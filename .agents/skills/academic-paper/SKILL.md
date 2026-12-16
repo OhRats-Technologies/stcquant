@@ -4,7 +4,7 @@ description: Write or revise the SS-TCQ paper (paper/main.tex) as a mathematics 
 license: MIT
 ---
 
-# Academic Paper Writing (OPQuant)
+# Academic Paper Writing (STCQuant)
 
 The paper is a mathematics paper, not a repository tour. It must read
 correctly to a reader who has never seen the codebase.
@@ -47,8 +47,8 @@ correctly to a reader who has never seen the codebase.
 - **Abstract** (150–200 words, calm and authoritative):
   1. **Problem & gap** (1–2 sentences): what problem we solve and the structural limitation of prior approaches (mechanistic, not numeric).
   2. **Method** (2 sentences): the core construction and how it resolves both limits.
-  3. **Theory anchor** (1 sentence, at most 1 surgical number): closeness to the information-theoretic bound (e.g. within `+0.086 dB` of the finite-$D$ spherical-cap lower bound).
-  4. **Empirical takeaway** (1–2 calm sentences, zero number diarrhea): state clearly where the method outperforms prior baselines (retrieval, KV-cache quality, GPU decode faster than FP16) without listing parenthetical baseline names, `"up to Xx"` hype, or reciting table cells. Detailed numbers belong in Figures and Tables, not the Abstract.
+   3. **Theory anchor** (one sentence): state the feasible family and hypotheses. Distinguish an optimized upper certificate from a converse and a fitted scaling curve.
+   4. **Empirical takeaway** (one or two sentences): identify the measured scope, comparison and tradeoff. Do not generalize kernel latency to full-model speed or KV storage to weight compression. Use at most three contextualized numbers in the abstract.
 - **Introduction**: formalise the problem (rate, distortion, constraints);
   the gap-factorisation equation that organises the paper; contributions
   as numbered claims, each pointing at its section. No numbers here that
@@ -77,9 +77,7 @@ correctly to a reader who has never seen the codebase.
 
 ## Style
 
-- Concise, objective prose. No emojis. No em dashes in favour of
-  commas or colons where the house style forbids them (see AGENTS.md
-  pitfall 6).
+- Concise, objective prose. Follow the repository writing rules in `AGENTS.md`.
 - Separate measured results from proved bounds. Label estimates as
   estimates and model-based numbers as model-based.
 - Theorem boxes state the mathematical content only: assumptions,

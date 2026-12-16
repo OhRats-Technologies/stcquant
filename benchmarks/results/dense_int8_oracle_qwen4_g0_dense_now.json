@@ -1,0 +1,66 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "code": "symmetric int8, fp32 absmax scale per row, fake-quant to bf16",
+ "select": "(^|\\.)(lm_head|in_proj_\\w+|q_proj|k_proj|v_proj|o_proj|out_proj)$|shared_expert\\.(gate_proj|up_proj|down_proj)$",
+ "linears": 311,
+ "weights_g": 1.9176,
+ "code_bytes_gb": 1.9212,
+ "rotated_nmse_mean": null,
+ "rotated_nmse_by_kind": null,
+ "teacher_forced_tokens": 271,
+ "kl_mean": 0.01757892034947872,
+ "kl_p99": 0.18883457779884338,
+ "kl_max": 0.3748313784599304,
+ "top1_agreement": 0.933579335793358,
+ "nll_ref": 1.1041578595488715,
+ "nll_int8": 1.1087805547397516,
+ "greedy": [
+  {
+   "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+   "first_divergence": 6,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the historical, political, and economic hub of the nation.\n2. **Historical Significance:** The city has been the center of French power and culture for centuries, with landmarks such as the Notre-Dame Cathedral and the Louvre Museum.\n3. **Cultural and Administrative",
+   "int8": "\n\nThe capital of France is Paris.\nParis is the capital city of France, located in the north-central part of the country along the Seine River. It serves as the primary center for French government, culture, and economy.\nThe city is known for its landmarks like the Eiffel Tower, the Notre-Dame Cathedral, and the Louvre Museum.\nParis has a long history dating back to the Roman era, but became the capital when Hugh Capet was crowned King"
+  },
+  {
+   "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+   "first_divergence": 96,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+   "int8": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+  },
+  {
+   "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+   "first_divergence": 2,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+   "int8": "\n\nTo calculate the n-th Fibonacci number iteratively, we can use a loop to keep track of the last two Fibonacci numbers and update them in each iteration.\n\nHere is a possible implementation:\n```python\ndef fibonacci(n):\n    if n <= 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        a, b = 0, 1\n        for i in range(2"
+  },
+  {
+   "prompt": "Explain in three sentences why the sky is blue.",
+   "first_divergence": 10,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+   "int8": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths being scattered more than longer red wavelengths.\nThis scattering effect, known as Rayleigh scattering, makes the sky look blue when we look at it away from the Sun.\nThe effect is strongest near the horizon and weaker overhead, so the sky is usually deepest blue at the horizon and paler overhead.\n\nExplain in three sentences why the sky is blue.\n\nThe sky appears blue because"
+  }
+ ],
+ "linear_names_sample": [
+  "model.layers.0.linear_attn.out_proj",
+  "model.layers.0.linear_attn.in_proj_qkv",
+  "model.layers.0.linear_attn.in_proj_z",
+  "model.layers.0.linear_attn.in_proj_b",
+  "model.layers.0.linear_attn.in_proj_a",
+  "model.layers.0.mlp.shared_expert.gate_proj",
+  "model.layers.0.mlp.shared_expert.up_proj",
+  "model.layers.0.mlp.shared_expert.down_proj",
+  "model.layers.1.linear_attn.out_proj",
+  "model.layers.1.linear_attn.in_proj_qkv",
+  "model.layers.1.linear_attn.in_proj_z",
+  "model.layers.1.linear_attn.in_proj_b"
+ ]
+}

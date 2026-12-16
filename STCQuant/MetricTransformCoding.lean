@@ -22,6 +22,7 @@
 -/
 import Mathlib
 import STCQuant.SpectralWaterFilling
+import STCQuant.WaterFill
 
 namespace OPQ.MetricTransformCoding
 
@@ -111,21 +112,18 @@ theorem allocation_lower_bound (c : n → ℝ) (hc : ∀ i, 0 < c i) (b : n → 
     (Fintype.card n : ℝ) * (∏ i, c i) ^ ((Fintype.card n : ℝ)⁻¹) * (4 : ℝ) ^ (-R) ≤
       ∑ i, c i * (4 : ℝ) ^ (-b i) := by
   have hk : (0 : ℝ) < Fintype.card n := by exact_mod_cast hn
-  have h4 : (0 : ℝ) < 4 := by norm_num
-  have h := Real.geom_mean_le_arith_mean Finset.univ (fun _ => (1 : ℝ))
-    (fun i => c i * (4 : ℝ) ^ (-b i)) (fun _ _ => zero_le_one) (by simpa using hk)
-    (fun i _ => (mul_pos (hc i) (Real.rpow_pos_of_pos h4 _)).le)
-  simp only [Real.rpow_one, one_mul, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
-    mul_one] at h
-  rw [Finset.prod_mul_distrib, ← Real.rpow_sum_of_pos h4] at h
-  have hsum : ∑ i, -b i = -((Fintype.card n : ℝ) * R) := by
-    rw [Finset.sum_neg_distrib, hb]
-  rw [hsum, Real.mul_rpow (Finset.prod_nonneg (fun i _ => (hc i).le))
-    (Real.rpow_nonneg h4.le _), ← Real.rpow_mul h4.le] at h
-  have hexp : -((Fintype.card n : ℝ) * R) * (Fintype.card n : ℝ)⁻¹ = -R := by
-    field_simp
-  rw [hexp, le_div_iff₀ hk] at h
-  linarith
+  have hsum : ∑ _i : n, (Fintype.card n : ℝ)⁻¹ = 1 := by
+    simp [Finset.card_univ]; field_simp
+  have h := STCQuant.WaterFill.waterfill_weighted_le (fun _ : n => (Fintype.card n : ℝ)⁻¹) c b
+    (fun _ => by positivity) hsum hc
+  rw [← Finset.mul_sum, hb, ← STCQuant.WaterFill.prod_rpow c fun i => (hc i).le] at h
+  have hR : -((Fintype.card n : ℝ)⁻¹ * ((Fintype.card n : ℝ) * R)) = -R := by field_simp
+  rw [hR] at h
+  calc (Fintype.card n : ℝ) * (∏ i, c i) ^ ((Fintype.card n : ℝ)⁻¹) * (4 : ℝ) ^ (-R)
+      ≤ (Fintype.card n : ℝ) * ∑ i, (Fintype.card n : ℝ)⁻¹ * c i * (4 : ℝ) ^ (-b i) := by
+        rw [mul_assoc]; gcongr
+    _ = ∑ i, c i * (4 : ℝ) ^ (-b i) := by
+        rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun i _ => by field_simp
 
 /-- Diagonal products of the transformed covariance and transformed metric dominate
 `det Σ · det M`, for every invertible transform. -/
@@ -378,49 +376,11 @@ theorem scalar_allocation_attains_diagGM {Sig M A Ainv : Matrix n n ℝ}
     simpa [conjTranspose_eq_transpose_of_trivial] using hM.conjTranspose_mul_mul_same hmul
   set c : n → ℝ := fun i => (Ainvᵀ * M * Ainv) i i * (A * Sig * Aᵀ) i i with hc_def
   have hc : ∀ i, 0 < c i := fun i => mul_pos hM'.diag_pos hS'.diag_pos
-  set G : ℝ := ((∏ i, c i) ^ ((Fintype.card n : ℝ)⁻¹)) with hG_def
-  have hG : 0 < G :=
-    Real.rpow_pos_of_pos (Finset.prod_pos (fun i _ => hc i)) _
-  have hGn : G ^ Fintype.card n = ∏ i, c i := by
-    rw [hG_def, Real.rpow_inv_natCast_pow (Finset.prod_nonneg (fun i _ => (hc i).le)) hn.ne']
-  have h4half : ∀ x : ℝ, 0 < x → (4 : ℝ) ^ ((1 / 2 : ℝ) * Real.logb 2 x) = x := by
-    intro x hx
-    have h4eq : (4 : ℝ) = ((2 : ℝ) ^ (2 : ℝ)) := by norm_num
-    rw [h4eq, ← Real.rpow_mul (by norm_num : (0 : ℝ) ≤ 2)]
-    have he : (2 : ℝ) * ((1 / 2 : ℝ) * Real.logb 2 x) = Real.logb 2 x := by ring
-    rw [he, Real.rpow_logb (by norm_num) (by norm_num) hx]
-  refine ⟨fun i => R + (1 / 2 : ℝ) * Real.logb 2 (c i / G), ?_, ?_, ?_⟩
-  · have hsum : (∑ i, Real.logb 2 (c i / G)) = 0 := by
-      have hprod : (∏ i, c i / G) = 1 := by
-        rw [Finset.prod_div_distrib, Finset.prod_const, Finset.card_univ, ← hGn]
-        exact div_self (pow_ne_zero _ hG.ne')
-      have hlp : Real.logb 2 (∏ i, c i / G) = ∑ i, Real.logb 2 (c i / G) :=
-        Real.logb_prod Finset.univ (fun i => c i / G)
-          (fun i _ => (div_pos (hc i) hG).ne')
-      rw [hprod, Real.logb_one] at hlp
-      exact hlp.symm
-    rw [Finset.sum_add_distrib, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
-      ← Finset.mul_sum, hsum, mul_zero, add_zero]
-  · have hterm : ∀ i, c i * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (c i / G)))
-        = G * (4 : ℝ) ^ (-R) := by
-      intro i
-      have hx : (0 : ℝ) < c i / G := div_pos (hc i) hG
-      have hinv : c i * (c i / G)⁻¹ = G := by
-        field_simp [(hc i).ne', hG.ne']
-      calc c i * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (c i / G)))
-          = (c i * (c i / G)⁻¹) * (4 : ℝ) ^ (-R) := by
-            rw [show -(R + (1 / 2 : ℝ) * Real.logb 2 (c i / G))
-                = -R + (-((1 / 2 : ℝ) * Real.logb 2 (c i / G))) by ring,
-              Real.rpow_add (by norm_num : (0 : ℝ) < 4),
-              Real.rpow_neg (by norm_num : (0 : ℝ) ≤ 4)
-                ((1 / 2 : ℝ) * Real.logb 2 (c i / G)), h4half _ hx]
-            ring
-        _ = G * (4 : ℝ) ^ (-R) := by rw [hinv]
-    show (∑ i, c i * (4 : ℝ) ^ (-(R + (1 / 2 : ℝ) * Real.logb 2 (c i / G))))
-      = (Fintype.card n : ℝ) * (∏ i, c i) ^ ((Fintype.card n : ℝ)⁻¹) * (4 : ℝ) ^ (-R)
-    rw [Finset.sum_congr rfl (fun i _ => hterm i), Finset.sum_const, Finset.card_univ,
-      nsmul_eq_mul, hG_def]
-    ring
+  have : Nonempty n := Fintype.card_pos_iff.mp hn
+  -- Attainment is the uniform water-filling law with costs `c`.
+  obtain ⟨h1, h2⟩ := STCQuant.WaterFill.waterfill_attains c R hc
+  refine ⟨_, h1, ?_, ?_⟩
+  · rw [h2, STCQuant.WaterFill.GM, ← STCQuant.WaterFill.prod_rpow c fun i => (hc i).le, one_div]
   · have hrpow : (Sig.det * M.det) ^ ((Fintype.card n : ℝ)⁻¹)
         ≤ (∏ i, c i) ^ ((Fintype.card n : ℝ)⁻¹) :=
       Real.rpow_le_rpow (mul_pos hS.det_pos hM.det_pos).le

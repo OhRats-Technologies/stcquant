@@ -1,0 +1,75 @@
+{
+ "setup": "WikiText-103 test prompts, 256 prefill, 128 graph decode steps, RTX 3090; hot set = top 20% rows by WikiText train counts; page cache of shards dropped after load",
+ "resident": {
+  "mode": "resident",
+  "mem_after_load_GB": {
+   "VmRSS": 10.439468,
+   "VmHWM": 16.179308
+  },
+  "mem_end_GB": {
+   "VmRSS": 11.48484,
+   "VmHWM": 16.179308
+  },
+  "runs": [
+   {
+    "prompt": 0,
+    "ms_per_token": 6.105943406282677
+   },
+   {
+    "prompt": 1,
+    "ms_per_token": 6.153487585947914
+   },
+   {
+    "prompt": 2,
+    "ms_per_token": 6.144898039110558
+   },
+   {
+    "prompt": 3,
+    "ms_per_token": 6.164087335946533
+   },
+   {
+    "prompt": 4,
+    "ms_per_token": 6.169304398440545
+   }
+  ]
+ },
+ "tiered_hot0.2": {
+  "mode": "tiered",
+  "mem_after_load_GB": {
+   "VmRSS": 3.13196,
+   "VmHWM": 9.865576
+  },
+  "mem_end_GB": {
+   "VmRSS": 4.17792,
+   "VmHWM": 9.865576
+  },
+  "runs": [
+   {
+    "prompt": 0,
+    "ms_per_token": 6.252282265563736,
+    "misses_per_token": 3.1015625
+   },
+   {
+    "prompt": 1,
+    "ms_per_token": 6.549169656295817,
+    "misses_per_token": 8.65625
+   },
+   {
+    "prompt": 2,
+    "ms_per_token": 6.361365921861761,
+    "misses_per_token": 3.6640625
+   },
+   {
+    "prompt": 3,
+    "ms_per_token": 6.305293351488217,
+    "misses_per_token": 2.640625
+   },
+   {
+    "prompt": 4,
+    "ms_per_token": 6.569109749989366,
+    "misses_per_token": 10.3984375
+   }
+  ]
+ },
+ "token_streams_identical": true
+}

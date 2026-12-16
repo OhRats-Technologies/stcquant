@@ -1,113 +1,80 @@
-# Verified Dead-Ends and Obstructions
+# STCQuant Dead Ends (Master Index)
 
-This log records every candidate mechanism tested during the development of the OPQuant framework that failed theoretically or empirically on RTX 3090 benchmarks, together with the exact mathematical cause.
+Falsified assumptions and rejected directions, organized into thematic files under
+`docs/dead_ends/` so the archive stays extensible without growing into a single multi-thousand-line file.
+Read the relevant category before launching any sweep or kernel prototype.
 
-## 1. Nonlinear Radial Companding in Dimension $m \ge 2$
-* **Idea:** Apply a monotone radial warp $\phi(x) = \frac{g(\|x\|)}{\|x\|} x$ before $E_8 / q E_8$ Voronoi quantization to absorb $\chi_8$ block-norm dynamic range at fixed radix $q$.
-* **Measured result:** Hits a numerical Euler-Lagrange floor of $1.823\times$ (`+2.61 dB`) above Shannon's bound on $\mathcal{N}(0, I_8)$, trailing fixed-$\Delta$ Rank-WF $E_8$ (`+1.60` to `+1.72 dB`) and $\Lambda_{16}$ (`+1.33` to `+1.57 dB`).
-* **Exact cause (proved in `OPQ/LatticePacking.lean`, `conformal_radial_companding_obstruction`):** In $m \ge 2$, the inverse Jacobian $D\phi^{-1}$ has radial singular value $\sigma_r = 1/g'(r)$ (multiplicity $1$) and tangential singular value $\sigma_t = r/g(r)$ (multiplicity $m - 1$). By weighted spectral AM-GM, cell-averaged distortion strictly exceeds $|\det D\phi|^{-2/m}$ whenever $\sigma_r \neq \sigma_t$; any bounded map bends downward ($g'(r) \ll g(r)/r$) and squashes Voronoi cells into radial pancakes.
+## Category Files
 
-## 2. Single-Stage RHT on 1-Sparse Outlier Layers
-* **Idea:** Use 1-stage $H \Sigma_1$ instead of 2-stage $H \Sigma_2 H \Sigma_1$ before Rank-WF $E_8$ on models with single-channel Key spikes (`Qwen3-4B` Layer 0).
-* **Measured result:** Layer 0 Key NMSE degrades $8.0\times$ (`0.01195` vs. `0.00149` under 2-stage RHT).
-* **Exact cause (proved in `OPQ/ConformalSymmetry.lean`, `two_stage_rht_spike_fourth_moment`):** Under 1-stage RHT, a 1-sparse unit spike maps to deterministic flat block norms $\|y_B^{(1)}\|_2^2 = m / D$ (variance $0$), violating the $\chi_m$ order-statistic distribution expected by Rank-WF and overloading the smallest radix bin. A second stage restores Haar-like fourth-moment block variance to within $1 + 2/D$.
+| Category | Entries | File |
+|---|---:|---|
+| KV Cache, Rotations, and Spectral Transforms | 12 | [docs/dead_ends/kv_and_transforms.md](dead_ends/kv_and_transforms.md) |
+| Trellis Encoders, Codebooks, and Bit-Plane Representations | 17 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
+| Rate Allocation Surrogates and Dense Weight Codes | 13 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
+| Decode Kernels, Speculative Branching, and lm_head Acceleration | 12 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
 
-## 3. Static Metric-Whitened Fixed-Radix $E_8$ Keys (`metric-transform-coding`)
-* **Idea:** Fit per-head static whitening $A = V^\top L^\top$ on $(\Sigma_K, M_Q)$ and allocate static offline $E_8$ radices across descending 8D eigen-blocks (`benchmarks/bench_metric_transform_kv.py`).
-* **Measured result (`metric_transform_kv_3090.json`, 4 exact sinks):** Despite `+6.0` to `+7.2 dB` Gaussian high-rate headroom (`kv_headroom_oos_*_3090.json`), end-to-end 8K WikiText KL worsened sharply on both models:
-  * `Qwen3-4B` (`3.56b`): `0.04840` ($\alpha=0$) / `0.02465` ($\alpha=0.8$) vs. `0.01466` baseline.
-  * `Llama-3.1-8B` (`3.61b`): `0.02759` ($\alpha=0$) / `0.01264` ($\alpha=0.8$) vs. `0.00952` baseline.
-* **Exact causes:** (a) Normalizing each token by Mahalanobis energy $\sqrt{\mathrm{mean}(y_i^2 / \lambda_i)}$ blows up when out-of-sample spikes hit tiny trailing $\lambda_i$ assigned `q = 1`; (b) contiguous 8D eigen-blocks are anisotropic ($\lambda_0 \gg \lambda_7$), violating $\mathcal{K}_{\text{iso}} = 1$ inside $E_8$; (c) static offline radices clip heavy-hitter tokens; and (d) unweighted $M_Q = \frac{1}{T}\sum q_t q_t^\top$ mismatches the true second-order softmax KL metric $M_{\text{attn}} = \sum_t (1 - \|p_t\|_2^2) q_t q_t^\top$.
+## How to Add a New Entry
 
-## 4. Static 2-Band KLT (`64 + 64`) with Separate Per-Band Scales
-* **Idea:** Fix all four defects above by partitioning centered Keys into two orthogonal KLT bands (`64 + 64`), applying intra-band 2-stage RHT, independent per-band RMS normalization, and per-band Rank-WF $E_8$ (`band_isotropic_factorization` + `intra_band_orthogonal_metric_invariance`).
-* **Measured result (`Qwen3-4B`, `3.54b`, 0 exact sinks):** `WT8K KL = 0.01997` (vs. `0.01802` full-head baseline), `GSM4K KL = 0.01471` (vs. `0.01328`), despite $\mathcal{K}_{\text{between}} = 1.82\times$.
-* **Exact cause:** Paying a second FP16 scale (`+0.125` bpe) costs $4^{0.125} = 1.189\times$ distortion, halving blocks per band ($16 \to 8$) increases combinatorial Rank-WF overhead, and static band budgets still cannot adapt when mixture/heavy-hitter tokens shift energy into band 1.
+1. Pick the next sequential number (`49`, `50`, ...) from the index below.
+2. Append the full entry (assumption, exact measurement/theorem, raw JSON path, verdict)
+   to the matching file in `docs/dead_ends/`.
+3. Add one index row to the table below. Keep this file an index only.
 
-## 5. Schur-Horn Block-8 KLT + Rank-WF $E_8$ + $s_{\text{ip}}$ on Unbiased Inner-Product Search
-* **Idea:** Apply strictly orthogonal block-8-isotropized KLT $(I_{192} \otimes H_8^{(2)}) U^\top$ on `OpenAI3-1536` ($\mathcal{K}(\Sigma) = 2.99\times$, $+4.76$ dB) with per-vector Rank-WF $E_8$ and $s_{\text{ip}}$ to capture spectral decay with zero extra scale bits.
-* **Measured result (`OpenAI3-1536`, 100K train / 1K query):** `D_prod = 4.407e-5` (`2.71b`, `bias = -1.96e-3`) and `1.291e-5` (`3.78b`, `bias = -7.26e-4`), roughly `3x` worse distortion and `100x` worse high-IP bias than full-space rotation.
-* **Exact cause:** `s_ip` unbiasedness requires Householder rotational symmetry (`householder_reflection_unbiased_ip`). In a fixed KLT basis, residual error $e_\perp$ concentrates in the same principal subspace as queries, breaking isotropic error cancellation.
+## All Entries (1 to 54)
 
-## 6. Un-Regularized Per-Head Single-Pass Fisher Allocation (`2 * L * H_kv`)
-* **Idea:** Refine macro-scale Fisher bit allocation from $2L$ layer-tensors to $2 L H_{\text{kv}}$ per-head tensors.
-* **Measured result (`Llama-3.1-8B`, 8K WikiText-103):** `KL = 0.09019` (`3.125b`) and `0.04803` (`3.625b`), far worse than layer-level Fisher (`0.02421` and `0.01254`) and uniform layers (`0.03559` and `0.01533`).
-* **Exact cause:** Single-pass gradient estimates on 256 tokens exhibit high per-head variance (`2.22x` K / `3.14x` V AM/GM dispersion), causing discrete radix snapping to starve critical heads.
-
-## 7. Box-Bounded Uniform Rank-WF TCQ and High-Rate ($R \ge 4$) Scalar-Level TCQ
-* **Idea:** Combine uniform-step algebraic cosets `[-2K*Delta, +2K*Delta]` per coordinate with 8D block-norm Rank-WF in TCQ, or push scalar-level non-uniform TCQ to $R = 4$.
-* **Measured result ($\mathcal{N}(0, I_{128})$, `S = 64`):** Uniform-step Rank-WF TCQ stalls at `+2.68 dB` (`~3b`) and `+3.34` to `+4.48 dB` (`~4b`); scalar-level LBG-TCQ beats $E_8$'s `+1.38 dB` limit at `R = 1` (`+0.39 dB`), `R = 2` (`+0.89 dB`), and `R = 3` (`+1.27 dB`), then crosses over to `+1.97 dB` at `R = 4`.
-* **Exact cause:** Independent per-coordinate box limits form a hypercube $[-A, A]^8$ rather than a Voronoi ball (losing $63.0\times$ volume in 8D), while scalar-level TCQ's shaping gap converges to 1D Panter-Dite (`+2.81 dB`) as $R \to \infty$, making **Conformal TCQ** optimal for low-to-mid rates ($R \in \{1, 2, 3\}$) and **Conformal Nested-Lattice Rank-WF ($\Lambda_{16}$ / $E_8$)** optimal for mid-to-high rates ($R \ge 3$).
-
-## 8. KLT Dimension Rotation for Block-Scalar Quantizers
-* **Idea:** Replace FWHT by per-(layer,head) KLT eigenbasis rotation estimated from calibration KV, harvesting the eigenvalue AM/GM gain (measured 2.14x K-post, 3.13x K-pre) under block-32 q4_0 / V2 scalar coding.
-* **Measured result (Qwen3-4B dump, split-half held-out tokens):** KLT is *worse* than FWHT at matched rate: MSE ratios KLT/FWHT = 1.24x (K-post block32) to 2.3x (K-post block128-scale), 1.49x--3.4x (K-pre), 1.75x (V2). FWHT beats identity by 1.57--2.16x.
-* **Exact cause:** Transform-coding gain AM/GM(eigenvalues) is realizable only with per-coordinate variable rates. Block-uniform scalar coding cannot express it: KLT concentrates energy into leading coordinates, exploding the block scale and crushing trailing coordinates. FWHT equalizes (measured diag AM/GM 1.01), which is the matched partner of uniform-rate coding. For rotation-invariant vector quantizers the transform defect is identically 1 (`pareto_wall_orthogonal_invariant`), so KLT has no regime left in the deployed stack. Kept only as the diagonalisation reference in `gain_factorization` / `scalar_allocation_attains_diagGM`.
-
-## 9. Exact Top-$k$ Indexer Preservation by Per-Row Q8 at Scale
-* **Idea:** Preserve the exact sparse-attention block selection at 1M tokens using per-row Q8 pooled indexer keys (132 B/block), invoking `idx_q8_preserves_ranking` (margin $>2\varepsilon$).
-* **Measured/derived result:** Boundary gap decays as $1/\sqrt{\ln M}$ (order statistics, $E[\mathrm{gap}]\approx\sigma/(M\varphi(z_p))$). At $N=1$M the required $\varepsilon/\sigma=0.000307$ falls short of typical Q8 error by 26x (proved bound: 1142x); crossover only at $M^*\approx543$ blocks where selection is vacuous. Expected crossings ~13 of 512 blocks, all near-ties within ~0.008$\sigma$.
-* **Exact cause:** The margin hypothesis of `idx_q8_preserves_ranking` is false in the sparse regime at every large $N$; there is no cliff and no recovery at larger $N$. Selection quality is unaffected to second order (near-tie swaps), but exactness would need shortlist-plus-rescore with resident exact keys. Deterministic core formalized in `OPQ/MarginLaw.lean`; law + protocol in `docs/results-marginlaw.md`.
-
-## 10. Token-Haar on Values
-* **Idea:** Apply token-axis Haar block allocation to V (as for K) at block 4/16.
-* **Measured result (Qwen3 dump):** Direct V2+Haar4 gain under FWHT = 1.001x (continuous-model upper bound with reallocation 1.115x, not realizable in fixed 2-bit V2). K-post by contrast: 2.53x pooled MSE at block 4 conditional on FWHT (0.67 bits/elem), interaction factor $I=0.72$ vs identity domain.
-* **Exact cause:** Adjacent-token correlation is a K-side phenomenon (post-RoPE cosine median 0.83 vs V 0.43; V lag-1 pooled gain 1.16 at block 4). Haar on V buys ~0.08 bits/elem at best on one tensor only. K-only block-4 is the qualified go; V stays independent-token. See `docs/results-tokenhaar-sim.md`.
-
-## 11. Unshrunk Fisher Allocation ($p=1$) on Noisy Single-Pass $\hat\gamma$
-* **Idea:** Apply the noiseless theorem-optimal exponent $p=1$ to single-pass Fisher sensitivity estimates (1,025 validation tokens).
-* **Measured result (track 3 regeneration, both models):** $p=1$ degrades every Fisher point vs $p=0.5$ on both WT8K and GSM4K KL (12/12 comparisons, up to +0.0145 KL), beyond the ±0.004 run-noise floor measured on uniform entries.
-* **Exact cause:** $\hat\gamma$ log-noise makes full-strength offsets chase estimation error. The deterministic worst-case bound is linear in $p$ (`shrinkage_regret_bound`: bang-bang), so interior shrinkage justification is distributional: finite-support sign-noise analysis (`OPQ/Shrinkage.lean`) gives convex expected ratio with Wiener surrogate minimizer $p^*=\sigma^2/(\sigma^2+\tau^2)$, $\tau^2=\varepsilon^2(1-1/L)$. Empirically $p^*=0.5$ at current estimator variance. `$p$` is now an explicit required parameter. Split-half/Wiener derivation from measured probe variance is done (`docs/results-pstar.md`): sampling-only $p^*$ is 0.49 (Qwen3) / 0.95 (Llama), but direct KL validation retains scalar $p=0.5$ — Fisher-proxy bias dominates sampling noise for Llama.
-
-## 12. Searched Trellis Transversals (Random Permutation / Bitshift / Alternative Taps / Time-Varying Parity)
-* **Idea:** The master theorem holds for any regular trellis, so search parity/next-state tables (all 192 valid LFSR tap pairs at ν=4, 120 random-permutation trellises, bitshift trellises, parity variants, sampled ν=5..10 pairs, time-varying per-step parity masks) for a better packing constant at identical cardinality/rate; also test an exact Lagrangian encoder replacing radius+overflow-shrink.
-* **Measured result (D=128, paired vs deployed Ungerboeck):** bitshift trellises +0.67 dB, best random permutation +0.07 dB, median valid LFSR +0.18 dB at ν=4; time-varying parity all +0.07..+0.35 dB; Lagrangian encoder ±0.006 dB. At deployed ν=4/6, searched taps gain ≤0.011 dB (not adopted). At ν=8, searched taps (161,26) beat Ungerboeck ν=8 taps by 0.031–0.046 dB at every rate R=1..5 (adopted for the synthetic track only). Best-found packing keeps decaying ν=8→10 (fresh 0.2347→0.2109 dB vs deployed ν=6 0.2835), diminishing.
-* **Exact cause:** The feedback-LFSR structure is load-bearing (state mixing determines packing), but tap choice within the family is second-order at ν=4/6 where channel-coding polynomials already sit in the top cluster; at ν=8 those polynomials are packing-poor, hence the searched-tap gain. The earlier ν≥6 "saturation" reading was a baseline-tap artifact. Deployment beyond ν=6 is blocked by the S≤64 Triton kernel (fallback encoder 118× slower at ν=8, 387× at ν=10, warm-measured). Full record: `docs/results-trellis-search.md` (stages 1–6).
-
-## 13. Iterative WAVA Tail-Biting Encoder (Approximate Closed-Loop Search)
-* **Idea:** Avoid the exact cyclic DP (loop over all $s_0$) by wrap-around Viterbi: doubled sequence or iterative initial-state passes, pinned $s_0=s_D=0$ fallback on misses.
-* **Measured result (ν=6, paired):** iterative-init WAVA hit rates 0.72 (2 passes) / 0.84 (3 passes) at D=128/R3, but net gap is *worse than base* with pinned fallback (+0.331 vs +0.284 dB at R3) and WAVA-3+exact-on-miss hybrid captures only ~1/3 of exact TB gain (0.2513 vs exact 0.1862 dB). Doubled-sequence WAVA-2 hit rate only 0.27.
-* **Exact cause:** WAVA hit paths are closed but suboptimal among closed paths, and pinned-fallback misses carry both boundary constraints; the exact cyclic optimum requires minimising over all initial states. The tail-biting *codebook* itself is a large win (exact encoder: −0.10…−0.17 dB, `docs/results-tailbiting.md`; formalized in `OPQ/TailBiting.lean`) — only the approximate encoder is a dead end. Kernel work must implement exact $s_0$-loop DP, not WAVA.
-
-## 14. Two-Tier Sparse-to-Sphere on Mid/Deep KV Caches and Dense Embeddings
-* **Idea:** Split each vector online into top-$k$ active coordinates (encoded on a $k$-sphere) and remaining $D-k$ bulk coordinates (encoded on a $(D-k)$-sphere) with exact combinatorial support-mask bits $H_2(k/D)$ and reverse water-filling across the two spheres.
-* **Measured result (Qwen3-4B KV caches $D=128$ and OpenAI3-1536 $D=256$, $R \in \{2.0, 3.0\}$, $\nu=6$):** Beats dense STCQuant only on outlier-heavy L0 Keys (`2.02x` at $R=2$, `2.07x` at $R=3$) and L0 Values (`1.15x–1.20x`), while degrading mid/deep layers (`L12` Values `0.89x`, `L35` Keys `0.92x`, `L35` Values `0.85x`) and `OpenAI3-1536` (`0.78x–0.79x`).
-* **Exact cause:** Exact two-tier dominance requires $\mathcal{G}_{\text{flow}}(\rho, \eta) \cdot 4^{-H_2(\rho)} > 1$. Dense embeddings and mid/deep KV heads are too close to isotropic for energy compaction to pay back the support-mask entropy tax $4^{H_2(\rho)}$. By contrast, the exact same mechanism yields `1.43x–8.88x` (unstructured) and `1.36x–5.15x` (structured `1:16`/`2:32`) on post-SiLU MLP activations.
-
-## 15. Cholesky-Schur Block Water-Filling in LDLQ (`WF-LDLQ-STC`) at Finite Calibration $T$
-* **Idea:** Exploit STCQuant's continuous-rate support to allocate reverse-water-filling rates $R_b = R + \frac{1}{2}\log_2(\sigma_b^2 / \mathrm{GM}(\sigma^2))$ across the $n/128$ Cholesky blocks of $H_{\text{rot}} = Q^\top H_{\text{cal}} Q$ in LDLQ weight quantization.
-* **Measured result (Qwen3-4B `gate_proj`, $R=2.0$ b/w, full-rank $T_{\text{cal}}=4096 > n=2560$, disjoint held-out $T_{\text{test}}=2048$ WikiText-103):** Appears `4.9x–10.0x` better in-sample on $H_{\text{cal}}$ (`0.00237` vs `0.01646` on L0), but degrades out-of-sample on every layer (`0.02331` vs `0.01646`, `0.71x–0.94x` vs uniform `LDLQ + STCQuant`).
-* **Exact cause:** Finite-sample covariance estimation noise (Marchenko-Pastur shrinkage) artificially suppresses trailing Cholesky Schur complements in $H_{\text{cal}}$; starving trailing blocks to `~1.0` bit overfits the empirical null space and explodes when unseen test tokens project onto those directions. Uniform-rate `Q_butterfly + LDLQ + STCQuant` is minimax-robust out-of-sample.
-
-## 16. Diagonal-Only Input Energy-Flow Scaling (`Diag + STCQuant`) on MLP Weights
-* **Idea:** Scale columns of $W$ by $d_j = \sqrt{H_{jj}}$ (AWQ/SmoothQuant style, absorbed offline into RMSNorm with zero runtime overhead) before block-128 STCQuant.
-* **Measured result (Qwen3-4B `gate_proj`, $R=2.0$ b/w):** `0.86x–1.14x` vs plain STCQuant across L0, L12, L24, L35.
-* **Exact cause:** $\mathrm{AM}/\mathrm{GM}(\mathrm{diag}(H))$ is only `1.28x–3.35x`, whereas full-matrix $\mathrm{AM}/\mathrm{GM}(\lambda_H)$ is `1,756x–3,349x`. Input activation energy flow is subspace-correlated (off-diagonal), not axis-aligned; capturing it requires full Cholesky/LDLQ error feedback.
-
-## 17. Gate-Only Pre-Multiply Sparse Skip (`|SiLU(W_gate x)|` Before `up_proj`)
-* **Idea:** Threshold on `|SiLU(W_gate x)|` alone across all 36 layers of `Qwen3-4B-Instruct-2507` to skip reading both `up_proj` rows and `down_proj` columns simultaneously (saving 50% of all linear weight traffic).
-* **Measured result (Qwen3-4B, held-out WikiText-103 and GSM8K, 2048 tokens):** `50%` gate-only skip yields `WT KL = 0.25262` (`10.43` PPL, `79.14%` Top-1) and `GSM KL = 0.19329`; `65%` skip yields `WT KL = 0.69303` (`15.19` PPL, `67.02%` Top-1) — `15x–19x` worse KL than post-multiply `down_proj`-only skip (`0.01301` at `50%`, `0.04421` at `65%`).
-* **Exact cause:** Unlike `ReLU`, `SiLU` has a smooth non-zero negative lobe and `up_proj` carries high dynamic range, so moderate `|SiLU(gate_j)|` multiplied by large `|up_j|` carries substantial output energy. Sparse HBM skipping belongs strictly after `SiLU(gate) * up` on `down_proj` only.
-
-## 18. Norm-only correction of the pure STC2 GGUF
-* **Setup:** Qwen3-4B-Instruct-2507, llama.cpp CUDA, first 16 chunks of the concatenated WikiText-103 raw test split, context and batch 512. Hold the trellis path and polarity fixed and replace the MSE scale with the FP16-rounded norm ratio for every 128-weight block.
-* **Result:** Perplexity was `79.52` with MSE scales and `84.21` with norm scales, versus `12.75` for pure Q4_0 and `12.07` for F16. The slice does not establish a significant difference between the scale policies. Neither closes the quality gap. These are uncalibrated packs, not the Hessian-feedback experiments.
-
-## 19. Direct block LDLQ without the tensor-wide mixer in GGUF
-* **Setup:** Same slice and context as #18. The type-144 exporter uses the fixed CPU-seeded block rotation, 4,096 self-sampled calibration tokens and 252 LDLQ-packed projections. The GGUF path omits the full-width butterfly used in the PyTorch experiment. The plain pack uses the C encoder, while the calibrated pack uses the Triton encoder. This comparison does not isolate curvature alone.
-* **Result:** With a Q4_0 tied embedding the plain and calibrated packs scored `45.86` and `73.16` PPL. With an STC2 embedding they scored `79.52` and `129.04`. On the first three chunks alone, calibrated Q4_0-embedding PPL was `45.81` at physical batch 512 versus `45.59` at physical batch 1. The quality regression appears on both paths.
-
-## 20. Discarding the projection residual after every optimizer step
-* **Setup:** `benchmarks/bench_trellis_mlp.py`, `benchmarks/results/trellis_mlp_3090.json`. Bias-free 1024-128-256 GELU next-byte MLP, four bytes of context, WikiText-103 raw split prefixes, 400 steps of 512 examples, three paired seeds. Choose learning rates separately by validation loss on a fourth seed. Both projected variants retain AdamW moments and compare the incumbent and proposed path in Adam's diagonal metric. The optional FP16 residual moves the next projection target.
-* **Result:** Direct projection reached `3.529` test bits/byte at the highest tested rate, versus `3.159` with feedback, `3.192` for AdamW compressed once, and `3.029` for dense AdamW. During the last 100 steps, the proposal replaced the incumbent in `1.67%` of blocks without feedback versus `12.4%` with feedback at their respective selected rates. The local projection bound does not guarantee improvement in the actual training objective.
-* **Cost:** Feedback reduced persistent model plus optimizer storage from `1920` to `1644` KiB versus AdamW but increased peak allocated training memory from `13.38` to `13.73` MiB. Forward and backward still materialize dense weights. Mean synchronized training time was `0.642` versus `0.175` seconds on RTX 3090, excluding warmup, data loading and evaluation.
-
-## 21. Recalibrating the pruning rule does not make every smaller successor better
-* **Question:** Does refreshing a model's own estimate of hidden-unit importance outperform retaining the first ranking? For activation `h_j`, outgoing column `W[:,j]` and current predictive probabilities `p`, the diagonal gate Fisher is the mean of `h_j^2 Var_{y~p}(W[y,j])` over unlabelled contexts. Each successor keeps the highest scores, repacks the output matrix, resets optimizer state and resumes supervised training. Only the ranking is self-calibrated.
-* **Protocol:** `benchmarks/bench_recursive_calibration.py`, `benchmarks/results/recursive_calibration_3090.json`. Ten paired seeds on WikiText-103, a common 400-step warm start, then widths `512 -> 384 -> 256 -> 128`. The refreshed arm used 5,632 calibration contexts and 128 batches of 512 training examples per round. A frozen-ranking control spent saved matrix work on additional training. A second control kept width 512. Each used 153,360,531,456 post-warm-start matrix multiply-accumulates. This budget excludes nonmatrix work; synchronized times include ranking, repacking and training.
-* **Result:** Mean test bits per byte went `3.041 -> 2.973 -> 2.958 -> 3.039`. The last round raised loss despite further memory savings. Refreshing cost a median `203 ms` across the three rounds versus `205 ms` for frozen ranking with reinvestment and `104 ms` for fixed width. Final loss was lower than frozen with reinvestment in 7/10 pairs, with mean difference `-0.0165` and unadjusted paired Student 95% interval `[-0.0340, +0.0010]` over seeds on a single test slice. Fixed width finished at `2.964`. The smaller model's packed weights occupied one quarter of the original bytes, but measured batch latency did not decline proportionately. The width schedule itself imposed these storage savings.
-
-## 22. Zero radial gap tolerance does not certify the final alignment
-* **Scope:** `SphericalTrellisQuantizer._encode_ball_with_sign_certified`, not the fixed-width STC2 training codec. The shell theorem assumes an exact nearest path at one radius and certifies a dot product. The encoder can return a feasible incumbent following bracket collapse or iteration exhaustion and compares candidates by squared alignment.
-* **Small exhaustive check:** On CPU with `torch.manual_seed(42); y = torch.randn(256, 8)`, `nu=4`, `K_max=4`, `tol_delta=gap_tol=0`, enumerate all 227 magnitude tuples in `{0,1,2}^8` with triangular energy at most four using `trellis_reconstruct_from_magnitudes`. Compare both polarities. The radial routine missed the maximum absolute dot product in 108 queries and the maximum squared alignment `(y @ u)^2 / (u @ u)` in 36, with absolute comparison slack `1e-5`. These counts do not estimate the rate at deployed dimensions.
-* **Witness:** For zero-based row 60, the returned vector `(0.5,-0.5,-0.5,-0.5,-0.5,0.5,-1.5,-0.5)` gives absolute dot `3.82333`. The feasible vector `(-0.5,-0.5,0.5,0.5,0.5,-0.5,2.5,1.5)` gives `7.35785`. A smaller numerical tolerance alone is not a proof of optimality.
+| # | Topic | Category |
+|---:|---|---|
+| 1 | [Nonlinear Radial Companding in Dimension $m \ge 2$](dead_ends/kv_and_transforms.md#1-nonlinear-radial-companding-in-dimension-m-ge-2) | `kv_and_transforms` |
+| 2 | [Single-Stage RHT on 1-Sparse Outlier Layers](dead_ends/kv_and_transforms.md#2-single-stage-rht-on-1-sparse-outlier-layers) | `kv_and_transforms` |
+| 3 | [Static Metric-Whitened Fixed-Radix $E_8$ Keys (`metric-transform-coding`)](dead_ends/kv_and_transforms.md#3-static-metric-whitened-fixed-radix-e8-keys-metric-transform-coding) | `kv_and_transforms` |
+| 4 | [Static 2-Band KLT (`64 + 64`) with Separate Per-Band Scales](dead_ends/kv_and_transforms.md#4-static-2-band-klt-64-64-with-separate-per-band-scales) | `kv_and_transforms` |
+| 5 | [Schur-Horn Block-8 KLT + Rank-WF $E_8$ + $s_{\text{ip}}$ on Unbiased Inner-Product Search](dead_ends/kv_and_transforms.md#5-schur-horn-block-8-klt-rank-wf-e8-stextip-on-unbiased-inner-product-search) | `kv_and_transforms` |
+| 6 | [Un-Regularized Per-Head Single-Pass Fisher Allocation (`2 * L * H_kv`)](dead_ends/kv_and_transforms.md#6-un-regularized-per-head-single-pass-fisher-allocation-2-l-hkv) | `kv_and_transforms` |
+| 7 | [Box-Bounded Uniform Rank-WF TCQ and High-Rate ($R \ge 4$) Scalar-Level TCQ](dead_ends/kv_and_transforms.md#7-box-bounded-uniform-rank-wf-tcq-and-high-rate-r-ge-4-scalar-level-tcq) | `kv_and_transforms` |
+| 8 | [KLT Dimension Rotation for Block-Scalar Quantizers](dead_ends/kv_and_transforms.md#8-klt-dimension-rotation-for-block-scalar-quantizers) | `kv_and_transforms` |
+| 9 | [Exact Top-$k$ Indexer Preservation by Per-Row Q8 at Scale](dead_ends/kv_and_transforms.md#9-exact-top-k-indexer-preservation-by-per-row-q8-at-scale) | `kv_and_transforms` |
+| 10 | [Token-Haar on Values](dead_ends/kv_and_transforms.md#10-token-haar-on-values) | `kv_and_transforms` |
+| 11 | [Unshrunk Fisher Allocation ($p=1$) on Noisy Single-Pass $\hat\gamma$](dead_ends/kv_and_transforms.md#11-unshrunk-fisher-allocation-p1-on-noisy-single-pass-hatgamma) | `kv_and_transforms` |
+| 12 | [Searched Trellis Transversals (Random Permutation / Bitshift / Alternative Taps / Time-Varying Parity)](dead_ends/trellis_and_codebooks.md#12-searched-trellis-transversals-random-permutation-bitshift-alternative-taps-time-varying-parity) | `trellis_and_codebooks` |
+| 13 | [Iterative WAVA Tail-Biting Encoder (Approximate Closed-Loop Search)](dead_ends/trellis_and_codebooks.md#13-iterative-wava-tail-biting-encoder-approximate-closed-loop-search) | `trellis_and_codebooks` |
+| 14 | [Two-Tier Sparse-to-Sphere on Mid/Deep KV Caches and Dense Embeddings](dead_ends/kv_and_transforms.md#14-two-tier-sparse-to-sphere-on-middeep-kv-caches-and-dense-embeddings) | `kv_and_transforms` |
+| 15 | [Cholesky-Schur Block Water-Filling in LDLQ (`WF-LDLQ-STC`) at Finite Calibration $T$](dead_ends/trellis_and_codebooks.md#15-cholesky-schur-block-water-filling-in-ldlq-wf-ldlq-stc-at-finite-calibration-t) | `trellis_and_codebooks` |
+| 16 | [Diagonal-Only Input Energy-Flow Scaling (`Diag + STCQuant`) on MLP Weights](dead_ends/trellis_and_codebooks.md#16-diagonal-only-input-energy-flow-scaling-diag-stcquant-on-mlp-weights) | `trellis_and_codebooks` |
+| 17 | [Gate-Only Pre-Multiply Sparse Skip (`/SiLU(W_gate x)/` Before `up_proj`)](dead_ends/decode_kernels_and_lmhead.md#17-gate-only-pre-multiply-sparse-skip-siluwgate-x-before-upproj) | `decode_kernels_and_lmhead` |
+| 18 | [Norm-only correction of the pure STC2 GGUF](dead_ends/trellis_and_codebooks.md#18-norm-only-correction-of-the-pure-stc2-gguf) | `trellis_and_codebooks` |
+| 19 | [Direct block LDLQ without the tensor-wide mixer in GGUF](dead_ends/trellis_and_codebooks.md#19-direct-block-ldlq-without-the-tensor-wide-mixer-in-gguf) | `trellis_and_codebooks` |
+| 20 | [Discarding the projection residual after every optimizer step](dead_ends/trellis_and_codebooks.md#20-discarding-the-projection-residual-after-every-optimizer-step) | `trellis_and_codebooks` |
+| 21 | [Recalibrating the pruning rule does not make every smaller successor better](dead_ends/trellis_and_codebooks.md#21-recalibrating-the-pruning-rule-does-not-make-every-smaller-successor-better) | `trellis_and_codebooks` |
+| 22 | [Zero radial gap tolerance does not certify the final alignment](dead_ends/trellis_and_codebooks.md#22-zero-radial-gap-tolerance-does-not-certify-the-final-alignment) | `trellis_and_codebooks` |
+| 23 | [STC codebooks against the EXL3 (QTIP) trellis at matched total bits](dead_ends/trellis_and_codebooks.md#23-stc-codebooks-against-the-exl3-qtip-trellis-at-matched-total-bits) | `trellis_and_codebooks` |
+| 24 | [Scalar Lipschitz gains as forward-only allocation weights](dead_ends/rate_allocation_and_dense.md#24-scalar-lipschitz-gains-as-forward-only-allocation-weights) | `rate_allocation_and_dense` |
+| 25 | [The Kronecker proxy `tr(G dW S dW^T)` as the error after water-filling](dead_ends/rate_allocation_and_dense.md#25-the-kronecker-proxy-trg-dw-s-dwt-as-the-error-after-water-filling) | `rate_allocation_and_dense` |
+| 26 | [Exact sample-space (Schur Gram) allocation weights](dead_ends/rate_allocation_and_dense.md#26-exact-sample-space-schur-gram-allocation-weights) | `rate_allocation_and_dense` |
+| 27 | [Per-column rate allocation on top of uniform-rate LDLQ](dead_ends/rate_allocation_and_dense.md#27-per-column-rate-allocation-on-top-of-uniform-rate-ldlq) | `rate_allocation_and_dense` |
+| 28 | [More rANS streams as the fix for packed-GEMV speed](dead_ends/trellis_and_codebooks.md#28-more-rans-streams-as-the-fix-for-packed-gemv-speed) | `trellis_and_codebooks` |
+| 29 | [Feedforward nu=4 trellis (CPU kernel code) as a free replacement for the STC2 feedback code](dead_ends/trellis_and_codebooks.md#29-feedforward-nu4-trellis-cpu-kernel-code-as-a-free-replacement-for-the-stc2-feedback-code) | `trellis_and_codebooks` |
+| 30 | [SiLU inside the bit-plane domain as a low-degree AND-expansion](dead_ends/trellis_and_codebooks.md#30-silu-inside-the-bit-plane-domain-as-a-low-degree-and-expansion) | `trellis_and_codebooks` |
+| 31 | [Uniform-rate STC2 (2.25 bits) for the Qwen4 dense linears](dead_ends/rate_allocation_and_dense.md#31-uniform-rate-stc2-225-bits-for-the-qwen4-dense-linears) | `rate_allocation_and_dense` |
+| 32 | [Certified two-stage lm_head (STC2 screen, int8 rescore) with norm bounds](dead_ends/decode_kernels_and_lmhead.md#32-certified-two-stage-lmhead-stc2-screen-int8-rescore-with-norm-bounds) | `decode_kernels_and_lmhead` |
+| 33 | [Reading lm_head outlier channels first to start plane elimination earlier](dead_ends/decode_kernels_and_lmhead.md#33-reading-lmhead-outlier-channels-first-to-start-plane-elimination-earlier) | `decode_kernels_and_lmhead` |
+| 34 | [Rescheduling the dense int8 decode GEMV for bandwidth](dead_ends/decode_kernels_and_lmhead.md#34-rescheduling-the-dense-int8-decode-gemv-for-bandwidth) | `decode_kernels_and_lmhead` |
+| 35 | [Uniform int4 for the dense decode weights](dead_ends/rate_allocation_and_dense.md#35-uniform-int4-for-the-dense-decode-weights) | `rate_allocation_and_dense` |
+| 36 | [Free channel permutation plus sequency-ordered Walsh water-filling for Qwen4 weights](dead_ends/trellis_and_codebooks.md#36-free-channel-permutation-plus-sequency-ordered-walsh-water-filling-for-qwen4-weights) | `trellis_and_codebooks` |
+| 37 | [Per-block Hadamard seed selection for uniform dense int4](dead_ends/rate_allocation_and_dense.md#37-per-block-hadamard-seed-selection-for-uniform-dense-int4) | `rate_allocation_and_dense` |
+| 38 | [Additive four-level STC2 magnitude tables for five-plane bit-plane GEMV](dead_ends/trellis_and_codebooks.md#38-additive-four-level-stc2-magnitude-tables-for-five-plane-bit-plane-gemv) | `trellis_and_codebooks` |
+| 39 | [Uniform per-row symmetric 5-bit and 6-bit for the dense decode weights](dead_ends/rate_allocation_and_dense.md#39-uniform-per-row-symmetric-5-bit-and-6-bit-for-the-dense-decode-weights) | `rate_allocation_and_dense` |
+| 40 | [Gated RMSNorm folded into the GDN out_proj int8 GEMV prologue](dead_ends/decode_kernels_and_lmhead.md#40-gated-rmsnorm-folded-into-the-gdn-outproj-int8-gemv-prologue) | `decode_kernels_and_lmhead` |
+| 41 | [Hierarchical (tree) lm_head with certified bounds, and cheaper draft heads](dead_ends/decode_kernels_and_lmhead.md#41-hierarchical-tree-lmhead-with-certified-bounds-and-cheaper-draft-heads) | `decode_kernels_and_lmhead` |
+| 42 | [lm_head cells: cutting oversized k-means cells without re-clustering](dead_ends/decode_kernels_and_lmhead.md#42-lmhead-cells-cutting-oversized-k-means-cells-without-re-clustering) | `decode_kernels_and_lmhead` |
+| 43 | [Two-branch mid-confidence tree verification over linear adaptive MTP depth](dead_ends/decode_kernels_and_lmhead.md#43-two-branch-mid-confidence-tree-verification-over-linear-adaptive-mtp-depth) | `decode_kernels_and_lmhead` |
+| 44 | [Pillar 3 rejected exact intra-layer kernels (4-block MoE epilogue+norm, 82-block prep, transposed WU, 32/64-block router)](dead_ends/decode_kernels_and_lmhead.md#44-pillar-3-rejected-exact-intra-layer-kernels-4-block-moe-epiloguenorm-82-block-prep-transposed-wu-3264-block-router) | `decode_kernels_and_lmhead` |
+| 45 | [Uniform rotated int4 (RHT-128, RTN) on hyper-connection weights (`WD`, `WU`)](dead_ends/rate_allocation_and_dense.md#45-uniform-rotated-int4-rht-128-rtn-on-hyper-connection-weights-wd-wu) | `rate_allocation_and_dense` |
+| 46 | [Unique-expert CTA grouping for multi-token routed bit-plane GEMV (`patches/stc2_bitplane_grouped.cu`)](dead_ends/decode_kernels_and_lmhead.md#46-unique-expert-cta-grouping-for-multi-token-routed-bit-plane-gemv-patchesstc2_bitplane_groupedcu) | `decode_kernels_and_lmhead` |
+| 47 | [`hyper_tc_multi` (`SK=16`) and maskless `attn_verify_multi` in single-token `T=1` decode](dead_ends/decode_kernels_and_lmhead.md#47-hyper_tc_multi-sk16-and-maskless-attn_verify_multi-in-single-token-t1-decode) | `decode_kernels_and_lmhead` |
+| 48 | [Calibrated 5.125-bit `GPTQ+RHT int5` and 3-level `mixalloc_4_6_8` on Qwen4 dense projections](dead_ends/rate_allocation_and_dense.md#48-calibrated-5125-bit-gptqrht-int5-and-3-level-mixalloc_4_6_8-on-qwen4-dense-projections-vs-data-free-int6rot_rtn-and-int8) | `rate_allocation_and_dense` |
+| 49 | [DSpark block-5 speculative decode on disk-streamed DeepSeek-V4.1 `stc2-2.19` (SATA SSD host)](dead_ends/decode_kernels_and_lmhead.md#49-dspark-block-5-speculative-decode-on-disk-streamed-deepseek-v41-stc2-219-sata-ssd-host) | `decode_kernels_and_lmhead` |
+| 50 | [DeepSeek-V4.1 `stc-1.0` (0.8 bpe Gibbs-rANS routed experts, 2.5 bpe dense) as the fast full-expert tier](dead_ends/rate_allocation_and_dense.md#50-deepseek-v41-stc-10-08-bpe-gibbs-rans-routed-experts-25-bpe-dense-as-the-fast-full-expert-tier) | `rate_allocation_and_dense` |
+| 51 | [Static resident-set expert pruning and cold-tail skipping on DeepSeek-V4.1 `stc2-2.19`](dead_ends/rate_allocation_and_dense.md#51-static-resident-set-expert-pruning-and-cold-tail-skipping-on-deepseek-v41-stc2-219) | `rate_allocation_and_dense` |
+| 52 | [Per-block norm-based variable-rate allocation and shared rotation on RHT-128 STC2 weights](dead_ends/rate_allocation_and_dense.md#52-per-block-norm-based-variable-rate-allocation-and-shared-rotation-on-rht-128-stc2-weights) | `rate_allocation_and_dense` |
+| 53 | [Cross-expert gauge-aligned centroid / SVD quotient coding on Qwen4 and DeepSeek-V4.1](dead_ends/trellis_and_codebooks.md#53-cross-expert-gauge-aligned-centroid--svd-quotient-coding-on-qwen4-and-deepseek-v41) | `trellis_and_codebooks` |
+| 54 | [Bare fixed-rate $D_4$ and $E_8$ spherical-shell lattice quantization at $R \le 2.5$ bpw](dead_ends/trellis_and_codebooks.md#54-bare-fixed-rate-d4-and-e8-spherical-shell-lattice-quantization-at-r-le-25-bpw) | `trellis_and_codebooks` |

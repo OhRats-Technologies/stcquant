@@ -1,0 +1,996 @@
+{
+  "model": "Qwen/Qwen4-35B-A3B stc2-2.19",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "load_s": 49.0,
+  "vram_after_load_gb": 17.35,
+  "dataflow": {
+    "source_of_truth": "No MTP module in transformers 5.28 qwen4_moe (mtp.* ignored); exllamav3 qwen4_exp_mtp has comments saying no reference implementation and stream_tap is a guess.",
+    "observed_shapes": {
+      "mtp_tensor_count": 37,
+      "fc_hidden": [
+        2048,
+        2048
+      ],
+      "fc_embedding": [
+        2048,
+        2048
+      ],
+      "pre_fc_norm_hidden": [
+        8192
+      ],
+      "pre_fc_norm_embedding": [
+        2048
+      ],
+      "decoder_layers": 1,
+      "attention": {
+        "q_proj": [
+          8192,
+          2048
+        ],
+        "k_proj": [
+          512,
+          2048
+        ],
+        "v_proj": [
+          512,
+          2048
+        ],
+        "o_proj": [
+          2048,
+          4096
+        ],
+        "q_norm": [
+          256
+        ],
+        "k_norm": [
+          256
+        ],
+        "layer_type": "full_attention indexed QSA"
+      },
+      "hc_count": 4,
+      "hidden_size": 2048,
+      "hc_lowrank": 256,
+      "mlp": {
+        "experts": 256,
+        "top_k": 8,
+        "moe_intermediate": 512,
+        "shared_intermediate": 512,
+        "experts_layout": "STC2 packed gate_up/down, same 2.1875 bpw format"
+      },
+      "mtp.hyper_connection_mixer": "combine-less GatedResidual (no block_inject_weight)"
+    },
+    "inferred_computation": [
+      "Input stream stack is the trunk pre-collapse stack after layer 39: shape (4, 2048).",
+      "pre_fc_norm_hidden: per-stream RMSNorm (group_size=2048) with (1+weight); validated against full-width norm on 5,328 held-out positions: grouped top1 0.3960 vs full 0.3804, NLL 3.3743 vs 3.4558.",
+      "fc_hidden(2048->2048) is shared across the 4 streams; fc_embedding(2048->2048) projects the normalized next-token embedding (target embed_tokens) and is broadcast-added to all streams: streams = fc_hidden(norm_hidden(H)) + fc_embedding(norm_embed(emb(token))).",
+      "One full-attention Qwen4 decoder block with attn/mlp hyper-connections, QSA indexer, routed STC2 experts, shared expert and shared gate.",
+      "Final combine-less hyper_connection_mixer collapses streams to 2048; the shared main lm_head produces logits. No mtp.norm tensor exists.",
+      "Position assignment is relative; a constant offset is invisible under RoPE."
+    ],
+    "validation_heldout_wikitext_8chunks_1776": {
+      "full_width_tap_top1": 0.4065,
+      "full_width_tap_nll": 3.4414,
+      "per_stream_tap_top1": 0.4229,
+      "per_stream_tap_nll": 3.3427,
+      "no_stream_tap_top1": 0.143,
+      "no_stream_tap_nll": 6.5734
+    },
+    "validation_heldout_wikitext_24chunks_5328": {
+      "full_width_tap_top1": 0.3804,
+      "full_width_tap_nll": 3.4558,
+      "per_stream_tap_top1": 0.396,
+      "per_stream_tap_nll": 3.3743
+    }
+  },
+  "loader_finding": {
+    "issue": "run_qwen4_stc2_local.py fused_re matches mtp.layers.0.mlp.experts as layers.0 and overwrites trunk layer 0; ~/.cache/qwen4_abh/layer0.npz equals MTP experts.",
+    "handling": "This scout replaces trunk layer 0 with its checkpoint experts before measurements. Runner code was not modified."
+  },
+  "implementation_path": {
+    "runner_change_needed": false,
+    "static_cache_multi_position_verify": "StaticCache max_len <= 2048 keeps QSA prefix-mask fast path exact. Verify writes n=k+1 tokens at cache_position[pos..pos+n-1] in one forward; after acceptance only the prefix through the last accepted token plus one bonus/corrected token is retained. Static K/V writes are overwritten next round; attention K/V needs no copy rollback. Cache positions and GDN/conv recurrent state need rollback.",
+    "gdn_conv_snapshot_rollback": {
+      "gdn_layers": 30,
+      "recurrent_state_bytes_proxy": 62914560,
+      "conv_state_bytes_proxy_bf16": 1966080,
+      "snapshot_mib": 61.8,
+      "copy_ms_at_900GBs": 0.07,
+      "note": "Per round snapshot recurrent state and conv tail before verify; restore on rejection. HF Qwen4MoeTextGatedDeltaNet already returns intermediate states for sequential tails; the fused runner kernel is in-place and needs save/restore or an n-step kernel with per-position checkpoints."
+    },
+    "cuda_graph_structure": [
+      "One target verify graph per k=1..4 with static input buffer capacity k+1, position buffer, and fixed StaticCache; capture full model forward plus logits/argmax.",
+      "One MTP draft-step graph replayed k times; draft token argmax, next state streams and embedding lookup stay on device between replays, so no host round trip inside the chain.",
+      "Acceptance compare and token-count selection run on GPU; one sync per verify round to update position and decide rollback, or branchless copy of saved state for rejected suffix."
+    ],
+    "mtp_memory": {
+      "checkpoint_bytes": 326837784,
+      "checkpoint_gb": 0.327,
+      "packed_expert_bytes": 220200960,
+      "nonpacked_bf16_bytes": 106636824,
+      "int8_draft_copy_extra_gb_approx": 0.05,
+      "shares_target_embed_and_lm_head": true
+    },
+    "draft_cost_measured_below": true
+  },
+  "acceptance": {
+    "protocol": "Target greedy tokens generated by deployed runner (dense int8 decode + corrected trunk layer 0, eager static cache); MTP teacher-forced draft over prompt+generated sequence; depth 1..4 chained recursively with MTP block state and block KV history; conditional acceptance is P(match at depth d | all previous depths matched).",
+    "overall": {
+      "n_positions": 1092,
+      "conditional": {
+        "1": {
+          "conditional_acceptance": 0.782051282051282,
+          "n_conditional": 1092,
+          "n_matched": 854,
+          "binom_se": 0.01249348087488383,
+          "ci95": [
+            0.7575640595365097,
+            0.8065385045660544
+          ]
+        },
+        "2": {
+          "conditional_acceptance": 0.7587822014051522,
+          "n_conditional": 854,
+          "n_matched": 648,
+          "binom_se": 0.014639771798392903,
+          "ci95": [
+            0.7300882486803021,
+            0.7874761541300023
+          ]
+        },
+        "3": {
+          "conditional_acceptance": 0.8117283950617284,
+          "n_conditional": 648,
+          "n_matched": 526,
+          "binom_se": 0.015357137707537495,
+          "ci95": [
+            0.7816284051549549,
+            0.841828384968502
+          ]
+        },
+        "4": {
+          "conditional_acceptance": 0.8307984790874525,
+          "n_conditional": 526,
+          "n_matched": 437,
+          "binom_se": 0.016347716799303927,
+          "ci95": [
+            0.7987569541608168,
+            0.8628400040140882
+          ]
+        }
+      },
+      "unconditional_match": {
+        "1": {
+          "rate": 0.782051282051282,
+          "n_matched": 854,
+          "n": 1092
+        },
+        "2": {
+          "rate": 0.6163003663003663,
+          "n_matched": 673,
+          "n": 1092
+        },
+        "3": {
+          "rate": 0.5183150183150184,
+          "n_matched": 566,
+          "n": 1092
+        },
+        "4": {
+          "rate": 0.43956043956043955,
+          "n_matched": 480,
+          "n": 1092
+        }
+      },
+      "per_prompt_depth1_mean": [
+        0.949999988079071,
+        0.8888888955116272,
+        1.0,
+        1.0,
+        0.8666666746139526,
+        0.9452054500579834,
+        0.949999988079071,
+        0.914893627166748,
+        0.7127659320831299,
+        0.5585106611251831,
+        0.6382978558540344
+      ],
+      "per_prompt_depth1_std": 0.15105227897092305
+    },
+    "by_category": {
+      "chat_qa": {
+        "n_positions": 340,
+        "conditional": {
+          "1": {
+            "conditional_acceptance": 0.95,
+            "n_conditional": 340,
+            "n_matched": 323,
+            "binom_se": 0.011819724292594194,
+            "ci95": [
+              0.9268333403865153,
+              0.9731666596134846
+            ]
+          },
+          "2": {
+            "conditional_acceptance": 0.9040247678018576,
+            "n_conditional": 323,
+            "n_matched": 292,
+            "binom_se": 0.01638960508392382,
+            "ci95": [
+              0.8719011418373669,
+              0.9361483937663483
+            ]
+          },
+          "3": {
+            "conditional_acceptance": 0.8904109589041096,
+            "n_conditional": 292,
+            "n_matched": 260,
+            "binom_se": 0.018280471199786156,
+            "ci95": [
+              0.8545812353525287,
+              0.9262406824556905
+            ]
+          },
+          "4": {
+            "conditional_acceptance": 0.9038461538461539,
+            "n_conditional": 260,
+            "n_matched": 235,
+            "binom_se": 0.018282850731225257,
+            "ci95": [
+              0.8680117664129523,
+              0.9396805412793554
+            ]
+          }
+        },
+        "unconditional_match": {
+          "1": {
+            "rate": 0.95,
+            "n_matched": 323,
+            "n": 340
+          },
+          "2": {
+            "rate": 0.8764705882352941,
+            "n_matched": 298,
+            "n": 340
+          },
+          "3": {
+            "rate": 0.7970588235294118,
+            "n_matched": 271,
+            "n": 340
+          },
+          "4": {
+            "rate": 0.7147058823529412,
+            "n_matched": 243,
+            "n": 340
+          }
+        },
+        "per_prompt_depth1_mean": [
+          0.949999988079071,
+          0.8888888955116272,
+          1.0,
+          1.0,
+          0.8666666746139526,
+          0.9452054500579834,
+          0.949999988079071
+        ],
+        "per_prompt_depth1_std": 0.05058926715754316
+      },
+      "heldout_wikitext": {
+        "n_positions": 752,
+        "conditional": {
+          "1": {
+            "conditional_acceptance": 0.7061170212765957,
+            "n_conditional": 752,
+            "n_matched": 531,
+            "binom_se": 0.016611797811075166,
+            "ci95": [
+              0.6735578975668883,
+              0.7386761449863031
+            ]
+          },
+          "2": {
+            "conditional_acceptance": 0.6704331450094162,
+            "n_conditional": 531,
+            "n_matched": 356,
+            "binom_se": 0.020398688294771993,
+            "ci95": [
+              0.630451715951663,
+              0.7104145740671693
+            ]
+          },
+          "3": {
+            "conditional_acceptance": 0.7471910112359551,
+            "n_conditional": 356,
+            "n_matched": 266,
+            "binom_se": 0.023034939507225398,
+            "ci95": [
+              0.7020425298017934,
+              0.7923394926701168
+            ]
+          },
+          "4": {
+            "conditional_acceptance": 0.7593984962406015,
+            "n_conditional": 266,
+            "n_matched": 202,
+            "binom_se": 0.026208563439252125,
+            "ci95": [
+              0.7080297118996673,
+              0.8107672805815357
+            ]
+          }
+        },
+        "unconditional_match": {
+          "1": {
+            "rate": 0.7061170212765957,
+            "n_matched": 531,
+            "n": 752
+          },
+          "2": {
+            "rate": 0.49867021276595747,
+            "n_matched": 375,
+            "n": 752
+          },
+          "3": {
+            "rate": 0.39228723404255317,
+            "n_matched": 295,
+            "n": 752
+          },
+          "4": {
+            "rate": 0.3151595744680851,
+            "n_matched": 237,
+            "n": 752
+          }
+        },
+        "per_prompt_depth1_mean": [
+          0.914893627166748,
+          0.7127659320831299,
+          0.5585106611251831,
+          0.6382978558540344
+        ],
+        "per_prompt_depth1_std": 0.15277320438882214
+      }
+    },
+    "per_prompt": [
+      {
+        "category": "chat_qa",
+        "prompt_index": 0,
+        "prompt_len": 51,
+        "generated_tokens": 44,
+        "sequence_len": 95,
+        "n_positions": 40,
+        "depth1_match": 0.949999988079071,
+        "depth2_unconditional_match": 0.949999988079071,
+        "depth3_unconditional_match": 0.875,
+        "depth4_unconditional_match": 0.824999988079071
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 1,
+        "prompt_len": 30,
+        "generated_tokens": 49,
+        "sequence_len": 79,
+        "n_positions": 45,
+        "depth1_match": 0.8888888955116272,
+        "depth2_unconditional_match": 0.644444465637207,
+        "depth3_unconditional_match": 0.5111111402511597,
+        "depth4_unconditional_match": 0.3333333432674408
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 2,
+        "prompt_len": 34,
+        "generated_tokens": 69,
+        "sequence_len": 103,
+        "n_positions": 65,
+        "depth1_match": 1.0,
+        "depth2_unconditional_match": 0.9692307710647583,
+        "depth3_unconditional_match": 0.9076923131942749,
+        "depth4_unconditional_match": 0.8769230842590332
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 3,
+        "prompt_len": 33,
+        "generated_tokens": 26,
+        "sequence_len": 59,
+        "n_positions": 22,
+        "depth1_match": 1.0,
+        "depth2_unconditional_match": 1.0,
+        "depth3_unconditional_match": 0.9090909361839294,
+        "depth4_unconditional_match": 0.8636363744735718
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 4,
+        "prompt_len": 31,
+        "generated_tokens": 19,
+        "sequence_len": 50,
+        "n_positions": 15,
+        "depth1_match": 0.8666666746139526,
+        "depth2_unconditional_match": 0.7333333492279053,
+        "depth3_unconditional_match": 0.5333333611488342,
+        "depth4_unconditional_match": 0.3333333432674408
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 5,
+        "prompt_len": 46,
+        "generated_tokens": 77,
+        "sequence_len": 123,
+        "n_positions": 73,
+        "depth1_match": 0.9452054500579834,
+        "depth2_unconditional_match": 0.9178082346916199,
+        "depth3_unconditional_match": 0.8767123222351074,
+        "depth4_unconditional_match": 0.8219178318977356
+      },
+      {
+        "category": "chat_qa",
+        "prompt_index": 6,
+        "prompt_len": 36,
+        "generated_tokens": 84,
+        "sequence_len": 120,
+        "n_positions": 80,
+        "depth1_match": 0.949999988079071,
+        "depth2_unconditional_match": 0.8500000238418579,
+        "depth3_unconditional_match": 0.7749999761581421,
+        "depth4_unconditional_match": 0.675000011920929
+      },
+      {
+        "category": "heldout_wikitext",
+        "prompt_index": 8,
+        "prompt_len": 128,
+        "generated_tokens": 192,
+        "sequence_len": 320,
+        "n_positions": 188,
+        "depth1_match": 0.914893627166748,
+        "depth2_unconditional_match": 0.8510638475418091,
+        "depth3_unconditional_match": 0.792553186416626,
+        "depth4_unconditional_match": 0.7393617033958435
+      },
+      {
+        "category": "heldout_wikitext",
+        "prompt_index": 9,
+        "prompt_len": 128,
+        "generated_tokens": 192,
+        "sequence_len": 320,
+        "n_positions": 188,
+        "depth1_match": 0.7127659320831299,
+        "depth2_unconditional_match": 0.478723406791687,
+        "depth3_unconditional_match": 0.3617021143436432,
+        "depth4_unconditional_match": 0.2819148898124695
+      },
+      {
+        "category": "heldout_wikitext",
+        "prompt_index": 10,
+        "prompt_len": 128,
+        "generated_tokens": 192,
+        "sequence_len": 320,
+        "n_positions": 188,
+        "depth1_match": 0.5585106611251831,
+        "depth2_unconditional_match": 0.25531914830207825,
+        "depth3_unconditional_match": 0.1595744639635086,
+        "depth4_unconditional_match": 0.0797872319817543
+      },
+      {
+        "category": "heldout_wikitext",
+        "prompt_index": 11,
+        "prompt_len": 128,
+        "generated_tokens": 192,
+        "sequence_len": 320,
+        "n_positions": 188,
+        "depth1_match": 0.6382978558540344,
+        "depth2_unconditional_match": 0.4095744788646698,
+        "depth3_unconditional_match": 0.25531914830207825,
+        "depth4_unconditional_match": 0.1595744639635086
+      }
+    ],
+    "elapsed_s": 33.6,
+    "prompt_source": "chat_qa: 8 questions from benchmarks/bench_chat_qa.py; heldout: 4 WikiText-103 test slices (128-token prompts, 192 greedy tokens). One one-word chat QA prompt generated fewer than 5 tokens and has no common depth-4 window, so it is excluded from the table.",
+    "skipped_common_window_prompts": [
+      7
+    ]
+  },
+  "verify_cost": {
+    "protocol": "Real runner forward after 512-token static-cache prefill; input n tokens written at fixed positions 512..512+n-1; CUDA-event median. n=1 triggers int8 GEMV/fused GDN/attn kernels; n>1 falls back to bf16 dense and reference GDN/attn because those kernels are single-token only.",
+    "t1_ms": 6.4205,
+    "by_n": {
+      "1": {
+        "ms": 6.4205,
+        "mean_ms": 6.657,
+        "min_ms": 6.3631,
+        "p90_ms": 6.9364,
+        "method": "cuda_graph",
+        "n_reps": 25,
+        "ratio_to_t1": 1.0
+      },
+      "2": {
+        "ms": 23.9739,
+        "mean_ms": 24.2694,
+        "min_ms": 23.3585,
+        "p90_ms": 25.2113,
+        "method": "cuda_graph",
+        "n_reps": 25,
+        "ratio_to_t1": 3.734
+      },
+      "3": {
+        "ms": 24.406,
+        "mean_ms": 24.6473,
+        "min_ms": 23.6872,
+        "p90_ms": 25.7657,
+        "method": "cuda_graph",
+        "n_reps": 25,
+        "ratio_to_t1": 3.8013
+      },
+      "4": {
+        "ms": 24.4152,
+        "mean_ms": 24.6182,
+        "min_ms": 23.7343,
+        "p90_ms": 25.6559,
+        "method": "cuda_graph",
+        "n_reps": 25,
+        "ratio_to_t1": 3.8027
+      },
+      "5": {
+        "ms": 25.47,
+        "mean_ms": 25.6148,
+        "min_ms": 24.6589,
+        "p90_ms": 26.6363,
+        "method": "cuda_graph",
+        "n_reps": 25,
+        "ratio_to_t1": 3.967
+      }
+    },
+    "draft_step": {
+      "ms_per_draft_token": 0.9257,
+      "eager_ms": 1.9999,
+      "eager_mean_ms": 2.0225,
+      "eager_min_ms": 1.4061,
+      "graph": {
+        "graph_ms": 0.9257,
+        "graph_mean_ms": 0.9712,
+        "graph_min_ms": 0.9226
+      },
+      "n_reps": 60,
+      "context_len": 512,
+      "method": "existing_modules_single_token_patches_graph_preferred"
+    },
+    "gemv_only_kernels": {
+      "dense_int8_gemv": "patches/dense_int8_gemv.cu launch_dense_int8_gemv takes vector x; needs n-row int8 small-GEMM variant for verify n>1",
+      "bitplane_experts": "patches/stc2_bitplane_mma.cu already takes W=T*topk work items; handles union of routed sets for n>1",
+      "gdn_recurrent_step": "patches/qwen_gdn_decode.cu conv/gate and fused_recurrent kernel run single-step in-place; needs n-step/chunk variant with state rollback",
+      "attention_decode": "patches/qwen_attn_decode.cu writes one query into cache; needs multi-query verify kernel and causal mask"
+    },
+    "close_proxy": {
+      "method": "close proxy: measured int8 x int8 small-GEMM proxy kernel over the 311 dense linears (weights read once, graph captured), measured union routed-expert bit-plane kernels from actual n-token routing, n=1 measured hyper/remaining baseline. fixed holds non-dense non-expert cost at its n=1 value; scaled adds measured n=1 GDN-recurrent + attention per-extra-token kernel time.",
+      "dense_small_gemm_ms": {
+        "1": 2.7607,
+        "2": 2.9471,
+        "3": 3.2922,
+        "4": 3.5748,
+        "5": 3.9619
+      },
+      "expert_union_ms": {
+        "1": 0.8376,
+        "2": 0.9942,
+        "3": 1.2619,
+        "4": 1.5071,
+        "5": 1.6871
+      },
+      "profiled_total_ms": {
+        "1": 6.9125,
+        "2": 24.8633,
+        "3": 25.2454,
+        "4": 25.1529,
+        "5": 26.0726
+      },
+      "n1_breakdown_ms": {
+        "total": 6.9125,
+        "dense": 2.6353,
+        "hyper": 1.3591,
+        "experts": 0.8376,
+        "token_scaling": 0.4732
+      },
+      "remaining_fixed_ms": 1.9324,
+      "hyper_fixed_ms": 1.2624,
+      "token_scaling_per_extra_token_ms": 0.4396,
+      "t_verify_fixed_other_ms": {
+        "1": 6.7931,
+        "2": 7.1361,
+        "3": 7.7489,
+        "4": 8.2767,
+        "5": 8.8438
+      },
+      "t_verify_scaled_ms": {
+        "1": 6.7931,
+        "2": 7.5756,
+        "3": 8.628,
+        "4": 9.5954,
+        "5": 10.602
+      },
+      "t_verify_fixed_ratio_to_t1": {
+        "1": 1.058,
+        "2": 1.1115,
+        "3": 1.2069,
+        "4": 1.2891,
+        "5": 1.3774
+      },
+      "t_verify_scaled_ratio_to_t1": {
+        "1": 1.058,
+        "2": 1.1799,
+        "3": 1.3438,
+        "4": 1.4945,
+        "5": 1.6513
+      }
+    },
+    "elapsed_s": 11.3
+  },
+  "predictions": {
+    "formula": "E(k)=1+sum_{j=1}^k prod_{i<=j} a_i; ms/token=(k*t_draft1+t_verify(k+1))/E(k); wins iff E(k)*t1 > k*t_draft1 + t_verify(k+1)",
+    "t1_ms": 6.4205,
+    "t_draft1_ms": 0.9257,
+    "by_k_measured_verify_path": {
+      "1": {
+        "k": 1,
+        "a_1_to_k": [
+          0.782051282051282
+        ],
+        "expected_tokens": 1.782051282051282,
+        "expected_tokens_se": 0.01249348087488383,
+        "expected_ci95": [
+          1.7575640595365096,
+          1.8065385045660542
+        ],
+        "t_draft_ms": 0.9257,
+        "t_verify_ms": 23.9739,
+        "cycle_ms": 24.8996,
+        "predicted_ms_per_token": 13.972437410071944,
+        "predicted_ms_ci95_from_acceptance": [
+          13.783044168206695,
+          14.167108086271586
+        ],
+        "speedup_vs_t1": 0.45951180968410155,
+        "wins_vs_t1": false,
+        "wins_vs_5ms": false,
+        "predicted_ms_1sigma_from_acceptance": [
+          13.875162389038975,
+          14.071085998686678
+        ]
+      },
+      "2": {
+        "k": 2,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522
+        ],
+        "expected_tokens": 2.3754578754578755,
+        "expected_tokens_se": 0.024777151368872416,
+        "expected_ci95": [
+          2.3268946587748855,
+          2.4240210921408654
+        ],
+        "t_draft_ms": 1.8514,
+        "t_verify_ms": 24.406,
+        "cycle_ms": 26.257399999999997,
+        "predicted_ms_per_token": 11.05361634541249,
+        "predicted_ms_ci95_from_acceptance": [
+          10.83216647129493,
+          11.284309713369048
+        ],
+        "speedup_vs_t1": 0.5808506283705657,
+        "wins_vs_t1": false,
+        "wins_vs_5ms": false,
+        "predicted_ms_1sigma_from_acceptance": [
+          10.939512050498582,
+          11.170126053667262
+        ]
+      },
+      "3": {
+        "k": 3,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284
+        ],
+        "expected_tokens": 2.857142857142857,
+        "expected_tokens_se": 0.037329789276843134,
+        "expected_ci95": [
+          2.7839764701602445,
+          2.93030924412547
+        ],
+        "t_draft_ms": 2.7771,
+        "t_verify_ms": 24.4152,
+        "cycle_ms": 27.1923,
+        "predicted_ms_per_token": 9.517305,
+        "predicted_ms_ci95_from_acceptance": [
+          9.279669050122848,
+          9.76743169041038
+        ],
+        "speedup_vs_t1": 0.6746132439803074,
+        "wins_vs_t1": false,
+        "wins_vs_5ms": false,
+        "predicted_ms_1sigma_from_acceptance": [
+          9.394561055408605,
+          9.643298809370602
+        ]
+      },
+      "4": {
+        "k": 4,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284,
+          0.8307984790874525
+        ],
+        "expected_tokens": 3.2573260073260073,
+        "expected_tokens_se": 0.04950725442297835,
+        "expected_ci95": [
+          3.16029178865697,
+          3.3543602259950447
+        ],
+        "t_draft_ms": 3.7028,
+        "t_verify_ms": 25.47,
+        "cycle_ms": 29.1728,
+        "predicted_ms_per_token": 8.956057801518133,
+        "predicted_ms_ci95_from_acceptance": [
+          8.696978867660558,
+          9.231046356133328
+        ],
+        "speedup_vs_t1": 0.7168890757841767,
+        "wins_vs_t1": false,
+        "wins_vs_5ms": false,
+        "predicted_ms_1sigma_from_acceptance": [
+          8.821974889828732,
+          9.094279398921477
+        ]
+      }
+    },
+    "error_bars": "binomial conditional acceptance SE propagated through E(k) at fixed measured cost",
+    "by_k_proxy_fixed_other": {
+      "1": {
+        "k": 1,
+        "a_1_to_k": [
+          0.782051282051282
+        ],
+        "expected_tokens": 1.782051282051282,
+        "expected_tokens_se": 0.01249348087488383,
+        "expected_ci95": [
+          1.7575640595365096,
+          1.8065385045660542
+        ],
+        "t_draft_ms": 0.9257,
+        "t_verify_ms": 7.1361,
+        "cycle_ms": 8.0618,
+        "predicted_ms_per_token": 4.523887769784173,
+        "predicted_ms_ci95_from_acceptance": [
+          4.462567490049991,
+          4.5869167364095915
+        ],
+        "speedup_vs_t1": 1.4192438731313424,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          4.4923928154650845,
+          4.555827447196431
+        ]
+      },
+      "2": {
+        "k": 2,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522
+        ],
+        "expected_tokens": 2.3754578754578755,
+        "expected_tokens_se": 0.024777151368872416,
+        "expected_ci95": [
+          2.3268946587748855,
+          2.4240210921408654
+        ],
+        "t_draft_ms": 1.8514,
+        "t_verify_ms": 7.7489,
+        "cycle_ms": 9.6003,
+        "predicted_ms_per_token": 4.041452428681573,
+        "predicted_ms_ci95_from_acceptance": [
+          3.9604853402992193,
+          4.125799147716716
+        ],
+        "speedup_vs_t1": 1.5886615303039786,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          3.999733314738,
+          4.084051016209595
+        ]
+      },
+      "3": {
+        "k": 3,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284
+        ],
+        "expected_tokens": 2.857142857142857,
+        "expected_tokens_se": 0.037329789276843134,
+        "expected_ci95": [
+          2.7839764701602445,
+          2.93030924412547
+        ],
+        "t_draft_ms": 2.7771,
+        "t_verify_ms": 8.2767,
+        "cycle_ms": 11.053799999999999,
+        "predicted_ms_per_token": 3.8688299999999995,
+        "predicted_ms_ci95_from_acceptance": [
+          3.772229849856317,
+          3.970507695908704
+        ],
+        "speedup_vs_t1": 1.6595456507522948,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          3.8189339994879297,
+          3.9200470860876337
+        ]
+      },
+      "4": {
+        "k": 4,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284,
+          0.8307984790874525
+        ],
+        "expected_tokens": 3.2573260073260073,
+        "expected_tokens_se": 0.04950725442297835,
+        "expected_ci95": [
+          3.16029178865697,
+          3.3543602259950447
+        ],
+        "t_draft_ms": 3.7028,
+        "t_verify_ms": 8.8438,
+        "cycle_ms": 12.5466,
+        "predicted_ms_per_token": 3.851809727298285,
+        "predicted_ms_ci95_from_acceptance": [
+          3.7403853953336657,
+          3.9700764483307194
+        ],
+        "speedup_vs_t1": 1.6668788062133668,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          3.7941435224841356,
+          3.9112558926982737
+        ]
+      }
+    },
+    "by_k_proxy_token_scaled": {
+      "1": {
+        "k": 1,
+        "a_1_to_k": [
+          0.782051282051282
+        ],
+        "expected_tokens": 1.782051282051282,
+        "expected_tokens_se": 0.01249348087488383,
+        "expected_ci95": [
+          1.7575640595365096,
+          1.8065385045660542
+        ],
+        "t_draft_ms": 0.9257,
+        "t_verify_ms": 7.5756,
+        "cycle_ms": 8.5013,
+        "predicted_ms_per_token": 4.770513669064749,
+        "predicted_ms_ci95_from_acceptance": [
+          4.705850430817185,
+          4.836978745595135
+        ],
+        "speedup_vs_t1": 1.345871838002453,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          4.737301724442845,
+          4.804194581464564
+        ]
+      },
+      "2": {
+        "k": 2,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522
+        ],
+        "expected_tokens": 2.3754578754578755,
+        "expected_tokens_se": 0.024777151368872416,
+        "expected_ci95": [
+          2.3268946587748855,
+          2.4240210921408654
+        ],
+        "t_draft_ms": 1.8514,
+        "t_verify_ms": 8.628,
+        "cycle_ms": 10.4794,
+        "predicted_ms_per_token": 4.411528450269854,
+        "predicted_ms_ci95_from_acceptance": [
+          4.323147201142843,
+          4.5035988030147545
+        ],
+        "speedup_vs_t1": 1.455391271387416,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          4.365989114763642,
+          4.458027792805103
+        ]
+      },
+      "3": {
+        "k": 3,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284
+        ],
+        "expected_tokens": 2.857142857142857,
+        "expected_tokens_se": 0.037329789276843134,
+        "expected_ci95": [
+          2.7839764701602445,
+          2.93030924412547
+        ],
+        "t_draft_ms": 2.7771,
+        "t_verify_ms": 9.5954,
+        "cycle_ms": 12.372499999999999,
+        "predicted_ms_per_token": 4.330374999999999,
+        "predicted_ms_ci95_from_acceptance": [
+          4.2222506122190815,
+          4.444182676331256
+        ],
+        "speedup_vs_t1": 1.482666050861646,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          4.274526489412185,
+          4.387702199480653
+        ]
+      },
+      "4": {
+        "k": 4,
+        "a_1_to_k": [
+          0.782051282051282,
+          0.7587822014051522,
+          0.8117283950617284,
+          0.8307984790874525
+        ],
+        "expected_tokens": 3.2573260073260073,
+        "expected_tokens_se": 0.04950725442297835,
+        "expected_ci95": [
+          3.16029178865697,
+          3.3543602259950447
+        ],
+        "t_draft_ms": 3.7028,
+        "t_verify_ms": 10.602,
+        "cycle_ms": 14.3048,
+        "predicted_ms_per_token": 4.391577621591229,
+        "predicted_ms_ci95_from_acceptance": [
+          4.26453899886575,
+          4.526417481874075
+        ],
+        "speedup_vs_t1": 1.4620030779903688,
+        "wins_vs_t1": true,
+        "wins_vs_5ms": true,
+        "predicted_ms_1sigma_from_acceptance": [
+          4.3258304449357645,
+          4.459354191085255
+        ]
+      }
+    }
+  },
+  "decision": {
+    "decision": "go",
+    "basis": "proxy_token_scaled",
+    "gain_class": "toward-5ms",
+    "best_k_by_ms": 3,
+    "best_predicted_ms_per_token": 4.330374999999999,
+    "measured_path_best_ms_per_token": 8.956057801518133,
+    "proxy_fixed_best_ms_per_token": 3.851809727298285,
+    "predicted_t1_for_proxy": 5.0,
+    "kernels_needed": [
+      "dense int8 n-row small-GEMM",
+      "bit-plane expert union already supports n",
+      "GDN recurrent n-step with snapshot/rollback",
+      "attention decode n-query"
+    ],
+    "condition": "Current runner actual n>1 path is no-go until the n>1 kernels exist; the proxy go assumes dense int8 small-GEMM plus GDN/attention n>1 kernels."
+  }
+}

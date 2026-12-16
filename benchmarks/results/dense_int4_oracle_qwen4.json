@@ -1,0 +1,66 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "code": "symmetric int4 [-7, 7] per 128 weights, fp16 absmax scale, fake-quant to bf16",
+ "select": "(^|\\.)(lm_head|in_proj_\\w+|q_proj|k_proj|v_proj|o_proj|out_proj)$|shared_expert\\.(gate_proj|up_proj|down_proj)$",
+ "linears": 311,
+ "weights_g": 1.9176,
+ "code_bytes_gb": 0.9888,
+ "rotated_nmse_mean": null,
+ "rotated_nmse_by_kind": null,
+ "teacher_forced_tokens": 271,
+ "kl_mean": 0.14505495131015778,
+ "kl_p99": 0.9281554222106934,
+ "kl_max": 1.8037217855453491,
+ "top1_agreement": 0.8634686346863468,
+ "nll_ref": 1.1041578595488715,
+ "nll_int8": 1.25268416739038,
+ "greedy": [
+  {
+   "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+   "first_divergence": 1,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+   "int8": "\n\nParis is the capital of France. Here's the reasoning:\n\n\n1. **Historical and political centrality** \u2013 Paris has been the political and administrative center of France since the medieval period. The royal courts, the national assemblies, and the modern government institutions are all located there.\n\n\n2. **Cultural and economic dominance** \u2013 Paris is the largest city in France by a significant margin, housing around ten million inhabitants within its metropolitan area. It hosts the major economic"
+  },
+  {
+   "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+   "first_divergence": 96,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+   "int8": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+  },
+  {
+   "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+   "first_divergence": 1,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+   "int8": "\n\nI have a function that returns the n-th Fibonacci number iteratively.\nI have a Python function that returns the n-th Fibonacci number iteratively.\n\nI have a Python function that returns the n-th Fibonacci number iteratively.\n\nI have a Python function that returns the n-th Fibonacci number iteratively.\n\nI have a Python function that returns the n-th Fibonacci number iteratively.\n\nI have a Python function that returns the n-th Fibonacci number iteratively.\n\n"
+  },
+  {
+   "prompt": "Explain in three sentences why the sky is blue.",
+   "first_divergence": 25,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+   "int8": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\n\nThis phenomenon is known as Rayleigh scattering.\n\nIt is most pronounced in the daytime sky when the sun is high in the sky.\n\nThe blue color is uniform across the sky.\n\nThe sky is blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red."
+  }
+ ],
+ "linear_names_sample": [
+  "model.layers.0.linear_attn.out_proj",
+  "model.layers.0.linear_attn.in_proj_qkv",
+  "model.layers.0.linear_attn.in_proj_z",
+  "model.layers.0.linear_attn.in_proj_b",
+  "model.layers.0.linear_attn.in_proj_a",
+  "model.layers.0.mlp.shared_expert.gate_proj",
+  "model.layers.0.mlp.shared_expert.up_proj",
+  "model.layers.0.mlp.shared_expert.down_proj",
+  "model.layers.1.linear_attn.out_proj",
+  "model.layers.1.linear_attn.in_proj_qkv",
+  "model.layers.1.linear_attn.in_proj_z",
+  "model.layers.1.linear_attn.in_proj_b"
+ ]
+}

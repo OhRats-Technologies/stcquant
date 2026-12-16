@@ -21,3 +21,5 @@ dsv41_local/
 
 # External engine forks (e.g., llama.cpp-stc2)
 external/
+.venv-exl3/
+third_party/exllamav3/

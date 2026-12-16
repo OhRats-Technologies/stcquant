@@ -1,0 +1,55 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "code": "symmetric int4 [-7, 7] per 128 weights, fp16 absmax scale, after RHT-128, fake-quant to bf16",
+ "select": "(^|\\.)lm_head$",
+ "linears": 1,
+ "weights_g": 0.5086,
+ "code_bytes_gb": 0.2622,
+ "rotated_nmse_mean": null,
+ "rotated_nmse_by_kind": null,
+ "teacher_forced_tokens": 271,
+ "kl_mean": 0.023143406957387924,
+ "kl_p99": 0.14955444633960724,
+ "kl_max": 0.25394049286842346,
+ "top1_agreement": 0.9077490774907749,
+ "nll_ref": 1.1041578595488715,
+ "nll_int8": 1.112444578501571,
+ "greedy": [
+  {
+   "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+   "first_divergence": 1,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+   "int8": "\n\n**Answer:**\nParis is the capital of France.\n**Reasoning:**\n1. The question asks for the capital of France.\n2. France is a country in Europe.\n3. The capital of France is widely recognized as Paris.\n4. Therefore, the answer is Paris. [{\"\"content\": \"The capital of France is Paris.\", \"role\": \"assistant\"}]\n[{\"\"content\": \"The capital of France is Paris.\", \""
+  },
+  {
+   "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+   "first_divergence": 96,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+   "int8": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+  },
+  {
+   "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+   "first_divergence": 41,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+   "int8": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function.\n\nThen, we initialize the first and second Fibonacci numbers.\n\nThen, we iterate from 3 to n and update the first and second Fibonacci numbers.\n\nFinally, we return the second Fibonacci number.\n\n```python\ndef fibonacci(n):\n    if n <="
+  },
+  {
+   "prompt": "Explain in three sentences why the sky is blue.",
+   "first_divergence": 31,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+   "int8": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered light reaches our eyes from all directions, making the sky look uniformly blue during clear days. The effect is strongest when the sun is high, and it changes at sunrise and sunset when light travels through more atmosphere.\n\nThree sentences:\n\n1. Sunlight reaches Earth as a combination of different colors, and as it passes through"
+  }
+ ],
+ "linear_names_sample": [
+  "lm_head"
+ ]
+}

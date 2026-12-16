@@ -1,0 +1,3541 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "protocol": "same-run bf16 reference; 271 teacher-forced tokens; 4 greedy prompts, 96 tokens; calibration texts disjoint from oracle texts",
+ "calibration": {
+  "texts": [
+   "Summarize the main causes of the French Revolution in two sentences. France faced a fiscal crisis after costly wars, while an outdated estate system excluded the growing middle class from political power and poor harvests raised bread prices.",
+   "Explain how a vaccine trains the immune system. A vaccine presents an antigen that prompts B cells to produce antibodies and creates memory cells, so a later infection triggers a faster and stronger response.",
+   "What is the difference between TCP and UDP? Give one example of each. TCP is connection-oriented and reliable, used for web requests; UDP is connectionless and does not retransmit lost packets, used for live voice or video streaming.",
+   "Describe the stages of the water cycle. Water evaporates from oceans and lakes, condenses into clouds, falls as precipitation, and returns to rivers, soil, and groundwater before evaporating again.",
+   "Write a short paragraph about the life cycle of a star. A dense cloud collapses into a protostar, which spends most of its life fusing hydrogen on the main sequence; later it expands into a red giant and ends as a compact remnant.",
+   "Explain why the derivative of x^2 is 2x, step by step. For f(x) = x^2 the difference quotient is ((x+h)^2 - x^2)/h = 2x + h; taking the limit as h approaches zero leaves 2x.",
+   "Summarize a story about a lighthouse keeper who finds a damaged boat. The keeper repairs the leaking hull, alerts the coast guard, and learns that the boat belonged to a missing fisherman who is later found safe on a nearby island.",
+   "Describe how a refrigerator moves heat from inside to outside. A compressor compresses refrigerant so it condenses and releases heat through coils at the back, then the fluid expands and evaporates inside the cabinet, absorbing heat."
+  ],
+  "sequences": 8,
+  "tokens": 372,
+  "source": "benchmarks/results/mixalloc_cal_ids_qwen4.pt",
+  "gradient_reference": "/home/fer/Projects/jepa-loop-world-model/artifacts/qwen4_heretic_bf16",
+  "fisher_tokens": 372
+ },
+ "clip_grid": [
+  0.5,
+  0.52,
+  0.54,
+  0.56,
+  0.58,
+  0.6,
+  0.62,
+  0.64,
+  0.66,
+  0.68,
+  0.7,
+  0.72,
+  0.74,
+  0.76,
+  0.78,
+  0.8,
+  0.82,
+  0.84,
+  0.86,
+  0.88,
+  0.9,
+  0.92,
+  0.94,
+  0.96,
+  0.98,
+  1.0
+ ],
+ "variant": {
+  "name": "clipout_rot",
+  "family": "sym",
+  "mode": "clipout",
+  "rotate": true
+ },
+ "levels": {
+  "int4": "clipout_rot, RHT-128, fp16 scale per 128, 4.125 bw",
+  "int6": "absmax_rot, RHT-128, fp16 scale per 128, 6.125 bw",
+  "int8": "per-row fp32 scale, 8 + 32/K bw"
+ },
+ "total_selected_weights_g": 1.91758336,
+ "budgets_row_fraction": [
+  0.25,
+  0.5,
+  0.75
+ ],
+ "budgets_3level_target_gb": [
+  1.44,
+  1.4,
+  1.36,
+  1.32,
+  1.28,
+  1.24,
+  1.2
+ ],
+ "estimators": {
+  "energy": "E_t[(e_u^4^T x_t)^2 - (e_u^8^T x_t)^2], with lm_head rows weighted by V * target-token frequency (mean 1 over the vocabulary)",
+  "fisher": "diagonal Fisher E_t[(dL/dy_u)^2] from the next-token loss times the same output-error energy difference; lm_head gradient already includes target-token frequency",
+  "unit": "row (output channel)"
+ },
+ "concentration": {
+  "energy": {
+   "rows": 915840,
+   "top10_share": 0.9277171389097574,
+   "sum": 12505.246766023312,
+   "by_kind": {
+    "in_proj": {
+     "rows": 370560,
+     "top10_share": 0.2682257133087401,
+     "sum": 1306.9185271406357
+    },
+    "lm_head": {
+     "rows": 248320,
+     "top10_share": 0.9996188739083126,
+     "sum": 10940.40226413829
+    },
+    "out_proj": {
+     "rows": 61440,
+     "top10_share": 0.7264963824849959,
+     "sum": 31.370077444611297
+    },
+    "qkvo": {
+     "rows": 112640,
+     "top10_share": 0.2751556323814942,
+     "sum": 85.83138390362728
+    },
+    "shared_expert": {
+     "rows": 122880,
+     "top10_share": 0.5224236743243815,
+     "sum": 140.72451339614594
+    }
+   }
+  },
+  "fisher": {
+   "rows": 915840,
+   "top10_share": 0.861780956972128,
+   "sum": 0.04634424548762909,
+   "by_kind": {
+    "in_proj": {
+     "rows": 370560,
+     "top10_share": 0.6262150086549776,
+     "sum": 0.007091015480150084
+    },
+    "lm_head": {
+     "rows": 248320,
+     "top10_share": 0.9999999973459467,
+     "sum": 0.024340938070225363
+    },
+    "out_proj": {
+     "rows": 61440,
+     "top10_share": 0.3214707184635677,
+     "sum": 0.00584059289756016
+    },
+    "qkvo": {
+     "rows": 112640,
+     "top10_share": 0.6555333934129001,
+     "sum": 0.0048112447455698985
+    },
+    "shared_expert": {
+     "rows": 122880,
+     "top10_share": 0.7019405996168505,
+     "sum": 0.004260454294123587
+    }
+   }
+  }
+ },
+ "negative_delta_rows": {
+  "int4": 1106,
+  "int6": 66957
+ },
+ "dense_int8_accounting": {
+  "rows_total": 915840,
+  "rows_int4": 0,
+  "rows_int6": 0,
+  "rows_int8": 915840,
+  "row_fraction_int4": 0.0,
+  "row_fraction_int6": 0.0,
+  "int4_payload_bytes": 0.0,
+  "int4_scale_bytes": 0.0,
+  "int6_payload_bytes": 0.0,
+  "int6_scale_bytes": 0.0,
+  "int8_payload_bytes": 1917583360.0,
+  "int8_scale_bytes": 3663360.0,
+  "weights_gb": 1.92124672,
+  "index_map_bitmask_bytes": 0.0,
+  "index_map_compact_bytes": 0.0,
+  "index_map_uint32_bytes": 0.0,
+  "bytes_gb": 1.92124672,
+  "bytes_gb_explicit_index": 1.92124672,
+  "by_kind": {
+   "out_proj": {
+    "rows": 61440,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 61440,
+    "bytes": 251904000.0
+   },
+   "in_proj": {
+    "rows": 370560,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 370560,
+    "bytes": 760389120.0
+   },
+   "shared_expert": {
+    "rows": 122880,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 122880,
+    "bytes": 126320640.0
+   },
+   "qkvo": {
+    "rows": 112640,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 112640,
+    "bytes": 273080320.0
+   },
+   "lm_head": {
+    "rows": 248320,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 248320,
+    "bytes": 509552640.0
+   }
+  }
+ },
+ "oracle": {
+  "dense_int8": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.01757892034947872,
+   "kl_p99": 0.18883457779884338,
+   "kl_max": 0.3748313784599304,
+   "top1_agreement": 0.933579335793358,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1087805547397516,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nParis is the capital city of France, located in the north-central part of the country along the Seine River. It serves as the primary center for French government, culture, and economy.\nThe city is known for its landmarks like the Eiffel Tower, the Notre-Dame Cathedral, and the Louvre Museum.\nParis has a long history dating back to the Roman era, but became the capital when Hugh Capet was crowned King"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 2,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo calculate the n-th Fibonacci number iteratively, we can use a loop to keep track of the last two Fibonacci numbers and update them in each iteration.\n\nHere is a possible implementation:\n```python\ndef fibonacci(n):\n    if n <= 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        a, b = 0, 1\n        for i in range(2"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths being scattered more than longer red wavelengths.\nThis scattering effect, known as Rayleigh scattering, makes the sky look blue when we look at it away from the Sun.\nThe effect is strongest near the horizon and weaker overhead, so the sky is usually deepest blue at the horizon and paler overhead.\n\nExplain in three sentences why the sky is blue.\n\nThe sky appears blue because"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.92124672,
+   "bytes_gb_explicit_index": 1.92124672,
+   "weights_gb": 1.92124672,
+   "index_map_bitmask_bytes": 0.0,
+   "index_map_compact_bytes": 0.0,
+   "index_map_uint32_bytes": 0.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 0,
+    "rows_int6": 0,
+    "rows_int8": 915840,
+    "row_fraction_int4": 0.0,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 0.0,
+    "int4_scale_bytes": 0.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 1917583360.0,
+    "int8_scale_bytes": 3663360.0,
+    "weights_gb": 1.92124672,
+    "index_map_bitmask_bytes": 0.0,
+    "index_map_compact_bytes": 0.0,
+    "index_map_uint32_bytes": 0.0,
+    "bytes_gb": 1.92124672,
+    "bytes_gb_explicit_index": 1.92124672,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 0,
+      "rows_int6": 0,
+      "rows_int8": 61440,
+      "bytes": 251904000.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 0,
+      "rows_int6": 0,
+      "rows_int8": 370560,
+      "bytes": 760389120.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 0,
+      "rows_int6": 0,
+      "rows_int8": 122880,
+      "bytes": 126320640.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 0,
+      "rows_int6": 0,
+      "rows_int8": 112640,
+      "bytes": 273080320.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 0,
+      "rows_int6": 0,
+      "rows_int8": 248320,
+      "bytes": 509552640.0
+     }
+    }
+   },
+   "estimator": "control",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 0,
+   "rows_int6": 0,
+   "rows_int8": 915840,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.0,
+   "predicted_incremental_loss": 0.0,
+   "gain_gb": 0.0,
+   "gain_ms": 0.0,
+   "bytes_saved_per_token": 0.0,
+   "implied_ms": 0.0,
+   "gain_class": "none",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": 0.0,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "dense_int6": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.019324757158756256,
+   "kl_p99": 0.15800750255584717,
+   "kl_max": 0.27345311641693115,
+   "top1_agreement": 0.9520295202952029,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1137622678411843,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 21,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Historical Context**: Paris is located in the north-central part of of France, along the the Seine River. It has served as the political, cultural, and economic center of the country for centuries.\n2. **Historical Development**: The city of Paris originated as a Gallic-tribe settlement called Lutetia, which was later absorbed into the Roman Empire. The"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked to to write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can write a Python function that"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 7,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight passes through the atmosphere, where air molecules scatter shorter wavelengths of light more efficiently.\nThis phenomenon, known as Rayleigh scattering, preferentially scatters blue and violet light in all directions, making the sky look blue to observers on the Earth.\nAlthough violet light is scattered even more strongly, our eyes are less sensitive to violet and the Sun emits relatively less violet light, so the perceived color is dominated by blue.\nThe sky is blue"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.46814976,
+   "bytes_gb_explicit_index": 1.46814976,
+   "weights_gb": 1.46814976,
+   "index_map_bitmask_bytes": 0.0,
+   "index_map_compact_bytes": 0.0,
+   "index_map_uint32_bytes": 0.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 0,
+    "rows_int6": 915840,
+    "rows_int8": 0,
+    "row_fraction_int4": 0.0,
+    "row_fraction_int6": 1.0,
+    "int4_payload_bytes": 0.0,
+    "int4_scale_bytes": 0.0,
+    "int6_payload_bytes": 1438187520.0,
+    "int6_scale_bytes": 29962240.0,
+    "int8_payload_bytes": 0.0,
+    "int8_scale_bytes": 0.0,
+    "weights_gb": 1.46814976,
+    "index_map_bitmask_bytes": 0.0,
+    "index_map_compact_bytes": 0.0,
+    "index_map_uint32_bytes": 0.0,
+    "bytes_gb": 1.46814976,
+    "bytes_gb_explicit_index": 1.46814976,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 0,
+      "rows_int6": 61440,
+      "rows_int8": 0,
+      "bytes": 192675840.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 0,
+      "rows_int6": 370560,
+      "rows_int8": 0,
+      "bytes": 581038080.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 0,
+      "rows_int6": 122880,
+      "rows_int8": 0,
+      "bytes": 96337920.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 0,
+      "rows_int6": 112640,
+      "rows_int8": 0,
+      "bytes": 208732160.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 0,
+      "rows_int6": 248320,
+      "rows_int8": 0,
+      "bytes": 389365760.0
+     }
+    }
+   },
+   "estimator": "control_int6",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 0,
+   "rows_int6": 915840,
+   "rows_int8": 0,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.0,
+   "predicted_incremental_loss": 0.0,
+   "budget_kind": "dense_control",
+   "gain_gb": 0.4530969600000001,
+   "gain_ms": 0.5274702677532015,
+   "bytes_saved_per_token": 453096960.0000001,
+   "implied_ms": 0.5274702677532015,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": 0.004981713101432694,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "energy_25": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.024551257491111755,
+   "kl_p99": 0.24784670770168304,
+   "kl_max": 0.4027315676212311,
+   "top1_agreement": 0.9446494464944649,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.0733224228299412,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThis is because Paris is the largest city in France and is the the capital of France.\nThe capital of France is Paris.\nThis is because Paris is the largest city in France and is the the capital of France.\nThe capital of France is Paris.\nThis is because Paris is the largest city in France and is the the capital of France.\nThe capital of France is Paris.\nThis is because Paris is the"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked to write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence is defined as:\n- F(0) = 0\n- F(1) = 1\n- F(n) = F(n-1) + F(n-2) for n >= 2\n\nSo the iterative approach:\n- Handle base cases"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 45,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during the day. The effect is called Rayleigh scattering and it's why the sky looks blue rather than other colors.\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.708942448,
+   "bytes_gb_explicit_index": 1.711804616,
+   "weights_gb": 1.70885012,
+   "index_map_bitmask_bytes": 92328.0,
+   "index_map_compact_bytes": 92328.0,
+   "index_map_uint32_bytes": 2954496.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 228960,
+    "rows_int6": 0,
+    "rows_int8": 686880,
+    "row_fraction_int4": 0.25,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 218302720.0,
+    "int4_scale_bytes": 6821960.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 1480977920.0,
+    "int8_scale_bytes": 2747520.0,
+    "weights_gb": 1.70885012,
+    "index_map_bitmask_bytes": 92328.0,
+    "index_map_compact_bytes": 92328.0,
+    "index_map_uint32_bytes": 2954496.0,
+    "bytes_gb": 1.708942448,
+    "bytes_gb_explicit_index": 1.711804616,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 3138,
+      "rows_int6": 0,
+      "rows_int8": 58302,
+      "bytes": 245665656.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 172,
+      "rows_int6": 0,
+      "rows_int8": 370388,
+      "bytes": 760217808.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 25955,
+      "rows_int6": 0,
+      "rows_int8": 96925,
+      "bytes": 119742780.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 633,
+      "rows_int6": 0,
+      "rows_int8": 112007,
+      "bytes": 271936988.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 199062,
+      "rows_int6": 0,
+      "rows_int8": 49258,
+      "bytes": 311286888.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.25,
+   "rows_int4": 228960,
+   "rows_int6": 0,
+   "rows_int8": 686880,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.25,
+   "predicted_incremental_loss": 3.937188468969345,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.21230427200000013,
+   "gain_ms": 0.24715281955762533,
+   "bytes_saved_per_token": 212304272.00000012,
+   "implied_ms": 0.24715281955762533,
+   "gain_class": "medium",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.0354581319098104,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "energy_50": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.0374966636300087,
+   "kl_p99": 0.3584400415420532,
+   "kl_max": 0.7145294547080994,
+   "top1_agreement": 0.9446494464944649,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1234943347663457,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked to write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence is defined as:\n- F(0) = 0\n- F(1) = 1\n- F(n) = F(n-1) + F(n-2) for n >= 2\n\nSo the iterative approach:\n- If n =="
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 7,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight passes through the atmosphere, where air molecules scatter shorter wavelengths of light more efficiently.\nThis scattered blue light is what we see when we look up at the sky during the day.\nThe effect is strongest when the sun is high, making the sky a vivid blue rather than a pale or washed\u2011out hue.\n\nThree sentences, good. But I want to check: is the explanation accurate? The Rayleigh scattering: shorter wavelengths scatter more"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.44289398,
+   "bytes_gb_explicit_index": 1.446016176,
+   "weights_gb": 1.442793264,
+   "index_map_bitmask_bytes": 100716.0,
+   "index_map_compact_bytes": 100716.0,
+   "index_map_uint32_bytes": 3222912.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 457920,
+    "rows_int6": 0,
+    "rows_int8": 457920,
+    "row_fraction_int4": 0.5,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 491996672.0,
+    "int4_scale_bytes": 15374896.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 933590016.0,
+    "int8_scale_bytes": 1831680.0,
+    "weights_gb": 1.442793264,
+    "index_map_bitmask_bytes": 100716.0,
+    "index_map_compact_bytes": 100716.0,
+    "index_map_uint32_bytes": 3222912.0,
+    "bytes_gb": 1.44289398,
+    "bytes_gb_explicit_index": 1.446016176,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 54505,
+      "rows_int6": 0,
+      "rows_int8": 6935,
+      "bytes": 143548060.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 7113,
+      "rows_int6": 0,
+      "rows_int8": 363447,
+      "bytes": 753304572.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 77892,
+      "rows_int6": 0,
+      "rows_int8": 44988,
+      "bytes": 99839616.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 70304,
+      "rows_int6": 0,
+      "rows_int8": 42336,
+      "bytes": 183661952.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 0,
+      "rows_int8": 214,
+      "bytes": 262439064.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.5,
+   "rows_int4": 457920,
+   "rows_int6": 0,
+   "rows_int8": 457920,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.5,
+   "predicted_incremental_loss": 63.808253235274044,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.47835274000000005,
+   "gain_ms": 0.5568716414435391,
+   "bytes_saved_per_token": 478352740.00000006,
+   "implied_ms": 0.5568716414435391,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.014713780026594181,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_75": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.0440848171710968,
+   "kl_p99": 0.4272686541080475,
+   "kl_max": 0.6276147365570068,
+   "top1_agreement": 0.9261992619926199,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1158980619423504,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence: F(0) = 0, F(1) = 1, F(n) = F(n-1) + F(n-2) for n >= 2.\n\nSo: 0, 1, 1, 2, 3, 5, 8, 13, 21, 34,"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\nThis scattered blue light reaches our eyes from all directions, making the sky look blue during the day.\nThe effect is strongest when the sun is high, and it changes at sunrise and sunset when light travels through more atmosphere.\n\nThree sentences, clear.\n\n1: Rayleigh scattering by air molecules favors short wavelengths, so blue scatters"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.218389704,
+   "bytes_gb_explicit_index": 1.221386784,
+   "weights_gb": 1.218293024,
+   "index_map_bitmask_bytes": 96680.0,
+   "index_map_compact_bytes": 96680.0,
+   "index_map_uint32_bytes": 3093760.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 686880,
+    "rows_int6": 0,
+    "rows_int8": 228960,
+    "row_fraction_int4": 0.75,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 722793472.0,
+    "int4_scale_bytes": 22587296.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 471996416.0,
+    "int8_scale_bytes": 915840.0,
+    "weights_gb": 1.218293024,
+    "index_map_bitmask_bytes": 96680.0,
+    "index_map_compact_bytes": 96680.0,
+    "index_map_uint32_bytes": 3093760.0,
+    "bytes_gb": 1.218389704,
+    "bytes_gb_explicit_index": 1.221386784,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 57589,
+      "rows_int6": 0,
+      "rows_int8": 3851,
+      "bytes": 137417068.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 164407,
+      "rows_int6": 0,
+      "rows_int8": 206153,
+      "bytes": 596639748.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 106284,
+      "rows_int6": 0,
+      "rows_int8": 16596,
+      "bytes": 79074096.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 110494,
+      "rows_int6": 0,
+      "rows_int8": 2146,
+      "bytes": 142723048.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 0,
+      "rows_int8": 214,
+      "bytes": 262439064.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.75,
+   "rows_int4": 686880,
+   "rows_int6": 0,
+   "rows_int8": 228960,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.75,
+   "predicted_incremental_loss": 432.2604155784678,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.7028570160000001,
+   "gain_ms": 0.8182270267753202,
+   "bytes_saved_per_token": 702857016.0,
+   "implied_ms": 0.8182270267753202,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.0071175072025988495,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "fisher_25": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.0183654073625803,
+   "kl_p99": 0.2143760770559311,
+   "kl_max": 0.33174338936805725,
+   "top1_agreement": 0.948339483394834,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.0980925894311433,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nParis is the capital city of France, located in the north-central part of the country along the Seine River. It serves as the primary center for the country's political, administrative, and cultural activities.\nThe city is also known for its iconic landmarks such as the Eiffel Tower, the Louvre Museum, and Notre-Dame Cathedral.\nParis is a major global city with a significant influence in economy, arts, and history."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\nStart with two variables `a` and `b` representing the first and second Fibonacci numbers respectively.\n\nThen iterate from the third Fibonacci number to the n-th Fibonacci number.\n\nIn each iteration\nupdate `a` and `b` by assigning `b` to `a` and `a + b` to `b`.\n\nFinally\nreturn `b` as the n-th Fibonacci number."
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 30,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This effect, called Rayleigh scattering, makes the sky look blue when we look up at it during the day. The blue color is strongest in directions away from the sun, and it\u2019s why the sky looks uniformly blue in most parts.\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.692653712,
+   "bytes_gb_explicit_index": 1.695343768,
+   "weights_gb": 1.692566936,
+   "index_map_bitmask_bytes": 86776.0,
+   "index_map_compact_bytes": 86776.0,
+   "index_map_uint32_bytes": 2776832.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 228960,
+    "rows_int6": 0,
+    "rows_int8": 686880,
+    "row_fraction_int4": 0.25,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 235111168.0,
+    "int4_scale_bytes": 7347224.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 1447361024.0,
+    "int8_scale_bytes": 2747520.0,
+    "weights_gb": 1.692566936,
+    "index_map_bitmask_bytes": 86776.0,
+    "index_map_compact_bytes": 86776.0,
+    "index_map_uint32_bytes": 2776832.0,
+    "bytes_gb": 1.692653712,
+    "bytes_gb_explicit_index": 1.695343768,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 492,
+      "rows_int6": 0,
+      "rows_int8": 60948,
+      "bytes": 250925904.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 266,
+      "rows_int6": 0,
+      "rows_int8": 370294,
+      "bytes": 760124184.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 138,
+      "rows_int6": 0,
+      "rows_int8": 122742,
+      "bytes": 126253872.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 320,
+      "rows_int6": 0,
+      "rows_int8": 112320,
+      "bytes": 272543360.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 227744,
+      "rows_int6": 0,
+      "rows_int8": 20576,
+      "bytes": 282719616.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.25,
+   "rows_int4": 228960,
+   "rows_int6": 0,
+   "rows_int8": 686880,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.25,
+   "predicted_incremental_loss": 1.522503111547522e-10,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.22859300800000004,
+   "gain_ms": 0.26611525960419097,
+   "bytes_saved_per_token": 228593008.00000003,
+   "implied_ms": 0.26611525960419097,
+   "gain_class": "medium",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.010687965308608272,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_50": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.02296542003750801,
+   "kl_p99": 0.18744072318077087,
+   "kl_max": 0.2817371189594269,
+   "top1_agreement": 0.9446494464944649,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.104645507362056,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\n** \u7b54\u6848\uff1a\u5df4\u9ece\uff08Paris\uff09\u3002\n\u63a8\u7406\uff1a\u6cd5\u56fd\u7684\u9996\u90fd\u662f\u5df4\u9ece\u3002\u8fd9\u662f\u5e38\u8bc6\u3002\u5df4\u9ece\u662f\u6cd5\u56fd\u6700\u5927\u7684\u57ce\u5e02\uff0c\u4e5f\u662f\u6cd5\u56fd\u7684\u653f\u6cbb\u3001\u7ecf\u6d4e\u3001\u6587\u5316\u4e2d\u5fc3\u3002\u585e\u7eb3\u6cb3\u6d41\u7ecf\u5df4\u9ece\u3002\u5df4\u9ece\u6709\u8457\u540d\u7684\u57c3\u83f2\u5c14\u94c1\u5854\u3001\u5362\u6d6e\u5bab\u7b49\u3002\u6240\u4ee5\u7b54\u6848\u662f\u5df4\u9ece\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002\n\u3002"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 31,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to solve it.\n\n1.  ** **Understand the Problem:**\n    *   The Fibonacci sequence is a series of numbers where each number is the sum of the two preceding ones, usually starting with 0 and 1.\n    *   The sequence is: 0, 1, 1, "
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 25,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\n\nThis scattered blue light reaches our eyes from all directions making the sky look blue when we look up.\n\nIf we look directly at the sun we see white or yellowish light because the direct sunlight contains all colors together.\n\nThe blue appearance is result from Rayleigh scattering where small particles scatter light inversely proportional to fourth power of"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.471459516,
+   "bytes_gb_explicit_index": 1.4749862,
+   "weights_gb": 1.471345752,
+   "index_map_bitmask_bytes": 113764.0,
+   "index_map_compact_bytes": 113764.0,
+   "index_map_uint32_bytes": 3640448.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 457920,
+    "rows_int6": 0,
+    "rows_int8": 457920,
+    "row_fraction_int4": 0.5,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 462523136.0,
+    "int4_scale_bytes": 14453848.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 992537088.0,
+    "int8_scale_bytes": 1831680.0,
+    "weights_gb": 1.471345752,
+    "index_map_bitmask_bytes": 113764.0,
+    "index_map_compact_bytes": 113764.0,
+    "index_map_uint32_bytes": 3640448.0,
+    "bytes_gb": 1.471459516,
+    "bytes_gb_explicit_index": 1.4749862,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 785,
+      "rows_int6": 0,
+      "rows_int8": 60655,
+      "bytes": 250343420.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 154039,
+      "rows_int6": 0,
+      "rows_int8": 216521,
+      "bytes": 606966276.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 14573,
+      "rows_int6": 0,
+      "rows_int8": 108307,
+      "bytes": 119039844.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 41439,
+      "rows_int6": 0,
+      "rows_int8": 71201,
+      "bytes": 231539236.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247084,
+      "rows_int6": 0,
+      "rows_int8": 1236,
+      "bytes": 263456976.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.5,
+   "rows_int4": 457920,
+   "rows_int6": 0,
+   "rows_int8": 457920,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.5,
+   "predicted_incremental_loss": 0.0002730407007250172,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.44978720400000016,
+   "gain_ms": 0.5236172339930153,
+   "bytes_saved_per_token": 449787204.0000002,
+   "implied_ms": 0.5236172339930153,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.004135047377695544,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_75": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.027394181117415428,
+   "kl_p99": 0.25248023867607117,
+   "kl_max": 0.26837876439094543,
+   "top1_agreement": 0.933579335793358,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.122592911949017,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\n**Answer:**\nParis is the capital of France.\n**Reasoning:**\n1. France is a country in Europe.\n2. Paris is a city in France.\n3. Paris is the capital of France.\n4. Therefore, Paris is the capital of France.\n5. Therefore, the answer is Paris.\n6. Therefore, the answer is Paris.\n7. Therefore, the answer is Paris.\n8. Therefore, the answer"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 0,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": "\n\n\nWe are asked to solve: **17 \u00d7 23 + 144 / 12**\n\nLet\u2019s follow the order of operations (PEMDAS):  \n**P**arentheses, **E**xponents, **M**ultiplication, **D**ivision, **A**ddition, **S**ubtraction.\n\nStep 1: Look at the expression:  \n**17 \u00d7 23 + "
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 9,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo solve this problem, we need to implement an iterative function to calculate the n-th Fibonacci number.\n\nThe Fibonacci sequence is defined as:\n- F(0) = 0\n- F(1) = 1\n- F(n) = F(n-1) + F(n-2) for n > 1\n\nTo calculate the n-th Fibonacci number iteratively, we can use a loop to iterate from 2 to n, and in each"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 30,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This phenomenon, known as Rayleigh scattering, makes the sky look blue when we look at it away from the sun. The blue color is most obvious on a clear day when there's minimal clouds or pollution to interfere with the scattering process.\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.27847346,
+   "bytes_gb_explicit_index": 1.282018,
+   "weights_gb": 1.27835912,
+   "index_map_bitmask_bytes": 114340.0,
+   "index_map_compact_bytes": 114340.0,
+   "index_map_uint32_bytes": 3658880.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 686880,
+    "rows_int6": 0,
+    "rows_int8": 228960,
+    "row_fraction_int4": 0.75,
+    "row_fraction_int6": 0.0,
+    "int4_payload_bytes": 660789760.0,
+    "int4_scale_bytes": 20649680.0,
+    "int6_payload_bytes": 0.0,
+    "int6_scale_bytes": 0.0,
+    "int8_payload_bytes": 596003840.0,
+    "int8_scale_bytes": 915840.0,
+    "weights_gb": 1.27835912,
+    "index_map_bitmask_bytes": 114340.0,
+    "index_map_compact_bytes": 114340.0,
+    "index_map_uint32_bytes": 3658880.0,
+    "bytes_gb": 1.27847346,
+    "bytes_gb_explicit_index": 1.282018,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 5025,
+      "rows_int6": 0,
+      "rows_int8": 56415,
+      "bytes": 241914300.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 277843,
+      "rows_int6": 0,
+      "rows_int8": 92717,
+      "bytes": 483657492.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 85288,
+      "rows_int6": 0,
+      "rows_int8": 37592,
+      "bytes": 90125136.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 71260,
+      "rows_int6": 0,
+      "rows_int8": 41380,
+      "bytes": 199583696.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247464,
+      "rows_int6": 0,
+      "rows_int8": 856,
+      "bytes": 263078496.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.75,
+   "rows_int4": 686880,
+   "rows_int6": 0,
+   "rows_int8": 228960,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.75,
+   "predicted_incremental_loss": 0.0021800430226542136,
+   "budget_kind": "two_level_row_fraction",
+   "gain_gb": 0.64277326,
+   "gain_ms": 0.7482808614668218,
+   "bytes_saved_per_token": 642773260.0,
+   "implied_ms": 0.7482808614668218,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.013812357209265436,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_3lvl_1440": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.02604529820382595,
+   "kl_p99": 0.2112111747264862,
+   "kl_max": 0.26357758045196533,
+   "top1_agreement": 0.915129151291513,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1033019456476303,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 33,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of of France, along the the Seine River. It serves as the hub for the country's political, economic, and cultural activities.\n2. **Historical Significance:** Paris has been the center of French power and innovation for centuries. From the medieval period to the modern era, it has been the seat of"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": false,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are given:\n- A = {2, 3, 4, 5}\n- B = {3, 5, 6, 7}\n- C = {2, 4, 6, 8}\n\nWe need to find the number of elements in A \u222a B \u222a C.\n\nFirst, find A \u222a B:\nA \u222a B = {2, 3, 4, "
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths scattering more efficiently than longer red wavelengths.\nThis scattered blue light reaches our eyes from all directions, making the sky look blue during daytime.\nThe effect is strongest when the sun is high, and it changes at sunrise and sunset when light travels through more atmosphere.\n\nThe sky appears blue because sunlight is scattered by tiny gas molecules in the atmosphere, and shorter blue wavelengths scatter more strongly than longer"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.439742216,
+   "bytes_gb_explicit_index": 1.443180332,
+   "weights_gb": 1.439541676,
+   "index_map_bitmask_bytes": 200540.0,
+   "index_map_compact_bytes": 200540.0,
+   "index_map_uint32_bytes": 3638656.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 328300,
+    "rows_int6": 247267,
+    "rows_int8": 340273,
+    "row_fraction_int4": 0.3584687281621244,
+    "row_fraction_int6": 0.2699892994409504,
+    "int4_payload_bytes": 371789312.0,
+    "int4_scale_bytes": 11618416.0,
+    "int6_payload_bytes": 381542016.0,
+    "int6_scale_bytes": 7948792.0,
+    "int8_payload_bytes": 665282048.0,
+    "int8_scale_bytes": 1361092.0,
+    "weights_gb": 1.439541676,
+    "index_map_bitmask_bytes": 200540.0,
+    "index_map_compact_bytes": 200540.0,
+    "index_map_uint32_bytes": 3638656.0,
+    "bytes_gb": 1.439742216,
+    "bytes_gb_explicit_index": 1.443180332,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 42904,
+      "rows_int6": 14670,
+      "rows_int8": 3866,
+      "bytes": 152468968.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 192,
+      "rows_int6": 101800,
+      "rows_int8": 268568,
+      "bytes": 710926688.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 25775,
+      "rows_int6": 50915,
+      "rows_int8": 46190,
+      "bytes": 105715168.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 11330,
+      "rows_int6": 79871,
+      "rows_int8": 21439,
+      "bytes": 207990140.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248099,
+      "rows_int6": 11,
+      "rows_int8": 210,
+      "bytes": 262440712.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 328300,
+   "rows_int6": 247267,
+   "rows_int8": 340273,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.3584687281621244,
+   "predicted_incremental_loss": 17.72468541004513,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.44,
+   "hull_segments_taken": 896001,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 481704640.0,
+   "hull_actual_saving_bytes": 481705044.0,
+   "gain_gb": 0.4815045040000001,
+   "gain_ms": 0.5605407497089641,
+   "bytes_saved_per_token": 481504504.0000001,
+   "implied_ms": 0.5605407497089641,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.005478609092121278,
+   "greedy_ok": false,
+   "pass": false
+  },
+  "energy_3lvl_1400": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.031024746596813202,
+   "kl_p99": 0.3377109467983246,
+   "kl_max": 0.5422990918159485,
+   "top1_agreement": 0.9520295202952029,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.115038797864175,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": false,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use the the iterative approach to solve this problem.\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n###\n\n"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, and shorter blue wavelengths scatter more easily.\n\nThis scattered blue light reaches our eyes from all directions, making the sky look blue.\n\nThe effect is strongest during clear daytime when sunlight passes through the atmosphere.\n\nThe sky is blue because air molecules scatter sunlight, and shorter blue wavelengths scatter more readily.\n\nScattered blue light reaches our eyes from all directions, so the sky looks blue.\n\nThe effect is strongest"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.399741852,
+   "bytes_gb_explicit_index": 1.403172168,
+   "weights_gb": 1.39954196,
+   "index_map_bitmask_bytes": 199892.0,
+   "index_map_compact_bytes": 199892.0,
+   "index_map_uint32_bytes": 3630208.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 344355,
+    "rows_int6": 296849,
+    "rows_int8": 274636,
+    "row_fraction_int4": 0.37599908280922434,
+    "row_fraction_int6": 0.32412757686932214,
+    "int4_payload_bytes": 390459648.0,
+    "int4_scale_bytes": 12201864.0,
+    "int6_payload_bytes": 450822912.0,
+    "int6_scale_bytes": 9392144.0,
+    "int8_payload_bytes": 535566848.0,
+    "int8_scale_bytes": 1098544.0,
+    "weights_gb": 1.39954196,
+    "index_map_bitmask_bytes": 199892.0,
+    "index_map_compact_bytes": 199892.0,
+    "index_map_uint32_bytes": 3630208.0,
+    "bytes_gb": 1.399741852,
+    "bytes_gb_explicit_index": 1.403172168,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 47272,
+      "rows_int6": 11031,
+      "rows_int8": 3137,
+      "bytes": 147293380.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 201,
+      "rows_int6": 148387,
+      "rows_int8": 221972,
+      "bytes": 688369616.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 33729,
+      "rows_int6": 52012,
+      "rows_int8": 37139,
+      "bytes": 101857220.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 15047,
+      "rows_int6": 85415,
+      "rows_int8": 12178,
+      "bytes": 199584616.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 344355,
+   "rows_int6": 296849,
+   "rows_int8": 274636,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.37599908280922434,
+   "predicted_incremental_loss": 25.944836386651566,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.4,
+   "hull_segments_taken": 977337,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 521704640.0,
+   "hull_actual_saving_bytes": 521704760.0,
+   "gain_gb": 0.5215048680000001,
+   "gain_ms": 0.6071069476135041,
+   "bytes_saved_per_token": 521504868.00000006,
+   "implied_ms": 0.6071069476135041,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.006258243124423357,
+   "greedy_ok": false,
+   "pass": false
+  },
+  "energy_3lvl_1360": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.03448782116174698,
+   "kl_p99": 0.2496909350156784,
+   "kl_max": 0.6372175216674805,
+   "top1_agreement": 0.933579335793358,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1016579659662564,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked to to write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe can do this by using a loop to compute the Fibonacci numbers iteratively.\n\n```python\ndef fib(n):\n    a, b = 0, 1\n    for i in range(n):\n        a, b = b, a + b\n    return a\n```\n\n\nWe can also use a while loop to compute the Fibonacci numbers iteratively"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, and shorter blue wavelengths scatter more easily than longer red wavelengths.\n\nThis scattered blue light reaches our eyes from all directions, making the sky look blue.\n\nThe effect is strongest when the sun is high, so the sky is brightest blue in daylight.\n\nThree sentences, as requested.\n\nFinal answer.\n\nThe sky is blue because sunlight is scattered by tiny air molecules in the atmosphere.\n\nBlue light has a"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.35974064,
+   "bytes_gb_explicit_index": 1.363131032,
+   "weights_gb": 1.35954204,
+   "index_map_bitmask_bytes": 198600.0,
+   "index_map_compact_bytes": 198600.0,
+   "index_map_uint32_bytes": 3588992.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 356268,
+    "rows_int6": 356156,
+    "rows_int8": 203416,
+    "row_fraction_int4": 0.3890068134171908,
+    "row_fraction_int6": 0.3888845213137666,
+    "int4_payload_bytes": 404021248.0,
+    "int4_scale_bytes": 12625664.0,
+    "int6_payload_bytes": 535870080.0,
+    "int6_scale_bytes": 11163960.0,
+    "int8_payload_bytes": 395047424.0,
+    "int8_scale_bytes": 813664.0,
+    "weights_gb": 1.35954204,
+    "index_map_bitmask_bytes": 198600.0,
+    "index_map_compact_bytes": 198600.0,
+    "index_map_uint32_bytes": 3588992.0,
+    "bytes_gb": 1.35974064,
+    "bytes_gb_explicit_index": 1.363131032,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 50306,
+      "rows_int6": 8594,
+      "rows_int8": 2540,
+      "bytes": 143611056.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 229,
+      "rows_int6": 204954,
+      "rows_int8": 165377,
+      "bytes": 660963300.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 39607,
+      "rows_int6": 54629,
+      "rows_int8": 28644,
+      "bytes": 98479144.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 18020,
+      "rows_int6": 87975,
+      "rows_int8": 6645,
+      "bytes": 194051412.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 356268,
+   "rows_int6": 356156,
+   "rows_int8": 203416,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.3890068134171908,
+   "predicted_incremental_loss": 37.529726432508035,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.36,
+   "hull_segments_taken": 1060223,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 561704640.0,
+   "hull_actual_saving_bytes": 561704680.0,
+   "gain_gb": 0.56150608,
+   "gain_ms": 0.6536741327124564,
+   "bytes_saved_per_token": 561506080.0,
+   "implied_ms": 0.6536741327124564,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.007122588773495142,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_3lvl_1320": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.034354034811258316,
+   "kl_p99": 0.24485337734222412,
+   "kl_max": 0.9312810301780701,
+   "top1_agreement": 0.9188191881918819,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1038074282262598,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's first recall the definition of the Fibonacci numbers:\n\n$$\n\\begin{align}\nF_0 &= 0 \\\\\nF_1 &= 1 \\\\\nF_n &= F_{n-1} + F_{n-2} \\quad (n \\ge 2)\n\\end{align}\n$$\n\nSo the first few Fibonacci numbers"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, and shorter blue wavelengths scatter more easily than longer red wavelengths.\nThis scattered light reaches our eyes from all directions, making the sky look blue rather than just from the sun's direct position.\nOur eyes' blue-sensitive cones and the brain's interpretation complete the the perception of a blue sky.\n\nThe sky appears blue because sunlight is scattered by air molecules, and shorter blue wavelengths scatter more easily than longer red wavelengths"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.319740528,
+   "bytes_gb_explicit_index": 1.323098036,
+   "weights_gb": 1.319542068,
+   "index_map_bitmask_bytes": 198460.0,
+   "index_map_compact_bytes": 198460.0,
+   "index_map_uint32_bytes": 3555968.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 366883,
+    "rows_int6": 418436,
+    "rows_int8": 130521,
+    "row_fraction_int4": 0.40059726589797345,
+    "row_fraction_int6": 0.45688766596785463,
+    "int4_payload_bytes": 415999232.0,
+    "int4_scale_bytes": 12999976.0,
+    "int6_payload_bytes": 625805184.0,
+    "int6_scale_bytes": 13037608.0,
+    "int8_payload_bytes": 251177984.0,
+    "int8_scale_bytes": 522084.0,
+    "weights_gb": 1.319542068,
+    "index_map_bitmask_bytes": 198460.0,
+    "index_map_compact_bytes": 198460.0,
+    "index_map_uint32_bytes": 3555968.0,
+    "bytes_gb": 1.319740528,
+    "bytes_gb_explicit_index": 1.323098036,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 52869,
+      "rows_int6": 6571,
+      "rows_int8": 2000,
+      "bytes": 140465984.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 319,
+      "rows_int6": 265322,
+      "rows_int8": 104919,
+      "bytes": 631655548.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 44175,
+      "rows_int6": 58370,
+      "rows_int8": 20335,
+      "bytes": 95245228.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 21414,
+      "rows_int6": 88169,
+      "rows_int8": 3057,
+      "bytes": 189738180.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 366883,
+   "rows_int6": 418436,
+   "rows_int8": 130521,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.40059726589797345,
+   "predicted_incremental_loss": 53.838334862119616,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.32,
+   "hull_segments_taken": 1143500,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 601704640.0,
+   "hull_actual_saving_bytes": 601704652.0,
+   "gain_gb": 0.601506192,
+   "gain_ms": 0.7002400372526194,
+   "bytes_saved_per_token": 601506192.0,
+   "implied_ms": 0.7002400372526194,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.004973126513491799,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_3lvl_1280": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.042125605046749115,
+   "kl_p99": 0.4036717116832733,
+   "kl_max": 0.7794106602668762,
+   "top1_agreement": 0.9188191881918819,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1244289355964239,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\ndef fib(n):\n    a = 1\n    b = 1\n    for i in range(n-1):\n        a, b = b, a + b\n    return a\ndef fib(n):\n    a = 1\n    b = 1\n    for i in range(n-1):\n        a, b = b, a + b\n    return a\n# The function returns the n-th Fibonacci number iteratively"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 7,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight passes through the atmosphere, where tiny gas molecules scatter shorter wavelengths of light more strongly.\nBlue light is scattered in all directions by the air molecules, which is why we see a blue glow across the sky rather than just from the direct sun.\nThis phenomenon, called Rayleigh scattering, means that the blue light is dispersed more than other colors, making the sky look blue to observers on the Earth's surface.\n\nThe sky appears blue because"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.279737424,
+   "bytes_gb_explicit_index": 1.282984916,
+   "weights_gb": 1.279541972,
+   "index_map_bitmask_bytes": 195452.0,
+   "index_map_compact_bytes": 195452.0,
+   "index_map_uint32_bytes": 3442944.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 383947,
+    "rows_int6": 467780,
+    "rows_int8": 64113,
+    "row_fraction_int4": 0.41922934136967155,
+    "row_fraction_int6": 0.51076607267645,
+    "int4_payload_bytes": 434045440.0,
+    "int4_scale_bytes": 13563920.0,
+    "int6_payload_bytes": 697012224.0,
+    "int6_scale_bytes": 14521088.0,
+    "int8_payload_bytes": 120142848.0,
+    "int8_scale_bytes": 256452.0,
+    "weights_gb": 1.279541972,
+    "index_map_bitmask_bytes": 195452.0,
+    "index_map_compact_bytes": 195452.0,
+    "index_map_uint32_bytes": 3442944.0,
+    "bytes_gb": 1.279737424,
+    "bytes_gb_explicit_index": 1.282984916,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 54769,
+      "rows_int6": 5270,
+      "rows_int8": 1401,
+      "bytes": 137942948.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 704,
+      "rows_int6": 321062,
+      "rows_int8": 48794,
+      "bytes": 604293928.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 49123,
+      "rows_int6": 60951,
+      "rows_int8": 12806,
+      "bytes": 91881480.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 31245,
+      "rows_int6": 80493,
+      "rows_int8": 902,
+      "bytes": 182986488.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 383947,
+   "rows_int6": 467780,
+   "rows_int8": 64113,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.41922934136967155,
+   "predicted_incremental_loss": 78.21638286680366,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.28,
+   "hull_segments_taken": 1226568,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 641704640.0,
+   "hull_actual_saving_bytes": 641704748.0,
+   "gain_gb": 0.6415092960000002,
+   "gain_ms": 0.7468094249126894,
+   "bytes_saved_per_token": 641509296.0000001,
+   "implied_ms": 0.7468094249126894,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.015648380856672306,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_3lvl_1240": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.03638796508312225,
+   "kl_p99": 0.3322979807853699,
+   "kl_max": 0.46031156182289124,
+   "top1_agreement": 0.922509225092251,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1130770581234866,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\n# The capital of France is Paris.\n\n\nThe reasoning is:\n1. France is a country in Europe.\n2. Paris is a city in France.\n3. Paris is the largest city in France.\n4. Paris is the seat of the French government.\n5. Therefore, Paris is the capital of France.\n6. This is confirmed by the French Constitution, which states that the the capital of France is Paris.\n7. This"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are asked: \"Write a Python function that returns the n-th Fibonacci number iteratively.\"\n\nWe need to provide a Python function that computes the n-th Fibonacci number iteratively.\n\nWe need to be careful about indexing. There are different conventions. Usually Fibonacci sequence: F(0)=0, F(1)=1, F(2)=1, F(3)=2, etc. So n-th Fibonacci number: if n=0 returns 0,"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths scattering more efficiently than longer red wavelengths.\nThis scattered blue light reaches our eyes from all directions, making the whole sky look blue during the daytime.\nOur eyes are especially sensitive to this scattered blue light, so we perceive the sky as a uniform blue color rather than seeing the sun directly.\nThe scattering is strongest at shorter wavelengths, so blue light is redirected toward us from the direct sunlight"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.239733944,
+   "bytes_gb_explicit_index": 1.242883548,
+   "weights_gb": 1.239541724,
+   "index_map_bitmask_bytes": 192220.0,
+   "index_map_compact_bytes": 192220.0,
+   "index_map_uint32_bytes": 3341824.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 427896,
+    "rows_int6": 462873,
+    "rows_int8": 25071,
+    "row_fraction_int4": 0.4672169811320755,
+    "row_fraction_int6": 0.5054081498951782,
+    "int4_payload_bytes": 477986560.0,
+    "int4_scale_bytes": 14937080.0,
+    "int6_payload_bytes": 688295808.0,
+    "int6_scale_bytes": 14339496.0,
+    "int8_payload_bytes": 43882496.0,
+    "int8_scale_bytes": 100284.0,
+    "weights_gb": 1.239541724,
+    "index_map_bitmask_bytes": 192220.0,
+    "index_map_compact_bytes": 192220.0,
+    "index_map_uint32_bytes": 3341824.0,
+    "bytes_gb": 1.239733944,
+    "bytes_gb_explicit_index": 1.242883548,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 55810,
+      "rows_int6": 4738,
+      "rows_int8": 892,
+      "bytes": 136386288.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 4684,
+      "rows_int6": 349519,
+      "rows_int8": 16357,
+      "bytes": 586556660.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 56950,
+      "rows_int6": 58485,
+      "rows_int8": 7445,
+      "bytes": 87708468.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 62346,
+      "rows_int6": 50127,
+      "rows_int8": 167,
+      "bytes": 166453180.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 427896,
+   "rows_int6": 462873,
+   "rows_int8": 25071,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.4672169811320755,
+   "predicted_incremental_loss": 117.92552677415426,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.24,
+   "hull_segments_taken": 1309249,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 681704640.0,
+   "hull_actual_saving_bytes": 681704996.0,
+   "gain_gb": 0.6815127760000002,
+   "gain_ms": 0.7933792502910363,
+   "bytes_saved_per_token": 681512776.0000001,
+   "implied_ms": 0.7933792502910363,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": 0.004296503383734995,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "energy_3lvl_1200": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.04769029840826988,
+   "kl_p99": 0.5561293363571167,
+   "kl_max": 1.13005530834198,
+   "top1_agreement": 0.940959409594096,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1426302920408355,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are given:\n- A function `fibonacci(n)` that returns the n-th Fibonacci number iteratively.\n- The Fibonacci sequence: 0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987,"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths scattering more strongly than longer red wavelengths.\nThis selective scattering of shorter wavelengths makes the sky look blue when we look away from the direct sun.\nDuring sunrise and sunset the light path through the atmosphere is longer so more scattering removes more blue leaving the transmitted light reddened.\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths scattering more strongly than longer red wavelengths"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.199728588,
+   "bytes_gb_explicit_index": 1.202842064,
+   "weights_gb": 1.199541712,
+   "index_map_bitmask_bytes": 186876.0,
+   "index_map_compact_bytes": 186876.0,
+   "index_map_uint32_bytes": 3300352.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 494753,
+    "rows_int6": 410727,
+    "rows_int8": 10360,
+    "row_fraction_int4": 0.5402177236198462,
+    "row_fraction_int6": 0.4484702568134172,
+    "int4_payload_bytes": 544595456.0,
+    "int4_scale_bytes": 17018608.0,
+    "int6_payload_bytes": 609619968.0,
+    "int6_scale_bytes": 12700416.0,
+    "int8_payload_bytes": 15565824.0,
+    "int8_scale_bytes": 41440.0,
+    "weights_gb": 1.199541712,
+    "index_map_bitmask_bytes": 186876.0,
+    "index_map_compact_bytes": 186876.0,
+    "index_map_uint32_bytes": 3300352.0,
+    "bytes_gb": 1.199728588,
+    "bytes_gb_explicit_index": 1.202842064,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 57269,
+      "rows_int6": 3746,
+      "rows_int8": 425,
+      "bytes": 134442084.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 24281,
+      "rows_int6": 341357,
+      "rows_int8": 4922,
+      "bytes": 570988456.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 70167,
+      "rows_int6": 47963,
+      "rows_int8": 4750,
+      "bytes": 81993352.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 94930,
+      "rows_int6": 17657,
+      "rows_int8": 53,
+      "bytes": 149680692.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 248106,
+      "rows_int6": 4,
+      "rows_int8": 210,
+      "bytes": 262437128.0
+     }
+    }
+   },
+   "estimator": "energy",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 494753,
+   "rows_int6": 410727,
+   "rows_int8": 10360,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.5402177236198462,
+   "predicted_incremental_loss": 182.00215265339045,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.2,
+   "hull_segments_taken": 1390600,
+   "hull_segments_total": 1820638,
+   "hull_target_saving_bytes": 721704640.0,
+   "hull_actual_saving_bytes": 721705008.0,
+   "gain_gb": 0.7215181320000001,
+   "gain_ms": 0.8399512596041911,
+   "bytes_saved_per_token": 721518132.0000001,
+   "implied_ms": 0.8399512596041911,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.03384973730108398,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "fisher_3lvl_1440": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.025699101388454437,
+   "kl_p99": 0.17316623032093048,
+   "kl_max": 1.071185827255249,
+   "top1_agreement": 0.933579335793358,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.0983784665040863,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 33,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of of the France, along the the Seine River. It serves as the primary hub for the country's political, administrative, and economic activities.\n2. **Historical Significance:** Paris has been the center of French power and culture for centuries. It was established by the Vikings in the 9th century ("
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 29,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by out.\n\nThe Fibonacci sequence is defined recursively as follows:\n\nF(0) = 0\nF(1) = 1\nF(n) = F(n-1) + F(n-2) for n >= 2\n\nSo, for example, the first few Fibonacci numbers are:\n\n0, 1"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths scattering more efficiently than longer red wavelengths.\nThis scattered blue light reaches our eyes from all directions, making the sky look uniformly blue during the day.\nOur eyes are especially sensitive to this scattered blue light, so we perceive the sky as blue rather than the other colors.\nThe sky looks blue because air molecules scatter sunlight, with blue wavelengths scattering more than red ones.\nThis scattered blue"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.439759948,
+   "bytes_gb_explicit_index": 1.443205044,
+   "weights_gb": 1.439541812,
+   "index_map_bitmask_bytes": 218136.0,
+   "index_map_compact_bytes": 218136.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 335028,
+    "rows_int6": 292279,
+    "rows_int8": 288533,
+    "row_fraction_int4": 0.3658149895178197,
+    "row_fraction_int6": 0.3191376222921034,
+    "int4_payload_bytes": 343842560.0,
+    "int4_scale_bytes": 10745080.0,
+    "int6_payload_bytes": 467514240.0,
+    "int6_scale_bytes": 9739880.0,
+    "int8_payload_bytes": 606545920.0,
+    "int8_scale_bytes": 1154132.0,
+    "weights_gb": 1.439541812,
+    "index_map_bitmask_bytes": 218136.0,
+    "index_map_compact_bytes": 218136.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.439759948,
+    "bytes_gb_explicit_index": 1.443205044,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 593,
+      "rows_int6": 13201,
+      "rows_int8": 47646,
+      "bytes": 237999352.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 66229,
+      "rows_int6": 203485,
+      "rows_int8": 100846,
+      "bytes": 595938296.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 1552,
+      "rows_int6": 25892,
+      "rows_int8": 95436,
+      "bytes": 115096528.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 20089,
+      "rows_int6": 48981,
+      "rows_int8": 43570,
+      "bytes": 226882216.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 246565,
+      "rows_int6": 720,
+      "rows_int8": 1035,
+      "bytes": 263625420.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 335028,
+   "rows_int6": 292279,
+   "rows_int8": 288533,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.3658149895178197,
+   "predicted_incremental_loss": 9.537142261171162e-05,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.44,
+   "hull_segments_taken": 958732,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 481704640.0,
+   "hull_actual_saving_bytes": 481704908.0,
+   "gain_gb": 0.481486772,
+   "gain_ms": 0.5605201071012805,
+   "bytes_saved_per_token": 481486772.0,
+   "implied_ms": 0.5605201071012805,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.010402088235665241,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_3lvl_1400": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.02078629657626152,
+   "kl_p99": 0.22524867951869965,
+   "kl_max": 0.4012901186943054,
+   "top1_agreement": 0.9298892988929889,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1066837381172885,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\n**The** **capital** **of** **France** **is** **Paris.**\n\n**Reasoning:**\n\n1. **Geographical and political context** \u2013 France is a sovereign nation in Western Europe. Its central government, including the President, the Parliament, and major ministries, is located in the city that serves as the political and administrative hub of the country.\n\n2. **Historical development** \u2013 Paris has been the seat of the French monarchy since the"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 9,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo solve this problem, we need to implement an iterative function to calculate the n-th Fibonacci number. The Fibonacci sequence is defined as:\n- F(0) = 0\n- F(1) = 1\n- F(n) = F(n-1) + F(n-2) for n > 1\nWe can use a loop to iteratively calculate the Fibonacci numbers. Here is the the implementation:\n```python\ndef fibonacci(n):"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths being scattered more than longer red wavelengths.\nThis scattered light reaches our eyes from all directions, making the sky look blue.\nThe effect is strongest when the sun is high, so the daytime sky is usually blue.\n.\n\nThree sentences, as requested.\n\nThe sky appears blue because air molecules scatter sunlight, and shorter blue wavelengths scatter more than longer red wavelengths.\nThis scattered light"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.399762104,
+   "bytes_gb_explicit_index": 1.403204828,
+   "weights_gb": 1.399541596,
+   "index_map_bitmask_bytes": 220508.0,
+   "index_map_compact_bytes": 220508.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 363179,
+    "rows_int6": 317018,
+    "rows_int8": 235643,
+    "row_fraction_int4": 0.396552891334731,
+    "row_fraction_int6": 0.34614998252969953,
+    "int4_payload_bytes": 372739072.0,
+    "int4_scale_bytes": 11648096.0,
+    "int6_payload_bytes": 505258752.0,
+    "int6_scale_bytes": 10526224.0,
+    "int8_payload_bytes": 498426880.0,
+    "int8_scale_bytes": 942572.0,
+    "weights_gb": 1.399541596,
+    "index_map_bitmask_bytes": 220508.0,
+    "index_map_compact_bytes": 220508.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.399762104,
+    "bytes_gb_explicit_index": 1.403204828,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 679,
+      "rows_int6": 17008,
+      "rows_int8": 43753,
+      "bytes": 234158436.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 87829,
+      "rows_int6": 210314,
+      "rows_int8": 72417,
+      "bytes": 571119460.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 2192,
+      "rows_int6": 37690,
+      "rows_int8": 82998,
+      "bytes": 111377480.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 25742,
+      "rows_int6": 51355,
+      "rows_int8": 35543,
+      "bytes": 219398716.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 246737,
+      "rows_int6": 651,
+      "rows_int8": 932,
+      "bytes": 263487504.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 363179,
+   "rows_int6": 317018,
+   "rows_int8": 235643,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.396552891334731,
+   "predicted_incremental_loss": 0.00016943771620807105,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.4,
+   "hull_segments_taken": 1039693,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 521704640.0,
+   "hull_actual_saving_bytes": 521705124.0,
+   "gain_gb": 0.5214846160000002,
+   "gain_ms": 0.607083371362049,
+   "bytes_saved_per_token": 521484616.0000002,
+   "implied_ms": 0.607083371362049,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.0020968166224630824,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_3lvl_1360": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.020026827231049538,
+   "kl_p99": 0.14378753304481506,
+   "kl_max": 0.24860090017318726,
+   "top1_agreement": 0.922509225092251,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1042076054534349,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\n**The** capital of France is **Paris**.\n\n**Reasoning:**\n1. **Historical and political significance**: Paris has been the center of French political power for centuries. The royal residences, such as the Louvre and the Tuileries, were located in Paris, and the central government, including the President and the Parliament, operate from the city.\n2. **Cultural and economic hub**: Paris is the leading city in France in terms of population"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 0,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": "\n\n\nTo solve the expression **17 * 23 + 144 / 12** step by step, we need to follow the order of operations, which is parentheses, exponents, multiplication and division (from left to right), and addition and subtraction (from left to right).\n\n1. First, we perform the multiplication:\n   17 * 23 = 391\n\n2. Next, we perform the division"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 24,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence is defined as:\n- F(0) = 0\n- F(1) = 1\n- F(n) = F(n-1) + F(n-2) for n > 1\n\nSo:\n- F(0) = 0\n- F(1) = 1\n- F("
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 25,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red. This effect, called Rayleigh scattering, makes the sky look blue when we look at it away from the sun. The exact shade can vary with time of day and particles in the air..\n\nThree sentences, good. Need to make sure each sentence is a sentence and not fragment. Let me craft three sentences.\n\nSentence "
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.359763868,
+   "bytes_gb_explicit_index": 1.363205308,
+   "weights_gb": 1.359542076,
+   "index_map_bitmask_bytes": 221792.0,
+   "index_map_compact_bytes": 221792.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 394445,
+    "rows_int6": 336548,
+    "rows_int8": 184847,
+    "row_fraction_int4": 0.4306920422781272,
+    "row_fraction_int6": 0.3674746680642907,
+    "int4_payload_bytes": 404880384.0,
+    "int4_scale_bytes": 12652512.0,
+    "int6_payload_bytes": 532968960.0,
+    "int6_scale_bytes": 11103520.0,
+    "int8_payload_bytes": 397197312.0,
+    "int8_scale_bytes": 739388.0,
+    "weights_gb": 1.359542076,
+    "index_map_bitmask_bytes": 221792.0,
+    "index_map_compact_bytes": 221792.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.359763868,
+    "bytes_gb_explicit_index": 1.363205308,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 828,
+      "rows_int6": 22154,
+      "rows_int8": 38458,
+      "bytes": 228901480.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 111909,
+      "rows_int6": 208544,
+      "rows_int8": 50107,
+      "bytes": 547992460.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 3012,
+      "rows_int6": 52733,
+      "rows_int8": 67135,
+      "bytes": 107292028.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 31802,
+      "rows_int6": 52542,
+      "rows_int8": 28296,
+      "bytes": 211988192.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 246894,
+      "rows_int6": 575,
+      "rows_int8": 851,
+      "bytes": 263367916.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 394445,
+   "rows_int6": 336548,
+   "rows_int8": 184847,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.4306920422781272,
+   "predicted_incremental_loss": 0.00028313339054344326,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.36,
+   "hull_segments_taken": 1121651,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 561704640.0,
+   "hull_actual_saving_bytes": 561704644.0,
+   "gain_gb": 0.5614828520000001,
+   "gain_ms": 0.6536470919674041,
+   "bytes_saved_per_token": 561482852.0000001,
+   "implied_ms": 0.6536470919674041,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.004572949286316685,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_3lvl_1320": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.022853758186101913,
+   "kl_p99": 0.2131451517343521,
+   "kl_max": 0.2554222047328949,
+   "top1_agreement": 0.9446494464944649,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1184697731834496,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 0,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": "\n================\nTo solve the expression `17 * 23 + 144 / 12` step by step, we need to follow the order of operations, which is multiplication and division before addition and subtraction.\n\n1. First, we perform the multiplication: `17 * 23 = 391`.\n2. Next, we perform the division: `144 / 12 = 12`.\n3."
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nHere's a Python function that returns the n-th Fibonacci number iteratively:\n\n**Answer:**\n\n\n```python\ndef fibonacci(n):\n    if n <= 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        a, b = 0, 1\n        for _ in range(2, n + 1"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter blue wavelengths being scattered more than longer red wavelengths.\nThis scattered blue light reaches our eyes from all directions, making the sky look blue during the day.\nThe effect is strongest when the sun is high, and it changes at sunrise and sunset when the light travels through more atmosphere.\n\nThree sentences:\n\nSunlight entering Earth's atmosphere is scattered by tiny gas molecules, and this Rayleigh scattering happens"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.3197662,
+   "bytes_gb_explicit_index": 1.323205156,
+   "weights_gb": 1.319541924,
+   "index_map_bitmask_bytes": 224276.0,
+   "index_map_compact_bytes": 224276.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 429418,
+    "rows_int6": 348433,
+    "rows_int8": 137989,
+    "row_fraction_int4": 0.46887884346610764,
+    "row_fraction_int6": 0.3804518256464011,
+    "int4_payload_bytes": 441055744.0,
+    "int4_scale_bytes": 13782992.0,
+    "int6_payload_bytes": 548226048.0,
+    "int6_scale_bytes": 11421376.0,
+    "int8_payload_bytes": 304503808.0,
+    "int8_scale_bytes": 551956.0,
+    "weights_gb": 1.319541924,
+    "index_map_bitmask_bytes": 224276.0,
+    "index_map_compact_bytes": 224276.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.3197662,
+    "bytes_gb_explicit_index": 1.323205156,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 1147,
+      "rows_int6": 28680,
+      "rows_int8": 31613,
+      "bytes": 221976244.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 138464,
+      "rows_int6": 198545,
+      "rows_int8": 33551,
+      "bytes": 526383196.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 4380,
+      "rows_int6": 68642,
+      "rows_int8": 49858,
+      "bytes": 103103608.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 38396,
+      "rows_int6": 52036,
+      "rows_int8": 22208,
+      "bytes": 204825632.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247031,
+      "rows_int6": 530,
+      "rows_int8": 759,
+      "bytes": 263253244.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 429418,
+   "rows_int6": 348433,
+   "rows_int8": 137989,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.46887884346610764,
+   "predicted_incremental_loss": 0.0004533233222848997,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.32,
+   "hull_segments_taken": 1203329,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 601704640.0,
+   "hull_actual_saving_bytes": 601704796.0,
+   "gain_gb": 0.6014805200000002,
+   "gain_ms": 0.7002101513387662,
+   "bytes_saved_per_token": 601480520.0000002,
+   "implied_ms": 0.7002101513387662,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.009689218443698078,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "fisher_3lvl_1280": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.022551652044057846,
+   "kl_p99": 0.15021196007728577,
+   "kl_max": 0.6107702255249023,
+   "top1_agreement": 0.948339483394834,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.0919862303786612,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris.\n\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\n\\n\n\n```python\\n\\ndef fib(n):\\n    a, b = 0, 1\\n    for i in range(n):\\n        a, b = b, a + b\\n    return a\\n```\n\n\\n\\n\n\nThis function uses two variables `a` and `b` to store the previous two Fibonacci numbers. In each iteration of the loop, we update `a"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 30,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This effect, called Rayleigh scattering, makes the sky look blue when we look at it away from the sun. The exact shade can vary with time of day and conditions in the air..\n\nThree sentences:\n\nSunlight reaching Earth passes through the atmosphere, where gas molecules scatter shorter wavelengths like blue and violet more efficiently than longer"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.27976748,
+   "bytes_gb_explicit_index": 1.28320506,
+   "weights_gb": 1.279541828,
+   "index_map_bitmask_bytes": 225652.0,
+   "index_map_compact_bytes": 225652.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 468979,
+    "rows_int6": 348984,
+    "rows_int8": 97877,
+    "row_fraction_int4": 0.5120752533193571,
+    "row_fraction_int6": 0.38105345911949684,
+    "int4_payload_bytes": 482551040.0,
+    "int4_scale_bytes": 15079720.0,
+    "int6_payload_bytes": 547077504.0,
+    "int6_scale_bytes": 11397448.0,
+    "int8_payload_bytes": 223044608.0,
+    "int8_scale_bytes": 391508.0,
+    "weights_gb": 1.279541828,
+    "index_map_bitmask_bytes": 225652.0,
+    "index_map_compact_bytes": 225652.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.27976748,
+    "bytes_gb_explicit_index": 1.28320506,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 1914,
+      "rows_int6": 35399,
+      "rows_int8": 24127,
+      "bytes": 213974332.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 167609,
+      "rows_int6": 181443,
+      "rows_int8": 21508,
+      "bytes": 505632144.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 6524,
+      "rows_int6": 81895,
+      "rows_int8": 34461,
+      "bytes": 99221444.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 45786,
+      "rows_int6": 49777,
+      "rows_int8": 17077,
+      "bytes": 197546164.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247146,
+      "rows_int6": 470,
+      "rows_int8": 704,
+      "bytes": 263167744.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 468979,
+   "rows_int6": 348984,
+   "rows_int8": 97877,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.5120752533193571,
+   "predicted_incremental_loss": 0.0007036248891976728,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.28,
+   "hull_segments_taken": 1282730,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 641704640.0,
+   "hull_actual_saving_bytes": 641704892.0,
+   "gain_gb": 0.64147924,
+   "gain_ms": 0.7467744353899883,
+   "bytes_saved_per_token": 641479240.0,
+   "implied_ms": 0.7467744353899883,
+   "gain_class": "large",
+   "kl_ok": true,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.016794324361090407,
+   "greedy_ok": true,
+   "pass": true
+  },
+  "fisher_3lvl_1240": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.027097053825855255,
+   "kl_p99": 0.2671710252761841,
+   "kl_max": 0.6393521428108215,
+   "top1_agreement": 0.9188191881918819,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.121454485228141,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 0,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": "\n\n\nLet\u2019s solve this step by step:\n\nWe are asked to evaluate:  \n**17 \u00d7 23 + 144 \u00f7 12**\n\nAccording to the order of operations (PEMDAS/BODMAS), we must perform **multiplication and division before addition**.\n\n---\n\n### **Step 1: Perform multiplication and division first**\n\nFirst, compute **17 \u00d7 23**:\n\n17 \u00d7 2"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iteratively.\n\nWe can use a loop to compute the Fibonacci numbers iter"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 10,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\n\nThis scattered blue light reaches our eyes from all directions, making the sky look blue when we look up.\n\nAt sunset, the path through the atmosphere is longer, so more scattering happens, leaving mostly red and orange light.\n\nThe sky appears blue because sunlight is scattered by air molecules, with shorter wavelengths like blue being scattered more than longer"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.239769204,
+   "bytes_gb_explicit_index": 1.243205268,
+   "weights_gb": 1.239542036,
+   "index_map_bitmask_bytes": 227168.0,
+   "index_map_compact_bytes": 227168.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 514023,
+    "rows_int6": 335442,
+    "rows_int8": 66375,
+    "row_fraction_int4": 0.5612585167714885,
+    "row_fraction_int6": 0.36626703354297696,
+    "int4_payload_bytes": 530668288.0,
+    "int4_scale_bytes": 16583384.0,
+    "int6_payload_bytes": 525510144.0,
+    "int6_scale_bytes": 10948128.0,
+    "int8_payload_bytes": 155566592.0,
+    "int8_scale_bytes": 265500.0,
+    "weights_gb": 1.239542036,
+    "index_map_bitmask_bytes": 227168.0,
+    "index_map_compact_bytes": 227168.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.239769204,
+    "bytes_gb_explicit_index": 1.243205268,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 3549,
+      "rows_int6": 41085,
+      "rows_int8": 16806,
+      "bytes": 205242648.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 199184,
+      "rows_int6": 158297,
+      "rows_int8": 13079,
+      "bytes": 485386108.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 10001,
+      "rows_int6": 90035,
+      "rows_int8": 22844,
+      "bytes": 95690248.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 54037,
+      "rows_int6": 45595,
+      "rows_int8": 13008,
+      "bytes": 190141504.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247252,
+      "rows_int6": 430,
+      "rows_int8": 638,
+      "bytes": 263081528.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 514023,
+   "rows_int6": 335442,
+   "rows_int8": 66375,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.5612585167714885,
+   "predicted_incremental_loss": 0.0010718295051734387,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.24,
+   "hull_segments_taken": 1358874,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 681704640.0,
+   "hull_actual_saving_bytes": 681704684.0,
+   "gain_gb": 0.6814775160000002,
+   "gain_ms": 0.7933382025611179,
+   "bytes_saved_per_token": 681477516.0000001,
+   "implied_ms": 0.7933382025611179,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": false,
+   "nll_change_vs_dense_int8": 0.012673930488389384,
+   "greedy_ok": true,
+   "pass": false
+  },
+  "fisher_3lvl_1200": {
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.027985068038105965,
+   "kl_p99": 0.20004457235336304,
+   "kl_max": 1.0650545358657837,
+   "top1_agreement": 0.9372693726937269,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.103212433987438,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 0,
+     "ref_hit": false,
+     "q_hit": false,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": "\n\n\nLet\u2019s solve this step by step:\n\nWe are asked to evaluate:  \n**17 \u00d7 23 + 144 \u00f7 12**\n\nAccording to the order of operations (PEMDAS/BODMAS), we must perform multiplication and division before addition.\n\n---\n\n**Step 1: Perform multiplication**  \n17 \u00d7 23 = 391\n\n---\n\n**Step 2: Perform division**  \n"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\n\\n\",\n      \"We can use a loop to calculate the Fibonacci numbers iteratively.\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\nWe can use a loop to calculate the Fibonacci numbers iteratively.\n\nWe can use a loop to"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 25,
+     "ref_hit": true,
+     "q_hit": true,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\nThis scattered blue light reaches our eyes from all directions making the sky look blue when we look up.\nThe effect is strongest when the sun is high and the air is clear and so the blue is most vivid in midday.\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue"
+    }
+   ],
+   "greedy_checked": 3,
+   "bytes_gb": 1.199770184,
+   "bytes_gb_explicit_index": 1.203204984,
+   "weights_gb": 1.199541752,
+   "index_map_bitmask_bytes": 228432.0,
+   "index_map_compact_bytes": 228432.0,
+   "index_map_uint32_bytes": 3663232.0,
+   "accounting": {
+    "rows_total": 915840,
+    "rows_int4": 565325,
+    "rows_int6": 307349,
+    "rows_int8": 43166,
+    "row_fraction_int4": 0.6172748515024459,
+    "row_fraction_int6": 0.33559246156533895,
+    "int4_payload_bytes": 585891584.0,
+    "int4_scale_bytes": 18309112.0,
+    "int6_payload_bytes": 482021760.0,
+    "int6_scale_bytes": 10042120.0,
+    "int8_payload_bytes": 103104512.0,
+    "int8_scale_bytes": 172664.0,
+    "weights_gb": 1.199541752,
+    "index_map_bitmask_bytes": 228432.0,
+    "index_map_compact_bytes": 228432.0,
+    "index_map_uint32_bytes": 3663232.0,
+    "bytes_gb": 1.199770184,
+    "bytes_gb_explicit_index": 1.203204984,
+    "by_kind": {
+     "out_proj": {
+      "rows": 61440,
+      "rows_int4": 6441,
+      "rows_int6": 44260,
+      "rows_int8": 10739,
+      "bytes": 196432652.0
+     },
+     "in_proj": {
+      "rows": 370560,
+      "rows_int4": 231993,
+      "rows_int6": 131236,
+      "rows_int8": 7331,
+      "bytes": 465805868.0
+     },
+     "shared_expert": {
+      "rows": 122880,
+      "rows_int4": 16453,
+      "rows_int6": 91586,
+      "rows_int8": 14841,
+      "bytes": 92010916.0
+     },
+     "qkvo": {
+      "rows": 112640,
+      "rows_int4": 63098,
+      "rows_int6": 39875,
+      "rows_int8": 9667,
+      "bytes": 182280044.0
+     },
+     "lm_head": {
+      "rows": 248320,
+      "rows_int4": 247340,
+      "rows_int6": 392,
+      "rows_int8": 588,
+      "bytes": 263012272.0
+     }
+    }
+   },
+   "estimator": "fisher",
+   "budget_row_fraction": 0.0,
+   "rows_int4": 565325,
+   "rows_int6": 307349,
+   "rows_int8": 43166,
+   "rows_total": 915840,
+   "actual_row_fraction": 0.6172748515024459,
+   "predicted_incremental_loss": 0.0016157212700192937,
+   "budget_kind": "three_level_hull_bytes",
+   "target_bytes_gb": 1.2,
+   "hull_segments_taken": 1432738,
+   "hull_segments_total": 1820635,
+   "hull_target_saving_bytes": 721704640.0,
+   "hull_actual_saving_bytes": 721704968.0,
+   "gain_gb": 0.7214765360000002,
+   "gain_ms": 0.8399028358556463,
+   "bytes_saved_per_token": 721476536.0000001,
+   "implied_ms": 0.8399028358556463,
+   "gain_class": "large",
+   "kl_ok": false,
+   "nll_ok": true,
+   "nll_change_vs_dense_int8": -0.005568120752313499,
+   "greedy_ok": true,
+   "pass": false
+  }
+ },
+ "dense_int8_kl": 0.01757892034947872,
+ "dense_int8_nll": 1.1087805547397516,
+ "dense_int8_bytes_gb": 1.92124672,
+ "dense_int6": {
+  "kl_mean": 0.019324757158756256,
+  "top1_agreement": 0.9520295202952029,
+  "nll_ref": 1.1041578595488715,
+  "nll_q": 1.1137622678411843,
+  "nll_change_vs_ref": 0.009604408292312794,
+  "kl_ok": true,
+  "nll_ok": true,
+  "greedy_ok": true,
+  "pass": true,
+  "bytes_gb": 1.46814976,
+  "bytes_saved_gb": 0.4530969600000001,
+  "implied_ms_at_859_gbps": 0.5274702677532015,
+  "gain_class": "large"
+ },
+ "best_pass": "fisher_3lvl_1280",
+ "largest_budget_pass": {
+  "tag": "fisher_3lvl_1280",
+  "estimator": "fisher",
+  "budget_kind": "three_level_hull_bytes",
+  "budget_row_fraction": 0.0,
+  "target_bytes_gb": 1.28,
+  "actual_row_fraction": 0.5120752533193571,
+  "rows_int4": 468979,
+  "rows_int6": 348984,
+  "rows_int8": 97877,
+  "bytes_gb": 1.27976748,
+  "bytes_saved_gb": 0.64147924,
+  "bytes_saved_per_token": 641479240.0,
+  "implied_ms_at_859_gbps": 0.7467744353899883,
+  "gain_class": "large",
+  "kl_mean": 0.022551652044057846,
+  "kl_limit": 0.026368380524218082,
+  "nll_change_vs_ref": -0.012171629170210307,
+  "greedy_ok": true
+ },
+ "largest_saving_pass": {
+  "tag": "fisher_3lvl_1280",
+  "estimator": "fisher",
+  "budget_kind": "three_level_hull_bytes",
+  "budget_row_fraction": 0.0,
+  "target_bytes_gb": 1.28,
+  "actual_row_fraction": 0.5120752533193571,
+  "rows_int4": 468979,
+  "rows_int6": 348984,
+  "rows_int8": 97877,
+  "bytes_gb": 1.27976748,
+  "bytes_saved_gb": 0.64147924,
+  "bytes_saved_per_token": 641479240.0,
+  "implied_ms_at_859_gbps": 0.7467744353899883,
+  "gain_class": "large",
+  "kl_mean": 0.022551652044057846,
+  "kl_limit": 0.026368380524218082,
+  "nll_change_vs_ref": -0.012171629170210307,
+  "greedy_ok": true
+ },
+ "gain_class_of_best_pass": "large",
+ "bytes_saved_per_token_of_best_pass": 641479240.0,
+ "implied_ms_of_best_pass": 0.7467744353899883,
+ "surrogate_validity": {
+  "energy": {
+   "budgets": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "predicted_incremental_loss": [
+    3.937188468969345,
+    63.808253235274044,
+    432.2604155784678
+   ],
+   "measured_kl": [
+    0.024551257491111755,
+    0.0374966636300087,
+    0.0440848171710968
+   ],
+   "predicted_order": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "measured_order": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "ranks_budgets_correctly": true,
+   "spearman": 1.0,
+   "predicted_ratio_to_75": [
+    0.00910837154427024,
+    0.1476153053475492,
+    1.0
+   ],
+   "measured_kl_ratio_to_75": [
+    0.5569095907969019,
+    0.850557312838138,
+    1.0
+   ],
+   "measured_delta_kl_ratio_to_75": [
+    0.2630485279768549,
+    0.7514457410958139,
+    1.0
+   ]
+  },
+  "fisher": {
+   "budgets": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "predicted_incremental_loss": [
+    1.522503111547522e-10,
+    0.0002730407007250172,
+    0.0021800430226542136
+   ],
+   "measured_kl": [
+    0.0183654073625803,
+    0.02296542003750801,
+    0.027394181117415428
+   ],
+   "predicted_order": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "measured_order": [
+    0.25,
+    0.5,
+    0.75
+   ],
+   "ranks_budgets_correctly": true,
+   "spearman": 1.0,
+   "predicted_ratio_to_75": [
+    6.983821400432119e-08,
+    0.12524555611411226,
+    1.0
+   ],
+   "measured_kl_ratio_to_75": [
+    0.6704127158926015,
+    0.8383320508495908,
+    1.0
+   ],
+   "measured_delta_kl_ratio_to_75": [
+    0.08012899827081287,
+    0.5487882406166169,
+    1.0
+   ]
+  }
+ },
+ "consumer_sketch": {
+  "layout": "each matrix is split into contiguous int4, int6 and int8 row blocks, preserving original relative row order inside each block; scales are per-128 fp16 for int4/int6 and per-row fp32 for int8",
+  "permutation": "the output permutation can be folded into the next linear columns offline; where not folded, the inverse map scatters the blocks back to the original row order",
+  "index_map": "a compact block-label map per mixed matrix suffices (1 bit per row for two modes, 2 bits per row for three modes) because relative order is preserved inside each block: destination positions are prefix counts of labels; explicit uint32 map is N*4 bytes",
+  "lm_head_argmax": "the winning concatenated row is mapped to its token id by selecting the corresponding k-th label; no full permutation needs to be read",
+  "lean_theorem": "STCQuant.MixAlloc.row_split_gemv (reuses DecodeFusion.stacked_gemv)",
+  "byte_formulas": {
+   "int4_row_bytes": "K*4.125/8 = K/2 + K/64 for K divisible by 128 (fp16 scale per 128)",
+   "int6_row_bytes": "K*6.125/8 = 3K/4 + K/64 for K divisible by 128 (fp16 scale per 128)",
+   "int8_row_bytes": "K + 4 (per-row fp32 scale)",
+   "compact_index_map_bytes": "ceil(N*bits/8), bits=1 for two modes, 2 for three",
+   "explicit_index_map_bytes": "4*N per mixed matrix"
+  }
+ },
+ "theory": {
+  "module": "STCQuant/MixAlloc.lean",
+  "hypothesis": "second-order KL is 1/2 e^T F e and becomes additive over row units only if cross-unit Fisher terms vanish; all allocation theorems are conditional on the sum_u s_u D_u(b_u) surrogate",
+  "equal_savings": "prefix_min_sum / equal_savings_optimal / exchange_step",
+  "unequal_costs": "fractional_greedy_optimal; integer_opt_le_lp_add_max: OPT_int <= OPT_LP + (1-f) d_j <= OPT_LP + max_i d_i",
+  "robustness": "robust_equal_savings: incremental loss <= r^2 times optimal when 1/r <= shat/s <= r; waterfill_regret_le_r_sq reuses WeightMisspecification",
+  "multiple_choice": "supporting_line_optimal and supporting_line_support_on_hull: LP uses the exposed lower convex hull of each unit's (bytes,loss) points; multichoice_rounding_gap: integer optimum within one hull-edge loss; multichoice_robust_loss: total loss <= r^2 times optimal for any finite mode set; fractional_greedy_optimal applies to sorted hull segments"
+ },
+ "measured": [
+  "two per-row sensitivity estimators on disjoint calibration sequences",
+  "top-10% sensitivity concentration overall and by module kind",
+  "same-run dense int8 and dense int6 controls, bf16 reference, mixed int4/int8 oracle runs at 25%, 50% and 75% dense rows on int4, and three-level {int4,int6,int8} lower-hull-segment runs below int6 bytes for both estimators",
+  "KL, p99/max KL, top-1, NLL, greedy first divergence and keyword hits at each point",
+  "surrogate predicted incremental loss versus measured KL budget ordering",
+  "exact byte accounting including scales and compact/explicit index maps"
+ ],
+ "open": [
+  "fake-quantized weights; activations and KV unchanged",
+  "no mixed int4/int8 GEMV kernel was written or timed; ms is bytes at 859 GB/s",
+  "greedy keyword hits are the gate proxy used in bench_int4clip_oracle.py",
+  "Fisher output gradients come from streamed matching BF16 reference layers with selected dense linears overwritten by the exact STCQuant tensors",
+  "the surrogate is conditional and does not certify out-of-calibration KL"
+ ],
+ "largest_two_level_budget_pass": {
+  "tag": "fisher_50",
+  "estimator": "fisher",
+  "budget_kind": "two_level_row_fraction",
+  "budget_row_fraction": 0.5,
+  "target_bytes_gb": null,
+  "actual_row_fraction": 0.5,
+  "rows_int4": 457920,
+  "rows_int6": 0,
+  "rows_int8": 457920,
+  "bytes_gb": 1.471459516,
+  "bytes_saved_gb": 0.44978720400000016,
+  "bytes_saved_per_token": 449787204.0000002,
+  "implied_ms_at_859_gbps": 0.5236172339930153,
+  "gain_class": "large",
+  "kl_mean": 0.02296542003750801,
+  "kl_limit": 0.026368380524218082,
+  "nll_change_vs_ref": 0.0004876478131845552,
+  "greedy_ok": true
+ },
+ "largest_saving_gb_of_best_pass": 0.64147924,
+ "three_level_budget_policy": "all targets [1.44, 1.4, 1.36, 1.32, 1.28, 1.24, 1.2] GB tested for both estimators; each target is the byte saving required from the int8 baseline, allocated by the lower-hull segment ratio-greedy prefix",
+ "surrogate_validity_3level": {
+  "energy": {
+   "budgets_gb": [
+    1.44,
+    1.4,
+    1.36,
+    1.32,
+    1.28,
+    1.24,
+    1.2
+   ],
+   "actual_bytes_gb": [
+    1.439742216,
+    1.399741852,
+    1.35974064,
+    1.319740528,
+    1.279737424,
+    1.239733944,
+    1.199728588
+   ],
+   "predicted_incremental_loss": [
+    17.72468541004513,
+    25.944836386651566,
+    37.529726432508035,
+    53.838334862119616,
+    78.21638286680366,
+    117.92552677415426,
+    182.00215265339045
+   ],
+   "measured_kl": [
+    0.02604529820382595,
+    0.031024746596813202,
+    0.03448782116174698,
+    0.034354034811258316,
+    0.042125605046749115,
+    0.03638796508312225,
+    0.04769029840826988
+   ],
+   "predicted_order": [
+    1.44,
+    1.4,
+    1.36,
+    1.32,
+    1.28,
+    1.24,
+    1.2
+   ],
+   "measured_order": [
+    1.44,
+    1.4,
+    1.32,
+    1.36,
+    1.24,
+    1.28,
+    1.2
+   ],
+   "ranks_budgets_correctly": false,
+   "spearman": 0.9285714285714286
+  },
+  "fisher": {
+   "budgets_gb": [
+    1.44,
+    1.4,
+    1.36,
+    1.32,
+    1.28,
+    1.24,
+    1.2
+   ],
+   "actual_bytes_gb": [
+    1.439759948,
+    1.399762104,
+    1.359763868,
+    1.3197662,
+    1.27976748,
+    1.239769204,
+    1.199770184
+   ],
+   "predicted_incremental_loss": [
+    9.537142261171162e-05,
+    0.00016943771620807105,
+    0.00028313339054344326,
+    0.0004533233222848997,
+    0.0007036248891976728,
+    0.0010718295051734387,
+    0.0016157212700192937
+   ],
+   "measured_kl": [
+    0.025699101388454437,
+    0.02078629657626152,
+    0.020026827231049538,
+    0.022853758186101913,
+    0.022551652044057846,
+    0.027097053825855255,
+    0.027985068038105965
+   ],
+   "predicted_order": [
+    1.44,
+    1.4,
+    1.36,
+    1.32,
+    1.28,
+    1.24,
+    1.2
+   ],
+   "measured_order": [
+    1.36,
+    1.4,
+    1.28,
+    1.32,
+    1.44,
+    1.24,
+    1.2
+   ],
+   "ranks_budgets_correctly": false,
+   "spearman": 0.5714285714285714
+  }
+ },
+ "budget_selection": {
+  "energy": {
+   "0.25": {
+    "tag": "energy_25",
+    "predicted_incremental_loss": 3.937188468969345,
+    "measured_kl": 0.024551257491111755,
+    "kl_delta_vs_dense_int8": 0.006972337141633034
+   },
+   "0.5": {
+    "tag": "energy_50",
+    "predicted_incremental_loss": 63.808253235274044,
+    "measured_kl": 0.0374966636300087,
+    "kl_delta_vs_dense_int8": 0.019917743280529976
+   },
+   "0.75": {
+    "tag": "energy_75",
+    "predicted_incremental_loss": 432.2604155784678,
+    "measured_kl": 0.0440848171710968,
+    "kl_delta_vs_dense_int8": 0.02650589682161808
+   }
+  },
+  "fisher": {
+   "0.25": {
+    "tag": "fisher_25",
+    "predicted_incremental_loss": 1.522503111547522e-10,
+    "measured_kl": 0.0183654073625803,
+    "kl_delta_vs_dense_int8": 0.0007864870131015778
+   },
+   "0.5": {
+    "tag": "fisher_50",
+    "predicted_incremental_loss": 0.0002730407007250172,
+    "measured_kl": 0.02296542003750801,
+    "kl_delta_vs_dense_int8": 0.005386499688029289
+   },
+   "0.75": {
+    "tag": "fisher_75",
+    "predicted_incremental_loss": 0.0021800430226542136,
+    "measured_kl": 0.027394181117415428,
+    "kl_delta_vs_dense_int8": 0.009815260767936707
+   }
+  }
+ },
+ "budget_selection_3level": {
+  "energy": [
+   {
+    "tag": "energy_3lvl_1440",
+    "target_bytes_gb": 1.44,
+    "actual_bytes_gb": 1.439742216,
+    "predicted_incremental_loss": 17.72468541004513,
+    "measured_kl": 0.02604529820382595,
+    "hull_segments_taken": 896001
+   },
+   {
+    "tag": "energy_3lvl_1400",
+    "target_bytes_gb": 1.4,
+    "actual_bytes_gb": 1.399741852,
+    "predicted_incremental_loss": 25.944836386651566,
+    "measured_kl": 0.031024746596813202,
+    "hull_segments_taken": 977337
+   },
+   {
+    "tag": "energy_3lvl_1360",
+    "target_bytes_gb": 1.36,
+    "actual_bytes_gb": 1.35974064,
+    "predicted_incremental_loss": 37.529726432508035,
+    "measured_kl": 0.03448782116174698,
+    "hull_segments_taken": 1060223
+   },
+   {
+    "tag": "energy_3lvl_1320",
+    "target_bytes_gb": 1.32,
+    "actual_bytes_gb": 1.319740528,
+    "predicted_incremental_loss": 53.838334862119616,
+    "measured_kl": 0.034354034811258316,
+    "hull_segments_taken": 1143500
+   },
+   {
+    "tag": "energy_3lvl_1280",
+    "target_bytes_gb": 1.28,
+    "actual_bytes_gb": 1.279737424,
+    "predicted_incremental_loss": 78.21638286680366,
+    "measured_kl": 0.042125605046749115,
+    "hull_segments_taken": 1226568
+   },
+   {
+    "tag": "energy_3lvl_1240",
+    "target_bytes_gb": 1.24,
+    "actual_bytes_gb": 1.239733944,
+    "predicted_incremental_loss": 117.92552677415426,
+    "measured_kl": 0.03638796508312225,
+    "hull_segments_taken": 1309249
+   },
+   {
+    "tag": "energy_3lvl_1200",
+    "target_bytes_gb": 1.2,
+    "actual_bytes_gb": 1.199728588,
+    "predicted_incremental_loss": 182.00215265339045,
+    "measured_kl": 0.04769029840826988,
+    "hull_segments_taken": 1390600
+   }
+  ],
+  "fisher": [
+   {
+    "tag": "fisher_3lvl_1440",
+    "target_bytes_gb": 1.44,
+    "actual_bytes_gb": 1.439759948,
+    "predicted_incremental_loss": 9.537142261171162e-05,
+    "measured_kl": 0.025699101388454437,
+    "hull_segments_taken": 958732
+   },
+   {
+    "tag": "fisher_3lvl_1400",
+    "target_bytes_gb": 1.4,
+    "actual_bytes_gb": 1.399762104,
+    "predicted_incremental_loss": 0.00016943771620807105,
+    "measured_kl": 0.02078629657626152,
+    "hull_segments_taken": 1039693
+   },
+   {
+    "tag": "fisher_3lvl_1360",
+    "target_bytes_gb": 1.36,
+    "actual_bytes_gb": 1.359763868,
+    "predicted_incremental_loss": 0.00028313339054344326,
+    "measured_kl": 0.020026827231049538,
+    "hull_segments_taken": 1121651
+   },
+   {
+    "tag": "fisher_3lvl_1320",
+    "target_bytes_gb": 1.32,
+    "actual_bytes_gb": 1.3197662,
+    "predicted_incremental_loss": 0.0004533233222848997,
+    "measured_kl": 0.022853758186101913,
+    "hull_segments_taken": 1203329
+   },
+   {
+    "tag": "fisher_3lvl_1280",
+    "target_bytes_gb": 1.28,
+    "actual_bytes_gb": 1.27976748,
+    "predicted_incremental_loss": 0.0007036248891976728,
+    "measured_kl": 0.022551652044057846,
+    "hull_segments_taken": 1282730
+   },
+   {
+    "tag": "fisher_3lvl_1240",
+    "target_bytes_gb": 1.24,
+    "actual_bytes_gb": 1.239769204,
+    "predicted_incremental_loss": 0.0010718295051734387,
+    "measured_kl": 0.027097053825855255,
+    "hull_segments_taken": 1358874
+   },
+   {
+    "tag": "fisher_3lvl_1200",
+    "target_bytes_gb": 1.2,
+    "actual_bytes_gb": 1.199770184,
+    "predicted_incremental_loss": 0.0016157212700192937,
+    "measured_kl": 0.027985068038105965,
+    "hull_segments_taken": 1432738
+   }
+  ]
+ },
+ "needed_kernel": "mixed dense GEMV: contiguous int4 clipout rows (RHT-128, fp16 scale per 128) and/or int6 RHT-128 absmax rows (6.125 bw) and int8 rows (fp32 scale per row), plus a compact block-label map or folded output permutation"
+}

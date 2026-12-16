@@ -1,0 +1,100 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "protocol": "same-run bf16 reference; 271 teacher-forced tokens; 4 greedy prompts",
+ "variants": {
+  "int6": {
+   "bits": 6,
+   "levels": 31,
+   "weights_g": 1.9176,
+   "code_bytes_gb_per_row_scale": 1.4419,
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.04815325140953064,
+   "kl_p99": 0.3330763578414917,
+   "kl_max": 0.4410218596458435,
+   "top1_agreement": 0.922509225092251,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.0601366402038348,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris.\nParis is the political, cultural and economic center of France.\nIt is located in the north-central part of the country along the Seine River.\nParis has been the historical capital since the late Middle Ages when the Capetian monarchs centralized their power there.\nToday, Paris hosts major national institutions like the Elysee Palace where the President resides, the National Assembly where the parliament meets, and the Ministry Foreign Affairs.\n"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe are given: a Python function that returns the n-th Fibonacci number iteratively.\n\nWe need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence is: 0, 1, 1, 2, 3, 5, 8, 13, 21, ...\n\nThe n-th Fibonacci number: F(0) = 0, F(1) = 1, F"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 25,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer wavelengths like red.\n\nThis scattering effect, known as Rayleigh scattering, makes the sky look blue when we look up at it away from the sun.\n\nOur eyes are more sensitive to blue light, so the scattered blue light dominates what we see in the sky.\n\nThe sky appears blue because sunlight is scattered by tiny gas molecules in Earth's atmosphere"
+    }
+   ]
+  },
+  "int5": {
+   "bits": 5,
+   "levels": 15,
+   "weights_g": 1.9176,
+   "code_bytes_gb_per_row_scale": 1.2022,
+   "teacher_forced_tokens": 271,
+   "kl_mean": 0.11820930242538452,
+   "kl_p99": 0.754676878452301,
+   "kl_max": 1.1674517393112183,
+   "top1_agreement": 0.8745387453874539,
+   "nll_ref": 1.1041578595488715,
+   "nll_q": 1.1609212446036814,
+   "greedy": [
+    {
+     "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+     "first_divergence": 6,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the central hub for the nation's political, administrative, and economic activities.\n2. **Historical Significance:** As the historical capital, Paris has been the center of French culture, politics, and development for centuries.\n3. **Cultural and Economic Importance:** Paris is not",
+     "q": "\n\nThe capital of France is Paris. [{\"\\\"image_url\\\":\\\"https://i.nn-image.com/9200000001.png\\\"}]\"}]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]\n]"
+    },
+    {
+     "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+     "first_divergence": 96,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+     "q": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+    },
+    {
+     "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+     "first_divergence": 1,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+     "q": "\n\nWe need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nThe Fibonacci sequence: 0, 1, 1, 2, 3, 5, 8, 13, 21, ...\n\nThe n-th Fibonacci number: F(0)=0, F(1)=1, F(n)=F(n-1)+F(n-2) for n>=2.\n\nIterative approach:\n"
+    },
+    {
+     "prompt": "Explain in three sentences why the sky is blue.",
+     "first_divergence": 7,
+     "len_ref": 96,
+     "len_q": 96,
+     "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+     "q": "\n\nThe sky appears blue because sunlight passes through the atmosphere, where tiny gas molecules scatter shorter wavelengths of light (like blue and violet) more than longer wavelengths (like red and orange). This phenomenon, called Rayleigh scattering, means that blue light is scattered in many directions, reaching our eyes from all over the sky, making the sky look blue during the daytime. Although violet light has an even shorter wavelength, our eyes are less sensitive to violet, and the sunlight contains more blue"
+    }
+   ]
+  }
+ }
+}

@@ -89,6 +89,191 @@ if HAS_TRITON:
         tl.store(OUT_ptr + offs, x, mask=mask)
 
     @triton.jit
+    def _emit_bitplanes(qi, rows, N, XP_ptr, XS_ptr, BLOCK_M: tl.constexpr):
+        # Two's complement bit planes of int8 block values for the binary tensor-core GEMV
+        # (patches/stc2_bitplane_mma.cu): XP[row, 4 k + w] bit t = bit k of q[32 w + t];
+        # XS[row] = sum q.
+        # Disjoint single-bit terms: the int32 sum is an OR (bit 31 wraps to the sign bit).
+        q3 = tl.reshape(qi & 0xFF, (BLOCK_M, 4, 32))
+        sh = tl.arange(0, 32)
+        rmask = rows < N
+        w_idx = tl.arange(0, 4)
+        for k in tl.static_range(8):
+            word = tl.sum(((q3 >> k) & 1) << sh[None, None, :], axis=2)
+            tl.store(XP_ptr + rows[:, None] * 32 + k * 4 + w_idx[None, :], word,
+                     mask=rmask[:, None])
+        tl.store(XS_ptr + rows, tl.sum(qi, axis=1), mask=rmask)
+
+    @triton.jit
+    def _rht128_quantize_kernel(
+        X_ptr, Q_ptr, SC_ptr, S1_ptr, S2_ptr, XS_ptr,
+        N,
+        HAS_S1: tl.constexpr,
+        HAS_S2: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        PLANES: tl.constexpr = False,
+    ):
+        # One program handles BLOCK_M rows of D=128: forward 2-stage RHT, then per-row
+        # int8 quantization (scale = max|x|/127) packed 4-per-int32 in element order.
+        pid = tl.program_id(0)
+        rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
+        cols = tl.arange(0, 128)
+        mask = rows[:, None] < N
+        offs = rows[:, None] * 128 + cols[None, :]
+        x = tl.load(X_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        inv_sqrt_d = 1.0 / tl.sqrt(128.0)
+        if HAS_S1:
+            s1 = tl.load(S1_ptr + cols).to(tl.float32)
+            x = x * s1[None, :]
+        for _ in tl.static_range(7):
+            x2 = tl.reshape(x, (BLOCK_M, 2, 64))
+            x2_t = tl.trans(x2, (0, 2, 1))
+            a, b = tl.split(x2_t)
+            x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, 128))
+        x = x * inv_sqrt_d
+        if HAS_S2:
+            s2 = tl.load(S2_ptr + cols).to(tl.float32)
+            x = x * s2[None, :]
+            for _ in tl.static_range(7):
+                x2 = tl.reshape(x, (BLOCK_M, 2, 64))
+                x2_t = tl.trans(x2, (0, 2, 1))
+                a, b = tl.split(x2_t)
+                x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, 128))
+            x = x * inv_sqrt_d
+        s = tl.max(tl.abs(x), axis=1) / 127.0
+        s = tl.maximum(s, 1e-12)
+        q = tl.floor(x / s[:, None] + 0.5)
+        q = tl.minimum(tl.maximum(q, -127.0), 127.0)
+        if PLANES:
+            _emit_bitplanes(q.to(tl.int32), rows, N, Q_ptr, XS_ptr, BLOCK_M)
+        else:
+            qu = (q.to(tl.int32) & 0xFF).to(tl.int32)
+            qu4 = tl.reshape(qu, (BLOCK_M, 32, 4))
+            wts = (1 << (8 * tl.arange(0, 4))).to(tl.int32)
+            packed = tl.sum(qu4 * wts[None, None, :], axis=2)
+            tl.store(Q_ptr + rows[:, None] * 32 + tl.arange(0, 32)[None, :], packed, mask=mask)
+        tl.store(SC_ptr + rows, s, mask=rows < N)
+
+    @triton.jit
+    def _stc2_decode_kernel(
+        W_ptr, SC_ptr, S0_ptr, HS_ptr, HT_ptr, MAG_ptr, OUT_ptr,
+        N,
+        BLOCK_M: tl.constexpr,
+    ):
+        # One program decodes BLOCK_M STC2 blocks (8 words each) to (BLOCK_M, 128) float32
+        # in rotated domain, matching `_decode_stc2_block_vectorized` semantics exactly:
+        # per chunk of 8 elements the trellis state advances once; sign = (m2&1) XOR ym bit.
+        pid = tl.program_id(0)
+        rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
+        rmask = rows < N
+        cols8 = tl.arange(0, 8)
+        sc = tl.load(SC_ptr + rows, mask=rmask, other=0.0).to(tl.float32)
+        st = (tl.load(S0_ptr + rows, mask=rmask, other=0).to(tl.int32)) & 15
+        for c in tl.static_range(16):
+            wi = c // 2
+            half = c % 2
+            word = tl.load(W_ptr + rows * 8 + wi, mask=rmask, other=0).to(tl.uint32)
+            h16 = ((word >> (16 * half)) & 0xFFFF).to(tl.int32)
+            gray = (h16 ^ (h16 >> 1)) & 0x5555
+            t = (gray | (gray >> 1)) & 0x3333
+            t = (t | (t >> 2)) & 0x0F0F
+            tau8 = (t | (t >> 4)) & 0xFF
+            comb = tl.load(HS_ptr + st, mask=rmask, other=0) ^ tl.load(HT_ptr + tau8, mask=rmask, other=0)
+            ym = ((comb >> 8) & 0xFF).to(tl.int32)
+            st = comb & 15
+            m2 = ((h16[:, None] >> (2 * cols8[None, :])) & 3).to(tl.int32)
+            mag = tl.load(MAG_ptr + m2)
+            neg = ((m2 & 1) ^ ((ym[:, None] >> cols8[None, :]) & 1)) != 0
+            vals = tl.where(neg, -mag, mag) * sc[:, None]
+            tl.store(OUT_ptr + rows[:, None] * 128 + (c * 8 + cols8)[None, :], vals,
+                     mask=rmask[:, None])
+
+    @triton.jit
+    def _silu_mul_rht128_quantize_kernel(
+        G_ptr, U_ptr, Q_ptr, SC_ptr, S1_ptr, S2_ptr, XS_ptr,
+        N,
+        HAS_S1: tl.constexpr,
+        HAS_S2: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        PLANES: tl.constexpr = False,
+    ):
+        # x = silu(gate) * up per element, then the identical forward RHT-128 + int8
+        # quantization epilogue as `_rht128_quantize_kernel`.
+        pid = tl.program_id(0)
+        rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
+        cols = tl.arange(0, 128)
+        mask = rows[:, None] < N
+        offs = rows[:, None] * 128 + cols[None, :]
+        g = tl.load(G_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(U_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        x = (g / (1.0 + tl.exp(-g))) * u
+        inv_sqrt_d = 1.0 / tl.sqrt(128.0)
+        if HAS_S1:
+            s1 = tl.load(S1_ptr + cols).to(tl.float32)
+            x = x * s1[None, :]
+        for _ in tl.static_range(7):
+            x2 = tl.reshape(x, (BLOCK_M, 2, 64))
+            x2_t = tl.trans(x2, (0, 2, 1))
+            a, b = tl.split(x2_t)
+            x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, 128))
+        x = x * inv_sqrt_d
+        if HAS_S2:
+            s2 = tl.load(S2_ptr + cols).to(tl.float32)
+            x = x * s2[None, :]
+            for _ in tl.static_range(7):
+                x2 = tl.reshape(x, (BLOCK_M, 2, 64))
+                x2_t = tl.trans(x2, (0, 2, 1))
+                a, b = tl.split(x2_t)
+                x = tl.reshape(tl.join(a + b, a - b), (BLOCK_M, 128))
+            x = x * inv_sqrt_d
+        s = tl.max(tl.abs(x), axis=1) / 127.0
+        s = tl.maximum(s, 1e-12)
+        q = tl.floor(x / s[:, None] + 0.5)
+        q = tl.minimum(tl.maximum(q, -127.0), 127.0)
+        if PLANES:
+            _emit_bitplanes(q.to(tl.int32), rows, N, Q_ptr, XS_ptr, BLOCK_M)
+        else:
+            qu = (q.to(tl.int32) & 0xFF).to(tl.int32)
+            qu4 = tl.reshape(qu, (BLOCK_M, 32, 4))
+            wts = (1 << (8 * tl.arange(0, 4))).to(tl.int32)
+            packed = tl.sum(qu4 * wts[None, None, :], axis=2)
+            tl.store(Q_ptr + rows[:, None] * 32 + tl.arange(0, 32)[None, :], packed, mask=mask)
+        tl.store(SC_ptr + rows, s, mask=rows < N)
+
+    @triton.jit
+    def _stc2_repack_kernel(
+        W_ptr, SC_ptr, S0_ptr, A_ptr, B_ptr, H_ptr,
+        M, KB,
+        BLOCK_M: tl.constexpr,
+    ):
+        # One program handles BLOCK_M rows for a single block-column kb (pid1):
+        # loads the 8 stc2 words per row-block, extracts 2-bit magnitude indices for
+        # 128 elements, and packs a/b plane bits into kernel A/B words (4 per block).
+        pid_m = tl.program_id(0)
+        kb = tl.program_id(1)
+        rows = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+        rmask = rows < M
+        blk = rows * KB + kb
+        lanes = tl.arange(0, 128)
+        wi = lanes // 16
+        word = tl.load(W_ptr + blk[:, None] * 8 + wi[None, :], mask=rmask[:, None], other=0).to(tl.uint32)
+        shift = (16 * ((lanes // 8) % 2) + 2 * (lanes % 8)).to(tl.uint32)
+        m2 = ((word >> shift[None, :]) & 3).to(tl.int32)
+        a_bits = (m2 & 1).reshape(BLOCK_M, 4, 32)
+        b_bits = ((m2 >> 1) & 1).reshape(BLOCK_M, 4, 32)
+        wts = (1 << tl.arange(0, 32).to(tl.int64)).to(tl.int64)
+        packed_a = tl.sum(a_bits.to(tl.int64) * wts[None, None, :], axis=2)
+        packed_b = tl.sum(b_bits.to(tl.int64) * wts[None, None, :], axis=2)
+        w_idx = tl.arange(0, 4)
+        tl.store(A_ptr + ((kb * 4 + w_idx)[None, :] * M + rows[:, None]), packed_a.to(tl.int32),
+                 mask=rmask[:, None])
+        tl.store(B_ptr + ((kb * 4 + w_idx)[None, :] * M + rows[:, None]), packed_b.to(tl.int32),
+                 mask=rmask[:, None])
+        sc_bits = tl.load(SC_ptr + blk, mask=rmask, other=0).to(tl.uint16, bitcast=True).to(tl.int32) & 0xFFFF
+        s0v = (tl.load(S0_ptr + blk, mask=rmask, other=0).to(tl.int32) & 15) << 16
+        tl.store(H_ptr + kb * M + rows, sc_bits | s0v, mask=rmask)
+
+    @triton.jit
     def _h3_fwht_stage_kernel(
         X_ptr, OUT_ptr, S_ptr,
         N,
@@ -1123,3 +1308,135 @@ def get_triton_tb_kernels(nu: int):
     )
     _KERNEL_CACHE[nu] = kerns
     return kerns
+
+
+def rotate128_quantize_int8(x: torch.Tensor, signs, planes: bool = False):
+    """Fused forward RHT-128 + per-block int8 quantization for SWAR activation staging.
+
+    x: (N, K) float tensor with K divisible by 128. signs: 1 or 2 sign tensors of length 128
+    (forward transform order, matching `apply_transform`). Returns (X int32 (N, KB, 32),
+    Xsc float32 (N, KB)) with Xsc = max|z|/127 clamped below at 1e-12 and quantization by
+    round-half-up (differs from torch round-half-to-even only at exact .5 ties).
+    planes=True returns (XP int32 (N, KB, 32) activation bit planes, XS int32 (N, KB) block
+    sums, Xsc) for the bit-plane GEMV instead of packed bytes.
+    Returns None when Triton/CUDA is unavailable or the shape is unsupported.
+    """
+    if not HAS_TRITON or not x.is_cuda or x.ndim != 2:
+        return None
+    N, K = x.shape
+    if K % 128 or N == 0:
+        return None
+    if signs is None or len(signs) not in (1, 2):
+        return None
+    KB = K // 128
+    X = x.contiguous().float().reshape(N * KB, 128)
+    out_q = torch.empty((N * KB, 32), dtype=torch.int32, device=x.device)
+    out_s = torch.empty((N * KB,), dtype=torch.float32, device=x.device)
+    has_s1 = len(signs) >= 1
+    has_s2 = len(signs) >= 2
+    s1 = signs[0].to(x.device, torch.float32).contiguous() if has_s1 else X
+    s2 = signs[1].to(x.device, torch.float32).contiguous() if has_s2 else X
+    BLOCK_M = 2 if planes else 32  # decode-sized inputs: spread blocks over SMs
+    out_xs = torch.empty((N * KB,), dtype=torch.int32, device=x.device) if planes else out_s
+    _rht128_quantize_kernel[(triton.cdiv(N * KB, BLOCK_M),)](
+        X, out_q, out_s, s1, s2, out_xs, N * KB,
+        HAS_S1=has_s1, HAS_S2=has_s2, BLOCK_M=BLOCK_M, PLANES=planes,
+        num_warps=1 if planes else 4,
+    )
+    if planes:
+        return out_q.reshape(N, KB, 32), out_xs.reshape(N, KB), out_s.reshape(N, KB)
+    return out_q.reshape(N, KB, 32), out_s.reshape(N, KB)
+
+
+def stc2_repack_gpu(words: torch.Tensor, scales: torch.Tensor, s0: torch.Tensor,
+                    rows: int, kb: int):
+    """Repack safetensors STC2 words to SWAR A/B/H on GPU.
+
+    words: (rows*kb, 8) int32, scales: (rows*kb,) fp16, s0: (rows*kb,) uint8.
+    Returns (A, B, H) int32 tensors with shapes (kb, 4, rows), (kb, 4, rows), (kb, rows),
+    or None if Triton/CUDA is unavailable. Matches `stc2_repack.repack_stc2` exactly."""
+    if not HAS_TRITON or not words.is_cuda:
+        return None
+    A = torch.empty((kb, 4, rows), dtype=torch.int32, device=words.device)
+    B = torch.empty((kb, 4, rows), dtype=torch.int32, device=words.device)
+    H = torch.empty((kb, rows), dtype=torch.int32, device=words.device)
+    BLOCK_M = 32
+    _stc2_repack_kernel[(triton.cdiv(rows, BLOCK_M), kb)](
+        words.contiguous(), scales.contiguous(), s0.contiguous(), A, B, H, rows, kb,
+        BLOCK_M=BLOCK_M, num_warps=4,
+    )
+    return A, B, H
+
+
+_STC2_TABLES: dict = {}
+
+
+def _stc2_tables(device):
+    if device not in _STC2_TABLES:
+        def rollout(s0, tau8):
+            s, m = s0, 0
+            for j in range(8):
+                y0 = s & 1
+                m |= y0 << j
+                tau = (tau8 >> j) & 1
+                s = (s >> 1) ^ (12 if y0 else 0) ^ (7 if tau else 0)
+            return s, m
+        hs = torch.tensor([rollout(s, 0)[0] | (rollout(s, 0)[1] << 8) for s in range(16)],
+                          dtype=torch.int32, device=device)
+        ht = torch.tensor([rollout(0, t)[0] | (rollout(0, t)[1] << 8) for t in range(256)],
+                          dtype=torch.int32, device=device)
+        mags = torch.tensor([0.17669999599456787, 0.6035000085830688,
+                             1.055799961090088, 1.8524999618530273],
+                            dtype=torch.float32, device=device)
+        _STC2_TABLES[device] = (hs, ht, mags)
+    return _STC2_TABLES[device]
+
+
+def stc2_decode_blocks(words: torch.Tensor, scales: torch.Tensor, s0: torch.Tensor):
+    """Single-launch STC2 Turbo decode: words (N, 8) int32, scales (N,) fp16, s0 (N,) uint8
+    -> (N, 128) float32 rotated-domain values. Semantics match
+    `auto_compress._decode_stc2_block_vectorized` exactly. Returns None if unavailable."""
+    if not HAS_TRITON or not words.is_cuda or words.ndim != 2 or words.shape[1] != 8:
+        return None
+    N = words.shape[0]
+    if N == 0:
+        return torch.empty((0, 128), dtype=torch.float32, device=words.device)
+    hs, ht, mags = _stc2_tables(words.device)
+    out = torch.empty((N, 128), dtype=torch.float32, device=words.device)
+    BLOCK_M = 32
+    _stc2_decode_kernel[(triton.cdiv(N, BLOCK_M),)](
+        words.contiguous(), scales.contiguous(), s0.contiguous(), hs, ht, mags, out, N,
+        BLOCK_M=BLOCK_M, num_warps=4,
+    )
+    return out
+
+
+def silu_mul_rotate128_quantize_int8(gate: torch.Tensor, up: torch.Tensor, signs, planes: bool = False):
+    """Fused silu(gate)*up, forward RHT-128, and per-block int8 quantization.
+
+    gate/up: (N, K) same shape, K divisible by 128. Returns (X int32 (N, KB, 32),
+    Xsc float32 (N, KB)) like `rotate128_quantize_int8`, or None if unavailable."""
+    if not HAS_TRITON or not gate.is_cuda or gate.shape != up.shape or gate.ndim != 2:
+        return None
+    N, K = gate.shape
+    if K % 128 or N == 0 or signs is None or len(signs) not in (1, 2):
+        return None
+    KB = K // 128
+    G = gate.contiguous().float().reshape(N * KB, 128)
+    U = up.contiguous().float().reshape(N * KB, 128)
+    out_q = torch.empty((N * KB, 32), dtype=torch.int32, device=gate.device)
+    out_s = torch.empty((N * KB,), dtype=torch.float32, device=gate.device)
+    has_s1 = len(signs) >= 1
+    has_s2 = len(signs) >= 2
+    s1 = signs[0].to(gate.device, torch.float32).contiguous() if has_s1 else G
+    s2 = signs[1].to(gate.device, torch.float32).contiguous() if has_s2 else G
+    BLOCK_M = 2 if planes else 32
+    out_xs = torch.empty((N * KB,), dtype=torch.int32, device=gate.device) if planes else out_s
+    _silu_mul_rht128_quantize_kernel[(triton.cdiv(N * KB, BLOCK_M),)](
+        G, U, out_q, out_s, s1, s2, out_xs, N * KB,
+        HAS_S1=has_s1, HAS_S2=has_s2, BLOCK_M=BLOCK_M, PLANES=planes,
+        num_warps=1 if planes else 4,
+    )
+    if planes:
+        return out_q.reshape(N, KB, 32), out_xs.reshape(N, KB), out_s.reshape(N, KB)
+    return out_q.reshape(N, KB, 32), out_s.reshape(N, KB)

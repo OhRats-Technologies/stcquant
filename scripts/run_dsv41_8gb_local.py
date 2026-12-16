@@ -157,7 +157,12 @@ def main():
     parser.add_argument("--vram-gb", type=float, default=8.0, help="Hard GPU VRAM cap in GB (4, 8, 12, 24)")
     parser.add_argument("--prompt", default="Explain spherical trellis quantization in two concise sentences:\n")
     parser.add_argument("--max-new-tokens", type=int, default=32)
+    parser.add_argument("--vision", action=argparse.BooleanOptionalAction, default=True,
+                        help="enable the vision tower when vision weights are present in the tier shards")
+    parser.add_argument("--image", default=None, help="image path to include in the prompt (requires --vision)")
     args = parser.parse_args()
+    if args.image and not args.vision:
+        parser.error("--image requires --vision")
 
     device = torch.device("cuda:0")
     total_vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9
@@ -165,20 +170,42 @@ def main():
     torch.cuda.set_per_process_memory_fraction(frac, 0)
     print(f"[0] GPU: {torch.cuda.get_device_name(0)} ({total_vram_gb:.1f} GB) -> HARD VRAM CAP = {args.vram_gb:.1f} GB ({frac*100:.1f}%)", flush=True)
 
+    # Vision availability: scan tier shard headers for vision tensors before building the model.
+    shard_dir = os.path.join(args.local_dir, args.tier)
+    def _shard_header_keys(fp):
+        with open(fp, 'rb') as fh:
+            n = int.from_bytes(fh.read(8), 'little')
+            return json.loads(fh.read(n))
+    vision_keys_present = False
+    if args.vision:
+        for fname in sorted(os.listdir(shard_dir)):
+            if fname.endswith('.safetensors'):
+                hdr = _shard_header_keys(os.path.join(shard_dir, fname))
+                if any(k.startswith('vision.') for k in hdr):
+                    vision_keys_present = True
+                    break
+    vision_on = bool(args.vision and vision_keys_present)
+    if args.vision and not vision_on:
+        print("[vision] no vision tensors found in tier shards; continuing text-only", flush=True)
+    if args.image and not vision_on:
+        parser.error("--image requires vision weights in the tier shards (none found)")
+
     # Fetch lightweight inference/model.py + config.json + tokenizer from HF (cached, <10 MB)
     inf_dir = os.path.join(args.local_dir, "_deepseek_inf")
     os.makedirs(inf_dir, exist_ok=True)
-    for fname in ("inference/model.py", "inference/engram.py", "inference/vision.py", "inference/config.json"):
+    for fname in ("inference/model.py", "inference/engram.py", "inference/vision.py", "inference/config.json",
+                  "inference/image_processor.py"):
         p = hf_hub_download("deepseek-ai/DeepSeek-V4.1-Flash-1214", fname)
         dst = os.path.join(inf_dir, os.path.basename(fname))
         if not os.path.exists(dst):
             os.symlink(p, dst)
 
-    # Minimal mock for image_processor (text-only local mode, zero Pillow needed)
-    import types
-    ip = types.ModuleType("image_processor")
-    ip.IMAGE, ip.IMAGE_END, ip.IMAGE_NEW_LINE, ip.IMAGE_START = 0, 1, 2, 3
-    sys.modules["image_processor"] = ip
+    if not vision_on:
+        # Minimal mock for image_processor (text-only local mode, zero Pillow needed)
+        import types
+        ip = types.ModuleType("image_processor")
+        ip.IMAGE, ip.IMAGE_END, ip.IMAGE_NEW_LINE, ip.IMAGE_START = 0, 1, 2, 3
+        sys.modules["image_processor"] = ip
 
     install_pytorch_kernel_shim()
     sys.path.insert(0, inf_dir)
@@ -187,13 +214,41 @@ def main():
     tok = AutoTokenizer.from_pretrained("deepseek-ai/DeepSeek-V4.1-Flash-1214", trust_remote_code=True)
     with open(os.path.join(inf_dir, "config.json")) as f:
         cfg = json.load(f)
-    cfg.update({"dtype": "bf16", "expert_dtype": "bf16", "dspark_block_size": 0, "vision_n_layers": 0, "max_seq_len": 512, "max_batch_size": 1, "temperature": 0.0})
+    n_vision = int(cfg.get("vision_config", {}).get("num_hidden_layers", 32)) if vision_on else 0
+    cfg.update({"dtype": "bf16", "expert_dtype": "bf16", "dspark_block_size": 0, "vision_n_layers": n_vision, "max_seq_len": 512, "max_batch_size": 1, "temperature": 0.0})
     margs = ds_model.ModelArgs(**cfg)
     torch.set_default_dtype(torch.bfloat16)
 
     with torch.device("meta"):
         net = ds_model.Transformer(margs, tokenizer=tok)
     net.engram_hash = ds_model.NgramHashState(margs, net.engram_layout, tok).to(device)
+
+    if vision_on:
+        vparams = dict(net.named_parameters())
+        n_assigned = 0
+        for fname in sorted(os.listdir(shard_dir)):
+            if not fname.endswith('.safetensors'):
+                continue
+            with safe_open(os.path.join(shard_dir, fname), framework="pt", device="cpu") as f:
+                for k in f.keys():
+                    if k.startswith('vision.') or k.startswith('aligner.') or k in ("image_start", "image_newline", "image_end"):
+                        t = f.get_tensor(k)
+                        tname = k if k in vparams else None
+                        target = vparams.get(k)
+                        if target is None:
+                            matches = [(n_, p_) for n_, p_ in vparams.items()
+                                       if n_ == k or n_.endswith('.' + k) or k.endswith('.' + n_)]
+                            if len(matches) == 1:
+                                tname, target = matches[0]
+                        if target is not None and target.shape == t.shape:
+                            parts = tname.split('.')
+                            parent = net
+                            for pp in parts[:-1]:
+                                parent = parent[int(pp)] if pp.isdigit() else getattr(parent, pp)
+                            setattr(parent, parts[-1],
+                                    nn.Parameter(t.to(device, dtype=target.dtype), requires_grad=False))
+                            n_assigned += 1
+        print(f"[vision] assigned {n_assigned} vision tensors from tier shards", flush=True)
 
     mode = "stc2" if args.tier == "stc2-2.19" else "rans"
     rate_bpe = 1.45 if args.tier == "stc-1.5" else 0.80
@@ -220,7 +275,7 @@ def main():
             net.head.forward = lambda x, full_logits=False: F.linear((x if full_logits else x[:, -1]).float().cpu(), net.head.weight).to(device)
 
     # Budget decoded BF16 hot-expert cache (~71 MB/expert) cleanly inside --vram-gb
-    base_reserve = 8.5 if args.vram_gb >= 12.0 else 4.5
+    base_reserve = (8.5 if args.vram_gb >= 12.0 else 4.5) + (3.0 if vision_on else 0.0)
     avail_for_cache_gb = max(0.0, args.vram_gb - base_reserve)
     max_cache = int(avail_for_cache_gb / 0.072)
     global_cache = OrderedDict()
@@ -280,9 +335,19 @@ def main():
 
     print(f"[2] Ready! Peak VRAM after load: {torch.cuda.max_memory_allocated()/1e9:.2f} GB / {args.vram_gb:.1f} GB cap", flush=True)
     ids = tok.encode(args.prompt)
+    vl_images, vl_types = None, None
+    if args.image:
+        from image_processor import TEXT, ImageInput, image_token_types, load_image
+        patches, n_vit_h, n_vit_w, n_llm_h, n_llm_w = load_image({"url": os.path.abspath(args.image)}, margs)
+        types = image_token_types(n_llm_h, n_llm_w)
+        vl_images = [[ImageInput(0, patches, n_vit_h, n_vit_w, types)]]
+        vl_types = types.tolist() + [TEXT] * len(ids)
+        ids = [margs.image_token_id] * int(types.numel()) + ids
     t0 = time.time()
     with torch.device(device):
-        out_id, _, _ = net.forward(torch.tensor([ids], dtype=torch.long, device=device), start_pos=0)
+        tt = torch.tensor([vl_types], dtype=torch.long, device=device) if vl_types is not None else None
+        out_id, _, _ = net.forward(torch.tensor([ids], dtype=torch.long, device=device), start_pos=0,
+                                   images=vl_images, token_types=tt)
     nxt = int(out_id[0].item())
     gen = [nxt]
     print(tok.decode([nxt]), end="", flush=True)

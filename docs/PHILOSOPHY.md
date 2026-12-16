@@ -1,18 +1,10 @@
-# Philosophy of Universal Conformal Energy-Flow Compression
-
-This document states the first-principles design laws behind `STCQuant` and Riemannian Auto-Compression. Nothing in this framework is specific to Mixture-of-Experts models, transformers, or any single hardware generation. It is a general theory for compressing and executing any high-dimensional vector or tensor system endowed with a quadratic distortion metric: dense neural weights, sparse MoE experts, n-gram memory tables, attention KV caches, retrieval embeddings, vision/world-model latents, and scientific arrays.
-
----
-
-## 1. The Core Thesis: Compression Is Geometry Plus Algebra, Not Heuristics
-
-Most practical quantizers treat compression as a pile of disconnected engineering heuristics: hand-tuned outlier thresholds, per-model calibration recipes, lookup tables, mixed bit-widths chosen by trial and error, and ad-hoc dequantization kernels. That approach fails for a structural reason: every unmodeled degree of freedom leaks rate-distortion efficiency across a different axis.
-
-Our thesis is the opposite:
+# Predictive information, quantization and efficient execution
 
 > **Choose the distortion metric and resource budget. Optimize within a stated feasible set. Then change coordinates to make the same code cheaper to execute.**
 
 An exact change of representation preserves the decoded vector. It does not establish that the encoder found the best vector, that the metric predicts task quality, or that the implementation minimizes latency. These are separate claims with separate tests.
+
+## 1. Information and online memory
 
 ### What information must survive?
 
@@ -55,12 +47,36 @@ Lean reference: `STCQuant/AttentionMemory.lean`, in particular `minimum_bits_iff
 
 ---
 
-## 2. The Four Universal Laws
+### When can the summary update itself?
 
-### Law 1: Remove Coordinate Structure Before Quantizing (Basis Incoherence)
+`tracks_iff_stable_cover` in [PredictiveUpdate.lean](../STCQuant/PredictiveUpdate.lean) gives a necessary and sufficient condition for deterministic finite-state tracking under uniform scalar error $\epsilon$. Assign each label $z$ a cell $C_z$ of possible true states. Cells can overlap. They must cover the initial states (here every state), have readout diameter at most $2\epsilon$ on every probe, and satisfy
+
+$$T_a(C_z)\subseteq C_{u(z,a)}\quad\text{for each allowed input }a.$$
+
+Necessity: collect the true states reachable with each label. Sufficiency: initialize with any covering label, follow $u$, and answer each probe by its cell supremum minus $\epsilon$. No error accumulates outside the cell. Conversely, a set of histories pairwise separated by more than $2\epsilon$ after some common continuation per pair needs distinct labels. `address_update_lower` gives an example: one coordinate of an $n$-bit vector is visible now, but the next input can expose any coordinate. Below error $1/2$, one bit answers the current probe while the machine needs at least $n$ bits.
+
+**Repeated error.** If an update has gain $g_t\ge0$ and the decoded representative incurs fresh error at most $\eta_t$, `rollout_bound` folds $E_{t+1}=g_t E_t+\eta_t$. Expanding gives
+
+$$E_T=E_0\prod_{j<T}g_j+\sum_{i<T}\eta_i\prod_{i<j<T}g_j.$$
+
+For a radius-$\eta$ net and a readout with Lipschitz constant $L$, `net_tracks` guarantees error at most $LE$ forever if $\eta\le E$ and $gE+\eta\le E$. This sufficient inequality is not an impossibility test.
+
+**Tight example.** For integer $k\ge2$, $x\in[0,1]$ and digit $a\in\{0,\ldots,k-1\}$, update $x'=(x+a)/k$. With $M$ labels the minimax error is exactly $1/(2M)$ for every horizon including initialization. Cell $i$ is $[i/M,(i+1)/M]$; return its midpoint and update $i'=\lfloor(i+Ma)/k\rfloor$. The image fits inside cell $i'$ by integer division. Conversely the $M+1$ points $j/M$ force a collision. At $k=2,M=256$, a shift and a high-bit insertion retain error at most $1/512$ indefinitely. `radix_minimax` proves this for all positive $M$. It does not assume a transformer implements a radix update.
+
+## 2. Quantization
+
+### Two rate laws with different optimizers
+
+For a fixed input and positive reference softmax probabilities, a logit perturbation $\Delta$ satisfying $|\Delta_j-c|\le E$ for a common shift $c$ implies $\mathrm{KL}(p\|\hat p)\le E^2/2$ (`shifted_logit_kl`). If propagation gives a valid envelope $E(r)=\sum_i w_i a_i 2^{-r_i}$ with $a_i,w_i>0$, $\sum_i w_i=1$, define $G=\prod_i a_i^{w_i}$. Under a real, unconstrained weighted rate budget $\sum_i w_i r_i=R$, `optimal_logit_envelope` gives
+
+$$r_i^*=R+\log_2(a_i/G),\qquad \min_r E(r)^2/2=G^2 4^{-R}/2.$$
+
+Proof shortcut: substitute half-rates into the existing weighted AM-GM theorem. The result minimizes an **upper certificate**, not a lower bound on model KL. If the envelope holds and the solution is feasible, $R\ge\log_2(G/\sqrt{2\epsilon})$ suffices for this certificate. The unverified step for deployed models is obtaining valid gains and local error bounds for every admitted input and actual packed format. Teacher-forced inputs and free-running sequences are different contracts.
+
+### Change of basis
 A single normalized signed Hadamard matrix saturates the incoherence bound $\max_{i,j}|H_{ij}|=1/\sqrt D$. A product of two such matrices remains orthogonal but need not saturate it. Orthogonality preserves Euclidean norms and inner products. A general quadratic metric must transform with the basis, $G' = QGQ^\top$. Rotation preserves covariance eigenvalues; it cannot guarantee isotropy or Gaussianity.
 
-### Law 2: Put Bits Strictly Where Energy Lives (Riemannian Water-Filling)
+### Squared-error allocation
 For positive weights $w_u$ summing to one and positive sensitivities $\gamma_u$, minimize $\sum_u w_u\gamma_u 4^{-R_u}$ at $\sum_u w_uR_u=\bar R$. Strict convexity gives a unique continuous optimum:
 
 $$R_u^* = \mathrm{clip}\left(\tfrac12\log_2(\gamma_u/\mu),R_{\min},R_{\max}\right).$$
@@ -71,7 +87,7 @@ This single equation unifies:
 - **Routing and KV:** Two interior components have rate gap $\tfrac12\log_2(\gamma_i/\gamma_j)$. The routing-only gap $\tfrac12\log_2(E/k)$ assumes uniform routing and equal conditional sensitivities. At zero rate a component may still have nonzero energy.
 - **Self-calibration:** Sampling from the model removes the need for an external calibration corpus. Transfer to another distribution remains an empirical question.
 
-### Law 3: Shape the Codebook to the Sphere (Closed-Loop Algebraic Lattices)
+### Trellis shape and scale
 The spherical code uses a triangular-energy constraint. Fixed-width Turbo STC2 instead selects four nonuniform magnitudes per coordinate with trellis-constrained signs. The spherical shell certificate does not transfer to this code. A pinned Viterbi pass minimizes additive error for a fixed scale and boundary state. Warmup, boundary selection and alternating scale refinement are not a global nearest-codeword certificate.
 
 For a fixed nonzero code $c$, the real scale $\langle y,c\rangle/\|c\|^2$ minimizes squared error. Norm preservation and inner-product calibration are different objectives. FP16 storage introduces rounding.
@@ -90,7 +106,11 @@ For a nonzero target write $t=\langle y,sc\rangle/\|y\|^2$. At positive alignmen
 
 The optional native extension (`python setup.py build_ext --inplace`) streams signed starts through two score planes. To recover a path it repeats the winning interval, carrying each prefix's midpoint state and energy through the second half. The selected midpoint splits the path into two independent fixed-endpoint problems. Releasing the planes before descending and directly filling zero-energy intervals takes $O(S(K+1)+D)$ working words including the path, for $S$ states and energy cap $K$. Scores outside the safe int64 range use the larger arbitrary-precision NumPy reference.
 
-#### Causal cross-layer prediction
+## 3. Efficiency morphisms
+
+An exact morphism changes the evaluation order or representation while preserving a stated result. Prediction plus lossy residual coding is a different operation: it needs a new error budget. Compare them separately.
+
+### Causal cross-layer prediction
 
 At token $t$ let $x_t$ concatenate the preceding layer's decoded, head-normalized keys and values before RoPE. Form $X,Y$ by centering the rows of $x_{<t}$ and the current layer's decoded KV history, respectively. The minimum-norm affine least-squares predictor is
 
@@ -100,7 +120,7 @@ Use zero for empty history and the decoded mean if the previous layer is unavail
 
 `stcquant/cross_layer.py` shares each packet between two adjacent heads of one kind at one token. Exact allocation minimizes the packet's transformed squared error with binary16 scales. It does not optimize later predictions, BF16 rounding, attention or perplexity. The stream costs 14 bytes per layer plus a two-byte length and the entire shared-ball packet per head pair, including its own header. The CPU reference regenerates the fit rather than storing coefficients. Cold replay needs decoded layer buffers and a quadratic prefix Gram workspace; serialized bytes are not peak memory.
 
-#### Query-sensitive head allocation
+### Query-sensitive head allocation
 
 The GPU experiment uses a separate two-stage STC2 format. Keep the first $m$ tokens in BF16. Fit the affine map above on these protected pairs only, or use zero prediction for the direct control. For each later token, generate a base code and an optional correction for each of eight keys and eight values. Selection is causal and the decoder needs only the protected pairs, earlier-layer reconstructions and the stored records. Each layer costs $4096m + (T-m)(2+35(16+r))$ bytes at $T$ tokens with $r$ corrections per token. This includes the two-byte mask; the tensor geometry and method are shared model configuration.
 
@@ -110,7 +130,7 @@ $$b+\operatorname{sigmoid}(q^\top k/\sqrt D-L)(v-b).$$
 
 This follows by splitting the softmax denominator into the protected sum and one exponential. Score the four joint K/V choices per head by their squared output discrepancy from the uncompressed current pair, summed over that head's queries. A dynamic program across heads minimizes this additive score at exactly $r$ corrections. This optimizes the restricted-context surrogate over the supplied candidates. It neither optimizes the trellis candidates themselves nor sees future queries. Evaluation uses the full causal context. The reconstruction control uses the same candidate format and budget but scores K/V squared error instead.
 
-#### Protected-basis rank and fused decode
+### Protected-basis rank and fused decode
 
 Let $m$ be the protected prefix length, $Z$ its centered previous-layer feature matrix and $Y$ its centered current-layer targets. For $Z=U\Sigma V^\top$, rank-$r$ regression plus an intercept has fitted-value projector $\mathbf{1}\mathbf{1}^\top/m+U_rU_r^\top$. Its trace is $1+r$. Replacing individual leverages in the leave-one-out squared-error formula by their average gives generalized cross-validation, up to a common factor:
 
@@ -121,8 +141,8 @@ The excluded interpolating rank has zero residual degrees of freedom. This selec
 
 In `patches/predictive_kv.cu` each warp recovers signs from cyclic delay coordinates, applies the inverse Hadamard, adds the anchor prediction and rotates keys. It accumulates four query outputs with online softmax. The reduction combines split maxima, denominators and weighted sums, without a dense historical K or V tensor. Prefill still uses dense attention on the newly encoded prompt. `benchmarks/bench_predictive_kv.py` measures single-token decode separately from prefill, with held-out scoring outside generation timing.
 
-### Law 4: Make the Codebook and the Silicon Isomorphic (Hardware-Math Morphisms)
-A mathematically optimal code that requires serial decoding or large shared-memory lookup tables is useless on real silicon. Because the tail-biting trellis is $F_2$-linear, $K$-step rollout obeys an exact linear superposition homomorphism:
+### Parallel trellis evaluation
+Because the tail-biting trellis is $F_2$-linear, $K$-step rollout obeys an exact linear superposition homomorphism:
 
 $$\mathrm{rollout}(s_0, \tau_{0:7}) = \mathrm{rollout}(s_0, 0) \oplus \mathrm{rollout}(0, \tau_{0:7})$$
 
@@ -144,7 +164,7 @@ For batch-one streaming decode at $T$ tokens/s, the weights alone require $T$ ti
 
 ---
 
-## 3. From compression to a discrete optimizer
+## 4. From compression to a discrete optimizer
 
 For fixed hidden activations $X$ and targets $Y$, the squared output error of a down projection is exactly $\|XW-Y\|_F^2/2$. Its curvature per output column is $X^\top X$. This exact quadratic does not extend to jointly changing the nonlinear gate, up and down projections or to the full language-model loss.
 
@@ -156,9 +176,4 @@ Thus the local update is a weighted nearest-path problem around $-g/h$. If quant
 
 `update_energy_identity` and `update_descent_certificate` show that a path below the no-update threshold certifies descent **if** the quadratic bounds the actual change from above at that path. `update_path_regret` separates model mismatch from search error: if each of the chosen path and comparator has model error at most $\epsilon$, and the search loses at most $\eta$ against the comparator on the model, actual regret is at most $2\epsilon+\eta$. Neither error is automatically small.
 
-## 4. Operational Discipline
-
-1. **No Magic Constants:** Every algorithm parameter must be proved optimal, quantified over by its theorem, fixed by hardware architecture, or exposed as an explicit caller-declared operating point.
-2. **Formal Verification Before Claims:** Match the theorem's taps, levels, metric, arithmetic and feasible set to the implementation. Verify the executable separately.
-3. **Record Every Dead End:** Negative results are first-class mathematical knowledge. Ideas that fail analytically or empirically (1-bit discrete residual stages, KLT over FWHT for block-scalar coding, exact Q8 top-$k$ margin preservation at 1M scale, isotropic sparse-to-sphere compaction) are documented permanently in [`DEAD_ENDS.md`](DEAD_ENDS.md) so no one repeats them.
-4. **Honest Accounting:** Always report actual packed bits per element (including all scales, headers, and metadata), separate measured silicon numbers from analytical projections, and never claim to beat Shannon's rate-distortion limit.
+See the [research handoff](README.md) for current measurements and the [working agreement](../AGENTS.md) for verification rules.

@@ -11,6 +11,7 @@
     6. Attention softmax/simplex asymmetry, FWHT pullback, Q8 indexer, and 1M VRAM certificate
 -/
 import Mathlib
+import STCQuant.WaterFill
 
 namespace OPQ.SpectralWaterFilling
 
@@ -61,47 +62,12 @@ theorem spectral_amgm_isotropy {ι : Type*} [Fintype ι] (w lam : ι → ℝ)
     (weightedDet w lam = weightedTrace w lam ↔ ∀ i, lam i = weightedTrace w lam) := by
   have hdet_pos : 0 < weightedDet w lam :=
     Finset.prod_pos (fun i _ => Real.rpow_pos_of_pos (hlam i) (w i))
+  -- AM-GM is the water-filling law at zero rate; its equality case is equal distortion.
   have hle : weightedDet w lam ≤ weightedTrace w lam :=
-    Real.geom_mean_le_arith_mean_weighted (s := Finset.univ) (w := w) (z := lam)
-      (fun i _ => le_of_lt (hw i)) hw_sum (fun i _ => le_of_lt (hlam i))
-  have hk_ge1 : 1 ≤ isoDefect w lam := (one_le_div hdet_pos).mpr hle
-  refine ⟨hdet_pos, hle, hk_ge1, ?_⟩
-  set A := weightedTrace w lam
-  have hA_pos : 0 < A := lt_of_lt_of_le hdet_pos hle
-  constructor
-  · intro heq
-    by_contra hnot
-    push Not at hnot
-    rcases hnot with ⟨i0, hi0⟩
-    have hdiv_pos : ∀ i, 0 < lam i / A := fun i => div_pos (hlam i) hA_pos
-    have hdiv_ne1 : lam i0 / A ≠ 1 := by
-      intro h1; exact hi0 ((div_eq_one_iff_eq (ne_of_gt hA_pos)).mp h1)
-    have hle_all : ∀ i ∈ (Finset.univ : Finset ι),
-        w i * Real.log (lam i / A) ≤ w i * (lam i / A - 1) := fun i _ =>
-      mul_le_mul_of_nonneg_left (Real.log_le_sub_one_of_pos (hdiv_pos i)) (le_of_lt (hw i))
-    have hlt_i0 : w i0 * Real.log (lam i0 / A) < w i0 * (lam i0 / A - 1) :=
-      mul_lt_mul_of_pos_left (Real.log_lt_sub_one_of_pos (hdiv_pos i0) hdiv_ne1) (hw i0)
-    have hsum_lt : (∑ i : ι, w i * Real.log (lam i / A)) < ∑ i : ι, w i * (lam i / A - 1) :=
-      Finset.sum_lt_sum hle_all ⟨i0, Finset.mem_univ i0, hlt_i0⟩
-    have hrhs_zero : ∑ i : ι, w i * (lam i / A - 1) = 0 := by
-      have ht : ∀ i : ι, w i * (lam i / A - 1) = (w i * lam i) / A - w i := fun i => by ring
-      simp_rw [ht, Finset.sum_sub_distrib, ← Finset.sum_div]
-      change A / A - ∑ i : ι, w i = 0
-      rw [div_self (ne_of_gt hA_pos), hw_sum, sub_self]
-    have hlhs_zero : ∑ i : ι, w i * Real.log (lam i / A) = 0 := by
-      have ht : ∀ i : ι, w i * Real.log (lam i / A) =
-          Real.log ((lam i) ^ (w i)) - w i * Real.log A := by
-        intro i
-        rw [Real.log_div (ne_of_gt (hlam i)) (ne_of_gt hA_pos), Real.log_rpow (hlam i)]; ring
-      simp_rw [ht, Finset.sum_sub_distrib, ← Finset.sum_mul, hw_sum, one_mul]
-      rw [← Real.log_prod (fun i _ => ne_of_gt (Real.rpow_pos_of_pos (hlam i) (w i)))]
-      change Real.log (weightedDet w lam) - Real.log A = 0
-      rw [heq, sub_self]
-    linarith
-  · intro hall
-    unfold weightedDet
-    have ht : ∀ i : ι, (lam i) ^ (w i) = A ^ (w i) := fun i => by rw [hall i]
-    simp_rw [ht, ← Real.rpow_sum_of_pos hA_pos, hw_sum, Real.rpow_one]
+    STCQuant.WaterFill.amgm_of_waterfill w lam (fun i => (hw i).le) hw_sum hlam
+  refine ⟨hdet_pos, hle, (one_le_div hdet_pos).mpr hle, ?_⟩
+  have h := STCQuant.WaterFill.waterfill_weighted_eq_iff w lam 0 hw hw_sum hlam
+  simpa [weightedDet, weightedTrace] using h
 
 /-! ### 5. Exact Decoupling of Axis 2 (Global K/V Split) & Axis 6 (Intra-Tensor Water-Filling) -/
 
@@ -987,11 +953,11 @@ theorem shrinkage_regret_bound {L : ℕ} (hL : 0 < L) (γ ρ γhat : Fin L → �
     rw [← hsumγ, ← hsumρ, Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
     apply Finset.sum_le_sum
     intro l _
-    have h := Real.geom_mean_le_arith_mean2_weighted (w₁ := 1 - p) (w₂ := p)
-      (p₁ := γ l / GMγ) (p₂ := GMρ / ρ l)
-      (by linarith) hp0 (div_pos (hγ l) hGMγ).le
-      (div_pos hGMρ (hρ l)).le (by ring)
-    exact h
+    -- Two-point water-filling at zero rate.
+    have h := STCQuant.WaterFill.amgm_of_waterfill ![1 - p, p] ![γ l / GMγ, GMρ / ρ l]
+      (by intro v; fin_cases v <;> simp <;> linarith) (by simp)
+      (by intro v; fin_cases v <;> simp [div_pos (hγ l) hGMγ, div_pos hGMρ (hρ l)])
+    simpa [Fin.prod_univ_two, Fin.sum_univ_two] using h
   calc Dp = (GMγ * (4 : ℝ) ^ (-R))
         * ∑ l, (γ l / GMγ) ^ (1 - p) * (GMρ / ρ l) ^ p := hDp
     _ ≤ (GMγ * (4 : ℝ) ^ (-R))

@@ -14,7 +14,7 @@
   <a href="STCQuant/"><img src="https://img.shields.io/badge/proofs-Lean%204-5b4b3a.svg" alt="Lean 4" /></a>
 </p>
 
-State-of-the-art online vector and KV-cache quantization using spherical tail-biting trellis codes, with fused GPU decoding faster than uncompressed FP16 attention.
+STCQuant studies spherical tail-biting trellis codes for vector, weight and KV-cache compression. Start with the [research handoff](docs/README.md) for measured tradeoffs, [theory](docs/PHILOSOPHY.md) for assumptions, and [negative results](docs/DEAD_ENDS.md) for known limits.
 
 ## Results
 
@@ -26,7 +26,7 @@ State-of-the-art online vector and KV-cache quantization using spherical tail-bi
   <img src="paper/social/05_flashdecode.png" alt="Fused FlashDecode Latency" width="88%" />
 </p>
 
-Full benchmarks, ablations, and tables are in the [preprint (work in progress)](paper/main.pdf) and the [blog post](https://ohrats.party/blog/stcquant/).
+The plots above describe specific kernels. In the [full-model predictive KV experiment](benchmarks/results/predictive_kv_3090.json), a 2,048-token Qwen3-4B cache used 70.55 MiB instead of 288 MiB, but a single append took 105.2 ms versus 24.7 ms for BF16. See the [preprint](paper/main.pdf) for the spherical code and the [separate optimizer manuscript](paper/trellis_optimization.pdf) for training experiments.
 
 ## Quick Start
 
@@ -39,15 +39,18 @@ x = torch.randn(1024, 128, device=device)
 signs = make_rht_signs(128, seed=2026, device=device)
 
 quant = SphericalTrellisQuantizer(nu=6, device=device)
-x_mse = quant.quantize(x, rate_bpe=3.0, mu=0.0, signs=signs)          # MSE-optimal
-x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs) # Unbiased inner product
+x_mse = quant.quantize(x, rate_bpe=3.0, mu=0.0, signs=signs)          # MSE scale for selected path
+x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs) # Self-inner-product scale
 ```
+
+This throughput path approximates shape selection. For the exact triangular-ball CPU reference use `quant.quantize_rotated_exact(y, shape_bits=B)` on rotated rows. The rank budget excludes the signed scale. For a complete matrix byte budget use `quant.encode_shared(y, codec, max_bytes=budget)` with an `EnumerativeBallCodec`.
 
 ## Verify & Reproduce
 
 ```sh
 # Python + Triton test suite
-python scripts/test_sstcq.py
+PYTHONPATH=. python scripts/test_sstcq.py
+PYTHONPATH=. python scripts/test_predictive_kv.py  # CUDA and nvcc
 
 # Machine-checked Lean 4 proofs (zero sorrys, standard axioms only)
 ./scripts/verify_lean.sh

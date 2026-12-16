@@ -1,0 +1,61 @@
+{
+ "model": "Qwen4-35B-A3B-STCQuant",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "code": "STC2 (RHT-128, encode_rotated antipodal, 36 B / 128 weights), fake-quant to bf16",
+ "select": "(^|\\.)lm_head$",
+ "linears": 1,
+ "weights_g": 0.5086,
+ "code_bytes_gb": 0.143,
+ "rotated_nmse_mean": 0.08288800768714823,
+ "rotated_nmse_by_kind": {
+  "lm_head": 0.08288800768714823,
+  "in_proj": 0.0,
+  "[qkvo]_proj": 0.0,
+  "out_proj": 0.0,
+  "shared_expert": 0.0
+ },
+ "teacher_forced_tokens": 271,
+ "kl_mean": 0.129191055893898,
+ "kl_p99": 0.6551061272621155,
+ "kl_max": 1.2441837787628174,
+ "top1_agreement": 0.8523985239852399,
+ "nll_ref": 1.1041578595488715,
+ "nll_int8": 1.2218353158873385,
+ "greedy": [
+  {
+   "prompt": "What is the capital of France? Give the full answer and your reasoning.",
+   "first_divergence": 6,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe capital of France is **Paris**.\n\n**Reasoning:**\n1. **Geographical and Political Center:** Paris is located in the north-central part of the country, serving as the historical, political, and economic hub of the nation.\n2. **Historical Significance:** The city has been the center of French power and culture for centuries, with landmarks such as the Notre-Dame Cathedral and the Louvre Museum.\n3. **Cultural and Administrative",
+   "int8": "\n\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris.\nThe capital of France is Paris."
+  },
+  {
+   "prompt": "Solve step by step: what is 17 * 23 + 144 / 12?",
+   "first_divergence": 96,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+   "int8": " - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+  },
+  {
+   "prompt": "Write a Python function that returns the n-th Fibonacci number iteratively.",
+   "first_divergence": 4,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nTo solve this problem, we need to write a Python function that returns the n-th Fibonacci number iteratively.\n\nLet's think step by step to implement it.\n\nFirst, we define the function with the parameter n.\n\nThen, we handle the base cases: if n is 0, return 0; if n is 1, return 1.\n\nThen, we initialize two variables to keep track of the previous two Fibonacci numbers, a = 0",
+   "int8": "\n\nTo solve this, we can use an iterative approach where we keep track of the last two Fibonacci numbers and update them in each iteration.\n\n\n```Python\ndef fibonacci(n):\n    if n <= 0:\n        return None\n    elif n == 1:\n        return 0\n    elif n == 2:\n        return 1\n    else:\n        a, b = 0, 1\n        for _ in range("
+  },
+  {
+   "prompt": "Explain in three sentences why the sky is blue.",
+   "first_divergence": 10,
+   "len_ref": 96,
+   "len_int8": 96,
+   "ref": "\n\nThe sky appears blue because sunlight is scattered by molecules in the atmosphere, with shorter wavelengths like blue being scattered more than longer ones like red. This scattered blue light is what we see when we look up at the sky during a day. The effect is called Rayleigh scattering and it's why the sky looks blue instead of showing the color of the sun directly.\n\nThe sky appears blue because sunlight is scattered by air molecules, with blue light being scattered more than other colors.",
+   "int8": "\n\nThe sky appears blue because sunlight is scattered by air molecules in the atmosphere. This scattering is more effective for short wavelengths like blue and violet. which makes the sky look blue during daytime.\n\nThe sky appears blue because air molecules scatter sunlight in various directions. Blue light is scattered more efficiently than other colors. because it has a shorter wavelength. This scattered blue light reaches our eyes from all directions.\n\nThe sky appears blue because air molecules scatter sunlight in various directions. Blue light"
+  }
+ ],
+ "linear_names_sample": [
+  "lm_head"
+ ]
+}

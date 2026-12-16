@@ -1,0 +1,50 @@
+{
+  "load_s": 7.4,
+  "peak_at_load_gb": 22.55,
+  "vram_after_load_gb": 22.32,
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "prefill_tok_s": 3.35,
+  "prefill_s_all": [
+    2.388
+  ],
+  "decode_tok_s": 0.77,
+  "decode_ms_per_tok": 1298.04,
+  "decode_s_all": [
+    10.384
+  ],
+  "profile_wall_s": {
+    "moe_gate_wall": 0.2168,
+    "arena_prefetch_wall": 6.6551,
+    "arena_repack_wall": 1.4224,
+    "arena_ensure_wall": 8.0991,
+    "moe_routed_bitplane_wall": 0.1769,
+    "moe_shared_epilogue_wall": 0.1385,
+    "engram_wall": 0.2205
+  },
+  "profile_counts": {
+    "arena_prefetch_calls": 298,
+    "arena_repack_matrices": 2028,
+    "arena_ensure_calls": 320,
+    "moe_forward_calls": 320,
+    "engram_calls": 16
+  },
+  "decode_stat_deltas": {
+    "hits": 1244,
+    "misses": 676,
+    "ram_hits": 1158,
+    "ram_misses": 870,
+    "disk_reads": 870,
+    "disk_bytes": 2806278960,
+    "h2d_bytes": 6541516800
+  },
+  "peak_vram_gb": 22.55,
+  "arena_capacity": 1306,
+  "ram_tier_gb": 18.48,
+  "total_vram_hits": 2057,
+  "total_vram_misses": 3275,
+  "total_ram_hits": 4086,
+  "total_ram_misses": 5730,
+  "total_disk_reads": 5730,
+  "total_disk_bytes": 18482733840,
+  "total_h2d_bytes": 31691520000
+}

@@ -1,0 +1,55 @@
+[
+ {
+  "rate": 2.5,
+  "total_bits": 4,
+  "shape": [
+   4096,
+   4096
+  ],
+  "rel_err_gemv": 3.400031687306182e-07,
+  "rel_err_batch": 6.083852213123464e-07,
+  "escapes_frac": 0.0033136606216430664,
+  "bits_per_weight": 4.407120704650879,
+  "rans_bits_per_weight": 3.03125,
+  "rel_err_rows": 0.0,
+  "ms_bf16_gemv": 0.04507681995164603,
+  "ms_fixed_gemv": 0.1511599399964325,
+  "GBps_fixed": 61.251612035692226,
+  "speedup_vs_bf16": 0.2982061249343568
+ },
+ {
+  "rate": 2.5,
+  "total_bits": 4,
+  "shape": [
+   16384,
+   7168
+  ],
+  "rel_err_gemv": 4.3271680283396563e-07,
+  "rel_err_batch": 1.5548832834610948e-06,
+  "escapes_frac": 0.003329200404030936,
+  "bits_per_weight": 4.408736842019217,
+  "rans_bits_per_weight": 3.03125,
+  "rel_err_rows": 0.0,
+  "ms_bf16_gemv": 0.27886582000064664,
+  "ms_fixed_gemv": 0.16355594008928165,
+  "GBps_fixed": 396.10960607505103,
+  "speedup_vs_bf16": 1.7050179886369141
+ },
+ {
+  "rate": 0.8,
+  "total_bits": 2,
+  "shape": [
+   2048,
+   4096
+  ],
+  "rel_err_gemv": 3.641424655143055e-07,
+  "rel_err_batch": 4.3654185333252826e-07,
+  "escapes_frac": 0.010532855987548828,
+  "bits_per_weight": 2.483814239501953,
+  "rans_bits_per_weight": 1.125,
+  "ms_bf16_gemv": 0.025878659944282845,
+  "ms_fixed_gemv": 0.22034317997167818,
+  "GBps_fixed": 11.820052702946219,
+  "speedup_vs_bf16": 0.11744706574357854
+ }
+]

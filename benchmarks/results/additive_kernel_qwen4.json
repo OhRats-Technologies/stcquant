@@ -1,0 +1,117 @@
+{
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "layer": 20,
+ "deployed_lut": [
+  12,
+  41,
+  72,
+  127
+ ],
+ "deployed_planes": 7,
+ "additive4_lut": [
+  0,
+  49,
+  78,
+  127
+ ],
+ "additive4_planes": 4,
+ "additive5_lut": [
+  1,
+  49,
+  79,
+  127
+ ],
+ "additive5_planes": 5,
+ "additive_scale": 0.014003149606299212,
+ "gate_up": {
+  "shape": [
+   1024,
+   2048
+  ],
+  "experts": 8,
+  "rel_err_vs_int_oracle": {
+   "deployed_current_kernel": 9.332014118419684e-08,
+   "additive4": 8.532147302269316e-08,
+   "additive5": 8.54997372541562e-08
+  },
+  "us_gemv_only": {
+   "deployed_7plane": 6.784,
+   "additive4_4plane": 6.185,
+   "additive5_5plane": 6.876
+  },
+  "us_gemv_only_rounds": {
+   "deployed_7plane": [
+    6.769,
+    6.784,
+    6.784
+   ],
+   "additive4_4plane": [
+    6.185,
+    6.185,
+    6.205
+   ],
+   "additive5_5plane": [
+    6.84,
+    6.876,
+    6.881
+   ]
+  },
+  "speedup_vs_current": {
+   "additive4": 1.0969,
+   "additive5": 0.9866
+  },
+  "mma_reduction_fraction": {
+   "additive4": 0.4286,
+   "additive5": 0.2857
+  }
+ },
+ "down": {
+  "shape": [
+   2048,
+   512
+  ],
+  "experts": 8,
+  "rel_err_vs_int_oracle": {
+   "deployed_current_kernel": 6.925887926409611e-08,
+   "additive4": 6.041472131391575e-08,
+   "additive5": 6.065124509752843e-08
+  },
+  "us_gemv_only": {
+   "deployed_7plane": 3.865,
+   "additive4_4plane": 3.317,
+   "additive5_5plane": 3.446
+  },
+  "us_gemv_only_rounds": {
+   "deployed_7plane": [
+    3.825,
+    3.865,
+    3.866
+   ],
+   "additive4_4plane": [
+    3.287,
+    3.317,
+    3.533
+   ],
+   "additive5_5plane": [
+    3.441,
+    3.446,
+    3.466
+   ]
+  },
+  "speedup_vs_current": {
+   "additive4": 1.1652,
+   "additive5": 1.1218
+  },
+  "mma_reduction_fraction": {
+   "additive4": 0.4286,
+   "additive5": 0.2857
+  }
+ },
+ "implied_routed_expert_ms_per_token_40_layers": {
+  "deployed_7plane": 0.426,
+  "additive4_4plane": 0.3801,
+  "additive5_5plane": 0.4129,
+  "additive4_4plane_delta_ms": -0.0459,
+  "additive5_5plane_delta_ms": -0.0131
+ }
+}

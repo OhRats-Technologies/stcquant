@@ -1,0 +1,222 @@
+# Dead Ends: Decode Kernels, Speculative Branching, and lm_head Acceleration
+
+Negative results on GPU decode kernel fusions, scheduling, lm_head cascades/trees/cells, and 2-branch MTP tree verification.
+
+Back to [master index](../DEAD_ENDS.md).
+
+---
+
+## 17. Gate-Only Pre-Multiply Sparse Skip (`|SiLU(W_gate x)|` Before `up_proj`)
+* **Idea:** Threshold on `|SiLU(W_gate x)|` alone across all 36 layers of `Qwen3-4B-Instruct-2507` to skip reading both `up_proj` rows and `down_proj` columns simultaneously (saving 50% of all linear weight traffic).
+* **Measured result (Qwen3-4B, held-out WikiText-103 and GSM8K, 2048 tokens):** `50%` gate-only skip yields `WT KL = 0.25262` (`10.43` PPL, `79.14%` Top-1) and `GSM KL = 0.19329`; `65%` skip yields `WT KL = 0.69303` (`15.19` PPL, `67.02%` Top-1): `15x–19x` worse KL than post-multiply `down_proj`-only skip (`0.01301` at `50%`, `0.04421` at `65%`).
+* **Exact cause:** Unlike `ReLU`, `SiLU` has a smooth non-zero negative lobe and `up_proj` carries high dynamic range, so moderate `|SiLU(gate_j)|` multiplied by large `|up_j|` carries substantial output energy. Sparse HBM skipping belongs strictly after `SiLU(gate) * up` on `down_proj` only.
+
+## 32. Certified two-stage lm_head (STC2 screen, int8 rescore) with norm bounds
+
+Assumption: a 2.25-bit STC2 copy of lm_head (143 MB) screens the vocabulary and the
+Cauchy-Schwarz error bound (STCQuant.DecisionMargin `row_error_le`) leaves few rows to
+rescore in int8, giving the exact int8 argmax and top-k for a fraction of the 510 MB.
+Measured on 325 real lm_head inputs (chat prefill and greedy decode,
+`benchmarks/results/lmhead_cascade_qwen4.json`): both the row bound ||E_i|| ||x|| and the
+tighter 128-block bound sum_b ||E_ib|| ||x_b|| leave all 248,320 rows as candidates at every
+position, for argmax and for top-5/20/50. The actual errors would leave a median of 1 and
+at most 11 argmax candidates (top-50: at most 179), so the screen is informative but the
+norm certificate is not. Expected mechanism: the bound ignores the near-orthogonality of
+the error and x, which shrinks |E_i . x| by roughly sqrt(K) = 45 relative to the bound.
+A certified cascade needs a certificate that sees the direction of x, not just its norm.
+
+## 33. Reading lm_head outlier channels first to start plane elimination earlier
+
+Assumption: a few large hidden-state channels carry most of sum |x|, so reading their
+lm_head columns at full precision first would shrink the exact interval bound enough to
+eliminate rows before plane 5. Measured (`benchmarks/results/lmhead_planes_qwen4.json`;
+channels chosen on 162 even positions, evaluated on 163 odd ones): the largest channel has
+mean |x| 21.9 against a median of 1.63, but the top 8 / 64 / 256 channels hold only 2.4% /
+8.8% / 23.3% of sum |x|. Greedy bytes stay at 319 to 333 MB median for every C in
+{0, 8, ..., 256}; top-20 improves only from 370 to 354 MB. Moving elimination one plane
+earlier needs half of sum |x| removed, several hundred channels, whose up-front bytes
+exceed the saving. The exact progressive lm_head stays near 5 of 8 planes.
+
+## 34. Rescheduling the dense int8 decode GEMV for bandwidth
+
+Assumption: the dense int8 GEMV's 728 GB/s average (2.64 ms/token) leaves 0.4 ms to a
+better load schedule. A bit-identical variant that issues all of a lane's loads first
+(unroll 2, 4, 8; 4 or 8 warps per block) is no faster on any decode shape: the existing
+kernel already reaches 859 GB/s on lm_head, 802 on the stacked attention q/k/v and 745 on
+out_proj. The low average comes from 1 MB GEMVs (shared expert) at about 2.6 us, which are
+launch-latency bound. The lever for those is fusing launches, not scheduling.
+
+Related measurement correction: earlier tensor-core figures (int8 33 TOPS, binary 158)
+came from a cold-clock, few-chain microbenchmark. Warm, with 8 chains per warp:
+int8 135, int4 271, binary about 950 to 1080 TOPS (`benchmarks/results/tensor_peak_3090.json`).
+
+## 40. Gated RMSNorm folded into the GDN out_proj int8 GEMV prologue
+
+Assumption: recomputing the gated RMSNorm inside each out_proj GEMV block is cheaper
+than a separate norm launch plus the GEMV. Measured bit-exact prototype
+(`patches/fuse2_gated_norm_gemv.cu`, 420 captured real calls, `scripts/test_fuse2.py`,
+`benchmarks/bench_fuse2.py`, `benchmarks/results/fuse2_qwen4.json`) over 30 GDN layers:
+current norm plus GEMV is 0.4385 ms/token against 0.6172 ms/token fused, 0.1787
+ms/token slower. The 256 GEMV blocks each recompute all 32 head norms (256x the
+4-block norm work). Keep the two-launch sequence; folding the norm into the recurrent
+kernel epilogue would be the next exact variant, not a norm-in-GEMV prologue.
+
+## 41. Hierarchical (tree) lm_head with certified bounds, and cheaper draft heads
+
+Assumption: the flat 248,320-row lm_head can become a decision tree whose certified
+branch bounds skip most rows for an exact argmax, and a draft needs only a cheap
+(Zipf-subset or low-rank) head. Measured on 1,139 trunk decisions and 1,092 MTP draft
+bases, 8 chat and 4 held-out WikiText prompts (`benchmarks/results/decision_head_qwen4.json`):
+- **Exact bounds are vacuous at 2,048 dimensions.** One-level k-means ball bounds
+  (c.h + r ||h||) read 99.9% of rows at C = 1024 and 99.1% at C = 8192. PCA-prefix bounds
+  (prefix scores plus ||e_v|| ||h_perp||) read 99.6 to 99.8% for q = 64 to 512. The
+  residual bound term (63 to 85) dwarfs the median top-2 logit gap (4.07): lm_head holds
+  only 46% of its energy in 512 directions, and h places 7 to 23% of its energy there.
+  Exact bit-plane elimination (63% of bytes) remains the best exact head.
+- **Cheaper draft heads do not pay.** The full int8 head is 0.59 ms of the 0.93 ms draft
+  step, but the verify pass (7.6 to 9.6 ms) dominates the cycle. A 32K frequent-token head
+  (67 MB) drops depth-1 target agreement from 0.785 to 0.699. Under adaptive depth it
+  predicts 3.81 ms/token against 3.76 with the full head. Low-rank screens with rescoring
+  are worse per byte (rank 256 plus 256 rescored rows: 0.661).
+
+## 42. lm_head cells: cutting oversized k-means cells without re-clustering
+
+Assumption: oversized spherical k-means cells over the lm_head rows (7,614 and 4,678 of
+248,320 rows at K = 4096) only need splitting for kernel load balance, for example by
+cutting along the principal direction. Measured: routing uses each cell's mean, and an
+oversized cell's mean is dominated by unrelated rows. The subword `berra` (p = 0.9996
+after "Can") sat in such a cell, its cell ranked 1,769th, and chat QA answered
+"Canterbury" (6 of 8 against 7 of 8). Spill assignment (rows stored in 2 or 3 cells)
+still left a confident miss at 14% of rows read. Fix: re-cluster oversized cells into
+sub-cells of V/K rows with their own centroids (`build_lmhead_cells`). This removed the
+miss, and chat QA returned to 7 of 8. Results in
+`benchmarks/results/lmhead_cells_qwen4.json`.
+
+## 43. Two-branch mid-confidence tree verification over linear adaptive MTP depth
+
+Assumption: adding a free rank-2 depth-1 candidate from the cell-probed MTP draft
+(when local `pmax` lies in `[0.3, 0.9]`, ~37% of steps) raises expected accepted tokens
+enough to beat linear adaptive depth under flat tensor-core dense verify. Exact theory:
+`STCQuant.TensorVerify.tree_verify_two_branch_exact` proves greedy exactness and
+`branch_worthwhile_iff` proves branching improves ms/token iff `dE / dC > E / C`.
+Measured closed-loop on 1,092 positions (`benchmarks/bench_mtp_cell_tree.py`,
+`benchmarks/results/mtp_cell_tree_qwen4.json`, `LMHEAD_CELLS=4096:384:128`): depth-1
+top-2 match rises from 78.02% to 84.43% (+6.41 pts overall; 14.89% hit rate when
+branched), lifting tokens per cycle from 2.994 to 3.107 (+0.113 tokens). However,
+verifying the extra token adds ~0.55 ms (routed expert union + GDN/attention token
+scaling), so marginal yield `dE / dC = 0.27 tok/ms` stays below the unbranched rate
+`0.353 tok/ms`. Net result on the BF16-TC verify model: 2.842 ms/token branched vs
+2.832 ms/token linear adaptive chain (`P=256`: 2.836 vs 2.827 ms/token). Branching
+breaks even only if per-token verify growth falls below ~0.35 ms/token.
+
+## 44. Pillar 3 rejected exact intra-layer kernels (4-block MoE epilogue+norm, 82-block prep, transposed WU, 32/64-block router)
+
+Assumption: (a) fusing `Scout_hc_norm` into `fuse2_moe_epilogue` with 4 blocks (one per
+stream) saves 38 norm launches; (b) 82-block `hc_prep_rows` removes 130-block wave
+quantization; (c) transposing `WU` from `(G, Hd, R)` to `(Hd, G, R)` improves `hc_up_mixed`
+coalescing; (d) 32- or 64-block fused router removes 256-block `atomicAdd` contention.
+Measured bit-exact prototypes (`patches/fuse3_kernels.cu`,
+`benchmarks/bench_pillar3_fusions.py`, `benchmarks/results/pillar3_fusions_qwen4.json`,
+40 layers / 80 modules, distinct HBM buffers, CUDA-graph captured on RTX 3090):
+- **4-block MoE epilogue + norm:** 0.520 ms vs 0.227 ms separate (-0.293 ms slower).
+  Each of the 4 stream blocks independently recomputes the 8-expert combine and re-reads
+  64 KB of fp32 `Y`, quadrupling work on only 4 CTAs. Keep `fuse2_moe_epilogue` separate;
+  producer-side `hc_norm` wins only inside `hc_inject` (0.092 vs 0.199 ms, +0.107 ms saved).
+- **82-block `hc_prep_rows`:** 0.405 vs 0.401 ms (within noise; rejected).
+- **Transposed `WU` `hc_up_mixed`:** 0.381 vs 0.388 ms (+0.007 ms, negligible; L2 already
+  coalesces the 4 streams; rejected to avoid extra layout code).
+- **64-block and 32-block router:** 0.295 ms and 0.307 ms vs 0.293 ms for 256-block
+  (40/40 exact indices; atomic arrival is not the bottleneck; rejected).
+
+## 46. Unique-expert CTA grouping for multi-token routed bit-plane GEMV (`patches/stc2_bitplane_grouped.cu`)
+
+Assumption: across a multi-token verify batch of `T = 2..8` tokens (`W = 8*T` routing slots
+per layer), 22.7% (`T=2`) to 44.2% (`T=5`) to 52.9% (`T=8`) of routed slots hit duplicate
+experts within the same layer (measured over 192 decode steps across 40 layers). Bucketing
+slots by unique expert (`group_experts_kernel`, parallel 8-warp ballot prefix sum, zero host
+sync) and assigning one CTA wave per unique expert to read `(A, U, H)` once and decode the
+7 bit planes once across all `mult` routed slots (`STCQuant.ParetoWall.unique_expert_eval_eq`)
+should cut the routed-expert verify slope by ~40%.
+Measured bit-identical prototype (`patches/stc2_bitplane_grouped.cu`, zero-spill templated
+`eval_grouped_mult<1|2|4|8>`, CUDA-graph captured on RTX 3090, 40-layer equivalent, matched
+empirical unique-expert ratios):
+- `T=1` (8 uniq / 8 slots): 0.614 ms uniform `stc2_bitplane_u` -> 0.708 ms grouped (-0.094 ms)
+- `T=3` (15 uniq / 24 slots): 1.008 ms -> 1.337 ms (-0.329 ms)
+- `T=5` (22 uniq / 40 slots): 1.847 ms -> 2.006 ms (-0.159 ms)
+- `T=7` (26 uniq / 56 slots): 2.128 ms -> 2.526 ms (-0.398 ms)
+- `T=8` (30 uniq / 64 slots): 2.582 ms -> 2.535 ms (+0.046 ms)
+
+Why it lost: uniform `stc2_bitplane_u_kernel` already captures duplicate expert weight hits
+in the 6 MB L2 cache while keeping every CTA's work strictly uniform (1 token/CTA). Grouping
+all tokens of a hot expert onto a single CTA creates high-multiplicity tail stragglers
+(`mult = 4..6` CTAs taking 4 to 6x longer than `mult = 1` CTAs) plus 40 bucketing launches.
+Rejected from `stcquant/qwen4_runtime/mtp.py`.
+
+## 47. `hyper_tc_multi` (`SK=16`) and maskless `attn_verify_multi` in single-token `T=1` decode
+
+Assumption: the multi-token verify kernels `hyper_tc_multi` (`SK=16`) and maskless
+`attn_verify_multi` also reduce single-token `T=1` decode latency when enabled in the
+`T=1` path.
+
+Measured (`benchmarks/bench_t1_upgrades.py`,
+`benchmarks/results/t1_upgrades_qwen4.json`; RTX 3090, 512-token prefill + 128-token
+CUDA-graph decode, 3-trial median):
+
+| config | ms/tok | tok/s | delta ms | exactness |
+|---|---:|---:|---:|---|
+| `base` (`Scout_hyper_proto` + `qwen_attn_decode`) | 6.0935 | 164.11 | 0 | 128/128 ref |
+| `attn_maskless` only | 6.1316 | 163.09 | +0.038 | 128/128 bit-identical |
+| `hyper_tc` (`SK=16`) only | 6.2404 | 160.25 | +0.147 | 128/128 bit-identical |
+| `both` | 6.2253 | 160.63 | +0.132 | 128/128 bit-identical |
+
+Cause: at `T=1`, `hyper_tc_prep_splitk` pads 7 of 8 `mma.m16n8k16` columns with zeros and
+pays global scratch + `__threadfence()` + atomic counter overhead on only 40 un-fused
+`hc_norm` calls (the other 40 are already fused by `FUSE_INJECT_NORM=1`). `_step_mask` is
+already memoized once per step across all 10 attention layers (`_MASK_MEMO`), so maskless
+`*CUM_PTR` clamping adds overhead at `T=1`.
+
+Disposition: kept opt-in (`FUSE_HYPER_TC=0`, `FUSE_ATTN_MASKLESS=0` in
+`stcquant/qwen4_runtime/state.py`); both kernels remain active in
+`stcquant/qwen4_runtime/mtp.py` where `T=2..8` amortizes weight traffic.
+
+## 49. DSpark block-5 speculative decode on disk-streamed DeepSeek-V4.1 `stc2-2.19` (SATA SSD host)
+
+Assumption: verifying `T = 6` tokens (1 verified + 5 DSpark drafts) per trunk pass amortizes
+routed-expert disk and PCIe misses across the block, so `stc2-2.19` reaches 15 to 40 tok/s on one
+RTX 3090 with exact greedy parity against `T = 1`.
+
+Measured (RTX 3090, 62 GiB RAM, `dsv41_local/stc2-2.19` on a SATA SSD at ~469 MB/s, native FP8
+dense + int8 head, 11 GB VRAM expert arena + 40 GB RAM tier, official chat template, greedy):
+
+- Acceptance oracle (`scripts/dsv41_phase_eval.py --mode oracle`,
+  `benchmarks/results/dsv41_dspark_oracle.json`, 96 tokens per prompt): simulated tokens per
+  block-5 cycle 3.96 (math), 3.50 (code), 2.12 (prose); draft pass 25 to 58 ms median.
+- Expert sharing in the same traces: 240 unique (layer, expert) per token; a 6-token window
+  routes 779 / 921 / 835 unique (sharing 1.85 / 1.56 / 1.72 out of a possible 6). Unique experts
+  per emitted token at `T = 6` = window / tokens-per-cycle = 197 / 263 / 394 vs 240 at `T = 1`.
+- Live runner (`--mode spec`, `stcquant/dsv41_verify.py` deferred-commit verify,
+  `benchmarks/results/dsv41_dspark_spec_e2e.json`, 64 tokens):
+
+| prompt | tok/cycle | spec tok/s | warm `T=1` tok/s | verify ms/cycle | disk MB/tok spec vs `T=1` |
+|---|---:|---:|---:|---:|---:|
+| math | 3.88 | 1.10 | 1.19 | 3,395 | 770 vs 733 |
+| code | 4.06 | 0.70 | 0.82 | 5,608 | 877 vs 825 |
+| prose | 1.80 | 0.65 | 1.05 | 2,703 | 883 vs 701 |
+
+- Parity (`--mode parity`, `benchmarks/results/dsv41_dspark_verify_parity.json` and
+  `benchmarks/results/dsv41_phase2_quality_bf16head.json`): teacher-forced `T = 6` verify vs `T = 1`
+  agrees on 119/120 positions per head setting; each disagreement sits at a `T = 1` top-2 margin
+  of 0.0 (BF16 int8-head logits, exact tie) or 0.045 and 0.18 (FP32 head). Live spec decode
+  matches `T = 1` greedy for the first 44 / 54 / 53 tokens, then diverges at such a position.
+
+Cause: the step is storage-bound (verify cycles move 0.7 to 0.9 GB of expert codes per emitted
+token at ~0.47 GB/s), and DeepSeek-V4.1 routing shares few experts across consecutive tokens, so
+a 6-token block reads 1.6 to 1.9 times a single token's experts, not ~1 times. The block
+amortizes only dense weights, which are not the bottleneck. Exactness fails because the batched
+FP8 / BF16-MMA verify kernels are not bit-identical to the `T = 1` GEMV path.
+
+Disposition: keep `stcquant/dsv41_verify.py` as the correct deferred-commit multi-token verify
+(window ring, ratio-2 compressor snapshot, per-query indexer visibility, DSpark window commit).
+It needs bit-identical `T = 1..6` kernels to claim exact parity, and a resident or NVMe-class
+expert tier to gain speed. On this host the decode ceiling is set by expert bytes read, which
+DSpark does not reduce.

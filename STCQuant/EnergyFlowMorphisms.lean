@@ -18,6 +18,7 @@
 -/
 import Mathlib
 import STCQuant.SpectralWaterFilling
+import STCQuant.WaterFill
 
 namespace STCQuant.EnergyFlowMorphisms
 
@@ -49,32 +50,16 @@ theorem twoTier_waterfilling_lower_bound {ρ η R R_mask b₁ b₂ : ℝ}
       (1 - η) * (4 : ℝ) ^ (-b₁) + η * (4 : ℝ) ^ (-b₂) := by
   have h1ρ : 0 < 1 - ρ := sub_pos.mpr hρ1
   have h1η : 0 < 1 - η := sub_pos.mpr hη1
-  have h4 : (0 : ℝ) < 4 := by norm_num
-  have h1 : 0 ≤ (1 - η) / ρ * (4 : ℝ) ^ (-b₁) :=
-    (mul_pos (div_pos h1η hρ0) (Real.rpow_pos_of_pos h4 _)).le
-  have h2 : 0 ≤ η / (1 - ρ) * (4 : ℝ) ^ (-b₂) :=
-    (mul_pos (div_pos hη0 h1ρ) (Real.rpow_pos_of_pos h4 _)).le
-  have hamgm := Real.geom_mean_le_arith_mean2_weighted hρ0.le h1ρ.le h1 h2 (by ring)
-  have hmul1 : ρ * ((1 - η) / ρ * (4 : ℝ) ^ (-b₁)) = (1 - η) * (4 : ℝ) ^ (-b₁) := by
-    field_simp
-  have hmul2 : (1 - ρ) * (η / (1 - ρ) * (4 : ℝ) ^ (-b₂)) = η * (4 : ℝ) ^ (-b₂) := by
-    field_simp
-  rw [hmul1, hmul2] at hamgm
-  refine le_of_eq_of_le ?_ hamgm
+  have h := STCQuant.WaterFill.waterfill_weighted_le ![ρ, 1 - ρ] ![(1 - η) / ρ, η / (1 - ρ)]
+    ![b₁, b₂] (by intro v; fin_cases v <;> simp [hρ0.le, h1ρ.le]) (by simp)
+    (by intro v; fin_cases v <;> simp [div_pos h1η hρ0, div_pos hη0 h1ρ])
+  simp only [Fin.prod_univ_two, Fin.sum_univ_two, Matrix.cons_val_zero, Matrix.cons_val_one,
+    Matrix.head_cons] at h
+  rw [hbud] at h
   unfold compactionFactor
-  rw [Real.mul_rpow (div_pos h1η hρ0).le (Real.rpow_pos_of_pos h4 _).le,
-      Real.mul_rpow (div_pos hη0 h1ρ).le (Real.rpow_pos_of_pos h4 _).le,
-      ← Real.rpow_mul h4.le, ← Real.rpow_mul h4.le]
-  have hpow :
-      (4 : ℝ) ^ (-b₁ * ρ) * (4 : ℝ) ^ (-b₂ * (1 - ρ)) = (4 : ℝ) ^ (-(R - R_mask)) := by
-    rw [← Real.rpow_add h4]
-    congr 1
-    linarith
   calc ((1 - η) / ρ) ^ ρ * (η / (1 - ρ)) ^ (1 - ρ) * (4 : ℝ) ^ (-(R - R_mask))
-      = ((1 - η) / ρ) ^ ρ * (η / (1 - ρ)) ^ (1 - ρ) *
-          ((4 : ℝ) ^ (-b₁ * ρ) * (4 : ℝ) ^ (-b₂ * (1 - ρ))) := by rw [hpow]
-    _ = ((1 - η) / ρ) ^ ρ * (4 : ℝ) ^ (-b₁ * ρ) *
-          ((η / (1 - ρ)) ^ (1 - ρ) * (4 : ℝ) ^ (-b₂ * (1 - ρ))) := by ring
+      ≤ ρ * ((1 - η) / ρ) * (4 : ℝ) ^ (-b₁) + (1 - ρ) * (η / (1 - ρ)) * (4 : ℝ) ^ (-b₂) := h
+    _ = (1 - η) * (4 : ℝ) ^ (-b₁) + η * (4 : ℝ) ^ (-b₂) := by field_simp
 
 /-- **Two-tier water-filling attainment**: the closed-form reverse water-filling rates
 `b₁*, b₂*` satisfy the exact rate budget and attain `compactionFactor ρ η * 4^{-(R - R_mask)}`. -/
@@ -90,47 +75,29 @@ theorem twoTier_waterfilling_attains {ρ η R R_mask : ℝ}
         compactionFactor ρ η * (4 : ℝ) ^ (-(R - R_mask)) := by
   intro v₁ v₂ δ b₂ b₁
   have h1ρ : 0 < 1 - ρ := sub_pos.mpr hρ1
-  have h1η : 0 < 1 - η := sub_pos.mpr hη1
-  have hv₁ : 0 < v₁ := div_pos h1η hρ0
+  have hv₁ : 0 < v₁ := div_pos (sub_pos.mpr hη1) hρ0
   have hv₂ : 0 < v₂ := div_pos hη0 h1ρ
-  have h4 : (0 : ℝ) < 4 := by norm_num
-  have hlog4 : Real.log 4 ≠ 0 := (Real.log_pos (by norm_num : (1 : ℝ) < 4)).ne'
-  constructor
-  · dsimp only [b₁, b₂]; ring
-  · have h4δ : (4 : ℝ) ^ δ = v₁ / v₂ := by
-      dsimp only [δ]
-      rw [Real.rpow_def_of_pos h4]
-      have harg : Real.log 4 * (Real.log (v₁ / v₂) / Real.log 4) = Real.log (v₁ / v₂) := by
-        field_simp
-      rw [harg, Real.exp_log (div_pos hv₁ hv₂)]
-    have h4ρδ : (4 : ℝ) ^ (ρ * δ) = (v₁ / v₂) ^ ρ := by
-      rw [mul_comm, Real.rpow_mul h4.le, h4δ]
-    have h4negδ : (4 : ℝ) ^ (-δ) = v₂ / v₁ := by
-      rw [Real.rpow_neg h4.le, h4δ, inv_div]
-    have h4neg1 : (4 : ℝ) ^ (-b₁) = (4 : ℝ) ^ (-(R - R_mask)) * ((v₁ / v₂) ^ ρ * (v₂ / v₁)) := by
-      have hsplit : -b₁ = -(R - R_mask) + (ρ * δ + (-δ)) := by dsimp only [b₁, b₂]; ring
-      rw [hsplit, Real.rpow_add h4, Real.rpow_add h4, h4ρδ, h4negδ]
-    have h4neg2 : (4 : ℝ) ^ (-b₂) = (4 : ℝ) ^ (-(R - R_mask)) * (v₁ / v₂) ^ ρ := by
-      have hsplit : -b₂ = -(R - R_mask) + ρ * δ := by dsimp only [b₂]; ring
-      rw [hsplit, Real.rpow_add h4, h4ρδ]
-    rw [h4neg1, h4neg2]
-    have hcf : compactionFactor ρ η = v₂ * (v₁ / v₂) ^ ρ := by
-      unfold compactionFactor
-      change v₁ ^ ρ * v₂ ^ (1 - ρ) = v₂ * (v₁ / v₂) ^ ρ
-      rw [Real.div_rpow hv₁.le hv₂.le, Real.rpow_sub hv₂, Real.rpow_one]
-      field_simp
-    rw [hcf]
-    have hterm1 : (1 - η) * ((v₁ / v₂) ^ ρ * (v₂ / v₁)) = ρ * v₂ * (v₁ / v₂) ^ ρ := by
-      dsimp only [v₁]; field_simp
-    have hterm2 : η * (v₁ / v₂) ^ ρ = (1 - ρ) * v₂ * (v₁ / v₂) ^ ρ := by
-      dsimp only [v₂]; field_simp
-    calc (1 - η) * ((4 : ℝ) ^ (-(R - R_mask)) * ((v₁ / v₂) ^ ρ * (v₂ / v₁))) +
-            η * ((4 : ℝ) ^ (-(R - R_mask)) * (v₁ / v₂) ^ ρ)
-        = (4 : ℝ) ^ (-(R - R_mask)) *
-            ((1 - η) * ((v₁ / v₂) ^ ρ * (v₂ / v₁)) + η * (v₁ / v₂) ^ ρ) := by ring
-      _ = (4 : ℝ) ^ (-(R - R_mask)) *
-            (ρ * v₂ * (v₁ / v₂) ^ ρ + (1 - ρ) * v₂ * (v₁ / v₂) ^ ρ) := by rw [hterm1, hterm2]
-      _ = v₂ * (v₁ / v₂) ^ ρ * (4 : ℝ) ^ (-(R - R_mask)) := by ring
+  have hbud : ρ * b₁ + (1 - ρ) * b₂ = R - R_mask := by simp only [b₁, b₂]; ring
+  -- Equal distortion per tier: v₁ 4^(-b₁) = v₂ 4^(-b₂).
+  have hδ : (4 : ℝ) ^ δ = v₁ / v₂ := by
+    simp only [δ]; rw [← Real.logb, Real.rpow_logb (by norm_num) (by norm_num) (div_pos hv₁ hv₂)]
+  have hT : v₁ * (4 : ℝ) ^ (-b₁) = v₂ * (4 : ℝ) ^ (-b₂) := by
+    have : (4 : ℝ) ^ (-b₁) = (4 : ℝ) ^ (-b₂) / (4 : ℝ) ^ δ := by
+      rw [show -b₁ = -b₂ - δ by simp only [b₁]; ring, Real.rpow_sub (by norm_num)]
+    rw [this, hδ]; field_simp
+  have heq := (STCQuant.WaterFill.waterfill_weighted_eq_iff ![ρ, 1 - ρ] ![v₁, v₂] ![b₁, b₂]
+    (by intro v; fin_cases v <;> simp [hρ0, h1ρ]) (by simp)
+    (by intro v; fin_cases v <;> simp [hv₁, hv₂])).mpr (by
+      intro v
+      simp only [Fin.sum_univ_two, Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.head_cons]
+      fin_cases v <;> simp [mul_assoc, hT] <;> ring)
+  simp only [Fin.prod_univ_two, Fin.sum_univ_two, Matrix.cons_val_zero, Matrix.cons_val_one,
+    Matrix.head_cons, hbud] at heq
+  refine ⟨hbud, ?_⟩
+  unfold compactionFactor
+  rw [heq]
+  simp only [v₁, v₂]
+  field_simp
 
 /-- **Rate-invariant strict dominance criterion**: optimal two-tier sparse-to-sphere distortion
 strictly beats the dense wall `4^{-R}` if and only if `compactionFactor ρ η * 4^{R_mask} < 1`.
@@ -259,46 +226,16 @@ theorem global_kl_frontier_lower_bound {ι : Type*} [Fintype ι]
     (hbud : ∑ i : ι, (N i / (∑ j : ι, N j)) * R i = R_bar) :
     c * (∏ i : ι, (α i) ^ (N i / (∑ j : ι, N j))) * (4 : ℝ) ^ (-R_bar) ≤
       ∑ i : ι, (N i / (∑ j : ι, N j)) * c * α i * (4 : ℝ) ^ (-R i) := by
-  set N_tot := ∑ j : ι, N j
-  set w : ι → ℝ := fun i => N i / N_tot
-  have hw_pos : ∀ i, 0 < w i := fun i => div_pos (hN i) hNtot
+  set w : ι → ℝ := fun i => N i / ∑ j : ι, N j
   have hw_sum : ∑ i : ι, w i = 1 := by
-    simp only [w, ← Finset.sum_div]
-    exact div_self hNtot.ne'
-  have h4 : (0 : ℝ) < 4 := by norm_num
-  set z : ι → ℝ := fun i => c * α i * (4 : ℝ) ^ (-R i)
-  have hz_pos : ∀ i, 0 < z i := fun i =>
-    mul_pos (mul_pos hc (hα i)) (Real.rpow_pos_of_pos h4 _)
-  have hamgm := Real.geom_mean_le_arith_mean_weighted (s := Finset.univ) (w := w) (z := z)
-    (fun i _ => (hw_pos i).le) hw_sum (fun i _ => (hz_pos i).le)
-  have hrhs : ∑ i : ι, w i * z i = ∑ i : ι, w i * c * α i * (4 : ℝ) ^ (-R i) := by
-    refine Finset.sum_congr rfl fun i _ => ?_
-    simp only [z]
-    ring
-  rw [hrhs] at hamgm
-  refine le_of_eq_of_le ?_ hamgm
-  have hprod_split :
-      ∏ i : ι, (z i) ^ (w i) =
-        (∏ i : ι, c ^ (w i)) * (∏ i : ι, (α i) ^ (w i)) *
-          (∏ i : ι, ((4 : ℝ) ^ (-R i)) ^ (w i)) := by
-    have hterm : ∀ i : ι,
-        (z i) ^ (w i) = c ^ (w i) * (α i) ^ (w i) * ((4 : ℝ) ^ (-R i)) ^ (w i) := by
-      intro i
-      simp only [z]
-      rw [Real.mul_rpow (mul_pos hc (hα i)).le (Real.rpow_pos_of_pos h4 _).le,
-          Real.mul_rpow hc.le (hα i).le]
-    simp_rw [hterm, Finset.prod_mul_distrib]
-  have hc_prod : ∏ i : ι, c ^ (w i) = c := by
+    simp only [w, ← Finset.sum_div]; exact div_self hNtot.ne'
+  have h := STCQuant.WaterFill.waterfill_weighted_le w (fun i => c * α i) R
+    (fun i => (div_pos (hN i) hNtot).le) hw_sum (fun i => mul_pos hc (hα i))
+  have hprod : ∏ i : ι, (c * α i) ^ w i = c * ∏ i : ι, α i ^ w i := by
+    simp_rw [Real.mul_rpow hc.le (hα _).le, Finset.prod_mul_distrib]
     rw [← Real.rpow_sum_of_pos hc, hw_sum, Real.rpow_one]
-  have h4_prod : ∏ i : ι, ((4 : ℝ) ^ (-R i)) ^ (w i) = (4 : ℝ) ^ (-R_bar) := by
-    have hterm : ∀ i : ι, ((4 : ℝ) ^ (-R i)) ^ (w i) = (4 : ℝ) ^ (-(w i * R i)) := by
-      intro i
-      rw [← Real.rpow_mul h4.le]
-      congr 1
-      ring
-    simp_rw [hterm]
-    rw [← Real.rpow_sum_of_pos h4, Finset.sum_neg_distrib, hbud]
-  rw [hprod_split, hc_prod, h4_prod]
+  rw [hprod, hbud] at h
+  simpa only [mul_assoc] using h
 
 /-- **Global KL-scaling frontier attainment**: the closed-form reverse water-filling rates
 `R_i* = R_bar + log(α_i / GM) / log 4` satisfy the exact parameter-weighted bit budget and
@@ -313,51 +250,15 @@ theorem global_kl_frontier_attains {ι : Type*} [Fintype ι]
       (∑ i : ι, (N i / N_tot) * c * α i * (4 : ℝ) ^ (-R_star i) =
         c * GM * (4 : ℝ) ^ (-R_bar)) := by
   intro N_tot GM R_star
-  set w : ι → ℝ := fun i => N i / N_tot
-  have hw_sum : ∑ i : ι, w i = 1 := by
-    simp only [w, ← Finset.sum_div]
-    exact div_self hNtot.ne'
-  have hGM_pos : 0 < GM :=
-    Finset.prod_pos fun i _ => Real.rpow_pos_of_pos (hα i) _
-  have h4 : (0 : ℝ) < 4 := by norm_num
-  have hlog4 : Real.log 4 ≠ 0 := (Real.log_pos (by norm_num : (1 : ℝ) < 4)).ne'
-  constructor
-  · have hlog_sum : ∑ i : ι, w i * Real.log (α i / GM) = 0 := by
-      have hterm : ∀ i : ι, w i * Real.log (α i / GM) =
-          Real.log ((α i) ^ (w i)) - w i * Real.log GM := by
-        intro i
-        rw [Real.log_div (hα i).ne' hGM_pos.ne', Real.log_rpow (hα i)]
-        ring
-      simp_rw [hterm, Finset.sum_sub_distrib, ← Finset.sum_mul, hw_sum, one_mul]
-      rw [← Real.log_prod (fun i _ => (Real.rpow_pos_of_pos (hα i) (w i)).ne')]
-      exact sub_self (Real.log GM)
-    have hsplit : ∀ i : ι, w i * R_star i =
-        w i * R_bar + (w i * Real.log (α i / GM)) / Real.log 4 := by
-      intro i
-      simp only [R_star]
-      ring
-    change ∑ i : ι, w i * R_star i = R_bar
-    simp_rw [hsplit, Finset.sum_add_distrib, ← Finset.sum_mul, ← Finset.sum_div,
-             hw_sum, one_mul, hlog_sum, zero_div, add_zero]
-  · have hterm : ∀ i : ι,
-        w i * c * α i * (4 : ℝ) ^ (-R_star i) = w i * (c * GM * (4 : ℝ) ^ (-R_bar)) := by
-      intro i
-      have h4_delta : (4 : ℝ) ^ ((Real.log (α i / GM)) / (Real.log 4)) = α i / GM := by
-        rw [Real.rpow_def_of_pos h4]
-        have harg : Real.log 4 * (Real.log (α i / GM) / Real.log 4) = Real.log (α i / GM) := by
-          field_simp
-        rw [harg, Real.exp_log (div_pos (hα i) hGM_pos)]
-      have h4_neg_delta : (4 : ℝ) ^ (-((Real.log (α i / GM)) / (Real.log 4))) = GM / α i := by
-        rw [Real.rpow_neg h4.le, h4_delta, inv_div]
-      have h4_neg : (4 : ℝ) ^ (-R_star i) = (4 : ℝ) ^ (-R_bar) * (GM / α i) := by
-        have hneg : -R_star i = -R_bar + -((Real.log (α i / GM)) / (Real.log 4)) := by
-          simp only [R_star]; ring
-        rw [hneg, Real.rpow_add h4, h4_neg_delta]
-      rw [h4_neg]
-      have hαne : α i ≠ 0 := (hα i).ne'
-      field_simp
-    change ∑ i : ι, w i * c * α i * (4 : ℝ) ^ (-R_star i) = c * GM * (4 : ℝ) ^ (-R_bar)
-    simp_rw [hterm, ← Finset.sum_mul, hw_sum, one_mul]
+  have hw_sum : ∑ i : ι, N i / N_tot = 1 := by
+    simp only [N_tot, ← Finset.sum_div]; exact div_self hNtot.ne'
+  obtain ⟨h1, -, h3⟩ :=
+    STCQuant.WaterFill.waterfill_weighted_attains (fun i => N i / N_tot) α hw_sum hα R_bar
+  refine ⟨h1, ?_⟩
+  calc ∑ i : ι, (N i / N_tot) * c * α i * (4 : ℝ) ^ (-R_star i)
+      = c * ∑ i : ι, (N i / N_tot) * α i * (4 : ℝ) ^ (-R_star i) := by
+        rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun i _ => by ring
+    _ = c * GM * (4 : ℝ) ^ (-R_bar) := by rw [h3, mul_assoc]
 
 /-- **Minimum bitwidth law for a target KL divergence**: for any curvature constant `κ > 0`,
 target KL `ε > 0`, and average rate `R_bar`, the scaling wall `κ * 4^{-R_bar} ≤ ε` holds
@@ -993,73 +894,27 @@ theorem engram_zipf_waterfilling_optimal {ι : Type*} [Fintype ι] [Nonempty ι]
           c * σ2 * (V * GM_p) * (4 : ℝ) ^ (-R_bar))) := by
   intro V GM_p R_star
   have hV : 0 < V := Nat.cast_pos.mpr Fintype.card_pos
-  have hVne : V ≠ 0 := hV.ne'
-  have hN : ∀ _v : ι, (0 : ℝ) < 1 := fun _ => one_pos
-  have hNtot_eq : (∑ _v : ι, (1 : ℝ)) = V := by
-    simp [V]
-  have hNtot : 0 < ∑ _v : ι, (1 : ℝ) := by rwa [hNtot_eq]
-  set α : ι → ℝ := fun v => V * p v * σ2
-  have hα : ∀ v, 0 < α v := fun v => mul_pos (mul_pos hV (hp v)) hσ
-  have hGM_eq : (∏ v : ι, (α v) ^ ((1 : ℝ) / (∑ _u : ι, (1 : ℝ)))) = V * σ2 * GM_p := by
-    simp_rw [hNtot_eq, α]
-    have hsplit : ∀ v : ι, (V * p v * σ2) ^ (1 / V) = (V * σ2) ^ (1 / V) * (p v) ^ (1 / V) := by
-      intro v
-      have hcomm : V * p v * σ2 = (V * σ2) * p v := by ring
-      rw [hcomm, Real.mul_rpow (mul_pos hV hσ).le (hp v).le]
-    simp_rw [hsplit, Finset.prod_mul_distrib, Finset.prod_const, Finset.card_univ]
-    have hpow : ((V * σ2) ^ (1 / V)) ^ Fintype.card ι = V * σ2 := by
-      rw [← Real.rpow_natCast, ← Real.rpow_mul (mul_pos hV hσ).le]
-      have hmul : (1 / V) * (Fintype.card ι : ℝ) = 1 := by
-        change (1 / V) * V = 1
-        exact one_div_mul_cancel hVne
-      rw [hmul, Real.rpow_one]
-    rw [hpow]
-  have hterm_eq : ∀ f : ι → ℝ,
-      (∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * c * α v * (4 : ℝ) ^ (-f v)) =
-        ∑ v : ι, p v * c * σ2 * (4 : ℝ) ^ (-f v) := by
-    intro f
-    apply Finset.sum_congr rfl
-    intro v _
-    simp only [hNtot_eq, α]
-    field_simp
-  have hR_star_eq : ∀ v : ι,
-      R_bar + (Real.log (α v / (∏ u : ι, (α u) ^ ((1 : ℝ) / (∑ _w : ι, (1 : ℝ)))))) / (Real.log 4) =
-        R_star v := by
-    intro v
-    rw [hGM_eq]
-    have hratio : α v / (V * σ2 * GM_p) = p v / GM_p := by
-      simp only [α]
-      have hσne : σ2 ≠ 0 := hσ.ne'
-      have hGMne : GM_p ≠ 0 :=
-        (Finset.prod_pos fun u _ => Real.rpow_pos_of_pos (hp u) _).ne'
-      field_simp
-    rw [hratio]
-  set R_act : ℝ := ∑ v : ι, (1 / V) * R v
-  have hbud_eq : (∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * R v) = R_act := by
-    simp [R_act, hNtot_eq]
-  have hlb_act := global_kl_frontier_lower_bound (fun _ => (1 : ℝ)) α R c R_act
-    hN hNtot hα hc hbud_eq
-  have hpow_mono : (4 : ℝ) ^ (-R_bar) ≤ (4 : ℝ) ^ (-R_act) :=
-    Real.rpow_le_rpow_of_exponent_le (by norm_num : (1 : ℝ) ≤ 4) (neg_le_neg hbudget)
-  have hGM_pos : 0 < GM_p :=
-    Finset.prod_pos fun u _ => Real.rpow_pos_of_pos (hp u) _
-  have hcoeff_pos : 0 < c * (V * σ2 * GM_p) :=
-    mul_pos hc (mul_pos (mul_pos hV hσ) hGM_pos)
-  have hlb : c * (V * σ2 * GM_p) * (4 : ℝ) ^ (-R_bar) ≤
-      ∑ v : ι, ((1 : ℝ) / (∑ _u : ι, (1 : ℝ))) * c * α v * (4 : ℝ) ^ (-R v) := by
-    rw [hGM_eq] at hlb_act
-    exact le_trans (mul_le_mul_of_nonneg_left hpow_mono hcoeff_pos.le) hlb_act
-  have hatt := global_kl_frontier_attains (fun _ => (1 : ℝ)) α c R_bar hN hNtot hα
+  have hcs : 0 < c * σ2 := mul_pos hc hσ
+  have hsum : ∑ v : ι, R v ≤ V * R_bar := by
+    rw [← Finset.mul_sum] at hbudget
+    have := mul_le_mul_of_nonneg_left hbudget hV.le
+    rwa [← mul_assoc, mul_one_div_cancel hV.ne', one_mul] at this
+  have hlb := STCQuant.WaterFill.waterfill_le p R R_bar hp hsum
+  obtain ⟨h1, h2⟩ := STCQuant.WaterFill.waterfill_attains p R_bar hp
+  have hscale : ∀ r : ι → ℝ, ∑ v : ι, p v * c * σ2 * (4 : ℝ) ^ (-r v) =
+      c * σ2 * ∑ v : ι, p v * (4 : ℝ) ^ (-r v) := fun r => by
+    rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun v _ => by ring
   refine ⟨?_, ?_, ?_⟩
-  · rw [hterm_eq R] at hlb
-    linarith
-  · have h1 := hatt.1
-    simp_rw [hR_star_eq, hNtot_eq] at h1
-    exact h1
-  · have h2 := hatt.2
-    simp_rw [hR_star_eq] at h2
-    rw [hGM_eq, hterm_eq R_star] at h2
-    linarith
+  · rw [hscale]
+    calc c * σ2 * (V * GM_p) * (4 : ℝ) ^ (-R_bar)
+        = c * σ2 * (V * STCQuant.WaterFill.GM p * (4 : ℝ) ^ (-R_bar)) := by
+          simp only [GM_p, STCQuant.WaterFill.GM, V]; ring
+      _ ≤ c * σ2 * ∑ v : ι, p v * (4 : ℝ) ^ (-R v) := by gcongr
+  · rw [← Finset.mul_sum, show (∑ v : ι, R_star v) = V * R_bar from h1]
+    field_simp
+  · rw [hscale, show (∑ v : ι, p v * (4 : ℝ) ^ (-R_star v)) =
+        V * STCQuant.WaterFill.GM p * (4 : ℝ) ^ (-R_bar) from h2]
+    simp only [GM_p, STCQuant.WaterFill.GM, V]; ring
 
 /-! ### 13. Feedforward `nu=4` Trellis SIMD Identity & 3-Plane STC2 Walsh Collapse (`patches/stc2_cpu_ssse3.cpp`) -/
 
@@ -1114,5 +969,70 @@ theorem nu4_feedforward_byte_exact :
       nu4FeedforwardByte s0.val.toUInt32 tau8 =
         nu4SerialByte s0.val.toUInt32 tau8 := by
   decide
+
+/-! ### 13. SWAR activation-quantized dot product (`patches/stc2_swar_dp4a.cu`)
+
+The kernel expands STC2 codes to exact signed int8 lanes (`swar_pack4_stc2_exact`), quantizes
+activations to int8 per 128-block, and accumulates `__dp4a` int32 products scaled per block.
+The theorems below certify the integer dot (exactness is definitional over `ℤ`; the content is
+the overflow bound) and bound the value error from activation quantization alone, in terms of a
+per-element quantization error `ε` that the quantizer must supply. Float accumulation rounding
+of the per-block partials is outside these statements. -/
+
+/-- **Per-block int32 overflow bound**: an int8×int8 dot product over one 128-block is at most
+`128 · 127 · 127 = 2,064,512` in magnitude, far inside int32 range. -/
+theorem swar_int_dot_bound128 {m q : Fin 128 → ℤ}
+    (hm : ∀ i, |m i| ≤ 127) (hq : ∀ i, |q i| ≤ 127) :
+    |∑ i, m i * q i| ≤ 128 * 127 * 127 ∧ (128 * 127 * 127 : ℤ) < 2 ^ 31 := by
+  constructor
+  · calc |∑ i, m i * q i| ≤ ∑ i, |m i * q i| := Finset.abs_sum_le_sum_abs _ _
+      _ ≤ ∑ _i : Fin 128, (127 * 127 : ℤ) := by
+          apply Finset.sum_le_sum
+          intro i _
+          rw [abs_mul]
+          exact mul_le_mul (hm i) (hq i) (abs_nonneg _) (by norm_num)
+      _ = 128 * 127 * 127 := by norm_num [Finset.sum_const, Finset.card_univ]
+  · norm_num
+
+/-- **Activation-quantization error bound**: if every weight is `ŵ i = α * m i` with `m i ∈ ℤ`
+(the exact SWAR int8 lanes) and every activation satisfies `|z i - s * q i| ≤ ε`, then the
+activation-quantized dot product differs from the exact dot product by at most
+`α * ε * ∑ |m i|`. -/
+theorem swar_actquant_dot_error {ι : Type*} [Fintype ι] {ŵ z : ι → ℝ} {m q : ι → ℤ}
+    {α s ε : ℝ} (hα : 0 ≤ α) (hw : ∀ i, ŵ i = α * (m i : ℝ))
+    (hε : ∀ i, |z i - s * (q i : ℝ)| ≤ ε) :
+    |∑ i, ŵ i * z i - α * s * ((∑ i, m i * q i : ℤ) : ℝ)|
+      ≤ α * ε * ∑ i, |(m i : ℝ)| := by
+  have hcast : ((∑ i, m i * q i : ℤ) : ℝ) = ∑ i, (m i : ℝ) * (q i : ℝ) := by
+    push_cast
+    rfl
+  have heq : (∑ i, ŵ i * z i) - α * s * ((∑ i, m i * q i : ℤ) : ℝ)
+      = α * ∑ i, (m i : ℝ) * (z i - s * (q i : ℝ)) := by
+    rw [hcast, Finset.mul_sum, ← Finset.sum_sub_distrib, Finset.mul_sum]
+    apply Finset.sum_congr rfl
+    intro i _
+    rw [hw i]
+    ring
+  rw [heq, abs_mul, abs_of_nonneg hα]
+  have h1 : |∑ i, (m i : ℝ) * (z i - s * (q i : ℝ))|
+      ≤ ∑ i, |(m i : ℝ)| * ε := by
+    refine le_trans (Finset.abs_sum_le_sum_abs _ _) (Finset.sum_le_sum fun i _ => ?_)
+    rw [abs_mul]
+    exact mul_le_mul_of_nonneg_left (hε i) (abs_nonneg _)
+  have h2 : (∑ i, |(m i : ℝ)| * ε) = (∑ i, |(m i : ℝ)|) * ε := (Finset.sum_mul _ _ _).symm
+  calc α * |∑ i, (m i : ℝ) * (z i - s * (q i : ℝ))|
+      ≤ α * (∑ i, |(m i : ℝ)| * ε) :=
+        mul_le_mul_of_nonneg_left h1 hα
+    _ = α * ε * ∑ i, |(m i : ℝ)| := by rw [h2]; ring
+
+/-- **Round-to-nearest corollary**: with per-element error at most half the activation scale
+(the round-to-nearest guarantee when the scale covers the block range), the value error is at
+most `α * (s / 2) * ∑ |m i|`. -/
+theorem swar_actquant_dot_error_half {ι : Type*} [Fintype ι] {ŵ z : ι → ℝ} {m q : ι → ℤ}
+    {α s : ℝ} (hα : 0 ≤ α) (hw : ∀ i, ŵ i = α * (m i : ℝ))
+    (hε : ∀ i, |z i - s * (q i : ℝ)| ≤ s / 2) :
+    |∑ i, ŵ i * z i - α * s * ((∑ i, m i * q i : ℤ) : ℝ)|
+      ≤ α * (s / 2) * ∑ i, |(m i : ℝ)| :=
+  swar_actquant_dot_error hα hw hε
 
 end STCQuant.EnergyFlowMorphisms

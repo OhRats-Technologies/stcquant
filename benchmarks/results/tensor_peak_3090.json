@@ -1,0 +1,4 @@
+{"gpu": "NVIDIA GeForce RTX 3090", "source": "benchmarks/bench_tensor_peak.cu",
+ "measured_tops": {"int8_m16n8k32": 135, "int4_m16n8k64": 271, "b1_and_popc_m16n8k256": [944, 1082]},
+ "listed_tops_techpowerup": {"int8": 284.7, "int4": 569.3},
+ "note": "two runs; b1 varied between runs. Listed int8/int4 are 4x/8x the listed FP16-with-FP32-accumulate 71.16 TFLOPS; measured int8 is about 2x it."}
