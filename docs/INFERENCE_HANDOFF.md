@@ -28,6 +28,17 @@ CLI measurements (`--no-vision`):
 - Exact MTP default prompt (`--no-vision --mtp --max-new-tokens 64`): **333.64 tok/s** (3.00 ms/tok, 3.15 tok/cycle, mean depth 4.0, peak VRAM 18.53 GB).
 - DeepSeek-V4.1 streamed runner (`stc2-2.19`, measured 2026-12-16): 1.32 to 1.34 tok/s decode; storage-bound on a SATA SSD (see Phase Outcomes).
 
+## Official Qwen4-35B-A3B F2BP Checkpoint (2026-12-16)
+
+- **Host / artifact:** local host `ferpc`, RTX 3090 24 GB, 62 GiB RAM, workspace local. Target artifact `/models/Qwen4-35B-A3B-F2BP`, `f2bp-2.01` with 13 safetensors shards (9 model + 4 engram), 20,409,777,936 bytes: routed 8.32 GB, engram 5.44 GB, other 6.65 GB, dense 0.00 GB in F2BP (dense mode `bf16`, patched to int8 at load). Excluded sibling artifacts: `/models/Qwen4-35B-A3B-STCQuant` (`stc2-2.19`) and prior F2BP variants. Changes are left uncommitted per `AGENTS.md`.
+- **Runtime VRAM:** 16.40 GB allocated after trunk + MTP load (6.5 s), 17.93 GB peak during benchmark (int8 dense copies add 1.92 GB + 0.34 GB hyper).
+- **Measured decoder** (`MTP_MODEL_DIR=/models/Qwen4-35B-A3B-F2BP MTP_OUT=benchmarks/results/mtp_e2e_qwen4_f2bp_official.json PYTHONPATH=. .venv-exl3/bin/python benchmarks/bench_mtp_e2e_qwen4.py`):
+  - `T=1` baseline `GraphDecodeSession`: 169.9 / 169.5 / 168.1 / 168.2 tok/s on math / code / science / `bench_512`.
+  - MTP `dinkelbach` (cell-probed draft): **489.8 / 449.3 / 315.8 / 707.1 tok/s**; `bench_512` `fixed_k7` **721.9 tok/s**. Draft graph `t_draft = 0.309 to 0.312 ms`; verify `T=1..8` = `5.84..8.17 ms` chat, `5.88..8.37 ms` `bench_512`.
+- **Root-cause fix for the earlier illegal memory access:** `load_mtp_drafter` loaded the F2BP `mtp.*.f2bp_{a,c,scale}` expert tensors into `gate_up_stack`/`down_stack` but wired `make_experts_forward` (STC2 bitplane layout). It now uses `make_f2bp_experts_forward`; MTP draft and verify graphs load and run cleanly.
+- **Draft reductions:** self-feeding draft graph with history/stat buffers, single packed draft stat read, pinned verify-input copy, allocation-free PLE state commit, deterministic radix top-P cell selection, and compact probe plus per-cell parallel max/sum reduction (draft CUDA time 373.5 -> 333.2 us).
+- **Parity status (measured, not hidden):** against `GraphDecodeSession` T=1 baseline, `chat_math` and `bench_512` match 128/128; `chat_code` diverges at token 115 and `chat_science` at token 12. The same split appears at `fixed_k=0` (MTP verify T=1) vs baseline, so it is not speculative acceptance or F2BP grouping. Diagnostics: grouped F2BP routed GEMV is bit-identical to ungrouped (`max_diff=0.0`); `fixed_k=0/2/3` agree for 24 tokens on the failing prompts; dense T=1 TC vs GEMV differs sparsely (1 bf16 ULP on a few rows) and GDN verify output differs 5/2048 elements from the baseline GDN path even with dense GEMV substituted. Open issue: cross-kernel reduction-order parity, not an MTP draft bug. The earlier `mtp_e2e_qwen4.json` STC2 result also showed chat-prompt mismatches vs the same baseline.
+
 ## Corrected Batch-1 Traffic Accounting (RTX 3090)
 
 With `LMHEAD_CELLS=4096:384:128` (`benchmarks/results/decode_profile_cells_qwen4.json`,

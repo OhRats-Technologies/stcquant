@@ -297,6 +297,26 @@ def patch_shared_expert(model):
         se = mod.shared_expert
         parts = [se.gate_proj, se.up_proj]
         wg = mod.shared_expert_gate.weight
+        if (all(hasattr(p, '_f2bp2_stack') for p in parts + [se.down_proj]) and _is_silu(se.act_fn)
+                and wg.dtype == torch.bfloat16 and wg.shape[0] == 1 and mod.shared_expert_gate.bias is None):
+            from stcquant import f2bp_bitplane as _fb
+            st_gu, shp_gu = _fb.stack_f2bp2(parts)
+            st_dn, shp_dn = se.down_proj._f2bp2_stack, se.down_proj._f2bp2_shape
+            NI, K = shp_gu[0] // 2, shp_gu[1]
+            H = shp_dn[0]
+            dev = st_gu[0].device
+            buf_gu = torch.empty(2 * NI, dtype=torch.bfloat16, device=dev)
+            buf_gate = torch.empty((1, 1), dtype=torch.bfloat16, device=dev)
+            buf_y = torch.empty((1, H), dtype=torch.bfloat16, device=dev)
+            def fused_f2bp(hs, stream=None, st_gu=st_gu, shp_gu=shp_gu, st_dn=st_dn, shp_dn=shp_dn,
+                           wg=wg, K=K, buf_gu=buf_gu, buf_gate=buf_gate, buf_y=buf_y, _fb=_fb):
+                x = hs.reshape(-1).contiguous()
+                _fb.dense2_gemv_t1_with_gate(x, wg, st_gu, shp_gu, out=buf_gu, gate_out=buf_gate, stream=stream)
+                _fb.dense2_silu_gemv_t1(buf_gu, st_dn, shp_dn, out=buf_y.view(-1), stream=stream)
+                return buf_y, buf_gate
+            mod._shared_fused = fused_f2bp
+            n += 1
+            continue
         if not (all(hasattr(p, '_q8') for p in parts + [se.down_proj]) and _is_silu(se.act_fn)
                 and wg.dtype == torch.bfloat16 and wg.shape[0] == 1 and mod.shared_expert_gate.bias is None):
             continue
@@ -358,7 +378,11 @@ def patch_gdn(model):
                     and cum_lin.dtype == torch.int64 and cum_lin.numel() == 1)
         if not fold_cnt:
             cache.increase_count(li, 0)
-        y = dense_int8_gemv(self._gdn_q, self._gdn_s, hidden_states.reshape(-1).contiguous())
+        if hasattr(self, '_gdn_f2bp2'):
+            from stcquant import f2bp_bitplane as _fb
+            y = _fb.dense2_gemv_t1(hidden_states.reshape(-1).contiguous(), self._gdn_f2bp2, self._gdn_f2bp2_shape)
+        else:
+            y = dense_int8_gemv(self._gdn_q, self._gdn_s, hidden_states.reshape(-1).contiguous())
         kd, vd, hv = self.key_dim, self.value_dim, self.num_v_heads
         C = 2 * kd + vd
         mixed = torch.empty((C,), dtype=torch.bfloat16, device=y.device)
@@ -392,10 +416,15 @@ def patch_gdn(model):
         if not isinstance(mod, Qwen4MoeTextGatedDeltaNet):
             continue
         parts = [mod.in_proj_qkv, mod.in_proj_z, mod.in_proj_b, mod.in_proj_a]
-        if not all(hasattr(p, '_q8') for p in parts) or mod.conv1d.kernel_size[0] != 4 \
-                or mod.conv1d.bias is not None or mod.activation != 'silu':
+        if mod.conv1d.kernel_size[0] != 4 or mod.conv1d.bias is not None or mod.activation != 'silu':
             continue
-        mod._gdn_q, mod._gdn_s = _stack_int8(parts)
+        if all(hasattr(p, '_f2bp2_stack') for p in parts):
+            from stcquant import f2bp_bitplane as _fb
+            mod._gdn_f2bp2, mod._gdn_f2bp2_shape = _fb.stack_f2bp2(parts)
+        elif all(hasattr(p, '_q8') for p in parts):
+            mod._gdn_q, mod._gdn_s = _stack_int8(parts)
+        else:
+            continue
         mod._conv_w = mod.conv1d.weight.detach().reshape(-1, 4).contiguous()
         mod._ref_forward = mod.forward
         mod.forward = types.MethodType(forward, mod)
@@ -445,7 +474,11 @@ def patch_attn_decode(model):
             return self._prev_forward(hidden_states, position_embeddings, attention_mask=attention_mask,
                                       cache=cache, **kwargs)
         D, HQ, HKV = self.head_dim, self._hq, self._hkv
-        y = dense_int8_gemv(self._qkv_q, self._qkv_s, hidden_states.reshape(-1).contiguous())
+        if hasattr(self, '_qkv_f2bp2'):
+            from stcquant import f2bp_bitplane as _fb
+            y = _fb.dense2_gemv_t1(hidden_states.reshape(-1).contiguous(), self._qkv_f2bp2, self._qkv_f2bp2_shape)
+        else:
+            y = dense_int8_gemv(self._qkv_q, self._qkv_s, hidden_states.reshape(-1).contiguous())
         qg = y[:HQ * 2 * D].view(1, 1, HQ, 2 * D)
         cos, sin = position_embeddings
         layer = cache.layers[self.layer_idx] if hasattr(cache, 'layers') else None
@@ -500,9 +533,13 @@ def patch_attn_decode(model):
         if not isinstance(mod, mq.Qwen4MoeTextAttention):
             continue
         parts = [mod.q_proj, mod.k_proj, mod.v_proj]
-        if not all(hasattr(p, '_q8') for p in parts):
+        if all(hasattr(p, '_f2bp2_stack') for p in parts):
+            from stcquant import f2bp_bitplane as _fb
+            mod._qkv_f2bp2, mod._qkv_f2bp2_shape = _fb.stack_f2bp2(parts)
+        elif all(hasattr(p, '_q8') for p in parts):
+            mod._qkv_q, mod._qkv_s = _stack_int8(parts)
+        else:
             continue
-        mod._qkv_q, mod._qkv_s = _stack_int8(parts)
         mod._hid = mod.q_proj.in_features
         mod._hq = mod.config.num_attention_heads
         mod._hkv = mod.config.num_key_value_heads
@@ -528,7 +565,7 @@ def patch_dense_int8(model):
     _st.LIBD.launch_dense_int8_gemv.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
     n = nbytes = 0
     for name, mod in model.named_modules():
-        if not (isinstance(mod, torch.nn.Linear) and _st.DENSE_INT8.search(name) and 'visual' not in name):
+        if not (isinstance(mod, torch.nn.Linear) and _st.DENSE_INT8.search(name) and 'visual' not in name) or hasattr(mod, '_f2bp2_stack'):
             continue
         w = mod.weight.data
         N, K = w.shape

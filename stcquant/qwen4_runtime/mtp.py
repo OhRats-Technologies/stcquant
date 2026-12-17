@@ -32,7 +32,8 @@ from transformers.models.qwen4_moe.configuration_qwen4_moe import Qwen4MoeTextCo
 from stcquant.triton_kernels import stc2_repack_gpu
 from . import state as _st
 from .state import _build_lib
-from .experts import bitplane_linear, expert_linear, expert_linear_silu, make_experts_forward, repack_stack_u
+from .experts import (bitplane_linear, expert_linear, expert_linear_silu, make_experts_forward,
+                      make_f2bp_experts_forward, repack_stack_u)
 from .patches_core import patch_hyper, patch_moe, patch_norms, patch_router
 from .patches_dense import build_lmhead_cells, dense_int8_gemv, quant_rows_int8
 from .session import _make_static_cache
@@ -89,6 +90,11 @@ def _load_multi_libs():
 
     cp = _build_lib('lmhead_cell_probe')
     cp.launch_lmhead_cell_probe.argtypes = [ctypes.c_void_p] * 7 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    cp.launch_lmhead_cell_select.argtypes = [ctypes.c_void_p] * 2 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    cp.launch_lmhead_probe_compact.argtypes = [ctypes.c_void_p] * 9 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+    cp.launch_lmhead_probe_global_max.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int, ctypes.c_void_p]
+    cp.launch_lmhead_probe_sum.argtypes = [ctypes.c_void_p] * 5 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    cp.launch_lmhead_probe_finalize.argtypes = [ctypes.c_void_p] * 2 + [ctypes.c_int, ctypes.c_void_p]
     libs['cp'] = cp
     return libs
 
@@ -132,15 +138,26 @@ def _packed_triple(base, get_tensor, device):
 def load_mtp_drafter(model, model_dir, device):
     """Load the checkpoint's mtp.* weights into an MTPModel and quantize its decode linears to int8."""
     lm = model.model.language_model if hasattr(model.model, 'language_model') else model.model
-    ckpt_dir = os.path.join(model_dir, 'stc2-2.19')
+    cand_dirs = [
+        os.path.join(model_dir, 'f2bp-2.01'),
+        os.path.join(model_dir, 'stc2-2.19'),
+        os.environ.get('MTP_CKPT_DIR', ''),
+        '/models/Qwen4-35B-A3B-STCQuant/stc2-2.19',
+    ]
     index = {}
-    for fp in sorted(glob.glob(os.path.join(ckpt_dir, '*.safetensors'))):
-        with open(fp, 'rb') as fh:
-            n = struct.unpack('<Q', fh.read(8))[0]
-            hdr = json.loads(fh.read(n))
-        for k in hdr:
-            if k.startswith('mtp.'):
-                index[k] = fp
+    for ckpt_dir in cand_dirs:
+        if not ckpt_dir or not os.path.isdir(ckpt_dir):
+            continue
+        for fp in sorted(glob.glob(os.path.join(ckpt_dir, '*.safetensors'))):
+            with open(fp, 'rb') as fh:
+                n = struct.unpack('<Q', fh.read(8))[0]
+                hdr = json.loads(fh.read(n))
+            for k in hdr:
+                if k.startswith('mtp.'):
+                    index[k] = fp
+        if index:
+            print(f"[mtp] found {len(index)} mtp.* tensors in {ckpt_dir}", flush=True)
+            break
     handles = {}
 
     def get_tensor(k):
@@ -172,13 +189,32 @@ def load_mtp_drafter(model, model_dir, device):
             setattr(par, parts[-1], t)
 
     ex = mtp.layers[0].mlp.experts
-    triple_gu, gu_shape, _ = _packed_triple('mtp.layers.0.mlp.experts.gate_up_proj', get_tensor, device)
-    triple_dn, dn_shape, _ = _packed_triple('mtp.layers.0.mlp.experts.down_proj', get_tensor, device)
-    ex.gate_up_stack = triple_gu
-    ex.down_stack = triple_dn
-    repack_stack_u(ex.gate_up_stack, gu_shape)
-    repack_stack_u(ex.down_stack, dn_shape)
-    fwd, fwd_raw = make_experts_forward(gu_shape, dn_shape)
+    gu_base = 'mtp.layers.0.mlp.experts.gate_up_proj'
+    dn_base = 'mtp.layers.0.mlp.experts.down_proj'
+    if (gu_base + '.f2bp_a') in index:
+        gu_sh = tuple(int(x) for x in get_tensor(gu_base + '.shape').tolist())
+        dn_sh = tuple(int(x) for x in get_tensor(dn_base + '.shape').tolist())
+        gu_shape = (gu_sh[1], gu_sh[2])
+        dn_shape = (dn_sh[1], dn_sh[2])
+        ex.gate_up_stack = (
+            get_tensor(gu_base + '.f2bp_a').to(device).contiguous(),
+            get_tensor(gu_base + '.f2bp_c').to(device).contiguous(),
+            get_tensor(gu_base + '.f2bp_scale').to(device).contiguous(),
+        )
+        ex.down_stack = (
+            get_tensor(dn_base + '.f2bp_a').to(device).contiguous(),
+            get_tensor(dn_base + '.f2bp_c').to(device).contiguous(),
+            get_tensor(dn_base + '.f2bp_scale').to(device).contiguous(),
+        )
+        fwd, fwd_raw = make_f2bp_experts_forward(gu_shape, dn_shape)
+    else:
+        triple_gu, gu_shape, _ = _packed_triple(gu_base, get_tensor, device)
+        triple_dn, dn_shape, _ = _packed_triple(dn_base, get_tensor, device)
+        ex.gate_up_stack = triple_gu
+        ex.down_stack = triple_dn
+        repack_stack_u(ex.gate_up_stack, gu_shape)
+        repack_stack_u(ex.down_stack, dn_shape)
+        fwd, fwd_raw = make_experts_forward(gu_shape, dn_shape)
     ex.forward = types.MethodType(fwd, ex)
     ex.forward_raw = types.MethodType(fwd_raw, ex)
     ex.gate_up_proj = torch.nn.Parameter(torch.empty(0, device=device))
@@ -250,8 +286,9 @@ class MTPSpeculativeSession:
 
         # Prepare permuted int8 lm_head shared between full-head verify and cell-probed draft
         head = self.model.lm_head
+        self.draft_cap = 128
         if not hasattr(head, '_perm_shared'):
-            perm, off, cent = build_lmhead_cells(head.weight.data, 4096, 128)
+            perm, off, cent = build_lmhead_cells(head.weight.data, 4096, self.draft_cap)
             pl = perm.long()
             head._q8_perm = head._q8[pl].contiguous()
             head._s8_perm = head._s8[pl].contiguous()
@@ -282,6 +319,7 @@ class MTPSpeculativeSession:
 
         # Shared intermediate verify scratch buffers (reused across layers)
         self.v_ids = torch.zeros((1, Tmax), dtype=torch.long, device=device)
+        self._v_ids_host = torch.zeros((1, Tmax), dtype=torch.long, pin_memory=True)
         self.v_pos = torch.zeros((1,), dtype=torch.int64, device=device)
         self.v_rope_delta = torch.zeros((1,), dtype=torch.int64, device=device)
         self.v_r_prev = torch.zeros((1,), dtype=torch.int32, device=device)
@@ -342,6 +380,7 @@ class MTPSpeculativeSession:
         self.moe_w = torch.empty((Tmax, 8), dtype=torch.bfloat16, device=device)
         self.moe_idx = torch.empty((Tmax, 8), dtype=torch.int64, device=device)
         self.moe_sh_P = torch.empty((Tmax, 512), dtype=torch.bfloat16, device=device)
+        self.moe_sh_gu = torch.empty((Tmax, 1024), dtype=torch.bfloat16, device=device)
         self.moe_sh_gate = torch.empty((Tmax,), dtype=torch.bfloat16, device=device)
         self.moe_sh_y = torch.empty((Tmax, self.Hd), dtype=torch.bfloat16, device=device)
         self.moe_stream = torch.cuda.Stream(device=device)
@@ -362,6 +401,7 @@ class MTPSpeculativeSession:
         self.v_logits_perm = torch.empty((Tmax, self.V), dtype=torch.bfloat16, device=device)
         self.v_pred_toks = torch.empty((Tmax,), dtype=torch.long, device=device)
         self.v_S_tap = torch.empty((Tmax, self.H), dtype=torch.bfloat16, device=device)
+        self.cur_S_buf = torch.empty((1, self.H), dtype=torch.bfloat16, device=device)
 
         # PLE rollback buffers (layer 1 only: ~64 KB conv1 + 16 B conv2)
         if self.ple_li >= 0:
@@ -382,8 +422,18 @@ class MTPSpeculativeSession:
         self.mtp_out_S = torch.empty((1, self.H), dtype=torch.bfloat16, device=device)
         self.mtp_out_tok = torch.zeros((1,), dtype=torch.long, device=device)
         self.mtp_out_pmax = torch.zeros((1,), dtype=torch.float32, device=device)
+        self.mtp_tok_hist = torch.zeros((max_k,), dtype=torch.long, device=device)
+        self.mtp_pmax_hist = torch.zeros((max_k,), dtype=torch.float32, device=device)
+        self.mtp_step = torch.zeros((1,), dtype=torch.long, device=device)
+        self.mtp_stat = torch.zeros((2,), dtype=torch.float32, device=device)
         self.mtp_logits_buf = torch.full((self.V,), float('-inf'), dtype=torch.bfloat16, device=device)
         self.mtp_cell_scores = torch.empty((self.lm_cq.shape[0],), dtype=torch.bfloat16, device=device)
+        self.mtp_sel = torch.empty((draft_cells_P,), dtype=torch.long, device=device)
+        self.mtp_logits_compact = torch.empty((draft_cells_P * self.draft_cap,), dtype=torch.bfloat16, device=device)
+        self.mtp_probe_max = torch.empty((draft_cells_P,), dtype=torch.float32, device=device)
+        self.mtp_probe_tok = torch.empty((draft_cells_P,), dtype=torch.int32, device=device)
+        self.mtp_probe_sum = torch.empty((draft_cells_P,), dtype=torch.float32, device=device)
+        self.mtp_probe_gmax = torch.empty((1,), dtype=torch.float32, device=device)
         self.mtp_Om = torch.empty((1, nc, self.att_hq, self.att_D), dtype=torch.float32, device=device)
         self.mtp_Mx = torch.empty((1, nc, self.att_hq), dtype=torch.float32, device=device)
         self.mtp_Lx = torch.empty((1, nc, self.att_hq), dtype=torch.float32, device=device)
@@ -428,10 +478,17 @@ class MTPSpeculativeSession:
         c_layer = self.cache.layers[self.ple_li]
         c1 = c_layer.conv_states[1]
         c2 = c_layer.conv_states[2]
-        new_c1 = torch.cat([self.ple_conv1_snap, self.ple_gvn_save[:, :, :r_acc]], dim=-1)[:, :, -self.ple_sc_len:]
-        new_c2 = torch.cat([self.ple_conv2_snap, self.v_ids[:, :r_acc]], dim=-1)[:, -2:]
-        c1.copy_(new_c1)
-        c2.copy_(new_c2)
+        sc = self.ple_sc_len
+        if r_acc >= sc:
+            c1.copy_(self.ple_gvn_save[:, :, r_acc - sc:r_acc])
+        else:
+            c1[:, :, :sc - r_acc].copy_(self.ple_conv1_snap[:, :, r_acc:])
+            c1[:, :, sc - r_acc:].copy_(self.ple_gvn_save[:, :, :r_acc])
+        if r_acc >= 2:
+            c2.copy_(self.v_ids[:, r_acc - 2:r_acc])
+        else:
+            c2[:, 0:1].copy_(self.ple_conv2_snap[:, 1:2])
+            c2[:, 1:2].copy_(self.v_ids[:, 0:1])
 
     def _verify_body(self, T):
         """Full 40-layer multi-token verify forward for T tokens (1 <= T <= max_T), CUDA-graph safe."""
@@ -480,9 +537,20 @@ class MTPSpeculativeSession:
                 rec_state = c_layer.recurrent_states[0]
                 cum_lin = c_layer.cumulative_length_linear
 
-                tc.launch_dense_int8_bf16mma(
-                    la._gdn_q.data_ptr(), la._gdn_s.data_ptr(), self.v_mixed.data_ptr(),
-                    self.gdn_y.data_ptr(), self.Hd, self.gdn_ystride, T, 4, cs)
+                if hasattr(la, '_gdn_f2bp2'):
+                    from stcquant import f2bp_bitplane as _fb
+                    if T >= 2:
+                        _fb.dense2_bf16mma_multi(
+                            self.v_mixed[:T], la._gdn_f2bp2, la._gdn_f2bp2_shape,
+                            self.gdn_y, T, splitk=2, stream=st, scratch_id=0)
+                    else:
+                        _fb.dense2_multi_bf16(
+                            self.v_mixed[:T], la._gdn_f2bp2, la._gdn_f2bp2_shape,
+                            self.gdn_y, T, stream=st, scratch_id=0)
+                else:
+                    tc.launch_dense_int8_bf16mma(
+                        la._gdn_q.data_ptr(), la._gdn_s.data_ptr(), self.v_mixed.data_ptr(),
+                        self.gdn_y.data_ptr(), self.Hd, self.gdn_ystride, T, 4, cs)
                 gdn.launch_gdn_conv_gate_deferred(
                     self.gdn_y.data_ptr(), conv_state.data_ptr(),
                     self.gdn_prev_x[gdn_i].data_ptr(), self.v_r_prev.data_ptr(),
@@ -505,18 +573,40 @@ class MTPSpeculativeSession:
                     self.gdn_o.data_ptr(), self.gdn_z.data_ptr(), nw_g.data_ptr(),
                     self.gdn_on.data_ptr(), T * self.gdn_hv, int(la.head_v_dim), silu_g,
                     int(nw_g.dtype == torch.float32), float(la.norm.variance_epsilon), cs)
-                tc.launch_dense_int8_bf16mma(
-                    la.out_proj._q8.data_ptr(), la.out_proj._s8.data_ptr(),
-                    self.gdn_on.data_ptr(), self.v_hs.data_ptr(),
-                    self.gdn_vd, self.Hd, T, 4, cs)
+                if hasattr(la.out_proj, '_f2bp2_stack'):
+                    from stcquant import f2bp_bitplane as _fb
+                    if T >= 2:
+                        _fb.dense2_bf16mma_multi(
+                            self.gdn_on[:T], la.out_proj._f2bp2_stack, la.out_proj._f2bp2_shape,
+                            self.v_hs, T, splitk=4, stream=st, scratch_id=0)
+                    else:
+                        _fb.dense2_multi_bf16(
+                            self.gdn_on[:T], la.out_proj._f2bp2_stack, la.out_proj._f2bp2_shape,
+                            self.v_hs, T, stream=st, scratch_id=0)
+                else:
+                    tc.launch_dense_int8_bf16mma(
+                        la.out_proj._q8.data_ptr(), la.out_proj._s8.data_ptr(),
+                        self.gdn_on.data_ptr(), self.v_hs.data_ptr(),
+                        self.gdn_vd, self.Hd, T, 4, cs)
                 gdn_i += 1
             else:
                 sa = layer.self_attn
                 c_layer = self.cache.layers[li]
                 kc, vc = c_layer.keys, c_layer.values
-                tc.launch_dense_int8_bf16mma(
-                    sa._qkv_q.data_ptr(), sa._qkv_s.data_ptr(), self.v_mixed.data_ptr(),
-                    self.att_y.data_ptr(), self.Hd, self.att_qkv_stride, T, 2, cs)
+                if hasattr(sa, '_qkv_f2bp2'):
+                    from stcquant import f2bp_bitplane as _fb
+                    if T >= 2:
+                        _fb.dense2_bf16mma_multi(
+                            self.v_mixed[:T], sa._qkv_f2bp2, sa._qkv_f2bp2_shape,
+                            self.att_y, T, splitk=2, stream=st, scratch_id=0)
+                    else:
+                        _fb.dense2_multi_bf16(
+                            self.v_mixed[:T], sa._qkv_f2bp2, sa._qkv_f2bp2_shape,
+                            self.att_y, T, stream=st, scratch_id=0)
+                else:
+                    tc.launch_dense_int8_bf16mma(
+                        sa._qkv_q.data_ptr(), sa._qkv_s.data_ptr(), self.v_mixed.data_ptr(),
+                        self.att_y.data_ptr(), self.Hd, self.att_qkv_stride, T, 2, cs)
                 av.launch_attn_pre_multi(
                     self.att_y.data_ptr(), sa.q_norm.weight.data_ptr(), sa.k_norm.weight.data_ptr(),
                     int(sa.q_norm.weight.dtype == torch.float32),
@@ -530,10 +620,21 @@ class MTPSpeculativeSession:
                     self.att_Om.data_ptr(), self.att_Mx.data_ptr(), self.att_Lx.data_ptr(),
                     self.att_y.data_ptr() + self.att_D * 2, 2 * self.att_D, self.att_qkv_stride,
                     self.att_out.data_ptr(), self.att_hkv, self.max_len, T, float(sa.scaling), cs)
-                tc.launch_dense_int8_bf16mma(
-                    sa.o_proj._q8.data_ptr(), sa.o_proj._s8.data_ptr(),
-                    self.att_out.data_ptr(), self.v_hs.data_ptr(),
-                    self.att_hq * self.att_D, self.Hd, T, 4, cs)
+                if hasattr(sa.o_proj, '_f2bp2_stack'):
+                    from stcquant import f2bp_bitplane as _fb
+                    if T >= 2:
+                        _fb.dense2_bf16mma_multi(
+                            self.att_out[:T], sa.o_proj._f2bp2_stack, sa.o_proj._f2bp2_shape,
+                            self.v_hs, T, splitk=4, stream=st, scratch_id=0)
+                    else:
+                        _fb.dense2_multi_bf16(
+                            self.att_out[:T], sa.o_proj._f2bp2_stack, sa.o_proj._f2bp2_shape,
+                            self.v_hs, T, stream=st, scratch_id=0)
+                else:
+                    tc.launch_dense_int8_bf16mma(
+                        sa.o_proj._q8.data_ptr(), sa.o_proj._s8.data_ptr(),
+                        self.att_out.data_ptr(), self.v_hs.data_ptr(),
+                        self.att_hq * self.att_D, self.Hd, T, 4, cs)
 
             # --- 3. Fused post-attn hc_inject + mlp hc_norm ---
             mhc = layer.mlp_hyper_connection
@@ -555,32 +656,70 @@ class MTPSpeculativeSession:
                 self.v_m.data_ptr(), qu2.data_ptr(), su2.data_ptr(), self.v_hn.data_ptr(),
                 self.v_mixed.data_ptr(), self.R, self.Hd, self.G, T, 1.0 / self.G, cs)
 
-            # --- 5. MoE block (2-stream fork/join: shared_expert_tc || router + routed bitplane) ---
+            # --- 5. MoE block (2-stream fork/join: shared_expert || router + routed bitplane) ---
             mlp = layer.mlp
             se = mlp.shared_expert
-            # Get stacked qgu, sgu from shared_expert (gate_proj/up_proj are contiguous views of _stack_int8)
-            if not hasattr(mlp, '_se_qgu_mt'):
-                mlp._se_qgu_mt = torch.cat([se.gate_proj._q8, se.up_proj._q8]).contiguous()
-                mlp._se_sgu_mt = torch.cat([se.gate_proj._s8, se.up_proj._s8]).contiguous()
+            if hasattr(se.down_proj, '_f2bp2_stack'):
+                from stcquant import f2bp_bitplane as _fb
+                if not hasattr(mlp, '_se_f2bp2_gu'):
+                    mlp._se_f2bp2_gu, mlp._se_f2bp2_gu_shape = _fb.stack_f2bp2([se.gate_proj, se.up_proj])
+                # Single fused RHT + gate dot for BOTH shared & routed experts!
+                if T >= 2:
+                    xrot_m, XP_m, XS_m, Xsc_m = _fb.rht_dual_gate_multi(
+                        self.v_mixed[:T], mlp.shared_expert_gate.weight, self.moe_sh_gate[:T],
+                        T, self.Hd, stream=st, scratch_id=0)
+                    self.moe_ev_fork[li].record(st)
+                    self.moe_stream.wait_event(self.moe_ev_fork[li])
+                    _fb.dense2_bf16mma_from_xrot(
+                        xrot_m, mlp._se_f2bp2_gu, mlp._se_f2bp2_gu_shape,
+                        self.moe_sh_gu, T, splitk=4, stream=self.moe_stream)
+                    _fb.dense2_silu_bf16mma_multi(
+                        self.moe_sh_gu[:T], se.down_proj._f2bp2_stack, se.down_proj._f2bp2_shape,
+                        self.moe_sh_y, T, splitk=1, stream=self.moe_stream, scratch_id=1)
+                    self.moe_ev_join[li].record(self.moe_stream)
+                else:
+                    XP_m, XS_m, Xsc_m = _fb.rht_quant_bf16_gate_multi(
+                        self.v_mixed[:T], mlp.shared_expert_gate.weight, self.moe_sh_gate[:T],
+                        T, self.Hd, stream=st, scratch_id=0)
+                    self.moe_ev_fork[li].record(st)
+                    self.moe_stream.wait_event(self.moe_ev_fork[li])
+                    _fb.dense2_multi_from_planes(
+                        XP_m, XS_m, Xsc_m, mlp._se_f2bp2_gu, mlp._se_f2bp2_gu_shape,
+                        self.moe_sh_gu, T, stream=self.moe_stream)
+                    _fb.dense2_silu_multi_bf16(
+                        self.moe_sh_gu[:T], se.down_proj._f2bp2_stack, se.down_proj._f2bp2_shape,
+                        self.moe_sh_y, T, stream=self.moe_stream, scratch_id=1)
+                    self.moe_ev_join[li].record(self.moe_stream)
 
-            self.moe_ev_fork[li].record(st)
-            self.moe_stream.wait_event(self.moe_ev_fork[li])
-            stc.launch_shared_expert_tc_multi(
-                mlp._se_qgu_mt.data_ptr(), mlp._se_sgu_mt.data_ptr(),
-                mlp.shared_expert_gate.weight.data_ptr(),
-                se.down_proj._q8.data_ptr(), se.down_proj._s8.data_ptr(),
-                self.v_mixed.data_ptr(), self.moe_sh_P.data_ptr(),
-                self.moe_sh_gate.data_ptr(), self.moe_sh_y.data_ptr(),
-                self.Hd, 512, self.Hd, T, ms)
-            self.moe_ev_join[li].record(self.moe_stream)
+                _st.LIBROUT.launch_qwen_router_top8(
+                    self.v_mixed.data_ptr(), mlp.gate.weight.data_ptr(),
+                    self.moe_router_logits.data_ptr(), self.moe_w.data_ptr(),
+                    self.moe_idx.data_ptr(), T, self.Hd, 256, int(mlp.gate.norm_topk_prob), cs)
+                Y_routed = mlp.experts.forward_raw.from_planes(
+                    mlp.experts, XP_m, XS_m, Xsc_m, self.moe_idx[:T], self.moe_w[:T])
+                st.wait_event(self.moe_ev_join[li])
+            else:
+                if not hasattr(mlp, '_se_qgu_mt'):
+                    mlp._se_qgu_mt = torch.cat([se.gate_proj._q8, se.up_proj._q8]).contiguous()
+                    mlp._se_sgu_mt = torch.cat([se.gate_proj._s8, se.up_proj._s8]).contiguous()
 
-            # Stream 1: router (T tokens) + routed bitplane experts
-            _st.LIBROUT.launch_qwen_router_top8(
-                self.v_mixed.data_ptr(), mlp.gate.weight.data_ptr(),
-                self.moe_router_logits.data_ptr(), self.moe_w.data_ptr(),
-                self.moe_idx.data_ptr(), T, self.Hd, 256, int(mlp.gate.norm_topk_prob), cs)
-            Y_routed = mlp.experts.forward_raw(self.v_mixed[:T], self.moe_idx[:T], self.moe_w[:T])
-            st.wait_event(self.moe_ev_join[li])
+                self.moe_ev_fork[li].record(st)
+                self.moe_stream.wait_event(self.moe_ev_fork[li])
+                stc.launch_shared_expert_tc_multi(
+                    mlp._se_qgu_mt.data_ptr(), mlp._se_sgu_mt.data_ptr(),
+                    mlp.shared_expert_gate.weight.data_ptr(),
+                    se.down_proj._q8.data_ptr(), se.down_proj._s8.data_ptr(),
+                    self.v_mixed.data_ptr(), self.moe_sh_P.data_ptr(),
+                    self.moe_sh_gate.data_ptr(), self.moe_sh_y.data_ptr(),
+                    self.Hd, 512, self.Hd, T, ms)
+                self.moe_ev_join[li].record(self.moe_stream)
+
+                _st.LIBROUT.launch_qwen_router_top8(
+                    self.v_mixed.data_ptr(), mlp.gate.weight.data_ptr(),
+                    self.moe_router_logits.data_ptr(), self.moe_w.data_ptr(),
+                    self.moe_idx.data_ptr(), T, self.Hd, 256, int(mlp.gate.norm_topk_prob), cs)
+                Y_routed = mlp.experts.forward_raw(self.v_mixed[:T], self.moe_idx[:T], self.moe_w[:T])
+                st.wait_event(self.moe_ev_join[li])
 
             # Fused MoE epilogue (handles T >= 1 bit-identically)
             _st.LIBME.launch_fuse2_moe_epilogue(
@@ -680,24 +819,40 @@ class MTPSpeculativeSession:
         # 4. Cell-probed lm_head (0.081 ms, 5.5% rows read) -> draft token + local_pmax
         if self.draft_use_cells:
             c_sc = dense_int8_gemv(self.lm_cq, self.lm_cs, collapsed)
-            sel = torch.topk(c_sc, self.draft_P, sorted=False).indices
-            self.mtp_logits_buf.fill_(float('-inf'))
-            cp.launch_lmhead_cell_probe(
+            cp.launch_lmhead_cell_select(
+                c_sc.data_ptr(), self.mtp_sel.data_ptr(), c_sc.numel(), self.draft_P, cs)
+            cp.launch_lmhead_probe_compact(
                 self.lm_q8p.data_ptr(), self.lm_s8p.data_ptr(), collapsed.data_ptr(),
-                sel.data_ptr(), self.lm_off.data_ptr(), self.lm_perm.data_ptr(),
-                self.mtp_logits_buf.data_ptr(), self.Hd, self.draft_P, cs)
-            # Compute top-1 token and local softmax pmax over probed logits
-            lg_f = self.mtp_logits_buf.float()
-            tmax = lg_f.max(dim=0)
-            lse = torch.logsumexp(lg_f, dim=0)
-            self.mtp_out_tok[0] = tmax.indices
-            self.mtp_out_pmax[0] = torch.exp(tmax.values - lse)
+                self.mtp_sel.data_ptr(), self.lm_off.data_ptr(), self.lm_perm.data_ptr(),
+                self.mtp_logits_compact.data_ptr(), self.mtp_probe_max.data_ptr(),
+                self.mtp_probe_tok.data_ptr(), self.Hd, self.draft_P, self.draft_cap, cs)
+            cp.launch_lmhead_probe_global_max(
+                self.mtp_probe_max.data_ptr(), self.mtp_probe_tok.data_ptr(),
+                self.mtp_probe_gmax.data_ptr(), self.mtp_out_tok.data_ptr(), self.draft_P, cs)
+            cp.launch_lmhead_probe_sum(
+                self.mtp_logits_compact.data_ptr(), self.mtp_sel.data_ptr(),
+                self.lm_off.data_ptr(), self.mtp_probe_gmax.data_ptr(),
+                self.mtp_probe_sum.data_ptr(), self.draft_P, self.draft_cap, cs)
+            cp.launch_lmhead_probe_finalize(
+                self.mtp_probe_sum.data_ptr(), self.mtp_out_pmax.data_ptr(), self.draft_P, cs)
         else:
             lg_p = dense_int8_gemv(self.lm_q8p, self.lm_s8p, collapsed).float()
             tmax = lg_p.max(dim=0)
             lse = torch.logsumexp(lg_p, dim=0)
             self.mtp_out_tok.copy_(self.lm_perm.index_select(0, tmax.indices.view(1)).long())
             self.mtp_out_pmax[0] = torch.exp(tmax.values - lse)
+
+        # Self-feed the draft state and advance the position inside the captured
+        # graph so runs of drafts need no host round trip between replays.
+        idx = self.mtp_step.remainder(self.max_k)
+        self.mtp_tok_hist.index_copy_(0, idx, self.mtp_out_tok)
+        self.mtp_pmax_hist.index_copy_(0, idx, self.mtp_out_pmax)
+        self.mtp_stat[0:1].copy_(self.mtp_out_tok)
+        self.mtp_stat[1:2].copy_(self.mtp_out_pmax)
+        self.mtp_step.add_(1)
+        self.mtp_pos.add_(1)
+        self.mtp_in_S.copy_(self.mtp_out_S)
+        self.mtp_in_tok.copy_(self.mtp_out_tok)
 
     @torch.no_grad()
     def prefill_and_capture(self, prompt_ids=None, image_inputs=None):
@@ -772,6 +927,7 @@ class MTPSpeculativeSession:
             self.mtp_pos.fill_(P - 1)
 
             # Capture MTP draft graph
+            self.mtp_step.zero_()
             for _ in range(3):
                 self._draft_step_body()
             torch.cuda.synchronize()
@@ -793,7 +949,10 @@ class MTPSpeculativeSession:
                 self.verify_graphs[T] = g
 
             # Time draft and verify graphs cleanly (for exact Dinkelbach cost table!)
-            self.t_draft_ms = self._time_graph(self.draft_graph, reps=15)
+            def _reset_draft():
+                self.mtp_pos.fill_(P - 1)
+                self.mtp_step.zero_()
+            self.t_draft_ms = self._time_graph(self.draft_graph, reps=15, reset=_reset_draft)
             self.t_verify_ms = {T: self._time_graph(self.verify_graphs[T], reps=8)
                                 for T in range(1, self.max_T + 1)}
         finally:
@@ -807,9 +966,11 @@ class MTPSpeculativeSession:
 
         return first_tok, S_all[P - 1:P].clone(), P
 
-    def _time_graph(self, graph, reps=6, trials=5):
+    def _time_graph(self, graph, reps=6, trials=5, reset=None):
         ms = []
         for _ in range(trials):
+            if reset is not None:
+                reset()
             s = torch.cuda.Event(enable_timing=True)
             e = torch.cuda.Event(enable_timing=True)
             s.record()
@@ -893,40 +1054,33 @@ class MTPSpeculativeSession:
             # 1. Draft k tokens using CUDA-graphed MTP + cell-probed head
             draft_toks = []
             draft_pms = []
+            self.mtp_in_S.copy_(cur_S)
+            self.mtp_in_tok[0] = cur_tok
+            self.mtp_pos[0] = pos - 1
+            self.mtp_step.zero_()
             if policy == 'fixed':
                 k_target = min(fixed_k, k_cap)
-                self.mtp_in_S.copy_(cur_S)
-                self.mtp_in_tok[0] = cur_tok
-                for d in range(k_target):
-                    self.mtp_pos[0] = pos - 1 + d
+                for _ in range(k_target):
                     self.draft_graph.replay()
-                    dt = int(self.mtp_out_tok.item())
-                    draft_toks.append(dt)
-                    if d + 1 < k_target:
-                        self.mtp_in_S.copy_(self.mtp_out_S)
-                        self.mtp_in_tok[0] = dt
+                draft_toks = [int(x) for x in self.mtp_tok_hist[:k_target].tolist()]
             else:
                 # Continuous dual stopping: keep drafting step d iff calibrated prefix survival
                 # cum_p >= lam * dc[d] (zero tuned threshold constants).
-                self.mtp_in_S.copy_(cur_S)
-                self.mtp_in_tok[0] = cur_tok
                 cum_p = 1.0
                 for d in range(k_cap):
                     # Exact ceiling check (depth_unprofitable_of_cost): skip if even p=1 cannot pay off
                     if cum_p < lam * dc[d]:
                         break
-                    self.mtp_pos[0] = pos - 1 + d
                     self.draft_graph.replay()
-                    dt = int(self.mtp_out_tok.item())
-                    pm = float(self.mtp_out_pmax.item())
+                    stat = self.mtp_stat.tolist()
+                    dt = int(stat[0])
+                    pm = float(stat[1])
                     draft_toks.append(dt)
                     draft_pms.append(pm)
                     cum_p *= min(1.0, alpha * pm)
                     if d + 1 < k_cap:
                         if cum_p < lam * dc[d + 1]:
                             break
-                        self.mtp_in_S.copy_(self.mtp_out_S)
-                        self.mtp_in_tok[0] = dt
 
             k = len(draft_toks)
             T = k + 1
@@ -934,9 +1088,10 @@ class MTPSpeculativeSession:
             total_drafted += k
 
             # 2. Target Verify T = k + 1 tokens in ONE CUDA-graph replay (exact full int8 lm_head!)
-            self.v_ids[0, 0] = cur_tok
+            self._v_ids_host[0, 0] = cur_tok
             for i, dt in enumerate(draft_toks):
-                self.v_ids[0, i + 1] = dt
+                self._v_ids_host[0, i + 1] = dt
+            self.v_ids.copy_(self._v_ids_host, non_blocking=True)
             self.v_pos[0] = pos
             self.v_r_prev[0] = r_prev
             self.verify_graphs[T].replay()
@@ -973,7 +1128,8 @@ class MTPSpeculativeSession:
             pos += r_acc
             r_prev = r_acc
             cur_tok = preds[acc]
-            cur_S = self.v_S_tap[acc:acc + 1].clone()
+            self.cur_S_buf.copy_(self.v_S_tap[acc:acc + 1])
+            cur_S = self.cur_S_buf
 
             # Online Dinkelbach rate update: lam = E_obs / C_obs
             elapsed_ms = (time.perf_counter() - t_start) * 1000.0

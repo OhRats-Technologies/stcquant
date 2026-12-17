@@ -12,8 +12,9 @@ import torch
 
 from stcquant.stc2_repack import repack_stc2
 from . import state as _st
-from .engram import build_resident_engram, build_tiered_engram
-from .experts import _to_gpu_abh, make_experts_forward, repack_stack_u
+import concurrent.futures
+from .engram import build_resident_engram, build_resident_f2bp_engram, build_tiered_engram
+from .experts import _to_gpu_abh, make_experts_forward, make_f2bp_experts_forward, repack_stack_u
 from .patches_core import patch_hyper, patch_inject, patch_moe, patch_norms, patch_qsa, patch_router
 
 def _entry(path, name):
@@ -25,6 +26,9 @@ def _entry(path, name):
 
 
 def shard_files(model_dir):
+    f2 = sorted(glob.glob(os.path.join(model_dir, 'f2bp-2.01', '*.safetensors')))
+    if f2:
+        return f2
     return sorted(glob.glob(os.path.join(model_dir, 'stc2-2.19', '*.safetensors')))
 
 
@@ -73,9 +77,16 @@ def load_model(model_dir, device, vision=True):
         return handles[fp].get_tensor(ckpt_key)
 
     packed_bases = set()
+    is_f2bp = False
     for name in index:
         if name.endswith('.stc2_m'):
             packed_bases.add(name[:-len('.stc2_m')])
+        elif name.endswith('.f2bp_a'):
+            packed_bases.add(name[:-len('.f2bp_a')])
+            is_f2bp = True
+        elif name.endswith('.f2bp2_a0'):
+            packed_bases.add(name[:-len('.f2bp2_a0')])
+            is_f2bp = True
 
     def assign_tensor(cand, tensor):
         parts = cand.split('.')
@@ -110,87 +121,186 @@ def load_model(model_dir, device, vision=True):
     if skipped_names:
         print(f"[load] skipped sample: {skipped_names[:15]}", flush=True)
 
-    # --- experts: repack to A/B/H on GPU ---
+    # --- experts & optional F2BP dense linears ---
     lm = model.model.language_model if hasattr(model.model, 'language_model') else model.model
     layers = lm.layers
-    # Anchored: mtp.layers.0.mlp.experts.* must not overwrite trunk layer 0.
-    fused_re = re.compile(r'^(?:model\.)?(?:language_model\.)?layers\.(\d+)\.mlp\.experts\.(gate_up_proj|down_proj)\.stc2_m$')
-    fused_groups = {}
-    for name in index:
-        mm = fused_re.search(name)
-        if mm:
-            fused_groups.setdefault(int(mm.group(1)), {})[mm.group(2)] = name
-    print(f"[load] fused expert layers: {len(fused_groups)}", flush=True)
 
-    def packed_fused_np(base):
-        shape = tuple(int(x) for x in get_tensor(base + '.shape').tolist())
-        if len(shape) == 3:
-            E, R, C = shape
-        else:
-            E, R, C = 1, shape[0], shape[1]
-        kb = C // 128
-        mw = get_tensor(base + '.stc2_m').numpy().T.reshape(E * R, kb, 8)
-        sc = get_tensor(base + '.stc2_scale').numpy().reshape(E * R, kb)
-        s0 = get_tensor(base + '.stc2_s0').numpy().reshape(E * R, kb)
-        A, B, H = repack_stc2(mw, sc, s0)
-        A = A.reshape(kb, 4, E, R).transpose(2, 0, 1, 3)
-        B = B.reshape(kb, 4, E, R).transpose(2, 0, 1, 3)
-        H = H.reshape(kb, E, R).transpose(1, 0, 2)
-        triple = (np.ascontiguousarray(A), np.ascontiguousarray(B), np.ascontiguousarray(H))
-        return triple, (R, C), E
+    if is_f2bp:
+        from stcquant import f2bp_bitplane as _fb
 
-    def stack_gpu_triple(triple):
-        return tuple(torch.from_numpy(np.ascontiguousarray(t)).cuda().view(torch.int32)
-                     for t in triple)
+        # 1) Dense 2-stage F2BP linears (layers 1..39)
+        f2bp2_bases = sorted({n[:-len('.f2bp2_a0')] for n in index if n.endswith('.f2bp2_a0')})
+        if f2bp2_bases:
+            t_d0 = time.time()
+            n_dense_f2bp = 0
+            named_mods = dict(model.named_modules())
 
-    cache_dir = os.path.expanduser('~/.cache/qwen4_abh')
-    os.makedirs(cache_dir, exist_ok=True)
+            def _read_dense2(base):
+                shape = tuple(int(x) for x in get_tensor(base + '.shape').tolist())
+                return (
+                    base, shape,
+                    get_tensor(base + '.f2bp2_a0'), get_tensor(base + '.f2bp2_c0'), get_tensor(base + '.f2bp2_s0'),
+                    get_tensor(base + '.f2bp2_a1'), get_tensor(base + '.f2bp2_c1'), get_tensor(base + '.f2bp2_s1'),
+                )
 
-    def load_or_repack(li, gu_base, dn_base):
-        cache_fp = os.path.join(cache_dir, f'layer{li}.npz')
-        if os.path.exists(cache_fp):
-            with np.load(cache_fp) as z:
-                gu_triple = (z['gu_A'], z['gu_B'], z['gu_H'])
-                dn_triple = (z['dn_A'], z['dn_B'], z['dn_H'])
-                gu_shape = tuple(z['gu_shape'].tolist())
-                dn_shape = tuple(z['dn_shape'].tolist())
-                E1 = int(z['E'])
+            for base, shape, a0, c0, s0, a1, c1, s1 in map(_read_dense2, f2bp2_bases):
+                for cand in candidates(base):
+                    mod_name = cand[:-len('.weight')] if cand.endswith('.weight') else cand
+                    mod = named_mods.get(mod_name)
+                    if isinstance(mod, torch.nn.Linear):
+                        stack2 = (
+                            a0.to(device, non_blocking=True).contiguous(),
+                            c0.to(device, non_blocking=True).contiguous(),
+                            s0.to(device, non_blocking=True).contiguous(),
+                            a1.to(device, non_blocking=True).contiguous(),
+                            c1.to(device, non_blocking=True).contiguous(),
+                            s1.to(device, non_blocking=True).contiguous(),
+                        )
+                        mod._f2bp2_stack = stack2
+                        mod._f2bp2_shape = shape
+                        mod.weight = torch.nn.Parameter(torch.empty(0, device=device), requires_grad=False)
+                        def _make_d2_fwd(m_ref, shp):
+                            def _fwd(x):
+                                return _fb.dense2_linear(x, m_ref._f2bp2_stack, shp, bias=m_ref.bias)
+                            return _fwd
+                        mod.forward = _make_d2_fwd(mod, shape)
+                        n_dense_f2bp += 1
+                        break
+            torch.cuda.synchronize()
+            print(f"[load] F2BP 2-stage dense linears={n_dense_f2bp} ({time.time()-t_d0:.1f}s)", flush=True)
+
+        # 2) Routed F2BP experts: zero repacking, direct kernel-ready GPU transfer
+        f2_re = re.compile(r'^(?:model\.)?(?:language_model\.)?layers\.(\d+)\.mlp\.experts\.(gate_up_proj|down_proj)\.f2bp_a$')
+        f2_groups = {}
+        for name in index:
+            mm = f2_re.search(name)
+            if mm:
+                f2_groups.setdefault(int(mm.group(1)), {})[mm.group(2)] = name[:-len('.f2bp_a')]
+        print(f"[load] F2BP routed expert layers: {len(f2_groups)} (zero repacking)", flush=True)
+
+        t0 = time.time()
+        def _read_layer_f2bp(li):
+            kinds = f2_groups[li]
+            gu_b, dn_b = kinds['gate_up_proj'], kinds['down_proj']
+            with safe_open(index[gu_b + '.f2bp_a'], framework='pt', device='cpu') as f:
+                gu_a = f.get_tensor(gu_b + '.f2bp_a')
+                gu_c = f.get_tensor(gu_b + '.f2bp_c')
+                gu_s = f.get_tensor(gu_b + '.f2bp_scale')
+                gu_sh = tuple(int(x) for x in f.get_tensor(gu_b + '.shape').tolist())
+            with safe_open(index[dn_b + '.f2bp_a'], framework='pt', device='cpu') as f:
+                dn_a = f.get_tensor(dn_b + '.f2bp_a')
+                dn_c = f.get_tensor(dn_b + '.f2bp_c')
+                dn_s = f.get_tensor(dn_b + '.f2bp_scale')
+                dn_sh = tuple(int(x) for x in f.get_tensor(dn_b + '.shape').tolist())
+            return li, (gu_a, gu_c, gu_s, gu_sh), (dn_a, dn_c, dn_s, dn_sh)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for li, gu_t, dn_t in pool.map(_read_layer_f2bp, range(len(layers))):
+                ex = layers[li].mlp.experts
+                gu_a, gu_c, gu_s, gu_sh = gu_t
+                dn_a, dn_c, dn_s, dn_sh = dn_t
+                gu_shape = (gu_sh[1], gu_sh[2])
+                dn_shape = (dn_sh[1], dn_sh[2])
+                ex.gate_up_stack = (
+                    gu_a.to(device, non_blocking=True).contiguous(),
+                    gu_c.to(device, non_blocking=True).contiguous(),
+                    gu_s.to(device, non_blocking=True).contiguous(),
+                )
+                ex.down_stack = (
+                    dn_a.to(device, non_blocking=True).contiguous(),
+                    dn_c.to(device, non_blocking=True).contiguous(),
+                    dn_s.to(device, non_blocking=True).contiguous(),
+                )
+                fwd, fwd_raw = make_f2bp_experts_forward(gu_shape, dn_shape)
+                ex.forward = types.MethodType(fwd, ex)
+                ex.forward_raw = types.MethodType(fwd_raw, ex)
+                ex.gate_up_proj = torch.nn.Parameter(torch.empty(0, device=device))
+                ex.down_proj = torch.nn.Parameter(torch.empty(0, device=device))
+                if li % 10 == 9 or li == 0:
+                    print(f"[load] loaded F2BP experts through layer {li} ({time.time()-t0:.1f}s)", flush=True)
+        torch.cuda.synchronize()
+    else:
+        # Anchored: mtp.layers.0.mlp.experts.* must not overwrite trunk layer 0.
+        fused_re = re.compile(r'^(?:model\.)?(?:language_model\.)?layers\.(\d+)\.mlp\.experts\.(gate_up_proj|down_proj)\.stc2_m$')
+        fused_groups = {}
+        for name in index:
+            mm = fused_re.search(name)
+            if mm:
+                fused_groups.setdefault(int(mm.group(1)), {})[mm.group(2)] = name
+        print(f"[load] fused expert layers: {len(fused_groups)}", flush=True)
+
+        def packed_fused_np(base):
+            shape = tuple(int(x) for x in get_tensor(base + '.shape').tolist())
+            if len(shape) == 3:
+                E, R, C = shape
+            else:
+                E, R, C = 1, shape[0], shape[1]
+            kb = C // 128
+            mw = get_tensor(base + '.stc2_m').numpy().T.reshape(E * R, kb, 8)
+            sc = get_tensor(base + '.stc2_scale').numpy().reshape(E * R, kb)
+            s0 = get_tensor(base + '.stc2_s0').numpy().reshape(E * R, kb)
+            A, B, H = repack_stc2(mw, sc, s0)
+            A = A.reshape(kb, 4, E, R).transpose(2, 0, 1, 3)
+            B = B.reshape(kb, 4, E, R).transpose(2, 0, 1, 3)
+            H = H.reshape(kb, E, R).transpose(1, 0, 2)
+            triple = (np.ascontiguousarray(A), np.ascontiguousarray(B), np.ascontiguousarray(H))
+            return triple, (R, C), E
+
+        def stack_gpu_triple(triple):
+            return tuple(torch.from_numpy(np.ascontiguousarray(t)).cuda().view(torch.int32)
+                         for t in triple)
+
+        cache_dir = os.path.expanduser('~/.cache/qwen4_abh')
+        os.makedirs(cache_dir, exist_ok=True)
+
+        def load_or_repack(li, gu_base, dn_base):
+            cache_fp = os.path.join(cache_dir, f'layer{li}.npz')
+            if os.path.exists(cache_fp):
+                with np.load(cache_fp) as z:
+                    gu_triple = (z['gu_A'], z['gu_B'], z['gu_H'])
+                    dn_triple = (z['dn_A'], z['dn_B'], z['dn_H'])
+                    gu_shape = tuple(z['gu_shape'].tolist())
+                    dn_shape = tuple(z['dn_shape'].tolist())
+                    E1 = int(z['E'])
+                return gu_triple, gu_shape, dn_triple, dn_shape, E1
+            gu_triple, gu_shape, E1 = packed_fused_np(gu_base)
+            dn_triple, dn_shape, E2 = packed_fused_np(dn_base)
+            assert E1 == E2
+            np.savez(cache_fp, gu_A=gu_triple[0], gu_B=gu_triple[1], gu_H=gu_triple[2],
+                     dn_A=dn_triple[0], dn_B=dn_triple[1], dn_H=dn_triple[2],
+                     gu_shape=np.array(gu_shape), dn_shape=np.array(dn_shape), E=E1)
             return gu_triple, gu_shape, dn_triple, dn_shape, E1
-        gu_triple, gu_shape, E1 = packed_fused_np(gu_base)
-        dn_triple, dn_shape, E2 = packed_fused_np(dn_base)
-        assert E1 == E2
-        np.savez(cache_fp, gu_A=gu_triple[0], gu_B=gu_triple[1], gu_H=gu_triple[2],
-                 dn_A=dn_triple[0], dn_B=dn_triple[1], dn_H=dn_triple[2],
-                 gu_shape=np.array(gu_shape), dn_shape=np.array(dn_shape), E=E1)
-        return gu_triple, gu_shape, dn_triple, dn_shape, E1
 
-    t0 = time.time()
-    for li, layer in enumerate(layers):
-        ex = layer.mlp.experts
-        kinds = fused_groups.get(li)
-        if kinds is None or 'gate_up_proj' not in kinds or 'down_proj' not in kinds:
-            raise RuntimeError(f"layer {li}: missing fused expert tensors; download incomplete?")
-        gu_triple, gu_shape, dn_triple, dn_shape, E1 = load_or_repack(
-            li, kinds['gate_up_proj'][:-len('.stc2_m')], kinds['down_proj'][:-len('.stc2_m')])
-        assert E1 == ex.num_experts, (E1, ex.num_experts)
-        ex.gate_up_stack = stack_gpu_triple(gu_triple)
-        ex.down_stack = stack_gpu_triple(dn_triple)
-        repack_stack_u(ex.gate_up_stack, gu_shape)
-        repack_stack_u(ex.down_stack, dn_shape)
-        fwd, fwd_raw = make_experts_forward(gu_shape, dn_shape)
-        ex.forward = types.MethodType(fwd, ex)
-        ex.forward_raw = types.MethodType(fwd_raw, ex)
-        ex.gate_up_proj = torch.nn.Parameter(torch.empty(0, device=device))
-        ex.down_proj = torch.nn.Parameter(torch.empty(0, device=device))
-        if li % 10 == 9 or li == 0:
-            print(f"[load] repacked experts through layer {li} ({time.time()-t0:.0f}s)", flush=True)
+        t0 = time.time()
+        for li, layer in enumerate(layers):
+            ex = layer.mlp.experts
+            kinds = fused_groups.get(li)
+            if kinds is None or 'gate_up_proj' not in kinds or 'down_proj' not in kinds:
+                raise RuntimeError(f"layer {li}: missing fused expert tensors; download incomplete?")
+            gu_triple, gu_shape, dn_triple, dn_shape, E1 = load_or_repack(
+                li, kinds['gate_up_proj'][:-len('.stc2_m')], kinds['down_proj'][:-len('.stc2_m')])
+            assert E1 == ex.num_experts, (E1, ex.num_experts)
+            ex.gate_up_stack = stack_gpu_triple(gu_triple)
+            ex.down_stack = stack_gpu_triple(dn_triple)
+            repack_stack_u(ex.gate_up_stack, gu_shape)
+            repack_stack_u(ex.down_stack, dn_shape)
+            fwd, fwd_raw = make_experts_forward(gu_shape, dn_shape)
+            ex.forward = types.MethodType(fwd, ex)
+            ex.forward_raw = types.MethodType(fwd_raw, ex)
+            ex.gate_up_proj = torch.nn.Parameter(torch.empty(0, device=device))
+            ex.down_proj = torch.nn.Parameter(torch.empty(0, device=device))
+            if li % 10 == 9 or li == 0:
+                print(f"[load] repacked experts through layer {li} ({time.time()-t0:.0f}s)", flush=True)
+
 
     # --- engram (PLE) resident mapped embeddings (in-kernel lookup, graph-safe) ---
     for li, layer in enumerate(layers):
         ple = getattr(layer, 'ple', None)
         if ple is None:
             continue
-        if _st.ENGRAM_HOT:
+        if is_f2bp:
+            ple.ple_embedding.ngram_embedding = build_resident_f2bp_engram(li, index, device)
+        elif _st.ENGRAM_HOT:
             ple.ple_embedding.ngram_embedding = build_tiered_engram(li, index, device, ple.ple_embedding,
                                                                     _st.ENGRAM_HOT)
         else:

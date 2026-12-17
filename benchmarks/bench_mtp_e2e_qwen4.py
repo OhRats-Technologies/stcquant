@@ -27,8 +27,8 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 import run_qwen4_stc2_local as rq  # noqa: E402
 from stcquant.qwen4_runtime.mtp import MTPSpeculativeSession, load_mtp_drafter  # noqa: E402
 
-MODEL_DIR = os.path.expanduser('~/models/Qwen4-35B-A3B-STCQuant')
-OUT = os.path.join(ROOT, 'benchmarks', 'results', 'mtp_e2e_qwen4.json')
+MODEL_DIR = os.environ.get('MTP_MODEL_DIR', '/models/Qwen4-35B-A3B-STCQuant')
+OUT = os.environ.get('MTP_OUT', os.path.join(ROOT, 'benchmarks', 'results', 'mtp_e2e_qwen4.json'))
 
 
 @torch.no_grad()
@@ -63,7 +63,7 @@ def main():
     t_load0 = time.perf_counter()
     rq.load_swar_lib()
     rq.SIGNS = rq.make_rht_signs(128, seed=42, device=device)
-    tok = AutoTokenizer.from_pretrained('Qwen/Qwen4-35B-A3B', trust_remote_code=True)
+    tok = AutoTokenizer.from_pretrained(MODEL_DIR, trust_remote_code=True)
     model = rq.load_model(MODEL_DIR, device, vision=False).eval()
     rq.patch_dense_int8(model)
     mtp, cfg_mtp = load_mtp_drafter(model, MODEL_DIR, device)

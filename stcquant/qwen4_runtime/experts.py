@@ -108,3 +108,53 @@ def _to_gpu_abh(A, B, H):
         return torch.from_numpy(np.ascontiguousarray(a)).cuda().view(torch.int32)
     return t(A), t(B), t(H)
 
+
+
+def make_f2bp_experts_forward(gu_shape, dn_shape):
+    """Routed expert execution using lookup-free F2BP(nu=6, D_c=512) mma.b1 kernels."""
+    from stcquant import f2bp_bitplane as _fb
+
+    def forward_raw(self, hidden_states, top_k_index, top_k_weights):
+        T, S = top_k_index.shape
+        eid = top_k_index.reshape(-1).to(torch.int32).contiguous()
+        gu = _fb.routed_linear(
+            hidden_states.reshape(-1, hidden_states.shape[-1]),
+            self.gate_up_stack, eid, gu_shape, expand=S, chunk_blocks=4,
+        )
+        gate, up = gu.chunk(2, dim=-1)
+        if _is_silu(self.act_fn):
+            return _fb.routed_linear_silu(gate, up, self.down_stack, eid, dn_shape, chunk_blocks=4)
+        return _fb.routed_linear(self.act_fn(gate) * up, self.down_stack, eid, dn_shape, expand=1, chunk_blocks=4)
+
+    def forward_raw_from_planes(self, XP, XS, Xsc, top_k_index, top_k_weights):
+        T, S = top_k_index.shape
+        W = T * S
+        if T >= 2 and W <= 64:
+            eid64 = top_k_index.reshape(-1).contiguous()
+            grp = _fb.group_experts(eid64, E=self.gate_up_stack[0].shape[0])
+            gu = _fb.routed_linear_grouped_from_planes(
+                XP, XS, Xsc, self.gate_up_stack, grp, gu_shape, W=W, expand=S, chunk_blocks=4,
+            )
+            gate, up = gu.chunk(2, dim=-1)
+            if _is_silu(self.act_fn):
+                return _fb.routed_linear_silu_grouped(gate, up, self.down_stack, grp, dn_shape, W=W, chunk_blocks=4)
+            return _fb.routed_linear(self.act_fn(gate) * up, self.down_stack, eid64.to(torch.int32), dn_shape, expand=1, chunk_blocks=4)
+        eid = top_k_index.reshape(-1).to(torch.int32).contiguous()
+        gu = _fb.routed_linear_from_planes(
+            XP, XS, Xsc, self.gate_up_stack, eid, gu_shape, expand=S, chunk_blocks=4,
+        )
+        gate, up = gu.chunk(2, dim=-1)
+        if _is_silu(self.act_fn):
+            return _fb.routed_linear_silu(gate, up, self.down_stack, eid, dn_shape, chunk_blocks=4)
+        return _fb.routed_linear(self.act_fn(gate) * up, self.down_stack, eid, dn_shape, expand=1, chunk_blocks=4)
+
+    def forward(self, hidden_states, top_k_index, top_k_weights):
+        d = forward_raw(self, hidden_states, top_k_index, top_k_weights)
+        T, S = top_k_index.shape
+        out = torch.zeros((T, hidden_states.shape[-1]), device=hidden_states.device,
+                          dtype=hidden_states.dtype)
+        tok = torch.arange(T, device=hidden_states.device).repeat_interleave(S)
+        out.index_add_(0, tok, (d * top_k_weights.reshape(-1, 1).to(d.dtype)).to(out.dtype))
+        return out.view(hidden_states.shape) if hidden_states.dim() > 2 else out
+    forward_raw.from_planes = forward_raw_from_planes
+    return forward, forward_raw

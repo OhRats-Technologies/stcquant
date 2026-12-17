@@ -287,3 +287,60 @@ def build_tiered_engram(layer_idx, index, device, ngram_mod, hot_path):
           f"host scale/state {(emb.sc_all.nbytes + emb.s0_all.nbytes) / 1e9:.2f} GB", flush=True)
     return emb
 
+
+
+class ResidentF2BPNGramEmbedding(torch.nn.Module):
+    """PLE ngram embedding with F2BP(nu=6, D_c=128) codes resident in pinned host memory.
+    Lookup runs f2bp_engram_lookup_kernel (zero lookup tables, zero S0, CUDA-graph safe)."""
+
+    def __init__(self):
+        super().__init__()
+
+    @torch.no_grad()
+    def forward(self, ids):
+        from stcquant import f2bp_bitplane as _fb
+        return _fb.engram_lookup(self.A, self.C, self.S, ids, self.device)
+
+
+def build_resident_f2bp_engram(layer_idx, index, device):
+    """Build ResidentF2BPNGramEmbedding for one PLE layer with parallel shard reads."""
+    import re as _re
+    from safetensors.torch import safe_open
+    piece_re = _re.compile(
+        r'^(?:model\.)?(?:language_model\.)?layers\.(\d+)\.ple\.ple_embedding\.ngram_embedding\.shard_(\d+)\.weight\.f2bp_a$'
+    )
+    pieces = []
+    for name, fp in index.items():
+        mm = piece_re.search(name)
+        if mm and int(mm.group(1)) == layer_idx:
+            base = name[:-len('.f2bp_a')]
+            with safe_open(fp, framework='pt', device='cpu') as f:
+                rows = int(f.get_tensor(base + '.shape').tolist()[0])
+            pieces.append((int(mm.group(2)), fp, name, base, rows))
+    pieces.sort()
+    total = sum(p[4] for p in pieces)
+    emb = ResidentF2BPNGramEmbedding()
+    emb.device = device
+    emb.A = torch.empty((total, 4), dtype=torch.int32, pin_memory=True)
+    emb.C = torch.empty((total, 4), dtype=torch.int32, pin_memory=True)
+    emb.S = torch.empty((total,), dtype=torch.float16, pin_memory=True)
+    emb.weight = torch.nn.Parameter(torch.empty(0, device=device), requires_grad=False)
+
+    offsets = []
+    off = 0
+    for pinfo in pieces:
+        offsets.append((off, pinfo))
+        off += pinfo[4]
+
+    def _load_piece(item):
+        row_off, (_, fp, name, base, rows) = item
+        with safe_open(fp, framework='pt', device='cpu') as f:
+            emb.A[row_off:row_off + rows] = f.get_tensor(name).reshape(rows, 4)
+            emb.C[row_off:row_off + rows] = f.get_tensor(base + '.f2bp_c').reshape(rows, 4)
+            emb.S[row_off:row_off + rows] = f.get_tensor(base + '.f2bp_scale').reshape(rows)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(_load_piece, offsets))
+    # Alias M for loader logging compatibility
+    emb.M = emb.A
+    return emb
