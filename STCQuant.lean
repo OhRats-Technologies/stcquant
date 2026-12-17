@@ -62,3 +62,7 @@ import STCQuant.LinearBitplaneCode
 import STCQuant.F2BPPareto
 import STCQuant.AutonomousBudget
 import STCQuant.OfflineQuotientMorphism
+import STCQuant.JointEfficiencyBreakthrough
+import STCQuant.UncodedChunkBreakthrough
+import STCQuant.ChunkParallelBreakthrough
+import STCQuant.ZeroCarryResidualF2BP

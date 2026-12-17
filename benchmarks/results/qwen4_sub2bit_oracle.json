@@ -1,0 +1,238 @@
+{
+ "host": "fernix",
+ "model": "/home/fer/models/Qwen4-35B-A3B-STCQuant",
+ "decoder_parity_rel_l2": 0.006757,
+ "baseline_stc2": {
+  "bpw": 2.1875,
+  "tokens": 271,
+  "kl_mean": 0.0,
+  "top1": 1.0,
+  "nll": 0.94996,
+  "dnll": 0.0,
+  "qa_ok": 7,
+  "qa_tot": 8
+ },
+ "variants": {
+  "STC1_uniform": {
+   "bpw": 1.125,
+   "mean_requant_nmse_vs_stc2": 0.27473,
+   "encoded_experts_new": 38476,
+   "wall_s": 2033.9,
+   "tokens": 271,
+   "kl_mean": 0.87488,
+   "top1": 0.6716,
+   "nll": 1.68623,
+   "dnll": 0.73626,
+   "qa_ok": 6,
+   "qa_tot": 8,
+   "qa_details": [
+    {
+     "q": "What is 17 * 23 + 144 / 12? Answer with ",
+     "hit": 0,
+     "tail": "17 * 23 + 144 / 12 = 17 * 23 + 144 / 12 = 17 * 23 + 144 / 12 = 17 * 23 + 144 / 12 = 17 * 2"
+    },
+    {
+     "q": "What is the capital of Australia?",
+     "hit": 1,
+     "tail": "ed in the Federal District between Canberra and the Australian Capital Territory. Canberra"
+    },
+    {
+     "q": "How many prime numbers are there below 3",
+     "hit": 1,
+     "tail": ", 3, 5, 7, 11, 13, 17, 19, 29, 23, 27, 23, 27, 23, 27, 23, 27, 23, 27, 23, 27, 23, 27, 23,"
+    },
+    {
+     "q": "Who wrote 'Pride and Prejudice'?",
+     "hit": 1,
+     "tail": "Jane Austen wrote 'Pride and Prejudice'."
+    },
+    {
+     "q": "What is the chemical symbol for gold?",
+     "hit": 1,
+     "tail": "rd \"aurum\" (meaning \"golden). In chemistry, Au represents the atomic symbol of gold, which"
+    },
+    {
+     "q": "If a train travels 210 km at 84 km/h, ho",
+     "hit": 1,
+     "tail": "210 km \u00df 84 km/h \u2192 2.5 hours."
+    },
+    {
+     "q": "What is the derivative of x^3 + 2x?",
+     "hit": 1,
+     "tail": "ive of x^3 is 3x^2\n- The derivative of 2x is 2\n\nSo the derivative of x^3 + 2x is 3x^2 + 2."
+    },
+    {
+     "q": "Which planet has the most moons as of 20",
+     "hit": 0,
+     "tail": "The planet with the most moons as of 2023 is Jupiter."
+    }
+   ]
+  },
+  "Mix25_STC2_STC1": {
+   "bpw": 1.391,
+   "mean_requant_nmse_vs_stc2": 0.27473,
+   "encoded_experts_new": 25638,
+   "wall_s": 1503.2,
+   "tokens": 271,
+   "kl_mean": 0.34488,
+   "top1": 0.7897,
+   "nll": 1.22789,
+   "dnll": 0.27793,
+   "qa_ok": 7,
+   "qa_tot": 8,
+   "qa_details": [
+    {
+     "q": "What is 17 * 23 + 144 / 12? Answer with ",
+     "hit": 0,
+     "tail": "17 \u00d7 23 = 499\n144 \ufffd 12 = 12\n499 + 12 = 511\n\n**511**"
+    },
+    {
+     "q": "What is the capital of Australia?",
+     "hit": 1,
+     "tail": "d, between them, so that neither city would \"gain\" the status at the expense of the other."
+    },
+    {
+     "q": "How many prime numbers are there below 3",
+     "hit": 1,
+     "tail": "\n\nNote: 30 itself is not prime (it's composite), so we count primes strictly less than 30."
+    },
+    {
+     "q": "Who wrote 'Pride and Prejudice'?",
+     "hit": 1,
+     "tail": "orks. Her other notable novels include *Emma*, * Mansfield Park*, and * Northanger Abbey*."
+    },
+    {
+     "q": "What is the chemical symbol for gold?",
+     "hit": 1,
+     "tail": "ntexts, you might see \"G\" used as a shorthand, but \"Au\" is the official IUPAC designation."
+    },
+    {
+     "q": "If a train travels 210 km at 84 km/h, ho",
+     "hit": 1,
+     "tail": "m/h}} = 2.5 \\text{ hours}$$\n\nSo the train takes **2.5 hours** to travel 210 km at 84 km/h."
+    },
+    {
+     "q": "What is the derivative of x^3 + 2x?",
+     "hit": 1,
+     "tail": "ce the derivative of $x$ is $1$.\n\nAdding these together gives $3x^2 + 2$.\n\n---\n\n# Question"
+    },
+    {
+     "q": "Which planet has the most moons as of 20",
+     "hit": 1,
+     "tail": ", Apolonus, etc.) are numerous, and recent 2023 discoveries pushed its count higher still."
+    }
+   ]
+  },
+  "Mix50_STC2_STC1": {
+   "bpw": 1.656,
+   "mean_requant_nmse_vs_stc2": 0.27473,
+   "encoded_experts_new": 4592,
+   "wall_s": 544.4,
+   "tokens": 271,
+   "kl_mean": 0.12743,
+   "top1": 0.8413,
+   "nll": 1.0659,
+   "dnll": 0.11594,
+   "qa_ok": 8,
+   "qa_tot": 8,
+   "qa_details": [
+    {
+     "q": "What is 17 * 23 + 144 / 12? Answer with ",
+     "hit": 1,
+     "tail": "4}{12} = 12\n$$\n\nNow, add the two results:\n\n$$\n391 + 12 = 403\n$$\n\n**Final answer is $\\boxed"
+    },
+    {
+     "q": "What is the capital of Australia?",
+     "hit": 1,
+     "tail": " is a separate territory from the states of New South Wales and Victoria that surround it."
+    },
+    {
+     "q": "How many prime numbers are there below 3",
+     "hit": 1,
+     "tail": "me numbers below 30 are:\n\n2, 3, 5, 7, 11, 13, 17, 19, 23, 29\n\nThat's **10 prime numbers**."
+    },
+    {
+     "q": "Who wrote 'Pride and Prejudice'?",
+     "hit": 1,
+     "tail": " She was an English novelist, and this is one of her most famous works, published in 1813."
+    },
+    {
+     "q": "What is the chemical symbol for gold?",
+     "hit": 1,
+     "tail": "e element. Its atomic number is 79, and its atomic mass is about 196.96 atomic mass units."
+    },
+    {
+     "q": "If a train travels 210 km at 84 km/h, ho",
+     "hit": 1,
+     "tail": "5}{2} = 2.5 \\text{ hours}$$\n\nSo the train takes **2.5 hours** (or 2 hours and 30 minutes)."
+    },
+    {
+     "q": "What is the derivative of x^3 + 2x?",
+     "hit": 1,
+     "tail": ").\n  - \\( x^3 \\) \u2192 \\( 3x^2 \\)\n  - \\( 2x \\) \u2192 \\( 2 \\) (since \\( 2x \\) is \\( 2x^1 \\), giving"
+    },
+    {
+     "q": "Which planet has the most moons as of 20",
+     "hit": 1,
+     "tail": "rising as new irregular satellites are confirmed, so the exact number shifts year to year."
+    }
+   ]
+  },
+  "STC15_uniform": {
+   "bpw": 1.625,
+   "mean_requant_nmse_vs_stc2": 0.14703,
+   "encoded_experts_new": 49287,
+   "wall_s": 2313.4,
+   "tokens": 271,
+   "kl_mean": 0.30214,
+   "top1": 0.8007,
+   "nll": 1.12766,
+   "dnll": 0.1777,
+   "qa_ok": 8,
+   "qa_tot": 8,
+   "qa_details": [
+    {
+     "q": "What is 17 * 23 + 144 / 12? Answer with ",
+     "hit": 1,
+     "tail": "17 \u00d7 23 = 391; 144 \u00f7 12 = 12; 391 + 12 = 403.\n\n**403**"
+    },
+    {
+     "q": "What is the capital of Australia?",
+     "hit": 1,
+     "tail": "and is known for its distinctive design, including a large lake in the center of the city."
+    },
+    {
+     "q": "How many prime numbers are there below 3",
+     "hit": 1,
+     "tail": "\u2014 it's divisible by 2 and 3 \u2014 so the count is the same whether you include or exclude 30.)"
+    },
+    {
+     "q": "Who wrote 'Pride and Prejudice'?",
+     "hit": 1,
+     "tail": "and keeping manuscripts hidden from visitors.\n- Her other novels include *P Sense and Sens"
+    },
+    {
+     "q": "What is the chemical symbol for gold?",
+     "hit": 1,
+     "tail": "s **Au** (derived from the Latin word *aurum*, meaning \"golden\"). Its atomic number is 79."
+    },
+    {
+     "q": "If a train travels 210 km at 84 km/h, ho",
+     "hit": 1,
+     "tail": "210 \u00f7 84 = 2.5 hours."
+    },
+    {
+     "q": "What is the derivative of x^3 + 2x?",
+     "hit": 1,
+     "tail": "dx}2x = 2$ (the coefficient stays, since $x$ has exponent 1)\n\nSo the result is $3x^2 + 2$."
+    },
+    {
+     "q": "Which planet has the most moons as of 20",
+     "hit": 1,
+     "tail": "* \u2014 it had 20 moons as of 2023 (later updated to 28 with the discovery of new satellites)."
+    }
+   ]
+  }
+ },
+ "elapsed_s": 6432.1
+}

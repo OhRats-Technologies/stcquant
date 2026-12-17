@@ -207,3 +207,17 @@ Disposition: rejected as a standalone fixed-rate codebook. Keep 128D controller-
 trellises (`STC1`, `STC1.5`, `STC2`) for within-matrix coding; any $D_4$/$E_8$ use would
 only help as an inner coset partition inside a trellis (at most `0.3 to 0.6 dB` ceiling)
 at the cost of breaking 3-plane `mma.b1` bit-plane algebra.
+
+## 55. Per-survivor reduced-state Viterbi (RSSE) as the cheap offline encoder for long-window F2BP
+* **Idea:** Run exact compare-select Viterbi on the newest `k` window bits of an `F2BP(R=2, L=24, P=6)` code and let each of the `2^k` survivors carry its own older bits (reduced-state sequence estimation, per-survivor processing). This replaces the beam's global top-`M` select with `2^R` compares per state. `k = L - R` is exact Viterbi.
+* **Protocol:** `benchmarks/bench_f2bp_search.py`, `benchmarks/results/f2bp_search_gauss.json`. i.i.d. N(0,1), 64 rows x 1024, one mask seed, newest bits on the top two planes, 1 to 4 older taps per plane, 5 least-squares level refits for each search. Gaps are against `D(2) = 1/16`. Exact Viterbi matched a beam wider than the state space on 8 rows (path costs equal).
+* **Result (gap in dB at matched transitions per weight):** 64: beam `M=16` +1.557, exact `L=6` +1.627, RSSE `k=4` +2.209. 256: beam +1.228, exact `L=8` +1.361, RSSE +1.667. 1024: beam +1.070, exact `L=10` +1.195, RSSE +1.321. 4096: beam +1.000, exact `L=12` +1.084, RSSE +1.152. Beam `M=8` (32 transitions) gives +1.834. Wall time was the same within 10% for all three at each budget (numpy, CPU).
+* **Exact cause:** Bucketing survivors by their newest bits forces diversity in the bits the future reads least. The long tail, which carries the code's memory, is then decided by one survivor per bucket. The global beam keeps the best paths wherever their recent bits fall. The best measured search in this setup is the plain beam on the long window, which beats exact short-window Viterbi at every matched budget by 0.07 to 0.13 dB.
+* **Scope:** Random sparse masks, not searched or Ungerboeck codes; Gaussian source only. This code reaches +1.00 dB at `M=1024`, not the +0.54 dB reported for `F2BP` in an earlier session, whose script and JSON are not in the repository.
+
+## 56. Old-tap fine-plane masks to tighten FutureBound
+* **Idea:** Restrict taps of planes that take no new bit to positions `[lo, L)` so more plane-depth pairs are fixed and the admissible future bound is tighter.
+* **Protocol:** `benchmarks/bench_f2bp_vs_stc2.py --old-taps`, `benchmarks/results/f2bp_vs_stc2_structured.json` key `old_taps`. `F2BP(R=2, L=24, P=6)`, shaped levels, 64 rows x 1024 Gaussian sample; report NMSE and gap in dB against `D(2) = 1/16`.
+* **Result:** `lo = 2, 12, 18` gives `14, 28, 38` fixed plane-depth pairs but bound-ranked NMSE worsens: `M=32` is `0.0815, 0.0855, 0.0900` and `M=256` is `0.0740, 0.0783, 0.0826`; plain beam `M=256` is `0.0798, 0.0978, 0.1251`.
+* **Exact cause:** Fine planes that read only old bits force the beam to commit bits whose fine-level effect appears 6 or more steps later. The level-set limit is mask-invariant because a full-rank map gives uniform symbols, so the loss is search loss. Bound tightness is the wrong objective for masks.
+* **Scope:** Fixed shaped levels, one Gaussian draw, random sparse masks; not a full rank or mask search.

@@ -1,0 +1,35 @@
+{
+ "source": "rng 1234 N(0,1) 64x1024, blocks of 128",
+ "K_max": 234,
+ "device": "cuda",
+ "results": [
+  {
+   "layout": "block_exact",
+   "total_bpw": 2.1875,
+   "nmse": 0.0666201181620709,
+   "gap_db_vs_D2": 0.27725381306637475,
+   "gap_db_vs_Dtotal": 1.4061162968063046
+  },
+  {
+   "layout": "row",
+   "total_bpw": 2.0234375,
+   "nmse": 0.06954551409780588,
+   "gap_db_vs_D2": 0.46389104541136217,
+   "gap_db_vs_Dtotal": 0.6049988558788535
+  },
+  {
+   "layout": "turbo_block_fp16",
+   "total_bpw": 2.1875,
+   "nmse": 0.08303531462033785,
+   "gap_db_vs_D2": 1.2338281819955408,
+   "gap_db_vs_Dtotal": 2.362690665735471
+  },
+  {
+   "layout": "turbo_row",
+   "total_bpw": 2.0546875,
+   "nmse": 0.08644481430719128,
+   "gap_db_vs_D2": 1.4085892838245515,
+   "gap_db_vs_Dtotal": 1.737840841582031
+  }
+ ]
+}

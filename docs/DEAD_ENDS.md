@@ -20,7 +20,7 @@ Read the relevant category before launching any sweep or kernel prototype.
    to the matching file in `docs/dead_ends/`.
 3. Add one index row to the table below. Keep this file an index only.
 
-## All Entries (1 to 54)
+## All Entries (1 to 56)
 
 | # | Topic | Category |
 |---:|---|---|
@@ -78,3 +78,5 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 52 | [Per-block norm-based variable-rate allocation and shared rotation on RHT-128 STC2 weights](dead_ends/rate_allocation_and_dense.md#52-per-block-norm-based-variable-rate-allocation-and-shared-rotation-on-rht-128-stc2-weights) | `rate_allocation_and_dense` |
 | 53 | [Cross-expert gauge-aligned centroid / SVD quotient coding on Qwen4 and DeepSeek-V4.1](dead_ends/trellis_and_codebooks.md#53-cross-expert-gauge-aligned-centroid--svd-quotient-coding-on-qwen4-and-deepseek-v41) | `trellis_and_codebooks` |
 | 54 | [Bare fixed-rate $D_4$ and $E_8$ spherical-shell lattice quantization at $R \le 2.5$ bpw](dead_ends/trellis_and_codebooks.md#54-bare-fixed-rate-d4-and-e8-spherical-shell-lattice-quantization-at-r-le-25-bpw) | `trellis_and_codebooks` |
+| 55 | [Per-survivor reduced-state Viterbi (RSSE) as the cheap offline encoder for long-window F2BP](dead_ends/trellis_and_codebooks.md#55-per-survivor-reduced-state-viterbi-rsse-as-the-cheap-offline-encoder-for-long-window-f2bp) | `trellis_and_codebooks` |
+| 56 | [Old-tap fine-plane masks to tighten FutureBound](dead_ends/trellis_and_codebooks.md#56-old-tap-fine-plane-masks-to-tighten-futurebound) | `trellis_and_codebooks` |
