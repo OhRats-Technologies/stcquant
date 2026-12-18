@@ -1,0 +1,58 @@
+[
+ {
+  "tokens": 4094,
+  "kl_mean": 0.026630550622940063,
+  "kl_p99": 0.29415372014045715,
+  "kl_max": 4.123358249664307,
+  "top1_agreement": 0.9313629865646362,
+  "top5_agreement": 0.9987787008285522,
+  "topp_agreement": 0.9925787448883057,
+  "nll_ref": 1.965258002281189,
+  "nll_quant": 1.9605162143707275,
+  "ppl_ref": 7.13675365137157,
+  "ppl_quant": 7.102992785877617,
+  "name": "Pself-Ref-Law2-R8E8A0.5",
+  "size_gb": 57.999947288,
+  "manifest_equiv_gb": 59.20262604,
+  "full_bf16_extras_gb": 60.61033932,
+  "routed_gb": 32.46391296,
+  "engram_gb": 21.760487424,
+  "dense_gb": 2.190723072,
+  "embed_lmhead_gb": 1.52617472,
+  "r_eng": 8,
+  "trunk_profile": "law2",
+  "rate_hist": {
+   "8": 10240
+  },
+  "alpha_exp": 0.5,
+  "budget_rate": 8
+ },
+ {
+  "tokens": 4094,
+  "kl_mean": 0.022065071389079094,
+  "kl_p99": 0.2329738736152649,
+  "kl_max": 2.092262029647827,
+  "top1_agreement": 0.9382022619247437,
+  "top5_agreement": 0.9990229606628418,
+  "topp_agreement": 0.9934386610984802,
+  "nll_ref": 1.965258002281189,
+  "nll_quant": 1.9665782451629639,
+  "ppl_ref": 7.13675365137157,
+  "ppl_quant": 7.146182122144968,
+  "name": "Pself-Ref-FullBF16-R8E8A0.5",
+  "size_gb": 59.875105304,
+  "manifest_equiv_gb": 61.077784056,
+  "full_bf16_extras_gb": 62.485497336,
+  "routed_gb": 32.46391296,
+  "engram_gb": 21.760487424,
+  "dense_gb": 3.557818368,
+  "embed_lmhead_gb": 2.03423744,
+  "r_eng": 8,
+  "trunk_profile": "full_bf16",
+  "rate_hist": {
+   "8": 10240
+  },
+  "alpha_exp": 0.5,
+  "budget_rate": 8
+ }
+]

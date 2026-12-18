@@ -19,6 +19,8 @@ constexpr int ATTN_G = 8;
 constexpr int ATTN_CH = 64;
 constexpr int ATTN_WARPS = 8;
 constexpr int ATTN_DL = ATTN_D / 32;
+constexpr int ATTN_MAX_SPLITS = 64;
+constexpr int ATTN_TILE_P = 8;
 
 __device__ __forceinline__ float av_bf16_round(float v) {
     return __bfloat162float(__float2bfloat16(v));
@@ -42,7 +44,8 @@ __global__ void attn_pre_multi_kernel(
     __nv_bfloat16* __restrict__ VCACHE,
     long long* __restrict__ POS_PTR,
     __nv_bfloat16* __restrict__ QOUT,      // (T, HQ, D)
-    int HQ, int HKV, int max_len, int D, int rot_dim, int T, int advance_cum)
+    int HQ, int HKV, int max_len, int D, int rot_dim, int T, int advance_cum,
+    int ring_sink, int ring_mask)
 {
     const int t = blockIdx.x;
     if (t >= T) return;
@@ -58,6 +61,9 @@ __global__ void attn_pre_multi_kernel(
     if (tid == 0) s_pos = *POS_PTR;
     __syncthreads();
     const long long pos = s_pos + (long long)t;
+    const long long phys_pos = (ring_mask > 0 && pos >= (long long)ring_sink)
+        ? ((long long)ring_sink + ((pos - (long long)ring_sink) & (long long)ring_mask))
+        : pos;
 
     const size_t qkv_stride = (size_t)(HQ * 2 + 2 * HKV) * D;
     const __nv_bfloat16* qkv_t = QKV + (size_t)t * qkv_stride;
@@ -69,7 +75,7 @@ __global__ void attn_pre_multi_kernel(
     for (int idx = tid; idx < HKV * D; idx += blockDim.x) {
         const int kh = idx / D;
         const int d = idx - kh * D;
-        VCACHE[((size_t)kh * max_len + (size_t)pos) * D + d] = vbase[idx];
+        VCACHE[((size_t)kh * max_len + (size_t)phys_pos) * D + d] = vbase[idx];
     }
 
     const int rows = HQ + HKV;
@@ -139,7 +145,7 @@ __global__ void attn_pre_multi_kernel(
                     QOUT[((size_t)t * HQ + row) * D + i] = outv;
                 } else {
                     const int kh = row - HQ;
-                    KCACHE[((size_t)kh * max_len + (size_t)pos) * D + i] = outv;
+                    KCACHE[((size_t)kh * max_len + (size_t)phys_pos) * D + i] = outv;
                 }
             }
         }
@@ -152,48 +158,53 @@ __global__ void attn_pre_multi_kernel(
 }
 
 // ============================================================================
-// 2. Multi-Query Causal Split-KV Partial Kernel (dim3(NC, HKV, T), 256 threads)
-//    Query t attends strictly to slots 0 <= p <= (*POS_PTR) + t.
-//    Chunks with c * CH > max_p exit immediately with zero KV reads.
+// 2a. Single-Query (T=1) Dynamic Fixed-Split Causal Partial Kernel
+//     Grid: dim3(NC, HKV, 1) with NC <= ATTN_MAX_SPLITS (64), 256 threads.
+//     Partitions [0, max_p + 1) dynamically across NC splits so cost is O(pos)
+//     and completely independent of Lmax (even at 256K).
 // ============================================================================
-__global__ void attn_verify_partial_kernel(
-    const __nv_bfloat16* __restrict__ Q,   // (T, HQ, D)
+__global__ void attn_verify_partial_t1_kernel(
+    const __nv_bfloat16* __restrict__ Q,   // (1, HQ, D)
     const __nv_bfloat16* __restrict__ Kc,  // (HKV, Lmax, D)
     const __nv_bfloat16* __restrict__ Vc,  // (HKV, Lmax, D)
-    const long long* __restrict__ POS_PTR, // device scalar start pos of token 0
-    float* __restrict__ Om,                // (T, NC, HQ, D)
-    float* __restrict__ Mx,                // (T, NC, HQ)
-    float* __restrict__ Lx,                // (T, NC, HQ)
-    int Lmax, int pos_bias, float scale)
+    const long long* __restrict__ POS_PTR, // device scalar pos
+    float* __restrict__ Om,                // (1, NC, HQ, D)
+    float* __restrict__ Mx,                // (1, NC, HQ)
+    float* __restrict__ Lx,                // (1, NC, HQ)
+    int Lmax, int pos_bias, float scale,
+    int sink_len, int recent_len, int ring_sink, int ring_mask)
 {
     const int c = blockIdx.x;
     const int kh = blockIdx.y;
-    const int t = blockIdx.z;
     const int NC = gridDim.x;
     const int HQ = gridDim.y * ATTN_G;
 
-    const long long max_p = (*POS_PTR) + (long long)pos_bias + (long long)t;
-    const int start_p = c * ATTN_CH;
-    if ((long long)start_p > max_p) {
+    const long long max_p = (*POS_PTR) + (long long)pos_bias;
+    const int total_len = (ring_mask > 0) ? (int)(max_p + 1) : min((int)(max_p + 1), Lmax);
+    const bool windowed = (recent_len > 0) && (total_len > sink_len + recent_len);
+    const int eff_len = windowed ? (sink_len + recent_len) : total_len;
+    const int tail_base = total_len - recent_len;
+    const int chunk = max(16, (eff_len + NC - 1) / NC);
+    const int start_p = c * chunk;
+    if (start_p >= eff_len) {
         if (threadIdx.x < ATTN_G) {
             const int h = threadIdx.x;
-            const size_t idx = ((size_t)t * NC + c) * HQ + kh * ATTN_G + h;
+            const size_t idx = (size_t)c * HQ + kh * ATTN_G + h;
             Mx[idx] = -INFINITY;
             Lx[idx] = 0.0f;
         }
         return;
     }
 
-    const int end_p = min((int)(max_p + 1), min(start_p + ATTN_CH, Lmax));
+    const int end_p = min(eff_len, start_p + chunk);
     const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
     __shared__ float s_m[ATTN_WARPS][ATTN_G], s_l[ATTN_WARPS][ATTN_G];
     __shared__ float s_o[ATTN_G][ATTN_D];
     float q[ATTN_G][ATTN_DL], acc[ATTN_G][ATTN_DL], m[ATTN_G], l[ATTN_G];
 
-    const __nv_bfloat16* qt = Q + (size_t)t * HQ * ATTN_D;
     #pragma unroll
     for (int h = 0; h < ATTN_G; ++h) {
-        const uint4 u = *(const uint4*)(qt + (size_t)(kh * ATTN_G + h) * ATTN_D + lane * ATTN_DL);
+        const uint4 u = *(const uint4*)(Q + (size_t)(kh * ATTN_G + h) * ATTN_D + lane * ATTN_DL);
         const __nv_bfloat16* qb = (const __nv_bfloat16*)&u;
         #pragma unroll
         for (int j = 0; j < ATTN_DL; ++j) {
@@ -204,8 +215,10 @@ __global__ void attn_verify_partial_kernel(
         l[h] = 0.f;
     }
 
-    for (int p = start_p + w; p < end_p; p += ATTN_WARPS) {
-        const size_t off = ((size_t)kh * Lmax + p) * ATTN_D + lane * ATTN_DL;
+    for (int idx_p = start_p + w; idx_p < end_p; idx_p += ATTN_WARPS) {
+        const int p_log = (windowed && idx_p >= sink_len) ? (tail_base + (idx_p - sink_len)) : idx_p;
+        const int p = (ring_mask > 0 && p_log >= ring_sink) ? (ring_sink + ((p_log - ring_sink) & ring_mask)) : p_log;
+        const size_t off = ((size_t)kh * Lmax + (size_t)p) * ATTN_D + lane * ATTN_DL;
         const uint4 ku = __ldg((const uint4*)(Kc + off));
         const uint4 vu = __ldg((const uint4*)(Vc + off));
         const __nv_bfloat16* kb = (const __nv_bfloat16*)&ku;
@@ -225,7 +238,7 @@ __global__ void attn_verify_partial_kernel(
             for (int o = 16; o > 0; o >>= 1) s += __shfl_xor_sync(0xffffffffu, s, o);
             s *= scale;
             const float mn = fmaxf(m[h], s);
-            const float a = expf(m[h] - mn), e = expf(s - mn);
+            const float a = __expf(m[h] - mn), e = __expf(s - mn);
             l[h] = l[h] * a + e;
             #pragma unroll
             for (int j = 0; j < ATTN_DL; ++j) acc[h][j] = fmaf(acc[h][j], a, e * vf[j]);
@@ -259,7 +272,7 @@ __global__ void attn_verify_partial_kernel(
         __syncthreads();
     }
 
-    const size_t base_om = ((size_t)t * NC + c) * HQ;
+    const size_t base_om = (size_t)c * HQ;
     for (int i = threadIdx.x; i < ATTN_G * ATTN_D; i += blockDim.x) {
         const int h = i / ATTN_D, d = i % ATTN_D;
         Om[(base_om + kh * ATTN_G + h) * ATTN_D + d] = s_o[h][d];
@@ -275,9 +288,130 @@ __global__ void attn_verify_partial_kernel(
 }
 
 // ============================================================================
+// 2b. Fused Multi-Query (T = 2..8) KV-Reuse Split-KV Partial Kernel
+//     Grid: dim3(NC, HKV, 1) with NC <= ATTN_MAX_SPLITS (64), T * 32 threads.
+//     Warp t owns verify token t (all G=8 Q heads); all T warps cooperatively
+//     load each (K, V) tile ONCE from HBM into SMEM -> T-fold HBM KV reduction!
+// ============================================================================
+__global__ void attn_verify_partial_fused_multi_kernel(
+    const __nv_bfloat16* __restrict__ Q,   // (T, HQ, D)
+    const __nv_bfloat16* __restrict__ Kc,  // (HKV, Lmax, D)
+    const __nv_bfloat16* __restrict__ Vc,  // (HKV, Lmax, D)
+    const long long* __restrict__ POS_PTR, // device scalar start pos of token 0
+    float* __restrict__ Om,                // (T, NC, HQ, D)
+    float* __restrict__ Mx,                // (T, NC, HQ)
+    float* __restrict__ Lx,                // (T, NC, HQ)
+    int Lmax, int pos_bias, float scale)
+{
+    const int c = blockIdx.x;
+    const int kh = blockIdx.y;
+    const int NC = gridDim.x;
+    const int HQ = gridDim.y * ATTN_G;
+    constexpr int HG = ATTN_G / 2; // 4 heads per warp -> 2 warps per token -> zero register spill
+    const int warp_id = threadIdx.x >> 5;
+    const int t = warp_id >> 1;
+    const int h_off = (warp_id & 1) * HG;
+    const int lane = threadIdx.x & 31;
+    const int T = (blockDim.x >> 5) >> 1;
+
+    const long long base_pos = (*POS_PTR) + (long long)pos_bias;
+    const int max_total = min((int)(base_pos + (long long)T), Lmax);
+    const int chunk = max(16, (max_total + NC - 1) / NC);
+    const int start_p = c * chunk;
+    if (start_p >= max_total) {
+        if (lane < HG) {
+            const size_t idx = ((size_t)t * NC + c) * HQ + kh * ATTN_G + h_off + lane;
+            Mx[idx] = -INFINITY;
+            Lx[idx] = 0.0f;
+        }
+        return;
+    }
+
+    const int end_p = min(max_total, start_p + chunk);
+    const long long my_max_p = base_pos + (long long)t;
+
+    __shared__ __nv_bfloat16 s_K[ATTN_TILE_P][ATTN_D];
+    __shared__ __nv_bfloat16 s_V[ATTN_TILE_P][ATTN_D];
+
+    float q[HG][ATTN_DL], acc[HG][ATTN_DL], m[HG], l[HG];
+    const __nv_bfloat16* qt = Q + (size_t)t * HQ * ATTN_D;
+    #pragma unroll
+    for (int h = 0; h < HG; ++h) {
+        const uint4 u = *(const uint4*)(qt + (size_t)(kh * ATTN_G + h_off + h) * ATTN_D + lane * ATTN_DL);
+        const __nv_bfloat16* qb = (const __nv_bfloat16*)&u;
+        #pragma unroll
+        for (int j = 0; j < ATTN_DL; ++j) {
+            q[h][j] = __bfloat162float(qb[j]);
+            acc[h][j] = 0.f;
+        }
+        m[h] = -INFINITY;
+        l[h] = 0.f;
+    }
+
+    for (int p0 = start_p; p0 < end_p; p0 += ATTN_TILE_P) {
+        const int n_tile = min(ATTN_TILE_P, end_p - p0);
+        const int total_u4 = n_tile * 32;
+        for (int idx = threadIdx.x; idx < total_u4; idx += blockDim.x) {
+            const int row = idx >> 5;
+            const int col = idx & 31;
+            const size_t off = ((size_t)kh * Lmax + (p0 + row)) * ATTN_D + col * 8;
+            *(uint4*)(&s_K[row][col * 8]) = __ldg((const uint4*)(Kc + off));
+            *(uint4*)(&s_V[row][col * 8]) = __ldg((const uint4*)(Vc + off));
+        }
+        __syncthreads();
+
+        for (int r = 0; r < n_tile; ++r) {
+            if ((long long)(p0 + r) > my_max_p) break;
+            const uint4 ku = *(const uint4*)(&s_K[r][lane * ATTN_DL]);
+            const uint4 vu = *(const uint4*)(&s_V[r][lane * ATTN_DL]);
+            const __nv_bfloat16* kb = (const __nv_bfloat16*)&ku;
+            const __nv_bfloat16* vb = (const __nv_bfloat16*)&vu;
+            float kf[ATTN_DL], vf[ATTN_DL];
+            #pragma unroll
+            for (int j = 0; j < ATTN_DL; ++j) {
+                kf[j] = __bfloat162float(kb[j]);
+                vf[j] = __bfloat162float(vb[j]);
+            }
+            #pragma unroll
+            for (int h = 0; h < HG; ++h) {
+                float s = 0.f;
+                #pragma unroll
+                for (int j = 0; j < ATTN_DL; ++j) s = fmaf(q[h][j], kf[j], s);
+                #pragma unroll
+                for (int o = 16; o > 0; o >>= 1) s += __shfl_xor_sync(0xffffffffu, s, o);
+                s *= scale;
+                const float mn = fmaxf(m[h], s);
+                const float a = __expf(m[h] - mn), e = __expf(s - mn);
+                l[h] = l[h] * a + e;
+                #pragma unroll
+                for (int j = 0; j < ATTN_DL; ++j) acc[h][j] = fmaf(acc[h][j], a, e * vf[j]);
+                m[h] = mn;
+            }
+        }
+        __syncthreads();
+    }
+
+    const size_t base_om = ((size_t)t * NC + c) * HQ + kh * ATTN_G + h_off;
+    #pragma unroll
+    for (int h = 0; h < HG; ++h) {
+        float* dst = Om + (base_om + h) * ATTN_D + lane * ATTN_DL;
+        float4 v0 = make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
+        float4 v1 = make_float4(acc[h][4], acc[h][5], acc[h][6], acc[h][7]);
+        *(float4*)(dst) = v0;
+        *(float4*)(dst + 4) = v1;
+    }
+    if (lane == 0) {
+        #pragma unroll
+        for (int h = 0; h < HG; ++h) {
+            Mx[base_om + h] = m[h];
+            Lx[base_om + h] = l[h];
+        }
+    }
+}
+
+// ============================================================================
 // 3. Multi-Query Merge + Output Gate Kernel (dim3(HQ, T), D=256 threads)
-//    QKV_gate_base points to QKV[0, D]; stride between tokens is qkv_stride,
-//    stride between heads within a token is gate_head_stride (2*D).
+//    Loops strictly over NC <= 64 splits (O(1) regardless of Lmax!).
 // ============================================================================
 __global__ void attn_verify_merge_gate_kernel(
     const float* __restrict__ Om,              // (T, NC, HQ, D)
@@ -316,6 +450,13 @@ __global__ void attn_verify_merge_gate_kernel(
     out[((size_t)t * HQ + h) * ATTN_D + d] = __float2bfloat16(o * sg);
 }
 
+extern "C" int attn_verify_chunk() { return ATTN_CH; }
+
+extern "C" int attn_verify_num_splits(int Lmax) {
+    int nc = (Lmax + ATTN_CH - 1) / ATTN_CH;
+    return nc < ATTN_MAX_SPLITS ? nc : ATTN_MAX_SPLITS;
+}
+
 extern "C" void launch_attn_pre_multi(
     const void* QKV, const void* QW, const void* KW, int q_w_f32, int k_w_f32,
     float eps_q, float eps_k, const void* COS, const void* SIN, int cos_stride,
@@ -327,7 +468,7 @@ extern "C" void launch_attn_pre_multi(
         (const __nv_bfloat16*)QKV, QW, KW, q_w_f32, k_w_f32, eps_q, eps_k,
         (const __nv_bfloat16*)COS, (const __nv_bfloat16*)SIN, cos_stride,
         (__nv_bfloat16*)KCACHE, (__nv_bfloat16*)VCACHE, (long long*)POS_PTR,
-        (__nv_bfloat16*)QOUT, HQ, HKV, max_len, D, rot_dim, T, advance_cum);
+        (__nv_bfloat16*)QOUT, HQ, HKV, max_len, D, rot_dim, T, advance_cum, 0, 0);
 }
 
 extern "C" void launch_attn_verify_multi(
@@ -336,18 +477,22 @@ extern "C" void launch_attn_verify_multi(
     int gate_head_stride, int qkv_tok_stride, void* out,
     int HKV, int Lmax, int T, float scale, cudaStream_t stream)
 {
-    const int NC = (Lmax + ATTN_CH - 1) / ATTN_CH;
+    const int NC = attn_verify_num_splits(Lmax);
     const int HQ = HKV * ATTN_G;
-    attn_verify_partial_kernel<<<dim3(NC, HKV, T), ATTN_WARPS * 32, 0, stream>>>(
-        (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
-        (const long long*)POS_PTR, (float*)Om, (float*)Mx, (float*)Lx, Lmax, 0, scale);
+    if (T == 1) {
+        attn_verify_partial_t1_kernel<<<dim3(NC, HKV, 1), ATTN_WARPS * 32, 0, stream>>>(
+            (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
+            (const long long*)POS_PTR, (float*)Om, (float*)Mx, (float*)Lx, Lmax, 0, scale, 0, 0, 0, 0);
+    } else {
+        attn_verify_partial_fused_multi_kernel<<<dim3(NC, HKV, 1), T * 64, 0, stream>>>(
+            (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
+            (const long long*)POS_PTR, (float*)Om, (float*)Mx, (float*)Lx, Lmax, 0, scale);
+    }
     attn_verify_merge_gate_kernel<<<dim3(HQ, T), ATTN_D, 0, stream>>>(
         (const float*)Om, (const float*)Mx, (const float*)Lx,
         (const __nv_bfloat16*)gate0, gate_head_stride, qkv_tok_stride,
         (__nv_bfloat16*)out, NC);
 }
-
-extern "C" int attn_verify_chunk() { return ATTN_CH; }
 
 extern "C" void launch_attn_verify_t1_maskless(
     const void* Q, const void* K, const void* V, const void* CUM_PTR,
@@ -355,13 +500,65 @@ extern "C" void launch_attn_verify_t1_maskless(
     int gate_head_stride, void* out,
     int HKV, int Lmax, float scale, cudaStream_t stream)
 {
-    const int NC = (Lmax + ATTN_CH - 1) / ATTN_CH;
+    const int NC = attn_verify_num_splits(Lmax);
     const int HQ = HKV * ATTN_G;
-    attn_verify_partial_kernel<<<dim3(NC, HKV, 1), ATTN_WARPS * 32, 0, stream>>>(
+    attn_verify_partial_t1_kernel<<<dim3(NC, HKV, 1), ATTN_WARPS * 32, 0, stream>>>(
         (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
-        (const long long*)CUM_PTR, (float*)Om, (float*)Mx, (float*)Lx, Lmax, -1, scale);
+        (const long long*)CUM_PTR, (float*)Om, (float*)Mx, (float*)Lx, Lmax, -1, scale, 0, 0, 0, 0);
     attn_verify_merge_gate_kernel<<<dim3(HQ, 1), ATTN_D, 0, stream>>>(
         (const float*)Om, (const float*)Mx, (const float*)Lx,
         (const __nv_bfloat16*)gate0, gate_head_stride, 0,
+        (__nv_bfloat16*)out, NC);
+}
+
+extern "C" void launch_attn_verify_t1_windowed(
+    const void* Q, const void* K, const void* V, const void* POS_PTR,
+    void* Om, void* Mx, void* Lx, const void* gate0,
+    int gate_head_stride, int qkv_tok_stride, void* out,
+    int HKV, int Lmax, float scale, int sink_len, int recent_len, cudaStream_t stream)
+{
+    const int NC = attn_verify_num_splits(Lmax);
+    const int HQ = HKV * ATTN_G;
+    attn_verify_partial_t1_kernel<<<dim3(NC, HKV, 1), ATTN_WARPS * 32, 0, stream>>>(
+        (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
+        (const long long*)POS_PTR, (float*)Om, (float*)Mx, (float*)Lx,
+        Lmax, 0, scale, sink_len, recent_len, 0, 0);
+    attn_verify_merge_gate_kernel<<<dim3(HQ, 1), ATTN_D, 0, stream>>>(
+        (const float*)Om, (const float*)Mx, (const float*)Lx,
+        (const __nv_bfloat16*)gate0, gate_head_stride, qkv_tok_stride,
+        (__nv_bfloat16*)out, NC);
+}
+
+extern "C" void launch_attn_pre_ring(
+    const void* QKV, const void* QW, const void* KW, int q_w_f32, int k_w_f32,
+    float eps_q, float eps_k, const void* COS, const void* SIN, int cos_stride,
+    void* KCACHE, void* VCACHE, void* POS_PTR, void* QOUT,
+    int HQ, int HKV, int cache_cap, int D, int rot_dim, int T, int advance_cum,
+    int ring_sink, int ring_mask, cudaStream_t stream)
+{
+    attn_pre_multi_kernel<<<T, 256, 0, stream>>>(
+        (const __nv_bfloat16*)QKV, QW, KW, q_w_f32, k_w_f32, eps_q, eps_k,
+        (const __nv_bfloat16*)COS, (const __nv_bfloat16*)SIN, cos_stride,
+        (__nv_bfloat16*)KCACHE, (__nv_bfloat16*)VCACHE, (long long*)POS_PTR,
+        (__nv_bfloat16*)QOUT, HQ, HKV, cache_cap, D, rot_dim, T, advance_cum,
+        ring_sink, ring_mask);
+}
+
+extern "C" void launch_attn_verify_t1_ring(
+    const void* Q, const void* K, const void* V, const void* POS_PTR,
+    void* Om, void* Mx, void* Lx, const void* gate0,
+    int gate_head_stride, int qkv_tok_stride, void* out,
+    int HKV, int cache_cap, float scale,
+    int sink_len, int recent_len, int ring_sink, int ring_mask, cudaStream_t stream)
+{
+    const int NC = attn_verify_num_splits(cache_cap);
+    const int HQ = HKV * ATTN_G;
+    attn_verify_partial_t1_kernel<<<dim3(NC, HKV, 1), ATTN_WARPS * 32, 0, stream>>>(
+        (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K, (const __nv_bfloat16*)V,
+        (const long long*)POS_PTR, (float*)Om, (float*)Mx, (float*)Lx,
+        cache_cap, 0, scale, sink_len, recent_len, ring_sink, ring_mask);
+    attn_verify_merge_gate_kernel<<<dim3(HQ, 1), ATTN_D, 0, stream>>>(
+        (const float*)Om, (const float*)Mx, (const float*)Lx,
+        (const __nv_bfloat16*)gate0, gate_head_stride, qkv_tok_stride,
         (__nv_bfloat16*)out, NC);
 }

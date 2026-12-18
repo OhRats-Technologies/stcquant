@@ -87,6 +87,8 @@ This single equation unifies:
 - **Routing and KV:** Two interior components have rate gap $\tfrac12\log_2(\gamma_i/\gamma_j)$. The routing-only gap $\tfrac12\log_2(E/k)$ assumes uniform routing and equal conditional sensitivities. At zero rate a component may still have nonzero energy.
 - **Self-calibration:** Sampling from the model removes the need for an external calibration corpus. Transfer to another distribution remains an empirical question.
 
+Current codec, attention, and allocation theorems are in `STCQuant/F2BP/{ParameterCollapse,StageAllocation,StartupAndProjection,BilinearBitplaneAttention,SubBitRateDistortion}.lean` and `STCQuant/Allocation/{UniversalDynamic,QuantQualityPrediction,ParetoSolver,SealedBitplaneKV}.lean` (975 verified theorems in the current snapshot). For F2BP, fresh per-stage rotations, balanced starts and joint Gram projection replace the superseded same-RHT, `s_init = 0` stage baseline; treat older `F2BP-S1..S4` notes as historical.
+
 ### Trellis shape and scale
 The spherical code uses a triangular-energy constraint. Fixed-width Turbo STC2 instead selects four nonuniform magnitudes per coordinate with trellis-constrained signs. The spherical shell certificate does not transfer to this code. A pinned Viterbi pass minimizes additive error for a fixed scale and boundary state. Warmup, boundary selection and alternating scale refinement are not a global nearest-codeword certificate.
 
@@ -175,5 +177,38 @@ $$2Q(\delta)=\sum_i h_i(\delta_i+g_i/h_i)^2-\sum_i g_i^2/h_i.$$
 Thus the local update is a weighted nearest-path problem around $-g/h$. If quantizing the new weights rather than the update, center the search at $w-g/h$. A fixed scale and additive branch costs admit Viterbi search. For exact tail biting, compare all pinned boundaries or certify the winning one. A dense metric generally couples branches, and diagonalizing it can change the feasible codebook.
 
 `update_energy_identity` and `update_descent_certificate` show that a path below the no-update threshold certifies descent **if** the quadratic bounds the actual change from above at that path. `update_path_regret` separates model mismatch from search error: if each of the chosen path and comparator has model error at most $\epsilon$, and the search loses at most $\eta$ against the comparator on the model, actual regret is at most $2\epsilon+\eta$. Neither error is automatically small.
+
+---
+
+## 5. The two boundaries of finite-bit intelligence
+
+Every recent breakthrough in this library came from refusing to guess and asking a single information-theoretic question: *where is the actual bottleneck in bits, geometry, or discontinuities?* When we plot a large sparse model such as Qwen4-35B-A3B across its full budget range from 2 GB to 62 GB, the curve is not a featureless slope. It is bounded by two opposite structural walls, and both walls yield to exact mathematics.
+
+### The lower boundary: sub-1-bit convexity and the backward test channel
+
+Below 1 bit per weight, integer-rate codecs hit an artificial cliff: a tensor or expert is either kept at 1 bit or erased to zero. Erasure traces the linear secant $(1 - R) + R d_1$ between rate 0 and rate 1. Because the Gaussian rate-distortion frontier $4^{-R}$ is strictly convex (`pruning_secant_strictly_worse_than_shannon`), pruning always wastes distortion relative to fractional-rate coding at every $R \in (0, 1)$.
+
+Rate-$1/m$ `GF(2)`-linear bit-plane trellises (`F2BP-1/2`, `F2BP-1/4`, `F2BP-1/8`) close that gap without introducing lookup tables or datasets. One payload bit drives $m$ rotated coordinates through a shift register whose outputs remain linear functionals of binary planes. The subtle mathematical lever is the **Shannon backward test channel**: under MMSE orthogonality $\langle \hat X, X - \hat X
+angle = 0$, the optimal reconstruction energy is strictly shrunk to $\|\hat X\|^2 = (1 - D)\|X\|^2$ (`backward_test_channel_variance_exact`). Scaling the trellis alphabet by $\sigma_{\text{tc}} = \sqrt{1 - 4^{-1/m}}$ aligns Viterbi branch selection with the true backward channel; conversely, post-hoc variance inflation back to unit norm strictly worsens relative MSE from $D$ to $2(1 - \sqrt{1 - D})$ (`variance_inflation_strictly_increases_mse`). Where extreme budgets still require zeroing cold experts, masking their logits before top-$k$ softmax preserves unit probability mass at zero byte cost (`router_masking_preserves_mass`).
+
+### The upper boundary: the discontinuous routing horizon and the lossless entropy wall
+
+At high bit rates (34 GB to 57 GB on Qwen4-35B-A3B), continuous quantization noise drops by orders of magnitude, yet KL divergence and top-1 agreement flatten around an apparent ceiling (`KL ~ 0.021 to 0.023 nats`, `Top-1 ~ 93.5% to 94.0%`). Even a $10^{-5}$ perturbation on Layer 1 reproduces that exact floor.
+
+The obstruction is not missing code precision; it is a **discontinuity**. In a deep sparse MoE, every layer evaluates a piecewise-constant top-$k$ router. Once an early perturbation crosses a thin margin between the $k$-th and $(k+1)$-th expert logit, the hidden state jumps by $O(\|E_i(x) - E_j(x)\|) = O(1)$, independent of how many bits were spent on continuous accuracy (`discontinuous_routing_floor_obstruction`). Downstream layers amplify those discrete flips until roughly 29% of token-layer routing choices diverge from BF16.
+
+Information theory immediately predicts both the barrier and the exit:
+- Stock BF16 weights carry empirical symbol entropy $H_{16} pprox 10.5$ bits per weight. Until the byte budget can pay that lossless toll for Layer 1's Engram table and an exact prefix of early layers, extra bits spend themselves shrinking smooth noise underneath a fixed discrete floor.
+- Once the budget crosses the lossless entropy threshold, sealing the first $K$ layers bit-for-bit eliminates early routing flips and strictly shortens the remaining chaotic horizon from $L$ to $L - K$ layers (`exact_prefix_strictly_reduces_horizon`), breaking straight through the floor (`KL = 0.0138` at 62 GB where uniform 8-bit GGUF remains trapped at `0.0261`).
+- Alternatively, attacking the discontinuity operator directly bypasses the lossless entropy toll without extra weight bytes: single-pass **Rao-Blackwellized soft-boundary routing** replaces the hard top-$k$ step with the Bayes posterior $q(M) = \Phi(M / (\sqrt{2}\sigma_g))$ across the $(k, k+1)$ boundary, strictly cutting jump variance (`rao_blackwell_routing_strict_dominance`), while averaging $M$ chaotic routing branches collapses KLD by the strictly nonnegative Jensen log-(AM/GM) gap (`chaotic_mixture_kl_le_avg`).
+
+### Unifying storage and execution through algebraic morphisms
+
+The same discipline governs execution speed. Quantizing weights or KV states into `GF(2)`-linear bit-planes is not merely a storage format; it is an algebraic homomorphism into hardware `mma.b1` XOR+POPC contractions (`f2bp_bilinear_mmab1_homomorphism`). Because the bilinear inner product of a $B_q$-plane bipolar query with an $S$-stage, $P$-plane bit-plane key factors identically into shift-weighted `popc(u xor v)`, attention scoring avoids table lookups entirely and exposes exact softmax weights before value reconstruction, where dropping tail mass $\delta$ is certified to perturb the output by at most $\delta V_{\max}$ direct or $2\delta V_{\max}$ renormalized (`softmax_tail_pruning_direct_bound`, `softmax_tail_pruning_renorm_bound`).
+
+Taken together, these results form one coherent view of neural compression and inference:
+1. **Measure the true information barrier first.** Distinguish smooth rate-distortion limits ($4^{-R}$), discrete routing discontinuities, and exact symbol entropy ($H_{16}$).
+2. **Prove what is impossible before searching for what is optimal.** Every dead end narrows the geometry until the surviving structure is forced.
+3. **Choose representations where compression and compute are the same algebra.** When a single `GF(2)` bit-plane representation simultaneously approaches the rate-distortion frontier, scales across fractional and multi-stage rates without datasets, and maps directly onto binary tensor-core instructions, efficiency stops being a compromise with accuracy and becomes a consequence of understanding the structure.
 
 See the [research handoff](README.md) for current measurements and the [working agreement](../AGENTS.md) for verification rules.

@@ -220,3 +220,11 @@ Disposition: keep `stcquant/dsv41_verify.py` as the correct deferred-commit mult
 It needs bit-identical `T = 1..6` kernels to claim exact parity, and a resident or NVMe-class
 expert tier to gain speed. On this host the decode ceiling is set by expert bytes read, which
 DSpark does not reduce.
+
+## 67. Unique-expert CTA grouping on F2BP routed experts at `T = 8`
+* **Measured on Layer 10 F2BP experts (`(256, 1024, 2048)` and `(256, 2048, 512)`, `max_diff = 0.000000`):** At realistic `T = 8` routing diversity (`U = 36/64` to `43/64` unique experts), grouped F2BP routed GEMV (`3.022-3.200 ms` across 40L) is slower than ungrouped L2-cached `f2bp_bitplane_routed_kernel` (`2.942-2.978 ms`, `0.93x-0.97x`).
+* **Disposition:** Rejected. Confirms Dead End #46 extends from STC2 to F2BP.
+
+## 68. Scalar `__popc` and register XOR-sign-flip decoding for F2BP-KV attention
+* **Measured (`T = 8`, `N = 2048`, 10 layers, RTX 3090):** Scalar `__popc` bit-plane `Q @ K^T` (`1.941 ms`, `cos = 0.999597`) and register-only XOR-sign-flip decode (`1.938 ms`, `cos = 0.999993`) are `2.5x` slower than shared-memory `s_lut[64]` (`0.779 ms`) because Ampere scalar `POPC` throughput is 4x below FP32 FMA.
+* **Disposition:** Rejected in scalar form; bit-plane attention must target `mma.sync.aligned.m16n8k128.b1.xor.popc` (`0.259-0.318 ms`, `6.1x-7.5x` faster).

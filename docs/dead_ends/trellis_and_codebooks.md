@@ -158,7 +158,7 @@ up/down-scaling gauge group `Perm J x (R^*)^J`, experts in the same layer share 
 centroid or low-rank subspace (`gamma = sum ||W_e - W_bar||^2 / sum ||W_e||^2 << 1`),
 lowering the per-expert rate floor by `log4(1/gamma)` bpw.
 
-Proved (`STCQuant/ExpertGaugeQuotient.lean`, verified in `./scripts/verify_lean.sh`, 785
+Proved (`STCQuant/ExpertGaugeQuotient.lean`, verified in `./scripts/verify_lean.sh`, 931
 theorems): `swiglu_gauge_invariance`, `centroid_residual_pythagoras`,
 `residual_energy_strict_drop`, `quotient_rate_reduction`, and `shared_centroid_factorization`.
 
@@ -221,3 +221,79 @@ at the cost of breaking 3-plane `mma.b1` bit-plane algebra.
 * **Result:** `lo = 2, 12, 18` gives `14, 28, 38` fixed plane-depth pairs but bound-ranked NMSE worsens: `M=32` is `0.0815, 0.0855, 0.0900` and `M=256` is `0.0740, 0.0783, 0.0826`; plain beam `M=256` is `0.0798, 0.0978, 0.1251`.
 * **Exact cause:** Fine planes that read only old bits force the beam to commit bits whose fine-level effect appears 6 or more steps later. The level-set limit is mask-invariant because a full-rank map gives uniform symbols, so the loss is search loss. Bound tightness is the wrong objective for masks.
 * **Scope:** Fixed shaped levels, one Gaussian draw, random sparse masks; not a full rank or mask search.
+
+## 57. Direct multi-bit uncoded-coset (R=3,4) and sign-antipodal F2BP codecs over minimal-stage F2BP-{1,2}
+* **Idea:** Replace multi-stage residual `F2BP-{1,2}` (2-stage `[2,1]` at `R=3`, `[2,2]` at `R=4`) with a single-stage `R=3` or `R=4` `F2BP` code using 1 coded bit plus `R-1` uncoded coset bits, or a 1-bit sign-antipodal code (`u in {-1, +1}` with `m_0 = 0x7F`), to get lower NMSE or fewer `mma.b1` planes at the same bit rate.
+* **Proved (`STCQuant/F2BP/StartupAndProjection.lean`, `minimal_stage_code_factor_optimal`):** Adding uncoded bits without expanding the trellis state space preserves the coarse coset structure, so the rate-distortion code factor `c = D / 4^{-R}` grows faster than the multiplicative product of minimal stages (`c_1 = 1.1586`, `c_2 = 1.2471`).
+* **Measured (`stcquant/f2bp_codec.py`, i.i.d. N(0,1), `D_c = 512`):**
+  - `R = 3`: direct 1-coded + 2-uncoded `F2BP-3` gives `NMSE = 0.0323` (`+3.15 dB` vs `D(3)`), whereas 2-stage balanced fresh `F2BP-[2,1]` with `2x2` Gram LS gives `NMSE = 0.0226` (`+1.60 dB`, `-1.55 dB` better).
+  - `R = 4`: direct 1-coded + 3-uncoded `F2BP-4` gives `NMSE = 0.0149` (`+5.81 dB` vs `D(4)`), whereas 2-stage balanced fresh `F2BP-[2,2]` with `2x2` Gram LS gives `NMSE = 0.00612` (`+1.94 dB`, `-3.87 dB` better).
+  - `R = 1` sign-antipodal (`-1/+1` with uncoded sign bit): `NMSE = 0.3634` (`+1.62 dB`, Lloyd-Max 1-bit limit), whereas 6-plane `nu=6` `F2BP-1` (masks `[85, 97, 110, 71, 36, 56]`, `s_init = 1`) reaches `NMSE = 0.2896` (`+0.64 dB`, `-0.98 dB` better).
+* **Disposition:** Rejected. Compose every integer rate `R >= 1` from only two primitives (`F2BP-2` and `F2BP-1`) via `floor(R/2)` stages of `F2BP-2` plus `R mod 2` stage of `F2BP-1`, using fresh per-stage RHT, balanced `s_init`, alternating row signs, and joint `S x S` Gram LS FP16 scales.
+
+## 59. High-rate promotion, spherical trellis R6/R7, and p_self routing allocation above 38 GB on Qwen4-35B-A3B
+* **Idea:** Close the high-rate `93.0% to 93.3%` Top-1 plateau above `38 GB` by testing single-stage spherical trellis codes (near-ideal code factor), targeted dense/Engram/routed/depth promotion, and p_self-derived per-expert rate allocation.
+* **Protocol:** `benchmarks/run_qwen4_highrate_promotion.py`, `benchmarks/run_qwen4_routed_promotion.py`, `benchmarks/run_qwen4_r8_engram_promotion.py`, `benchmarks/run_qwen4_depth_promotion.py`, `benchmarks/run_qwen4_spherical_eval.py`, and `benchmarks/run_qwen4_pself_eval.py`; raw JSON files `benchmarks/results/qwen4_*_promotion.json`, `qwen4_spherical_eval_R6.json`, `qwen4_spherical_eval_R7.json`, and `qwen4_pself_eval*.json`. WikiText-103 evaluation (4,094 tokens); Unsloth reference is size-interpolated from its 11-set suite.
+* **Measured:**
+  - Prior frontier baselines: `F2BP-Law2-G6D6E4` `39.00 GB`, KLD `0.03461`, Top-1 `91.99%`; `F2BP-Law2-G6D6E5` `41.88 GB`, KLD `0.03223`, Top-1 `93.01%`; `F2BP-Dyn-G6D6E5-BF16T` `43.76 GB`, KLD `0.02932`, Top-1 `93.33%`.
+  - Spherical trellis: `Spherical-FullBF16-R6` `45.99 GB`, KLD `0.02602`, Top-1 `93.40%`; `Spherical-FullBF16-R7` `52.58 GB`, KLD `0.02549`, Top-1 `93.82%`. Unsloth interpolated at `52.58 GB` is KLD `0.02444`, Top-1 `94.56%`. Spherical R6/R7 NMSE falls 4x while KLD changes only `0.0005`, so average weight NMSE is not the bottleneck.
+  - Targeted promotion: `Promo-Law2-G6D6E8` `49.88 GB`, KLD `0.03165`, Top-1 `93.01%`; `Promo-FullBF16-G6D6E8` `51.76 GB`, KLD `0.02744`, Top-1 `93.33%`; `Promo-FullBF16-G7D7E6` `50.41 GB`, KLD `0.02494`, Top-1 `93.65%`; `Promo-FullBF16-G8D8E8` `59.88 GB`, KLD `0.02141`, Top-1 `94.16%` versus Unsloth interpolated at `59.88 GB` KLD `0.01892`, Top-1 `95.26%`.
+  - Depth-band promotion: early 5 BF16 layers `56.77 GB`, KLD `0.02624`, Top-1 `93.40%`; early 10 BF16 layers `61.78 GB`, KLD `0.02452`, Top-1 `93.67%`, both worse per byte than uniform routed R8.
+  - p_self routing: uncompressed BF16 logit sampling correlates with WikiText routing (`mean r = 0.768`, log `r = 0.901`); matched R6-budget allocation gives `Pself-Ref-FullBF16-GmixR6` `46.32 GB`, KLD `0.02540`, Top-1 `93.21%`. Low-rate F2BP checkpoint rollout p_self correlation is near zero (`mean r = 0.0073`).
+* **Exact cause:** Discrete router amplification, not scalar codec NMSE, sets the high-rate floor. Diagnostic on the same harness: exact BF16 gives `KLD = 0`; Engram-only spherical R6/R7/R8/R10 give `KLD = 0.02231, 0.02249, 0.02107, 0.02208` while Engram NMSE falls from `2.5e-4` to `6.6e-7`; router top-8 set differences versus BF16 average `28.9%, 29.0%, 28.9%` for R6/R7/R8 with `~6%` already at layer 1; and changing one Engram weight by one BF16 ULP at token 0 gives `KLD = 0.00998` and Top-1 `97.24%`. Dense/Engram/depth promotions have poor marginal KLD per GB because any lossy perturbation reaches the same routing-divergence floor. The hybrid lossless-prefix result in `qwen4_hybrid_highrate.json` avoids the floor by keeping early layers exact.
+* **Disposition:** Rejected as a lossy high-rate fix above `45 GB` (where the `0.022` Engram routing-divergence floor dominates) and for low-rate F2BP rollout `p_self` (`r = 0.0073`). In the routed-dominated regime (`13.9 to 41.1 GB`), uncompressed BF16 `p_self` (`r = 0.768`) paired with `F2BP-{1,2}` cuts KLD by up to `48.3%` and strictly beats matched Unsloth `UD-Q4_K_XL` and `UD-Q5_K_XL` (`benchmarks/results/qwen4_breakthrough_matched_2046.json`).
+
+## 60. Expert-selective lossless allocation instead of an exact prefix above 38 GB on Qwen4-35B-A3B
+* **Idea:** Allocate exact BF16 storage to the most-used experts across all layers instead of to an exact prefix of routed layers, since routing usage is skewed (`top 30%` experts cover `91.6%` of token assignments on WikiText and `p_self`/WT rankings correlate).
+* **Protocol:** Diagnostic runs with exact Engram and exact top-N experts per layer (`Top20`, `Top30`, `Top40` by `p_self`, `p_self` mass, or oracle WT counts), remaining experts spherical R6; compare against exact prefix layers at matched size. `benchmarks/run_qwen4_hybrid_highrate.py` records the exact-prefix alternative.
+* **Measured:** At matched `62.3 GB` text size, exact prefix `K=12` all-R6 gives KLD `0.01532`, Top-1 `94.700%`; `Top30-pSelf` gives KLD `0.02348`, Top-1 `93.356%`; `Top30-WT` oracle gives KLD `0.02304`, Top-1 `93.747%`. Even `Top40-pSelf` at `64.1 GB` only reaches KLD `0.02191`, Top-1 `94.064%`.
+* **Exact cause:** Early sequence tokens routed to a rare quantized expert seed the same routing-divergence floor; average token coverage is not the right objective. Keeping every token exact in early layers removes all seeds in those layers.
+* **Disposition:** Rejected. Use a contiguous exact prefix (plus lossless Engram/dense trunk) rather than expert-selective exactness for high-rate quality.
+
+## 61. Intermediate hybrid lossless-prefix schedules at 55 to 61.4 GB on Qwen4-35B-A3B
+* **Idea:** Apply the high-rate lossless-Engram plus exact-routed-prefix hybrid at intermediate sizes by trading late-layer R6/R5 rate for longer prefixes, targeting `32 to 60 GB`.
+* **Protocol:** Exact BF16 Engram, dense/embedding trunk, and first K routed layers charged at measured static arithmetic entropy (`10.4678/10.5106/10.53` bits/weight); tail layers spherical R4/R5/R6. Raw table in `benchmarks/results/qwen4_hybrid_intermediate_sweep.json`; codec roundtrip in `benchmarks/results/qwen4_lossless_bf16_codec.json`.
+* **Measured:** At `60.51 GB`, `Hybrid-K12-R6` gives KLD `0.01532`, Top-1 `94.700%` versus Unsloth interpolated `0.01845`, `95.32%`; `Hybrid-K16-R6` at `62.28 GB` gives `0.01258`, `95.383%` versus `0.01712`, `95.49%`. Lower-size schedules lose both or Top-1: `K14-allR5` `58.78 GB` KLD `0.02044`, Top-1 `94.358%` versus `0.01975`, `95.15%`; `K19-6R5-15R4` `59.98 GB` KLD `0.02238`, Top-1 `94.064%` versus `0.01884`, `95.27%`; `K20-R4` `60.02 GB` KLD `0.02578`, Top-1 `93.747%`.
+* **Exact cause:** Lossless Engram plus lossless dense/embed costs `30.54 GB`; below about `62 GB` the remaining routed budget forces tail error large enough to lose more Top-1 than extending the exact prefix recovers. The hybrid only beats Unsloth on both metrics at the `61 to 62 GB` frontier (`K18` mixed R6/R5 schedules).
+* **Disposition:** Rejected for uniform spherical tails at `55 to 61.4 GB`. Replaced by short exact-prefix (`K = 4`) + `p_self` `F2BP-{1,2}` tail (`Hybrid-Q6-K4-PselfR4.5`, `51.37 GB`, matched KLD `0.02635`, Top-1 `93.45%`), which strictly beats matched Unsloth `UD-Q6_K_XL` (`52.21 GB`, `0.03202 / 91.89%`).
+
+## 62. Mid-size sub-lossless Engram rows, seed selection, and depth-graded tail rates on Qwen4-35B-A3B
+* **Idea:** Recover middle-size Top-1 by combining exact frequent Engram rows with quantized rare rows, selecting a better Engram rotation seed, or grading tail rate toward early post-prefix layers at matched bytes.
+* **Protocol:** Isolated Engram and hybrid runs on the cached WikiText-103 `4,094`-token harness; raw values in `benchmarks/results/qwen4_mid_negative_diagnostics.json`.
+* **Measured:** Keeping top `10/20/50%` WikiText Engram rows exact and quantizing the rest at R6 gives `KLD = 0.02484 / 0.02287 / 0.02292` and Top-1 `93.23 / 93.82 / 93.36%`, versus all-R6 `0.02231 / 93.67%`; six R6 rotation seeds span KLD `0.02128 to 0.02419` and Top-1 `93.04 to 93.92%`. Depth-graded R7/R5 tails at `60.51 GB` (`K12`) give `KLD = 0.01632`, Top-1 `94.773%`, versus uniform R6 `0.01532 / 94.700%`, and at `62.28 GB` (`K16`) give `0.01234 / 95.213%` versus `0.01258 / 95.383%`.
+* **Exact cause:** The routing instability is all-or-nothing: quantizing a subset of rows still seeds the divergence, and seed/gradient changes trade a small KLD gain for no useful Top-1 gain. Exact BF16 Engram plus lossless dense/embed consumes `30.54 GB`, leaving insufficient routed bytes below about `61 to 62 GB` for a dual-metric win.
+* **Disposition:** Rejected for the `32 to 61 GB` range. The all-size objective remains blocked on a lower-cost way to preserve Engram-induced routing decisions or a corrected local evaluation protocol.
+
+## 63. Router-metric eigenbasis split quantization of Engram rows on Qwen4-35B-A3B
+* **Idea:** The layer-1 router weight projected through each Engram value-projection head gives an anisotropic sensitivity matrix (`AM/GM ≈ 2.6`; top-64 eigenvectors carry `89%` of energy). Allocate higher rate to the top-sensitivity 64 coordinates and lower rate to the bottom 64 at matched total bytes.
+* **Protocol:** Isolated Engram active-row quantization and cached WikiText-103 `4,094`-token evaluation; raw values in `benchmarks/results/qwen4_mid_negative_diagnostics.json`.
+* **Measured:** Uniform spherical rope R6 (`784` bits/row including one scale) gives KLD `0.022309`, Top-1 `93.674%`, NMSE `2.504e-4`. Matched-bit D64 uniform gives KLD `0.022893`, Top-1 `93.527%`, NMSE `2.824e-4`. Router-metric top/bottom split at `7/4.75` bpw gives KLD `0.023358`, Top-1 `93.698%`, NMSE `7.206e-4`; reverse split gives `0.022981`, `93.723%`, NMSE `6.950e-4`.
+* **Exact cause:** Splitting a 128-dimensional row into two D64 spherical codes adds scale/shape overhead and worsens code factor enough to outweigh the `AM/GM 2.6` metric shaping, and the routing floor is insensitive to the resulting NMSE direction.
+* **Disposition:** Rejected as a mid-size Top-1 fix. The `32 to 61 GB` range remains blocked on the exact-Engram size floor plus routing-divergence sensitivity.
+
+## 64. Shorter-context evaluation as a fix for the local BF16 routing-divergence floor on Qwen4-35B-A3B
+* **Idea:** If 2,048-token context amplifies early perturbations through the recurrent causal path, evaluate on matched shorter prefixes (64, 128, 256, 512 tokens) where the reference logits are still exact causal prefixes of the cached BF16 chunks.
+* **Protocol:** Isolated Engram spherical R6/R8 against cached BF16 prefixes; `benchmarks/results/qwen4_short_context_engram_diag.json`.
+* **Measured:** Engram R6 gives KLD `0.02774 / 0.02535 / 0.02339 / 0.02183` and Top-1 `92.86 / 93.31 / 94.31 / 94.33%` at context `64 / 128 / 256 / 512`; Engram R8 gives KLD `0.04331 / 0.03365 / 0.02676 / 0.02415` and Top-1 `91.27 / 93.31 / 94.90 / 94.62%`. Exact BF16 gives zero at every length.
+* **Exact cause:** Routing divergence occurs inside each token's 40-layer MoE path, not primarily through long-context accumulation. Shorter context changes the stochastic error realization but does not remove the floor; R8 is not consistently better than R6.
+* **Disposition:** Shorter-context protocol rejected as a substitute. Resolved by building the exact matched 2,046-token `llama-perplexity --kl-divergence` protocol (`benchmarks/make_llama_ref_logits.py`, `benchmarks/run_unsloth_gguf_matched.py`).
+
+## 65. Oversized exact prefix (`K >= 10..12`) starving the lossy tail at the 51 to 52 GB Q6 tier
+* **Idea:** Maximize the number of lossless BF16 prefix layers (`K = 10` or `K = 12`) under the `52.21 GB` `UD-Q6_K_XL` budget while letting the remaining `40 - K` routed layers absorb the rate reduction (`R_mean = 3.5` or `3.0`).
+* **Proved (`STCQuant/Allocation/ParetoSolver.lean`, `hybrid_tail_rate_strictly_decreasing` and `hybrid_beats_lossy_iff`):** Whenever `R_exact > R_bar`, each additional exact layer strictly reduces `R_tail(K) = (L * R_bar - K * R_exact) / (L - K)`. An exact prefix beats a shorter prefix only if its butterfly-floor drop strictly exceeds the tail-starvation distortion cost.
+* **Measured (`benchmarks/results/qwen4_breakthrough_matched_2046.json`, exact matched 2,046-token protocol):**
+  - `K = 12`, `R_mean = 3.0` (`51.82 GB`): matched KLD `0.03796`, Top-1 `92.13%` (worse KLD than `UD-Q6_K_XL` `0.03202`).
+  - `K = 10`, `R_mean = 3.5` (`51.81 GB`): matched KLD `0.02786`, Top-1 `92.03%`.
+  - `K = 6`, `R_mean = 4.2` (`51.48 GB`): matched KLD `0.02688`, Top-1 `92.57%`.
+  - `K = 4`, `R_mean = 4.5` (`51.37 GB`): matched KLD `0.02635`, Top-1 `93.45%`.
+* **Disposition:** Rejected `K >= 10` at the 51 to 52 GB tier. Use `STCQuant/Allocation/ParetoSolver.lean` to pick the short prefix (`K = 4..6`) that keeps the `p_self` tail above `R_mean >= 4.2`.
+
+## 69. Sweep-picked soft-boundary routing scale `rb_0.03` as an optimum and as a Top-1 lever on Solver-34G
+* **Idea:** Rao-Blackwellized soft-boundary routing (blend experts `k` and `k+1` with weight `q = Phi(M / (sqrt(2) sigma))`, `sigma = c * std_e(g)` per token) with `c = 0.03` is the best scale and raises Top-1 agreement on the 34.40 GB Solver-34G checkpoint.
+* **Measured (paired per-token readout of the same layer-39 states, `benchmarks/analyze_rb_paired.py`, `benchmarks/results/qwen4_solver34g_rb_paired.json`; matched 2,046 tokens, 64-token block bootstrap, 95% CI):**
+  - KL vs hard top-8: `c = 0.03` gives `-0.00414` `[-0.00671, -0.00178]` (real, about `-12%`); `c = 0.05` gives `-0.00249` `[-0.00580, +0.00162]`; `c = 0.08` gives `-0.00278` `[-0.00562, +0.00059]`.
+  - Top-1 vs hard top-8: `c = 0.03` gives `+0.50 pp` `[-0.55, +1.51]` (62 tokens gained, 50 lost); not significant.
+  - Between scales: `0.03` vs `0.05` is indistinguishable on KL and Top-1; `0.03` vs `0.08` is indistinguishable on KL and `+0.96 pp` `[+0.25, +1.66]` on Top-1.
+  - Readout numerics alone move Top-1: the CPU FP32 readout gives `94.04%` for `rb_0.03` where the GPU BF16 readout logged `94.18%` (3 tokens). Matched PPL rises from `8.554` to `8.588`.
+* **Exact cause:** The posterior `q` is Bayes-optimal only when `sigma` equals the true margin-noise scale. The squared-error risk is `E[q*(1-q*)] + E[(q_sigma - q*)^2]`, so a one-parameter sweep has an interior minimum at the calibrated scale; non-monotonicity is predicted, not anomalous. With `sigma = c * std_e(g)`, router-input error `dx`, `||dx|| = eps * ||x||`, and router rows that look isotropic along `x` and `dx` (hypothesis, unverified), the margin noise std is `sqrt(2) * eps * std_e(g)`, so the calibrated `c` equals the relative router-input error `eps_L`. That error grows with depth, so a single `c` is a compromise across layers and the KL bowl is flat between `0.03` and `0.08`.
+* **Disposition:** Keep soft-boundary routing as a measured KL lever (`-12%`, zero bytes, `1x` compute). Do not hardcode `RB_SIGMA = 0.03` or claim a Top-1 gain. Replace `c` with a per-layer `eps_L` (measured from paired BF16 and quantized router inputs, or predicted from codec distortion), and run every rb tier with its hard-routing baseline in the same pass, saving per-token arrays for paired intervals.

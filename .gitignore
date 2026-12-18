@@ -23,3 +23,6 @@ dsv41_local/
 external/
 .venv-exl3/
 third_party/exllamav3/
+
+# Per-layer hidden-state checkpoints from long runs (tens of GB)
+artifacts/**/ckpt/

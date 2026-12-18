@@ -62,6 +62,8 @@ def lib():
         L.launch_f2bp_dense2_f16mma.argtypes = [ctypes.c_void_p] * 8 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
         L.launch_f2bp_group_experts.argtypes = [ctypes.c_void_p] * 5 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
         L.launch_f2bp_bitplane_routed_grouped.argtypes = [ctypes.c_void_p] * 12 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
+        L.launch_f2bp_bitplane_routed_v2.argtypes = [ctypes.c_void_p] * 9 + [ctypes.c_int] * 5 + [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p]
+        L.launch_f2bp_bitplane_routed_r1.argtypes = [ctypes.c_void_p] * 8 + [ctypes.c_int] * 5 + [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p]
         _LIB = L
     return _LIB
 
@@ -598,5 +600,53 @@ def routed_linear_silu_grouped(gate: torch.Tensor, up: torch.Tensor, acs_stack, 
         UEID.data_ptr(), UOFF.data_ptr(), USLOT.data_ptr(), N_UNIQ.data_ptr(),
         XP.data_ptr(), XS.data_ptr(), Xsc.data_ptr(), Y.data_ptr(),
         M, KB, W, 1, chunk_blocks, st,
+    )
+    return Y
+
+
+F2BP2_PREV_INIT_BALANCED = 0xC0000000  # __brev(3): s_init=3 for nu6_400
+F2BP1_PREV_INIT_BALANCED = 0x80000000  # __brev(1): s_init=1 for F2BP-1
+
+
+def routed_linear_v2_from_planes(
+    XP: torch.Tensor, XS: torch.Tensor, Xsc: torch.Tensor,
+    acs_stack, eid: torch.Tensor, shape, expand: int = 1,
+    chunk_blocks: int = 4, prev_init: int = F2BP2_PREV_INIT_BALANCED,
+    out: torch.Tensor = None, accum: bool = False, stream=None,
+) -> torch.Tensor:
+    """Balanced-start F2BP-2 routed GEMV with optional additive accumulation for multi-stage fresh-RHT execution."""
+    A, C, S = acs_stack
+    M, K = shape
+    KB = K >> 7
+    OFF = _off_tensor(A.shape[0], KB, M, XP.device)
+    W = eid.numel()
+    Y = torch.empty((W, M), dtype=torch.float32, device=XP.device) if out is None else out
+    st = (stream if stream is not None else torch.cuda.current_stream()).cuda_stream
+    lib().launch_f2bp_bitplane_routed_v2(
+        A.data_ptr(), C.data_ptr(), S.data_ptr(), OFF.data_ptr(), eid.data_ptr(),
+        XP.data_ptr(), XS.data_ptr(), Xsc.data_ptr(), Y.data_ptr(),
+        M, KB, W, expand, chunk_blocks, int(prev_init), 1 if accum else 0, st,
+    )
+    return Y
+
+
+def routed_linear_r1_from_planes(
+    XP: torch.Tensor, XS: torch.Tensor, Xsc: torch.Tensor,
+    cs_stack, eid: torch.Tensor, shape, expand: int = 1,
+    chunk_blocks: int = 4, prev_init: int = F2BP1_PREV_INIT_BALANCED,
+    out: torch.Tensor = None, accum: bool = False, stream=None,
+) -> torch.Tensor:
+    """Balanced-start 1-bit F2BP-1 routed GEMV (1.0078 bpw, 6 mma.b1 planes) with optional accumulation."""
+    C, S = cs_stack
+    M, K = shape
+    KB = K >> 7
+    OFF = _off_tensor(C.shape[0], KB, M, XP.device)
+    W = eid.numel()
+    Y = torch.empty((W, M), dtype=torch.float32, device=XP.device) if out is None else out
+    st = (stream if stream is not None else torch.cuda.current_stream()).cuda_stream
+    lib().launch_f2bp_bitplane_routed_r1(
+        C.data_ptr(), S.data_ptr(), OFF.data_ptr(), eid.data_ptr(),
+        XP.data_ptr(), XS.data_ptr(), Xsc.data_ptr(), Y.data_ptr(),
+        M, KB, W, expand, chunk_blocks, int(prev_init), 1 if accum else 0, st,
     )
     return Y

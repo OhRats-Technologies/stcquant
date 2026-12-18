@@ -1,0 +1,27 @@
+[
+ {
+  "tokens": 4094,
+  "kl_mean": 0.025486793369054794,
+  "kl_p99": 0.2931532561779022,
+  "kl_max": 2.606741189956665,
+  "top1_agreement": 0.9382022619247437,
+  "top5_agreement": 0.9987787008285522,
+  "topp_agreement": 0.9931954145431519,
+  "nll_ref": 1.965258002281189,
+  "nll_quant": 1.9649384021759033,
+  "ppl_ref": 7.13675365137157,
+  "ppl_quant": 7.134473108603459,
+  "name": "Spherical-FullBF16-R7",
+  "size_gb": 52.580152856,
+  "manifest_equiv_gb": 54.297158136,
+  "full_bf16_extras_gb": 55.190544888,
+  "routed_gb": 28.68903936,
+  "engram_gb": 18.240408576,
+  "dense_gb": 3.557818368,
+  "embed_lmhead_gb": 2.03423744,
+  "spherical_rate_bpe": 7.0,
+  "spherical_exact_kmax_rate": 7.0,
+  "spherical_payload_bits_per_128": 896,
+  "trunk_profile": "full_bf16"
+ }
+]

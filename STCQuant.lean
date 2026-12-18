@@ -66,3 +66,13 @@ import STCQuant.JointEfficiencyBreakthrough
 import STCQuant.UncodedChunkBreakthrough
 import STCQuant.ChunkParallelBreakthrough
 import STCQuant.ZeroCarryResidualF2BP
+import STCQuant.F2BP.ParameterCollapse
+import STCQuant.F2BP.StageAllocation
+import STCQuant.F2BP.StartupAndProjection
+import STCQuant.Allocation.UniversalDynamic
+import STCQuant.Allocation.QuantQualityPrediction
+import STCQuant.Allocation.ParetoSolver
+import STCQuant.Allocation.SealedBitplaneKV
+import STCQuant.F2BP.BilinearBitplaneAttention
+import STCQuant.F2BP.SubBitRateDistortion
+import STCQuant.F2BP.RoutingCalibration

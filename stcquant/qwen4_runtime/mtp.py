@@ -47,6 +47,13 @@ def _load_multi_libs():
     tc.launch_dense_int8_bf16mma.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
     libs['tc'] = tc
 
+    tc6 = _build_lib('dense_int6r_s8mma')
+    tc6.launch_pack_w_int6r.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    tc6.launch_rht128_quant_x_s8.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    tc6.launch_dense_int6r_s8mma.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+    tc6.launch_dequant_w_int6r.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+    libs['tc6'] = tc6
+
     htc = _build_lib('hyper_tc_multi')
     htc.launch_hyper_tc_norm_multi.argtypes = (
         [ctypes.c_void_p] * 2 + [ctypes.c_int, ctypes.c_float, ctypes.c_void_p]
@@ -77,7 +84,22 @@ def _load_multi_libs():
         [ctypes.c_void_p] * 8 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
         + [ctypes.c_int] * 3 + [ctypes.c_float, ctypes.c_void_p]
     )
+    av.launch_attn_verify_t1_windowed.argtypes = (
+        [ctypes.c_void_p] * 8 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+        + [ctypes.c_int] * 2 + [ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    )
+    av.launch_attn_pre_ring.argtypes = (
+        [ctypes.c_void_p] * 3 + [ctypes.c_int] * 2 + [ctypes.c_float] * 2
+        + [ctypes.c_void_p] * 2 + [ctypes.c_int] + [ctypes.c_void_p] * 4
+        + [ctypes.c_int] * 9 + [ctypes.c_void_p]
+    )
+    av.launch_attn_verify_t1_ring.argtypes = (
+        [ctypes.c_void_p] * 8 + [ctypes.c_int] * 2 + [ctypes.c_void_p]
+        + [ctypes.c_int] * 2 + [ctypes.c_float] + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+    )
     av.attn_verify_chunk.restype = ctypes.c_int
+    av.attn_verify_num_splits.argtypes = [ctypes.c_int]
+    av.attn_verify_num_splits.restype = ctypes.c_int
     libs['av'] = av
 
     stc = _build_lib('shared_tc_multi')
@@ -264,7 +286,8 @@ class MTPSpeculativeSession:
     """
 
     def __init__(self, model, mtp, cfg_mtp, device, max_len=1024, max_k=7,
-                 draft_cells_P=384, draft_use_cells=True):
+                 draft_cells_P=384, draft_use_cells=True, free_dup_lm_head=False,
+                 use_f2bp_kv=False, use_int6r_dense=True):
         self.model = model
         self.lm = model.model.language_model if hasattr(model.model, 'language_model') else model.model
         self.mtp = mtp
@@ -302,6 +325,188 @@ class MTPSpeculativeSession:
         self.lm_cq = head._cq_shared
         self.lm_cs = head._cs_shared
         self.V = int(self.lm_perm.numel())
+
+        self.use_int6r_dense = bool(use_int6r_dense)
+        if self.use_int6r_dense:
+            tc6 = self.libs['tc6']
+            cs_init = torch.cuda.current_stream().cuda_stream
+
+            def _pack_w6(w_bf16):
+                N_w, K_w = int(w_bf16.shape[0]), int(w_bf16.shape[1])
+                G_w = K_w >> 7
+                lo4 = torch.empty((N_w, G_w, 4, 4), dtype=torch.uint32, device=device)
+                hi2 = torch.empty((N_w, G_w, 4, 2), dtype=torch.uint32, device=device)
+                ws = torch.empty((N_w, G_w), dtype=torch.float16, device=device)
+                # Pack in chunks of 32768 rows to keep temporary memory tiny
+                for r0 in range(0, N_w, 32768):
+                    r1 = min(N_w, r0 + 32768)
+                    wc = w_bf16[r0:r1].to(torch.bfloat16).contiguous()
+                    tc6.launch_pack_w_int6r(
+                        wc.data_ptr(), lo4[r0:r1].data_ptr(), hi2[r0:r1].data_ptr(), ws[r0:r1].data_ptr(),
+                        r1 - r0, K_w, cs_init)
+                return lo4, hi2, ws
+
+            if not hasattr(head, '_lm_int6r'):
+                if head.weight.numel() > 0:
+                    V_w, K_w = int(head.weight.shape[0]), int(head.weight.shape[1])
+                    G_w = K_w >> 7
+                    lo4 = torch.empty((V_w, G_w, 4, 4), dtype=torch.uint32, device=device)
+                    hi2 = torch.empty((V_w, G_w, 4, 2), dtype=torch.uint32, device=device)
+                    ws = torch.empty((V_w, G_w), dtype=torch.float16, device=device)
+                    pl_all = self.lm_perm.long()
+                    for r0 in range(0, V_w, 16384):
+                        r1 = min(V_w, r0 + 16384)
+                        wc = head.weight.data[pl_all[r0:r1]].to(torch.bfloat16).contiguous()
+                        tc6.launch_pack_w_int6r(
+                            wc.data_ptr(), lo4[r0:r1].data_ptr(), hi2[r0:r1].data_ptr(), ws[r0:r1].data_ptr(),
+                            r1 - r0, K_w, cs_init)
+                    head._lm_int6r = (lo4, hi2, ws)
+                else:
+                    V_w, K_w = int(self.lm_q8p.shape[0]), int(self.lm_q8p.shape[1])
+                    G_w = K_w >> 7
+                    lo4 = torch.empty((V_w, G_w, 4, 4), dtype=torch.uint32, device=device)
+                    hi2 = torch.empty((V_w, G_w, 4, 2), dtype=torch.uint32, device=device)
+                    ws = torch.empty((V_w, G_w), dtype=torch.float16, device=device)
+                    for r0 in range(0, V_w, 16384):
+                        r1 = min(V_w, r0 + 16384)
+                        wc = (self.lm_q8p[r0:r1].float() * self.lm_s8p[r0:r1, None]).to(torch.bfloat16).contiguous()
+                        tc6.launch_pack_w_int6r(
+                            wc.data_ptr(), lo4[r0:r1].data_ptr(), hi2[r0:r1].data_ptr(), ws[r0:r1].data_ptr(),
+                            r1 - r0, K_w, cs_init)
+                    head._lm_int6r = (lo4, hi2, ws)
+            self.lm_int6r = head._lm_int6r
+
+            for layer in self.lm.layers:
+                if layer.layer_type == 'linear_attention':
+                    la = layer.linear_attn
+                    if not hasattr(la, '_gdn_int6r') and not hasattr(la, '_gdn_f2bp2'):
+                        parts = [la.in_proj_qkv.weight.data, la.in_proj_z.weight.data,
+                                 la.in_proj_b.weight.data, la.in_proj_a.weight.data]
+                        la._gdn_int6r = _pack_w6(torch.cat(parts, dim=0))
+                    if not hasattr(la.out_proj, '_int6r') and not hasattr(la.out_proj, '_f2bp2_stack'):
+                        la.out_proj._int6r = _pack_w6(la.out_proj.weight.data)
+                else:
+                    sa = layer.self_attn
+                    if not hasattr(sa, '_qkv_int6r') and not hasattr(sa, '_qkv_f2bp2'):
+                        parts = [sa.q_proj.weight.data, sa.k_proj.weight.data, sa.v_proj.weight.data]
+                        sa._qkv_int6r = _pack_w6(torch.cat(parts, dim=0))
+                    if not hasattr(sa.o_proj, '_int6r') and not hasattr(sa.o_proj, '_f2bp2_stack'):
+                        sa.o_proj._int6r = _pack_w6(sa.o_proj.weight.data)
+            torch.cuda.synchronize()
+            # Free ALL duplicate BF16 & dead unstacked INT8 weights in server/low-VRAM mode (~4.6 GiB saved!)
+            if free_dup_lm_head:
+                def _make_int6r_fwd(lo4_v, hi2_v, ws_v, N_v, K_v, bias_v, tc6_ref=tc6):
+                    def _fwd(x):
+                        w_tmp = torch.empty((N_v, K_v), dtype=torch.bfloat16, device=x.device)
+                        tc6_ref.launch_dequant_w_int6r(
+                            lo4_v.data_ptr(), hi2_v.data_ptr(), ws_v.data_ptr(),
+                            w_tmp.data_ptr(), N_v, K_v, torch.cuda.current_stream().cuda_stream)
+                        return F.linear(x, w_tmp, bias_v)
+                    return _fwd
+
+                def _make_int8_fwd(q8_v, s8_v, bias_v):
+                    def _fwd(x):
+                        w_tmp = q8_v.to(torch.bfloat16) * s8_v.unsqueeze(1).to(torch.bfloat16)
+                        return F.linear(x, w_tmp, bias_v)
+                    return _fwd
+
+                def _free_linear(lin, fwd_fn):
+                    lin.forward = fwd_fn
+                    if hasattr(lin, '_q8'):
+                        del lin._q8
+                    if hasattr(lin, '_s8'):
+                        del lin._s8
+                    lin.weight = torch.nn.Parameter(
+                        torch.empty(0, device=device, dtype=torch.bfloat16), requires_grad=False)
+
+                for layer in self.lm.layers:
+                    # A. Attention / GDN dense projections (backed by single RHT-128 6-bit copy)
+                    if layer.layer_type == 'linear_attention':
+                        la = layer.linear_attn
+                        if hasattr(la, '_gdn_int6r'):
+                            if hasattr(la, '_gdn_q'):
+                                del la._gdn_q, la._gdn_s
+                            lo4, hi2, ws = la._gdn_int6r
+                            K_w = lo4.shape[1] * 128
+                            r0 = 0
+                            for part in (la.in_proj_qkv, la.in_proj_z, la.in_proj_b, la.in_proj_a):
+                                N_p = int(part.weight.shape[0])
+                                _free_linear(part, _make_int6r_fwd(
+                                    lo4[r0:r0 + N_p], hi2[r0:r0 + N_p], ws[r0:r0 + N_p], N_p, K_w, part.bias))
+                                r0 += N_p
+                        if hasattr(la.out_proj, '_int6r'):
+                            lo4, hi2, ws = la.out_proj._int6r
+                            N_p, K_w = int(lo4.shape[0]), lo4.shape[1] * 128
+                            _free_linear(la.out_proj, _make_int6r_fwd(lo4, hi2, ws, N_p, K_w, la.out_proj.bias))
+                    else:
+                        sa = layer.self_attn
+                        if hasattr(sa, '_qkv_int6r'):
+                            if hasattr(sa, '_qkv_q'):
+                                del sa._qkv_q, sa._qkv_s
+                            lo4, hi2, ws = sa._qkv_int6r
+                            K_w = lo4.shape[1] * 128
+                            r0 = 0
+                            for part in (sa.q_proj, sa.k_proj, sa.v_proj):
+                                N_p = int(part.weight.shape[0])
+                                _free_linear(part, _make_int6r_fwd(
+                                    lo4[r0:r0 + N_p], hi2[r0:r0 + N_p], ws[r0:r0 + N_p], N_p, K_w, part.bias))
+                                r0 += N_p
+                        if hasattr(sa.o_proj, '_int6r'):
+                            lo4, hi2, ws = sa.o_proj._int6r
+                            N_p, K_w = int(lo4.shape[0]), lo4.shape[1] * 128
+                            _free_linear(sa.o_proj, _make_int6r_fwd(lo4, hi2, ws, N_p, K_w, sa.o_proj.bias))
+
+                    # B. Shared expert (backed by single INT8 _se_qgu_mt + down_proj._q8)
+                    mlp = layer.mlp
+                    se = mlp.shared_expert
+                    if hasattr(mlp, '_se_qgu_mt') and not hasattr(se.down_proj, '_f2bp2_stack'):
+                        qgu, sgu = mlp._se_qgu_mt, mlp._se_sgu_mt
+                        NI = int(se.gate_proj.weight.shape[0])
+                        _free_linear(se.gate_proj, _make_int8_fwd(qgu[:NI], sgu[:NI], se.gate_proj.bias))
+                        _free_linear(se.up_proj, _make_int8_fwd(qgu[NI:], sgu[NI:], se.up_proj.bias))
+                        if hasattr(se.down_proj, '_q8'):
+                            qd_se, sd_se = se.down_proj._q8, se.down_proj._s8
+                            se.down_proj.forward = _make_int8_fwd(qd_se, sd_se, se.down_proj.bias)
+                            se.down_proj.weight = torch.nn.Parameter(
+                                torch.empty(0, device=device, dtype=torch.bfloat16), requires_grad=False)
+
+                # C. Hyper-connections (80 layer modules + final mixer, backed by single INT8 _qd_mt/_qu_mt/_qi_mt)
+                hc_mods = []
+                for layer in self.lm.layers:
+                    hc_mods.append(layer.attn_hyper_connection)
+                    hc_mods.append(layer.mlp_hyper_connection)
+                hc_mods.append(self.lm.hyper_connection_mixer)
+                for hc in hc_mods:
+                    qd, sd, qu, su, qi, si = _extract_hyper_q8(hc)
+                    _free_linear(hc.input_mix_weight_down, _make_int8_fwd(qd, sd, hc.input_mix_weight_down.bias))
+                    _free_linear(hc.input_mix_weight_up, _make_int8_fwd(qu, su, hc.input_mix_weight_up.bias))
+                    if qi is not None and hc.block_inject_weight is not None:
+                        _free_linear(hc.block_inject_weight, _make_int8_fwd(qi, si, hc.block_inject_weight.bias))
+
+                import gc
+                gc.collect()
+                torch.cuda.empty_cache()
+
+        if free_dup_lm_head and hasattr(head, '_q8'):
+            # Route prefill lm_head (logits_to_keep=1) through _q8_perm and free BF16 weight + unpermuted _q8 (~1.53 GiB)
+            V, K = int(self.lm_q8p.shape[0]), int(self.lm_q8p.shape[1])
+            inv_perm = torch.empty(V, dtype=torch.long, device=device)
+            inv_perm[self.lm_perm.long()] = torch.arange(V, dtype=torch.long, device=device)
+            head._inv_perm = inv_perm
+
+            def _perm_head_fwd(x, q8p=self.lm_q8p, s8p=self.lm_s8p, invp=inv_perm, K=K, V=V):
+                x2 = x.reshape(-1, K).to(torch.bfloat16).contiguous()
+                if x2.shape[0] == 1:
+                    yp = dense_int8_gemv(q8p, s8p, x2[0])
+                    return yp.index_select(0, invp).view(*x.shape[:-1], V)
+                outs = [dense_int8_gemv(q8p, s8p, x2[i]).index_select(0, invp) for i in range(x2.shape[0])]
+                return torch.stack(outs, dim=0).view(*x.shape[:-1], V)
+
+            head.forward = _perm_head_fwd
+            del head._q8
+            del head._s8
+            head.weight = torch.nn.Parameter(torch.empty(0, device=device, dtype=torch.bfloat16), requires_grad=False)
+            torch.cuda.empty_cache()
 
         # Ensure every layer's hyper-connection has accessible int8 weights
         # Reuse existing closure-bound tensors if possible, else quantize cleanly
@@ -366,14 +571,56 @@ class MTPSpeculativeSession:
         self.att_hkv = int(a0._hkv)
         self.att_D = int(a0.head_dim)
         self.att_qkv_stride = (self.att_hq * 2 + 2 * self.att_hkv) * self.att_D
+        self.use_f2bp_kv = bool(use_f2bp_kv)
+        self.attn_layer_ids = [i for i, l in enumerate(self.lm.layers) if hasattr(l, 'self_attn')]
+        self.attn_layer_map = {li: ai for ai, li in enumerate(self.attn_layer_ids)}
         self.att_chunk = self.libs['av'].attn_verify_chunk()
-        nc = (max_len + self.att_chunk - 1) // self.att_chunk
+        if self.use_f2bp_kv:
+            from .f2bp_kv import F2BPKVCache
+            self.f2bp_kv = F2BPKVCache(self.attn_layer_ids, max_len, self.att_hkv, device)
+            self.qf_lib = self.f2bp_kv.lib
+            for li in self.attn_layer_ids:
+                self.lm.layers[li].self_attn._f2bp_kv = self.f2bp_kv
+            nc = max(self.libs['av'].attn_verify_num_splits(max_len), self.qf_lib.qsa_f2bp_num_splits())
+            self.qsa_max_groups = (max_len + 3) // 4 + 4
+            self.qsa_qk_buf = torch.empty((Tmax, 640), dtype=torch.bfloat16, device=device)
+            self.qsa_q_buf = torch.empty((Tmax, 4, 128), dtype=torch.bfloat16, device=device)
+            self.qsa_scores = torch.empty((self.qsa_max_groups,), dtype=torch.float32, device=device)
+            self.qsa_top_g = torch.empty((512,), dtype=torch.int32, device=device)
+            self.qsa_k_raw = torch.empty((len(self.attn_layer_ids), Tmax, 128), dtype=torch.bfloat16, device=device)
+            self.qsa_k_comp_q8 = [
+                torch.zeros((self.qsa_max_groups, 128), dtype=torch.int8, device=device)
+                for _ in self.attn_layer_ids
+            ]
+            self.qsa_k_comp_s = [
+                torch.zeros((self.qsa_max_groups,), dtype=torch.float16, device=device)
+                for _ in self.attn_layer_ids
+            ]
+            for ai, li in enumerate(self.attn_layer_ids):
+                self.lm.layers[li].self_attn.indexer._qsa_i8_store = (
+                    self.qsa_k_comp_q8[ai], self.qsa_k_comp_s[ai]
+                )
+            self.qsa_tail_k = torch.zeros((len(self.attn_layer_ids), 4, 128), dtype=torch.bfloat16, device=device)
+            self.qsa_tail_cos = torch.zeros((4, 64), dtype=torch.bfloat16, device=device)
+            self.qsa_tail_sin = torch.zeros((4, 64), dtype=torch.bfloat16, device=device)
+            self.qsa_tail_len = 0
+        else:
+            self.f2bp_kv = None
+            self.qf_lib = None
+            for li in self.attn_layer_ids:
+                self.lm.layers[li].self_attn._f2bp_kv = None
+                if hasattr(self.lm.layers[li].self_attn, 'indexer'):
+                    self.lm.layers[li].self_attn.indexer._qsa_i8_store = None
+            nc = self.libs['av'].attn_verify_num_splits(max_len)
         self.att_y = torch.empty((Tmax, self.att_qkv_stride), dtype=torch.bfloat16, device=device)
         self.att_q = torch.empty((Tmax, self.att_hq, self.att_D), dtype=torch.bfloat16, device=device)
         self.att_Om = torch.empty((Tmax, nc, self.att_hq, self.att_D), dtype=torch.float32, device=device)
         self.att_Mx = torch.empty((Tmax, nc, self.att_hq), dtype=torch.float32, device=device)
         self.att_Lx = torch.empty((Tmax, nc, self.att_hq), dtype=torch.float32, device=device)
         self.att_out = torch.empty((Tmax, self.att_hq * self.att_D), dtype=torch.bfloat16, device=device)
+        max_k_g = max(self.Hd, self.gdn_vd, self.att_hq * self.att_D) >> 7
+        self.x6_q8 = torch.empty((Tmax, max_k_g, 4, 8), dtype=torch.uint32, device=device)
+        self.x6_s = torch.empty((Tmax, max_k_g), dtype=torch.float32, device=device)
 
         # MoE verify scratch
         self.moe_router_logits = torch.empty((Tmax, 256), dtype=torch.bfloat16, device=device)
@@ -387,13 +634,23 @@ class MTPSpeculativeSession:
         self.moe_ev_fork = [torch.cuda.Event() for _ in range(self.n_layers)]
         self.moe_ev_join = [torch.cuda.Event() for _ in range(self.n_layers)]
 
-        # Precompute full rotary cos/sin table up to max_len (eliminates 14 rotary prep launches!)
-        pos_all = torch.arange(max_len, device=device).view(1, 1, max_len).expand(3, 1, max_len)
-        dummy_h = torch.empty((1, max_len, self.Hd), dtype=torch.bfloat16, device=device)
-        cos_all, sin_all = self.lm.rotary_emb(dummy_h, pos_all)
-        self.cos_table = cos_all[0].contiguous()  # (max_len, 64) bf16
-        self.sin_table = sin_all[0].contiguous()
-        self.rot_dim = int(self.cos_table.shape[-1])
+        # Precompute full rotary cos/sin table up to max_len in 64K chunks (low VRAM peak at 1M!)
+        dummy_h = torch.empty((1, 1, 1), dtype=torch.bfloat16, device=device)
+        p0 = torch.arange(min(max_len, 65536), device=device).view(1, 1, -1).expand(3, 1, -1)
+        c0, s0 = self.lm.rotary_emb(dummy_h, p0)
+        self.rot_dim = int(c0.shape[-1])
+        self.cos_table = torch.empty((max_len, self.rot_dim), dtype=torch.bfloat16, device=device)
+        self.sin_table = torch.empty((max_len, self.rot_dim), dtype=torch.bfloat16, device=device)
+        self.cos_table[:c0.shape[1]].copy_(c0[0])
+        self.sin_table[:s0.shape[1]].copy_(s0[0])
+        del p0, c0, s0
+        for r0 in range(65536, max_len, 65536):
+            r1 = min(max_len, r0 + 65536)
+            pc = torch.arange(r0, r1, device=device).view(1, 1, -1).expand(3, 1, -1)
+            cc, sc = self.lm.rotary_emb(dummy_h, pc)
+            self.cos_table[r0:r1].copy_(cc[0])
+            self.sin_table[r0:r1].copy_(sc[0])
+            del pc, cc, sc
         del dummy_h
 
         # Final mixer & verify logits buffers
@@ -413,9 +670,14 @@ class MTPSpeculativeSession:
         else:
             self.ple_sc_len = 0
 
-        # MTP draft state & KV cache (1 layer, static max_len)
-        self.mtp_K = torch.zeros((self.att_hkv, max_len, self.att_D), dtype=torch.bfloat16, device=device)
-        self.mtp_V = torch.zeros((self.att_hkv, max_len, self.att_D), dtype=torch.bfloat16, device=device)
+        # MTP draft state & O(1) sink+ring KV cache (128 sink + 4096 ring = 4224 slots = 8.65 MiB at 1M!)
+        self.mtp_sink = 128
+        self.mtp_ring = 4096
+        self.mtp_ring_mask = self.mtp_ring - 1
+        self.mtp_recent = 2048
+        self.mtp_cap = self.mtp_sink + self.mtp_ring
+        self.mtp_K = torch.zeros((self.att_hkv, self.mtp_cap, self.att_D), dtype=torch.bfloat16, device=device)
+        self.mtp_V = torch.zeros((self.att_hkv, self.mtp_cap, self.att_D), dtype=torch.bfloat16, device=device)
         self.mtp_in_S = torch.empty((1, self.H), dtype=torch.bfloat16, device=device)
         self.mtp_in_tok = torch.zeros((1,), dtype=torch.long, device=device)
         self.mtp_pos = torch.zeros((1,), dtype=torch.int64, device=device)
@@ -434,9 +696,10 @@ class MTPSpeculativeSession:
         self.mtp_probe_tok = torch.empty((draft_cells_P,), dtype=torch.int32, device=device)
         self.mtp_probe_sum = torch.empty((draft_cells_P,), dtype=torch.float32, device=device)
         self.mtp_probe_gmax = torch.empty((1,), dtype=torch.float32, device=device)
-        self.mtp_Om = torch.empty((1, nc, self.att_hq, self.att_D), dtype=torch.float32, device=device)
-        self.mtp_Mx = torch.empty((1, nc, self.att_hq), dtype=torch.float32, device=device)
-        self.mtp_Lx = torch.empty((1, nc, self.att_hq), dtype=torch.float32, device=device)
+        mtp_nc = self.libs['av'].attn_verify_num_splits(self.mtp_cap)
+        self.mtp_Om = torch.empty((1, mtp_nc, self.att_hq, self.att_D), dtype=torch.float32, device=device)
+        self.mtp_Mx = torch.empty((1, mtp_nc, self.att_hq), dtype=torch.float32, device=device)
+        self.mtp_Lx = torch.empty((1, mtp_nc, self.att_hq), dtype=torch.float32, device=device)
 
         self.mtp_w_h = (1.0 + mtp.pre_fc_norm_hidden.weight.float()).view(self.G, self.Hd)
         self.mtp_w_e = (1.0 + mtp.pre_fc_norm_embedding.weight.float())
@@ -447,6 +710,8 @@ class MTPSpeculativeSession:
         self.draft_graph = None
         self.t_draft_ms = None
         self.t_verify_ms = {}
+        self._cached_ids = []
+        self._prefix_ckpts = {}  # pos -> cpu recurrent state snapshot
 
     def _run_ple_verify(self, h_in, ids_t, T):
         """Run layer-1 PLE on (1, T, H), snapshotting conv1/conv2 and capturing gvn for exact commit."""
@@ -496,7 +761,7 @@ class MTPSpeculativeSession:
         cs = st.cuda_stream
         ms = self.moe_stream.cuda_stream
         libs = self.libs
-        tc, htc, gdn, av, stc = libs['tc'], libs['htc'], libs['gdn'], libs['av'], libs['stc']
+        tc, tc6, htc, gdn, av, stc = libs['tc'], libs['tc6'], libs['htc'], libs['gdn'], libs['av'], libs['stc']
 
         ids_t = self.v_ids[:, :T]
         emb = self.lm.embed_tokens(ids_t)  # (1, T, Hd)
@@ -547,6 +812,14 @@ class MTPSpeculativeSession:
                         _fb.dense2_multi_bf16(
                             self.v_mixed[:T], la._gdn_f2bp2, la._gdn_f2bp2_shape,
                             self.gdn_y, T, stream=st, scratch_id=0)
+                elif self.use_int6r_dense and hasattr(la, '_gdn_int6r'):
+                    lo4, hi2, ws = la._gdn_int6r
+                    tc6.launch_rht128_quant_x_s8(
+                        self.v_mixed.data_ptr(), self.x6_q8.data_ptr(), self.x6_s.data_ptr(), T, self.Hd, cs)
+                    tc6.launch_dense_int6r_s8mma(
+                        lo4.data_ptr(), hi2.data_ptr(), ws.data_ptr(),
+                        self.x6_q8.data_ptr(), self.x6_s.data_ptr(),
+                        self.gdn_y.data_ptr(), self.Hd, self.gdn_ystride, T, 4, cs)
                 else:
                     tc.launch_dense_int8_bf16mma(
                         la._gdn_q.data_ptr(), la._gdn_s.data_ptr(), self.v_mixed.data_ptr(),
@@ -583,6 +856,14 @@ class MTPSpeculativeSession:
                         _fb.dense2_multi_bf16(
                             self.gdn_on[:T], la.out_proj._f2bp2_stack, la.out_proj._f2bp2_shape,
                             self.v_hs, T, stream=st, scratch_id=0)
+                elif self.use_int6r_dense and hasattr(la.out_proj, '_int6r'):
+                    lo4, hi2, ws = la.out_proj._int6r
+                    tc6.launch_rht128_quant_x_s8(
+                        self.gdn_on.data_ptr(), self.x6_q8.data_ptr(), self.x6_s.data_ptr(), T, self.gdn_vd, cs)
+                    tc6.launch_dense_int6r_s8mma(
+                        lo4.data_ptr(), hi2.data_ptr(), ws.data_ptr(),
+                        self.x6_q8.data_ptr(), self.x6_s.data_ptr(),
+                        self.v_hs.data_ptr(), self.gdn_vd, self.Hd, T, 4, cs)
                 else:
                     tc.launch_dense_int8_bf16mma(
                         la.out_proj._q8.data_ptr(), la.out_proj._s8.data_ptr(),
@@ -592,7 +873,6 @@ class MTPSpeculativeSession:
             else:
                 sa = layer.self_attn
                 c_layer = self.cache.layers[li]
-                kc, vc = c_layer.keys, c_layer.values
                 if hasattr(sa, '_qkv_f2bp2'):
                     from stcquant import f2bp_bitplane as _fb
                     if T >= 2:
@@ -603,23 +883,66 @@ class MTPSpeculativeSession:
                         _fb.dense2_multi_bf16(
                             self.v_mixed[:T], sa._qkv_f2bp2, sa._qkv_f2bp2_shape,
                             self.att_y, T, stream=st, scratch_id=0)
+                elif self.use_int6r_dense and hasattr(sa, '_qkv_int6r'):
+                    lo4, hi2, ws = sa._qkv_int6r
+                    tc6.launch_rht128_quant_x_s8(
+                        self.v_mixed.data_ptr(), self.x6_q8.data_ptr(), self.x6_s.data_ptr(), T, self.Hd, cs)
+                    tc6.launch_dense_int6r_s8mma(
+                        lo4.data_ptr(), hi2.data_ptr(), ws.data_ptr(),
+                        self.x6_q8.data_ptr(), self.x6_s.data_ptr(),
+                        self.att_y.data_ptr(), self.Hd, self.att_qkv_stride, T, 2, cs)
                 else:
                     tc.launch_dense_int8_bf16mma(
                         sa._qkv_q.data_ptr(), sa._qkv_s.data_ptr(), self.v_mixed.data_ptr(),
                         self.att_y.data_ptr(), self.Hd, self.att_qkv_stride, T, 2, cs)
-                av.launch_attn_pre_multi(
-                    self.att_y.data_ptr(), sa.q_norm.weight.data_ptr(), sa.k_norm.weight.data_ptr(),
-                    int(sa.q_norm.weight.dtype == torch.float32),
-                    int(sa.k_norm.weight.dtype == torch.float32),
-                    float(sa.q_norm.eps), float(sa.k_norm.eps),
-                    cos_t.data_ptr(), sin_t.data_ptr(), self.rot_dim,
-                    kc.data_ptr(), vc.data_ptr(), self.v_pos.data_ptr(), self.att_q.data_ptr(),
-                    self.att_hq, self.att_hkv, self.max_len, self.att_D, self.rot_dim, T, 0, cs)
-                av.launch_attn_verify_multi(
-                    self.att_q.data_ptr(), kc.data_ptr(), vc.data_ptr(), self.v_pos.data_ptr(),
-                    self.att_Om.data_ptr(), self.att_Mx.data_ptr(), self.att_Lx.data_ptr(),
-                    self.att_y.data_ptr() + self.att_D * 2, 2 * self.att_D, self.att_qkv_stride,
-                    self.att_out.data_ptr(), self.att_hkv, self.max_len, T, float(sa.scaling), cs)
+                if self.use_f2bp_kv:
+                    ai = self.attn_layer_map[li]
+                    fkv = self.f2bp_kv.layers[li]
+                    idx_mod = sa.indexer
+                    torch.matmul(self.v_mixed[:T], idx_mod.index_qk_proj.weight.t(), out=self.qsa_qk_buf[:T])
+                    self.qf_lib.launch_f2bp_kv_pre_hot(
+                        self.att_y.data_ptr(), sa.q_norm.weight.data_ptr(), sa.k_norm.weight.data_ptr(),
+                        int(sa.q_norm.weight.dtype == torch.float32),
+                        int(sa.k_norm.weight.dtype == torch.float32),
+                        float(sa.q_norm.eps), float(sa.k_norm.eps),
+                        cos_t.data_ptr(), sin_t.data_ptr(), self.rot_dim,
+                        fkv["HOT_K"].data_ptr(), fkv["HOT_V"].data_ptr(),
+                        self.v_pos.data_ptr(), self.att_q.data_ptr(),
+                        self.att_hq, self.att_hkv, self.rot_dim, T, cs)
+                    self.qf_lib.launch_qsa_prep_and_topk_i8(
+                        self.qsa_qk_buf.data_ptr(), idx_mod.q_layernorm.weight.data_ptr(),
+                        int(idx_mod.q_layernorm.weight.dtype == torch.float32), float(idx_mod.q_layernorm.eps),
+                        cos_t.data_ptr(), sin_t.data_ptr(), self.rot_dim,
+                        self.qsa_q_buf.data_ptr(), self.qsa_k_raw[ai].data_ptr(),
+                        self.qsa_k_comp_q8[ai].data_ptr(), self.qsa_k_comp_s[ai].data_ptr(),
+                        self.v_pos.data_ptr(), self.qsa_scores.data_ptr(), self.qsa_top_g.data_ptr(),
+                        self.qsa_max_groups, self.rot_dim, T, cs)
+                    self.qf_lib.launch_qsa_f2bp_attn_verify(
+                        self.att_q.data_ptr(),
+                        fkv["KA0"].data_ptr(), fkv["KC0"].data_ptr(), fkv["KS0"].data_ptr(),
+                        fkv["KA1"].data_ptr(), fkv["KC1"].data_ptr(), fkv["KS1"].data_ptr(),
+                        fkv["VA0"].data_ptr(), fkv["VC0"].data_ptr(), fkv["VS0"].data_ptr(),
+                        fkv["VA1"].data_ptr(), fkv["VC1"].data_ptr(), fkv["VS1"].data_ptr(),
+                        fkv["HOT_K"].data_ptr(), fkv["HOT_V"].data_ptr(),
+                        self.qsa_top_g.data_ptr(), self.v_pos.data_ptr(), self.f2bp_kv.sealed_len.data_ptr(),
+                        self.att_Om.data_ptr(), self.att_Mx.data_ptr(), self.att_Lx.data_ptr(),
+                        self.att_y.data_ptr() + self.att_D * 2, 2 * self.att_D, self.att_qkv_stride,
+                        self.att_out.data_ptr(), self.att_hkv, self.max_len, T, float(sa.scaling), cs)
+                else:
+                    kc, vc = c_layer.keys, c_layer.values
+                    av.launch_attn_pre_multi(
+                        self.att_y.data_ptr(), sa.q_norm.weight.data_ptr(), sa.k_norm.weight.data_ptr(),
+                        int(sa.q_norm.weight.dtype == torch.float32),
+                        int(sa.k_norm.weight.dtype == torch.float32),
+                        float(sa.q_norm.eps), float(sa.k_norm.eps),
+                        cos_t.data_ptr(), sin_t.data_ptr(), self.rot_dim,
+                        kc.data_ptr(), vc.data_ptr(), self.v_pos.data_ptr(), self.att_q.data_ptr(),
+                        self.att_hq, self.att_hkv, self.max_len, self.att_D, self.rot_dim, T, 0, cs)
+                    av.launch_attn_verify_multi(
+                        self.att_q.data_ptr(), kc.data_ptr(), vc.data_ptr(), self.v_pos.data_ptr(),
+                        self.att_Om.data_ptr(), self.att_Mx.data_ptr(), self.att_Lx.data_ptr(),
+                        self.att_y.data_ptr() + self.att_D * 2, 2 * self.att_D, self.att_qkv_stride,
+                        self.att_out.data_ptr(), self.att_hkv, self.max_len, T, float(sa.scaling), cs)
                 if hasattr(sa.o_proj, '_f2bp2_stack'):
                     from stcquant import f2bp_bitplane as _fb
                     if T >= 2:
@@ -630,6 +953,15 @@ class MTPSpeculativeSession:
                         _fb.dense2_multi_bf16(
                             self.att_out[:T], sa.o_proj._f2bp2_stack, sa.o_proj._f2bp2_shape,
                             self.v_hs, T, stream=st, scratch_id=0)
+                elif self.use_int6r_dense and hasattr(sa.o_proj, '_int6r'):
+                    lo4, hi2, ws = sa.o_proj._int6r
+                    k_o = self.att_hq * self.att_D
+                    tc6.launch_rht128_quant_x_s8(
+                        self.att_out.data_ptr(), self.x6_q8.data_ptr(), self.x6_s.data_ptr(), T, k_o, cs)
+                    tc6.launch_dense_int6r_s8mma(
+                        lo4.data_ptr(), hi2.data_ptr(), ws.data_ptr(),
+                        self.x6_q8.data_ptr(), self.x6_s.data_ptr(),
+                        self.v_hs.data_ptr(), k_o, self.Hd, T, 4, cs)
                 else:
                     tc.launch_dense_int8_bf16mma(
                         sa.o_proj._q8.data_ptr(), sa.o_proj._s8.data_ptr(),
@@ -753,9 +1085,18 @@ class MTPSpeculativeSession:
             self.v_m.data_ptr(), qu_f.data_ptr(), su_f.data_ptr(), self.v_hn.data_ptr(),
             self.v_final_h.data_ptr(), self.R, self.Hd, self.G, T, 1.0 / self.G, cs)
 
-        tc.launch_dense_int8_bf16mma(
-            self.lm_q8p.data_ptr(), self.lm_s8p.data_ptr(), self.v_final_h.data_ptr(),
-            self.v_logits_perm.data_ptr(), self.Hd, self.V, T, 4, cs)
+        if self.use_int6r_dense and hasattr(self, 'lm_int6r'):
+            lo4, hi2, ws = self.lm_int6r
+            tc6.launch_rht128_quant_x_s8(
+                self.v_final_h.data_ptr(), self.x6_q8.data_ptr(), self.x6_s.data_ptr(), T, self.Hd, cs)
+            tc6.launch_dense_int6r_s8mma(
+                lo4.data_ptr(), hi2.data_ptr(), ws.data_ptr(),
+                self.x6_q8.data_ptr(), self.x6_s.data_ptr(),
+                self.v_logits_perm.data_ptr(), self.Hd, self.V, T, 4, cs)
+        else:
+            tc.launch_dense_int8_bf16mma(
+                self.lm_q8p.data_ptr(), self.lm_s8p.data_ptr(), self.v_final_h.data_ptr(),
+                self.v_logits_perm.data_ptr(), self.Hd, self.V, T, 4, cs)
         perm_arg = self.v_logits_perm[:T].argmax(dim=-1)
         self.v_pred_toks[:T].copy_(self.lm_perm.index_select(0, perm_arg).long())
 
@@ -788,20 +1129,22 @@ class MTPSpeculativeSession:
         cos_t = self.cos_table.index_select(0, mtp_rpos)
         sin_t = self.sin_table.index_select(0, mtp_rpos)
         q_out = torch.empty((1, self.att_hq, self.att_D), dtype=torch.bfloat16, device=self.device)
-        av.launch_attn_pre_multi(
+        av.launch_attn_pre_ring(
             y_qkv.data_ptr(), sa.q_norm.weight.data_ptr(), sa.k_norm.weight.data_ptr(),
             int(sa.q_norm.weight.dtype == torch.float32),
             int(sa.k_norm.weight.dtype == torch.float32),
             float(sa.q_norm.eps), float(sa.k_norm.eps),
             cos_t.data_ptr(), sin_t.data_ptr(), self.rot_dim,
             self.mtp_K.data_ptr(), self.mtp_V.data_ptr(), self.mtp_pos.data_ptr(), q_out.data_ptr(),
-            self.att_hq, self.att_hkv, self.max_len, self.att_D, self.rot_dim, 1, 0, cs)
+            self.att_hq, self.att_hkv, self.mtp_cap, self.att_D, self.rot_dim, 1, 0,
+            self.mtp_sink, self.mtp_ring_mask, cs)
         att_o = torch.empty((1, self.att_hq * self.att_D), dtype=torch.bfloat16, device=self.device)
-        av.launch_attn_verify_multi(
+        av.launch_attn_verify_t1_ring(
             q_out.data_ptr(), self.mtp_K.data_ptr(), self.mtp_V.data_ptr(), self.mtp_pos.data_ptr(),
             self.mtp_Om.data_ptr(), self.mtp_Mx.data_ptr(), self.mtp_Lx.data_ptr(),
             y_qkv.data_ptr() + self.att_D * 2, 2 * self.att_D, self.att_qkv_stride,
-            att_o.data_ptr(), self.att_hkv, self.max_len, 1, float(sa.scaling), cs)
+            att_o.data_ptr(), self.att_hkv, self.mtp_cap, float(sa.scaling),
+            self.mtp_sink, self.mtp_recent, self.mtp_sink, self.mtp_ring_mask, cs)
         att_hs = dense_int8_gemv(sa.o_proj._q8, sa.o_proj._s8, att_o.reshape(-1))
 
         # Inject + MLP hyper + MoE epilogue
@@ -854,24 +1197,177 @@ class MTPSpeculativeSession:
         self.mtp_in_S.copy_(self.mtp_out_S)
         self.mtp_in_tok.copy_(self.mtp_out_tok)
 
+    def _bind_qsa_cache_buffers(self):
+        # Indexers write directly into INT8 (qsa_k_comp_q8, qsa_k_comp_s) via _qsa_i8_store;
+        # no BF16 compressed_states["indexer"] buffer is allocated.
+        return
+
+    def _sync_qsa_tail_from_cache(self, P: int):
+        if not self.use_f2bp_kv:
+            return
+        self.f2bp_kv.sealed_len.fill_(P)
+        rem = P % 4
+        self.qsa_tail_len = rem
+        if rem > 0:
+            for ai, li in enumerate(self.attn_layer_ids):
+                tail = self.cache.layers[li].compression_tails.get("indexer")
+                if tail is not None:
+                    self.qsa_tail_k[ai, :rem].copy_(tail[0, :rem, :128])
+                    if ai == 0:
+                        self.qsa_tail_cos[:rem].copy_(tail[0, :rem, 128 : 128 + self.rot_dim])
+                        self.qsa_tail_sin[:rem].copy_(tail[0, :rem, 128 + self.rot_dim : 128 + 2 * self.rot_dim])
+
     @torch.no_grad()
-    def prefill_and_capture(self, prompt_ids=None, image_inputs=None):
-        """Prefill trunk + MTP on text prompt_ids or multimodal image_inputs, then capture
-        verify graphs T=1..max_T and draft graph."""
+    def _commit_qsa_and_seal(self, pos: int, r_acc: int):
+        """Commit accepted QSA indexer keys into K_comp (every 4 tokens) and seal F2BP-KV hot ring (every 512 tokens)."""
+        if not self.use_f2bp_kv:
+            return
+        for step in range(r_acc):
+            p_cur = pos + step
+            slot = self.qsa_tail_len
+            self.qsa_tail_k[:, slot].copy_(self.qsa_k_raw[:, step])
+            rpos = max(0, min(self.max_len - 1, p_cur + int(self.v_rope_delta.item())))
+            self.qsa_tail_cos[slot].copy_(self.cos_table[rpos])
+            self.qsa_tail_sin[slot].copy_(self.sin_table[rpos])
+            self.qsa_tail_len += 1
+            if self.qsa_tail_len == 4:
+                g_idx = p_cur // 4
+                cos0 = self.qsa_tail_cos[0:1]  # (1, 64)
+                sin0 = self.qsa_tail_sin[0:1]
+                for ai, li in enumerate(self.attn_layer_ids):
+                    idx_mod = self.lm.layers[li].self_attn.indexer
+                    km = self.qsa_tail_k[ai].float().mean(dim=0, keepdim=True).to(torch.bfloat16)  # (1, 128)
+                    kn = idx_mod.k_layernorm(km).unsqueeze(1)  # (1, 1, 128)
+                    kr = mq.apply_rotary_pos_emb(kn, cos=cos0, sin=sin0, unsqueeze_dim=1)[0, 0].float()
+                    amax = kr.abs().amax().clamp_min(1e-12)
+                    sc = (amax / 127.0).to(torch.float16)
+                    q8 = torch.round(kr / sc.float()).clamp(-127, 127).to(torch.int8)
+                    self.qsa_k_comp_q8[ai][g_idx].copy_(q8)
+                    self.qsa_k_comp_s[ai][g_idx].copy_(sc)
+                self.qsa_tail_len = 0
+        new_pos = pos + r_acc
+        sealed = int(self.f2bp_kv.sealed_len.item())
+        if new_pos - sealed >= 512:
+            self.f2bp_kv.seal_hot_range(sealed, sealed + 512)
+
+    def _reset_cache_inplace(self):
+        """Zero all mutable state tensors inside self.cache in-place so captured CUDA graphs stay valid."""
+        from .session import _cache_tensors
+        if hasattr(self.cache, 'reset'):
+            self.cache.reset()
+        for t in _cache_tensors(self.cache):
+            t.zero_()
+        if self.use_f2bp_kv:
+            self.f2bp_kv.reset()
+            self.qsa_tail_len = 0
+        self.mtp_K.zero_()
+        self.mtp_V.zero_()
+        self._cached_ids = []
+        self._prefix_ckpts = {}
+
+    def _snapshot_recurrent(self, S_prev: torch.Tensor):
+        """Snapshot only small recurrent / metadata tensors to CPU (~60 MB; KV arrays stay in-place on GPU)."""
+        layers_snap = []
+        for lyr in self.cache.layers:
+            if hasattr(lyr, 'recurrent_states'):
+                # LinearAttentionLayer (GDN + PLE)
+                conv_s = {k: v.detach().cpu().clone() for k, v in lyr.conv_states.items() if v is not None}
+                rec_s = {k: v.detach().cpu().clone() for k, v in lyr.recurrent_states.items() if v is not None}
+                cl = lyr.cumulative_length_linear.detach().cpu().clone() if torch.is_tensor(lyr.cumulative_length_linear) else lyr.cumulative_length_linear
+                layers_snap.append(('lin', conv_s, rec_s, cl, dict(lyr.has_previous_state)))
+            else:
+                # StaticCompressedLayer (Attention)
+                cl = lyr.cumulative_length.detach().cpu().clone() if torch.is_tensor(lyr.cumulative_length) else lyr.cumulative_length
+                tails = {k: v.detach().cpu().clone() for k, v in getattr(lyr, 'compression_tails', {}).items() if v is not None}
+                layers_snap.append(('attn', cl, tails))
+        return {
+            'layers': layers_snap,
+            'S_prev': S_prev.detach().cpu().clone(),
+            'sealed_len': int(self.f2bp_kv.sealed_len.item()) if self.use_f2bp_kv else 0,
+            'mtp_K': self.mtp_K.detach().cpu().clone(),
+            'mtp_V': self.mtp_V.detach().cpu().clone(),
+        }
+
+    def _restore_recurrent(self, snap):
+        """Restore small recurrent / metadata tensors in-place from CPU snapshot (~3 ms)."""
+        for lyr, item in zip(self.cache.layers, snap['layers']):
+            if item[0] == 'lin':
+                _, conv_s, rec_s, cl, hps = item
+                for k, v in conv_s.items():
+                    if lyr.conv_states.get(k) is not None: lyr.conv_states[k].copy_(v, non_blocking=True)
+                for k, v in rec_s.items():
+                    if lyr.recurrent_states.get(k) is not None: lyr.recurrent_states[k].copy_(v, non_blocking=True)
+                if torch.is_tensor(lyr.cumulative_length_linear):
+                    lyr.cumulative_length_linear.copy_(cl, non_blocking=True)
+                else:
+                    lyr.cumulative_length_linear = cl
+                lyr.has_previous_state.clear()
+                lyr.has_previous_state.update(hps)
+            else:
+                _, cl, tails = item
+                if torch.is_tensor(lyr.cumulative_length):
+                    lyr.cumulative_length.copy_(cl, non_blocking=True)
+                else:
+                    lyr.cumulative_length = cl
+                for k, v in tails.items():
+                    if lyr.compression_tails.get(k) is not None:
+                        lyr.compression_tails[k].copy_(v, non_blocking=True)
+                if hasattr(lyr, 'compression_history'):
+                    lyr.compression_history.clear()
+        if self.use_f2bp_kv and 'sealed_len' in snap:
+            self.f2bp_kv.sealed_len.fill_(snap['sealed_len'])
+        if 'mtp_K' in snap:
+            self.mtp_K.copy_(snap['mtp_K'], non_blocking=True)
+            self.mtp_V.copy_(snap['mtp_V'], non_blocking=True)
+        torch.cuda.synchronize()
+        return snap['S_prev'].to(self.device)
+
+    @torch.no_grad()
+    def prefill_and_capture(self, prompt_ids=None, image_inputs=None, prefill_chunk=512,
+                            skip_restore=False, prefix_hint=None):
+        """Prefill trunk + MTP on text prompt_ids or multimodal image_inputs with exact
+        multi-turn KV + GDN prefix caching. Captures CUDA graphs once on first call."""
         if image_inputs is not None:
             inputs = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in image_inputs.items()}
             ids = inputs['input_ids'][0].to(self.device, dtype=torch.long)
+            ids_list = ids.tolist()
         else:
             assert prompt_ids is not None, "Either prompt_ids or image_inputs must be provided"
             ids = prompt_ids.to(self.device, dtype=torch.long)
+            ids_list = prompt_ids.tolist() if torch.is_tensor(prompt_ids) else list(prompt_ids)
             inputs = {'input_ids': ids.unsqueeze(0)}
         P = int(ids.numel())
         assert P + 16 <= self.max_len, f"Prompt {P} too long for max_len={self.max_len}"
         if hasattr(self.model.model, 'rope_deltas'):
             self.model.model.rope_deltas = None
-        self.cache = _make_static_cache(self.model, self.device, self.max_len)
 
-        # Capture pre-mixer streams S[0..P-1], multimodal inputs_embeds[0..P-1], and exact M-RoPE cos/sin
+        need_capture = (self.cache is None or self.draft_graph is None or len(self.verify_graphs) < self.max_T)
+        start_pos = 0
+        S_prev_ckpt = None
+
+        if self.cache is None:
+            self.cache = _make_static_cache(self.model, self.device, self.max_len)
+            self._bind_qsa_cache_buffers()
+        elif image_inputs is None and not need_capture and self._prefix_ckpts and self._cached_ids:
+            # Find longest common prefix with cached KV slots
+            lcp = 0
+            lim = min(len(self._cached_ids), P - 1)
+            for a, b in zip(self._cached_ids[:lim], ids_list[:lim]):
+                if a != b:
+                    break
+                lcp += 1
+            valid_ckpts = [pos for pos in self._prefix_ckpts.keys() if 0 < pos <= lcp]
+            if valid_ckpts:
+                start_pos = max(valid_ckpts)
+                S_prev_ckpt = self._restore_recurrent(self._prefix_ckpts[start_pos])
+                # Prune any checkpoints strictly beyond lcp (stale branch)
+                self._prefix_ckpts = {k: v for k, v in self._prefix_ckpts.items() if k <= lcp}
+            else:
+                self._reset_cache_inplace()
+        else:
+            self._reset_cache_inplace()
+
+        # Capture pre-mixer streams S, multimodal inputs_embeds, and exact M-RoPE cos/sin
         cap = {}
 
         def _tap_S(mod, inp):
@@ -890,9 +1386,77 @@ class MTPSpeculativeSession:
         hk_e = self.lm.register_forward_pre_hook(_tap_emb, with_kwargs=True)
         hk_r = self.lm.rotary_emb.register_forward_hook(_tap_rot)
         _st.QSA_FAST['enabled'] = False
+        S_last = None
+        first_tok = 0
+        self.last_prefix_hit = start_pos
+
+        # Build chunk boundaries so we hit exact checkpoint positions (prefix_hint and P - 16)
+        ckpt_targets = set()
+        if image_inputs is None and not skip_restore:
+            if prefix_hint is not None and start_pos < prefix_hint < P:
+                ckpt_targets.add(int(prefix_hint))
+            if P > 64 and start_pos < P - 16:
+                ckpt_targets.add(P - 16)
+
         try:
-            out = self.model(**inputs, cache=self.cache,
-                             cache_position=torch.arange(P, device=self.device), use_cache=True)
+            if image_inputs is None and (P - start_pos > prefill_chunk or start_pos > 0 or ckpt_targets):
+                # Update MTP KV slot (start_pos - 1) if resuming from a checkpoint
+                if start_pos > 0 and S_prev_ckpt is not None:
+                    next_e0 = self.lm.embed_tokens(ids[start_pos : start_pos + 1])
+                    self._prefill_mtp_kv(
+                        S_prev_ckpt, next_e0,
+                        self.cos_table[start_pos - 1 : start_pos],
+                        self.sin_table[start_pos - 1 : start_pos],
+                        offset=start_pos - 1,
+                    )
+                c0 = start_pos
+                while c0 < P:
+                    c1 = min(P, c0 + prefill_chunk)
+                    # Stop at any checkpoint boundary inside (c0, c1)
+                    for ct in sorted(ckpt_targets):
+                        if c0 < ct < c1:
+                            c1 = ct
+                            break
+                    cap.clear()
+                    c_ids = ids[c0:c1]
+                    out = self.model(
+                        input_ids=c_ids.unsqueeze(0),
+                        cache=self.cache,
+                        cache_position=torch.arange(c0, c1, device=self.device),
+                        use_cache=True,
+                        logits_to_keep=1,
+                    )
+                    S_chunk = cap['S'][0]  # (c1 - c0, H)
+                    mtp_end = min(c1, P - 1)
+                    if mtp_end > c0:
+                        n_mtp = mtp_end - c0
+                        next_emb = self.lm.embed_tokens(ids[c0 + 1 : mtp_end + 1])
+                        self._prefill_mtp_kv(
+                            S_chunk[:n_mtp], next_emb,
+                            self.cos_table[c0:mtp_end], self.sin_table[c0:mtp_end],
+                            offset=c0,
+                        )
+                    if c1 in ckpt_targets:
+                        if self.use_f2bp_kv: self.f2bp_kv.sealed_len.fill_(c1)
+                        self._prefix_ckpts[c1] = self._snapshot_recurrent(S_chunk[-1:])
+                    if c1 == P:
+                        S_last = S_chunk[-1:].clone()
+                        first_tok = int(out.logits[0, -1].argmax().item())
+                    del S_chunk, out
+                    c0 = c1
+            else:
+                out = self.model(**inputs, cache=self.cache,
+                                 cache_position=torch.arange(P, device=self.device),
+                                 use_cache=True, logits_to_keep=1)
+                S_all = cap['S'][0]  # (P, 8192) bf16
+                emb_all = cap['emb'][0] if 'emb' in cap else self.lm.embed_tokens(ids)
+                cos_all = cap['cos'][0] if 'cos' in cap else self.cos_table[:P]
+                sin_all = cap['sin'][0] if 'sin' in cap else self.sin_table[:P]
+                first_tok = int(out.logits[0, -1].argmax().item())
+                S_last = S_all[P - 1:P].clone()
+                if P >= 2:
+                    self._prefill_mtp_kv(S_all[:P - 1], emb_all[1:P], cos_all[:P - 1], sin_all[:P - 1], offset=0)
+                del S_all, emb_all, out
         finally:
             hk_S.remove()
             hk_e.remove()
@@ -903,26 +1467,29 @@ class MTPSpeculativeSession:
         rd = getattr(self.model.model, 'rope_deltas', None)
         delta_val = int(rd.reshape(-1)[0].item()) if rd is not None else 0
         self.v_rope_delta.fill_(delta_val)
+        self._sync_qsa_tail_from_cache(P)
 
-        S_all = cap['S'][0]  # (P, 8192) bf16
-        emb_all = cap['emb'][0] if 'emb' in cap else self.lm.embed_tokens(ids)
-        cos_all = cap['cos'][0] if 'cos' in cap else self.cos_table[:P]
-        sin_all = cap['sin'][0] if 'sin' in cap else self.sin_table[:P]
-        first_tok = int(out.logits[0, -1].argmax().item())
+        if not need_capture:
+            if image_inputs is None and not skip_restore:
+                self._cached_ids = ids_list
+                self._prefix_ckpts[P] = self._snapshot_recurrent(S_last)
+                # Keep at most 6 checkpoints (smallest/system + 5 largest)
+                if len(self._prefix_ckpts) > 6:
+                    keys = sorted(self._prefix_ckpts.keys())
+                    keep = {keys[0]} | set(keys[-5:])
+                    self._prefix_ckpts = {k: self._prefix_ckpts[k] for k in keep}
+            self.v_r_prev.fill_(0)
+            return first_tok, S_last, P
 
-        # Prefill MTP KV cache on slots 0..P-2 using S_all[0..P-2], emb_all[1..P-1], and exact M-RoPE
-        if P >= 2:
-            self._prefill_mtp_kv(S_all[:P - 1], emb_all[1:P], cos_all[:P - 1], sin_all[:P - 1])
-
-        # Capture graphs (snapshot & restore every mutable cache tensor around capture!)
+        # First-time graph capture (if skip_restore=True at boot warmup, avoid 5.5 GiB KV clone!)
         from .session import _cache_tensors
-        saved = [(t, t.clone()) for t in _cache_tensors(self.cache)]
-        saved_mtp = (self.mtp_K.clone(), self.mtp_V.clone())
+        saved = None if skip_restore else [(t, t.clone()) for t in _cache_tensors(self.cache)]
+        saved_mtp = None if skip_restore else (self.mtp_K.clone(), self.mtp_V.clone())
         try:
             self.v_ids.fill_(first_tok)
             self.v_pos.fill_(P)
             self.v_r_prev.fill_(0)
-            self.mtp_in_S.copy_(S_all[P - 1:P])
+            self.mtp_in_S.copy_(S_last)
             self.mtp_in_tok.fill_(first_tok)
             self.mtp_pos.fill_(P - 1)
 
@@ -957,14 +1524,18 @@ class MTPSpeculativeSession:
                                 for T in range(1, self.max_T + 1)}
         finally:
             torch.cuda.synchronize()
-            for t, c in saved:
-                t.copy_(c)
-            self.mtp_K.copy_(saved_mtp[0])
-            self.mtp_V.copy_(saved_mtp[1])
+            if skip_restore:
+                self._reset_cache_inplace()
+            else:
+                for t, c in saved:
+                    t.copy_(c)
+                self.mtp_K.copy_(saved_mtp[0])
+                self.mtp_V.copy_(saved_mtp[1])
+                del saved, saved_mtp
             self.v_r_prev.fill_(0)
             torch.cuda.synchronize()
 
-        return first_tok, S_all[P - 1:P].clone(), P
+        return first_tok, S_last, P
 
     def _time_graph(self, graph, reps=6, trials=5, reset=None):
         ms = []
@@ -983,30 +1554,40 @@ class MTPSpeculativeSession:
         return ms[len(ms) // 2]
 
     @torch.no_grad()
-    def _prefill_mtp_kv(self, S_ctx, next_embeds, cos_ctx=None, sin_ctx=None):
-        """Populate mtp_K, mtp_V for slots 0..T_ctx-1 using exact text/vision embeddings and M-RoPE."""
-        T_ctx = int(S_ctx.shape[0])
-        Sf = S_ctx.float().view(T_ctx, self.G, self.Hd)
-        Sn = (Sf * torch.rsqrt(Sf.pow(2).mean(dim=-1, keepdim=True) + self.mtp_eps) * self.mtp_w_h).to(torch.bfloat16)
-        h = F.linear(Sn, self.mtp.fc_hidden.weight)
-        emb = next_embeds.float()
-        en = (emb * torch.rsqrt(emb.pow(2).mean(dim=-1, keepdim=True) + self.mtp_eps) * self.mtp_w_e).to(torch.bfloat16)
-        e = F.linear(en, self.mtp.fc_embedding.weight)
-        x = (h.float() + e.float().unsqueeze(1)).to(torch.bfloat16).view(1, T_ctx, self.H)
+    def _prefill_mtp_kv(self, S_ctx, next_embeds, cos_ctx=None, sin_ctx=None, offset=0):
+        """Populate mtp_K, mtp_V for slots offset..offset+T_ctx-1 in small chunks."""
+        T_total = int(S_ctx.shape[0])
         blk = self.mtp.layers[0]
-        mixed, _, _ = blk.attn_hyper_connection(x)
         sa = blk.self_attn
-        k = sa.k_norm(sa.k_proj(mixed).view(1, T_ctx, self.att_hkv, self.att_D)).transpose(1, 2)
-        v = sa.v_proj(mixed).view(1, T_ctx, self.att_hkv, self.att_D).transpose(1, 2)
-        cos = (self.cos_table[:T_ctx] if cos_ctx is None else cos_ctx).unsqueeze(0)
-        sin = (self.sin_table[:T_ctx] if sin_ctx is None else sin_ctx).unsqueeze(0)
-        _, k_rot = mq.apply_rotary_pos_emb(k, k, cos, sin)
-        self.mtp_K[:, :T_ctx, :].copy_(k_rot[0])
-        self.mtp_V[:, :T_ctx, :].copy_(v[0])
+        step = 1024
+        for i0 in range(0, T_total, step):
+            i1 = min(T_total, i0 + step)
+            T_ctx = i1 - i0
+            Sf = S_ctx[i0:i1].float().view(T_ctx, self.G, self.Hd)
+            Sn = (Sf * torch.rsqrt(Sf.pow(2).mean(dim=-1, keepdim=True) + self.mtp_eps) * self.mtp_w_h).to(torch.bfloat16)
+            h = F.linear(Sn, self.mtp.fc_hidden.weight)
+            emb = next_embeds[i0:i1].float()
+            en = (emb * torch.rsqrt(emb.pow(2).mean(dim=-1, keepdim=True) + self.mtp_eps) * self.mtp_w_e).to(torch.bfloat16)
+            e = F.linear(en, self.mtp.fc_embedding.weight)
+            x = (h.float() + e.float().unsqueeze(1)).to(torch.bfloat16).view(1, T_ctx, self.H)
+            mixed, _, _ = blk.attn_hyper_connection(x)
+            k = sa.k_norm(sa.k_proj(mixed).view(1, T_ctx, self.att_hkv, self.att_D)).transpose(1, 2)
+            v = sa.v_proj(mixed).view(1, T_ctx, self.att_hkv, self.att_D).transpose(1, 2)
+            cos = (self.cos_table[offset + i0 : offset + i1] if cos_ctx is None else cos_ctx[i0:i1]).unsqueeze(0)
+            sin = (self.sin_table[offset + i0 : offset + i1] if sin_ctx is None else sin_ctx[i0:i1]).unsqueeze(0)
+            _, k_rot = mq.apply_rotary_pos_emb(k, k, cos, sin)
+            p_vec = torch.arange(offset + i0, offset + i1, device=self.device, dtype=torch.long)
+            phys = torch.where(
+                p_vec < self.mtp_sink,
+                p_vec,
+                self.mtp_sink + ((p_vec - self.mtp_sink) & self.mtp_ring_mask),
+            )
+            self.mtp_K.index_copy_(1, phys, k_rot[0])
+            self.mtp_V.index_copy_(1, phys, v[0])
 
     @torch.no_grad()
     def generate(self, prompt_ids=None, max_new=128, eos_ids=(), policy='dinkelbach', fixed_k=3,
-                 image_inputs=None):
+                 image_inputs=None, on_tokens=None, prefix_hint=None):
         """Run exact speculative decoding after prefill_and_capture (text or multimodal vision).
 
         policy:
@@ -1014,9 +1595,11 @@ class MTPSpeculativeSession:
                           using live measured (t_draft_ms, t_verify_ms) and online throughput lambda.
           - 'fixed': always draft `fixed_k` tokens.
         """
-        first_tok, S_last, pos = self.prefill_and_capture(prompt_ids, image_inputs=image_inputs)
+        first_tok, S_last, pos = self.prefill_and_capture(prompt_ids, image_inputs=image_inputs, prefix_hint=prefix_hint)
         prompt_len = pos
         gen = [first_tok]
+        if on_tokens is not None:
+            on_tokens([first_tok])
         if first_tok in eos_ids or max_new <= 1:
             return gen, {}
 
@@ -1112,17 +1695,22 @@ class MTPSpeculativeSession:
                 obs_cond_psum += sum(draft_pms[:n_eval])
                 alpha = min(1.0, (obs_cond_acc + 1.0) / (obs_cond_psum + 1.0))
 
-            # Commit PLE layer-1 tiny conv state to exact r_acc prefix
+            # Commit PLE layer-1 tiny conv state + QSA K_comp groups + F2BP-KV hot ring seal
             self._commit_ple_state(r_acc)
+            self._commit_qsa_and_seal(pos, r_acc)
 
             # Emit accepted drafts + bonus/corrected target token
             emitted = draft_toks[:acc] + [preds[acc]]
             stop = False
+            step_out = []
             for tok_out in emitted:
                 gen.append(tok_out)
+                step_out.append(tok_out)
                 if tok_out in eos_ids or len(gen) >= max_new:
                     stop = True
                     break
+            if on_tokens is not None and step_out:
+                on_tokens(step_out)
 
             # Advance state for next cycle
             pos += r_acc
@@ -1142,7 +1730,9 @@ class MTPSpeculativeSession:
         torch.cuda.synchronize()
         elapsed_s = time.perf_counter() - t_start
         n_dec = len(gen) - 1
+        # Record prefix cache stats & keep cached_ids aligned
         stats = {
+            'prefix_hit_tokens': getattr(self, 'last_prefix_hit', 0),
             'prompt_tokens': prompt_len,
             'rope_delta': int(self.v_rope_delta.item()),
             'policy': policy,

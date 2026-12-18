@@ -1,0 +1,28 @@
+{
+  "source": "https://unsloth.ai/docs/models/qwen4",
+  "model": "Qwen/Qwen4-35B-A3B",
+  "protocol": "Unsloth Dynamic GGUF, top-1 agreement and mean KLD vs stock BF16 across 11 evaluation sets",
+  "points": [
+    {"name": "UD-IQ1_S", "size_gb": 21.3, "top1_agreement": 80.10, "kl_mean": 0.3008},
+    {"name": "UD-IQ1_M", "size_gb": 22.3, "top1_agreement": 81.99, "kl_mean": 0.2458},
+    {"name": "UD-IQ2_XXS", "size_gb": 23.4, "top1_agreement": 84.00, "kl_mean": 0.1935},
+    {"name": "UD-IQ2_XS", "size_gb": 24.5, "top1_agreement": 85.42, "kl_mean": 0.1616},
+    {"name": "UD-IQ2_S", "size_gb": 25.5, "top1_agreement": 86.80, "kl_mean": 0.1312},
+    {"name": "UD-IQ2_M", "size_gb": 26.6, "top1_agreement": 88.00, "kl_mean": 0.1084},
+    {"name": "UD-Q2_K_XL", "size_gb": 27.7, "top1_agreement": 88.98, "kl_mean": 0.0928},
+    {"name": "UD-IQ3_XXS", "size_gb": 28.7, "top1_agreement": 89.96, "kl_mean": 0.0760},
+    {"name": "UD-IQ3_S", "size_gb": 29.8, "top1_agreement": 90.66, "kl_mean": 0.0664},
+    {"name": "UD-Q3_K_XL", "size_gb": 30.9, "top1_agreement": 91.39, "kl_mean": 0.0569},
+    {"name": "UD-IQ4_XS", "size_gb": 32.0, "top1_agreement": 91.83, "kl_mean": 0.0532},
+    {"name": "UD-IQ4_NL", "size_gb": 33.1, "top1_agreement": 92.34, "kl_mean": 0.0474},
+    {"name": "UD-Q4_K_S", "size_gb": 34.2, "top1_agreement": 92.72, "kl_mean": 0.0429},
+    {"name": "UD-Q4_K_M", "size_gb": 35.2, "top1_agreement": 93.20, "kl_mean": 0.0387},
+    {"name": "UD-Q4_K_XL", "size_gb": 36.2, "top1_agreement": 93.20, "kl_mean": 0.0375},
+    {"name": "UD-Q5_K_S", "size_gb": 41.3, "top1_agreement": 93.78, "kl_mean": 0.0319},
+    {"name": "UD-Q5_K_M", "size_gb": 42.4, "top1_agreement": 94.00, "kl_mean": 0.0292},
+    {"name": "UD-Q5_K_XL", "size_gb": 43.2, "top1_agreement": 94.20, "kl_mean": 0.0278},
+    {"name": "UD-Q6_K", "size_gb": 50.9, "top1_agreement": 94.35, "kl_mean": 0.0259},
+    {"name": "UD-Q6_K_XL", "size_gb": 52.2, "top1_agreement": 94.52, "kl_mean": 0.0247},
+    {"name": "UD-Q8_K_XL", "size_gb": 62.3, "top1_agreement": 95.49, "kl_mean": 0.0171}
+  ]
+}

@@ -1,0 +1,33 @@
+{
+ "name": "IQ2_XS",
+ "model": "/home/fer/.cache/unsloth_qwen4/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+ "ref": "/home/fer/.cache/qwen4_wikitext_hfref_llama_logits.bin",
+ "returncode": 0,
+ "seconds": 82.24672079086304,
+ "kl_mean": 0.172999,
+ "top1_percent": 82.845,
+ "log": "/tmp/opencode/llama_kl_IQ2_XS.log",
+ "command": [
+  "/home/fer/.cache/llama.cpp/build/bin/llama-perplexity",
+  "-m",
+  "/home/fer/.cache/unsloth_qwen4/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+  "-c",
+  "2048",
+  "-b",
+  "2048",
+  "-t",
+  "16",
+  "-ngl",
+  "0",
+  "--load-mode",
+  "mmap",
+  "--lazy-mode",
+  "on",
+  "--kl-divergence",
+  "--kl-divergence-base",
+  "/home/fer/.cache/qwen4_wikitext_hfref_llama_logits.bin",
+  "-ot",
+  "per_layer_token_embd=CPU",
+  "--no-warmup"
+ ]
+}

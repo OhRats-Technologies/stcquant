@@ -1,0 +1,58 @@
+[
+ {
+  "context": 64,
+  "profile": "R6",
+  "kl_mean": 0.027738414704799652,
+  "top1_agreement": 0.9285714030265808,
+  "tokens": 126
+ },
+ {
+  "context": 64,
+  "profile": "R8",
+  "kl_mean": 0.043309688568115234,
+  "top1_agreement": 0.9126983880996704,
+  "tokens": 126
+ },
+ {
+  "context": 128,
+  "profile": "R6",
+  "kl_mean": 0.025344574823975563,
+  "top1_agreement": 0.9330708384513855,
+  "tokens": 254
+ },
+ {
+  "context": 128,
+  "profile": "R8",
+  "kl_mean": 0.03364786505699158,
+  "top1_agreement": 0.9330708384513855,
+  "tokens": 254
+ },
+ {
+  "context": 256,
+  "profile": "R6",
+  "kl_mean": 0.023388011381030083,
+  "top1_agreement": 0.9431372284889221,
+  "tokens": 510
+ },
+ {
+  "context": 256,
+  "profile": "R8",
+  "kl_mean": 0.026764171198010445,
+  "top1_agreement": 0.9490196108818054,
+  "tokens": 510
+ },
+ {
+  "context": 512,
+  "profile": "R6",
+  "kl_mean": 0.021825512871146202,
+  "top1_agreement": 0.9432485103607178,
+  "tokens": 1022
+ },
+ {
+  "context": 512,
+  "profile": "R8",
+  "kl_mean": 0.02415301278233528,
+  "top1_agreement": 0.946183979511261,
+  "tokens": 1022
+ }
+]

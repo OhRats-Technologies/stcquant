@@ -12,6 +12,9 @@ Use this checklist whenever writing or updating a handoff document or closing a 
 - Name the exact **target artifact** by absolute path, tier name, shard count, and payload size (e.g., `dsv41_local/stc2-2.19`, 48 shards, 217.66 GB).
 - Explicitly list **excluded sibling artifacts** (e.g., pruned students vs full checkpoints) so the next agent does not confuse them.
 - State **commit policy** explicitly: whether changes are left uncommitted (default per `AGENTS.md`) or expected to be committed.
+- For any active or handed-off background run, record the exact PID, log path,
+  command, and artifact status (finished JSON, partial JSON, or still running)
+  with its last update time. Never cite a partial JSON as a completed result.
 
 ## 2. Target Metric and Quality Gate
 - Separate **speed target** (decode tok/s or ms/tok, prompt length, decode length, warm vs cold cache, resident vs streamed) from **quality gate** (exact KL/top-1/NLL oracle threshold or chat QA score against a named BF16/int8 reference).

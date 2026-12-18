@@ -229,7 +229,7 @@ Assumption: sharing the `128 x 128` rotation matrix across blocks and assigning 
 low-energy blocks and more bits to high-energy blocks (paying 1-bit/block rate metadata `h = 1/128`)
 reduces model size without increasing distortion.
 
-Proved (`STCQuant/VariableRateObstruction.lean`, verified in `./scripts/verify_lean.sh`, 777
+Proved (`STCQuant/VariableRateObstruction.lean`, verified in `./scripts/verify_lean.sh`, 931
 theorems):
 - `shared_rotation_savings`: sharing an `R`-byte rotation saves `(M - 1) * R` bytes; in STCQuant
   production checkpoints, 2-round `RHT-128` is seeded (`R = 0`), saving `0` bytes.
@@ -248,3 +248,17 @@ is strictly worse than uniform at every split fraction (`+3.47%` to `+13.68%` hi
 Disposition: do not allocate variable rates across 128-weight RHT blocks inside a matrix. Any
 variable-rate gain must operate across an axis with large `AM/GM` spread (such as routed experts
 weighted by routing frequency, where `AM/GM = 2.94` and `h ~ 0`) or improve the uniform codebook.
+
+## 58. Weight-only MoE routing proxies (`p_iso`, router/expert weight norms) for intra-layer expert rate allocation
+* **Idea:** Estimate per-expert activation frequency `p(L, e)` inside each MoE layer with zero tokens by running Monte Carlo isotropic Gaussian probes `x ~ N(0, I_d)` through the router `W_gate` (`p_iso`), or by ranking experts by `||W_gate[e]||_2`, `dot(W_gate[e], mean(W_gate))`, top-1 SVD of `W_gate`, or expert Frobenius norms `||W_gu[e]||_F`, `||W_dn[e]||_F`.
+* **Proved (`STCQuant/WeightMisspecification.lean`, `STCQuant/F2BP/StageAllocation.lean`, `uniform_stage_allocation_optimal`):** Without activations, an orthogonal change of input coordinates preserves all weight norms and router geometry while permuting which experts activate on real data; misspecified allocation pays `AM(p / p_hat) / GM(p / p_hat) >= 1`.
+* **Measured (`benchmarks/run_qwen4_ablation_batched.py`, `benchmarks/results/qwen4_piso_routing_audit.json`, `benchmarks/results/qwen4_piso_vs_wt_routing.npz`, all 40 layers of stock `Qwen4-35B-A3B` vs real WikiText-103 top-8 routing counts across 4,096 tokens = 32,768 hits/layer):**
+  - `p_iso` vs real WT routing: mean Pearson `r = -0.1025` (min `-0.2170`, max `+0.0059`, negative on 39/40 layers).
+  - Weight-only proxies (10 sampled layers): `||W_gate[e]||_2` `r = -0.104`, `dot(W_gate[e], mean)` `r = -0.089`, top-1 SVD `r = -0.089`, `||W_gu||_F^2` `r = -0.055`, `||W_dn||_F^2` `r = -0.072`.
+  - Continuous water-filling MSE ratio vs uniform (`1.000x`): `p_iso^0.25` gives `1.063x` (`-0.26 dB`), `p_iso^0.5` gives `1.196x` (`-0.78 dB`), `p_iso^1.0` gives `2.274x` (`-3.57 dB`).
+* **Disposition:** Rejected. Keep intra-layer routed expert rates uniform in zero-token mode; capture zero-dataset cross-component gains via `STCQuant/Allocation/UniversalDynamic.lean` (Energy-Per-Parameter KKT law + Law 2 upstream-vs-terminal asymmetry). Any intra-layer MoE routing gain (`AM/GM = 3.23` on Qwen4, `+0.85 bpw` ceiling) must come from real or self-generated model activations.
+
+## 66. Weight-space low-rank factorization (`W = U V`) on Qwen4 dense and hyper-connection weights
+* **Proved (`STCQuant/F2BP/BilinearBitplaneAttention.lean`, `low_rank_storage_obstruction`):** Factoring an `M x N` weight matrix into `(M x r) (r x N)` strictly reduces stored bytes and HBM traffic iff `r < M * N / (M + N)`.
+* **Measured on Layer 10 (GDN) and Layer 11 (Attention) of `/models/Qwen4-35B-A3B-F2BP`:** 99%-energy rank exceeds or hugs break-even across every dense projection (`in_proj_qkv` `r99/be = 1.17`, `in_proj_z` `1.32`, `out_proj` `1.36`, `q_proj` `1.16`, `o_proj` `1.31`, `shared_expert` `1.17-1.18`, `hyper_connection WD/WU` `0.87-0.98` with flat cross-stream energy `[0.33, 0.25, 0.22, 0.21]`).
+* **Disposition:** Rejected. Weight-space SVD does not reduce HBM traffic at 99% energy on Qwen4.

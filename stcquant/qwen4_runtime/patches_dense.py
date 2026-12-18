@@ -178,6 +178,9 @@ def patch_hyper_int8(model):
         qd, sd = quant_rows_int8(mod.input_mix_weight_down.weight.data)
         qu, su = quant_rows_int8(mod.input_mix_weight_up.weight.data)
         qi, si = quant_rows_int8(mod.block_inject_weight.weight.data)
+        mod._qd_mt, mod._sd_mt = qd, sd
+        mod._qu_mt, mod._su_mt = qu, su
+        mod._qi_mt, mod._si_mt = qi, si
         dev = qd.device
         buf_m = torch.empty(R, dtype=torch.bfloat16, device=dev)
         buf_iw = torch.empty(H, dtype=torch.bfloat16, device=dev)
@@ -188,7 +191,7 @@ def patch_hyper_int8(model):
         if htc_scratch is None or htc_counters.numel() < n_rb:
             htc_scratch = torch.empty((htc_sk, n_rb * 16, 8), dtype=torch.float32, device=dev)
             htc_counters = torch.zeros(n_rb, dtype=torch.int32, device=dev)
-        prev = mod.forward
+        prev = getattr(mod, '_orig_hc_forward', mod.forward)
 
         def fwd(x, mod=mod, prev=prev, H=H, Hd=Hd, G=G, R=R, qd=qd, sd=sd, qu=qu, su=su, qi=qi,
                 si=si, buf_m=buf_m, buf_iw=buf_iw, buf_inj=buf_inj, buf_rs=buf_rs, buf_hn=buf_hn,
@@ -321,6 +324,7 @@ def patch_shared_expert(model):
                 and wg.dtype == torch.bfloat16 and wg.shape[0] == 1 and mod.shared_expert_gate.bias is None):
             continue
         qgu, sgu = _stack_int8(parts)
+        mod._se_qgu_mt, mod._se_sgu_mt = qgu, sgu
         NI, K = se.gate_proj._q8.shape
         H = se.down_proj._q8.shape[0]
         if K % 256 or NI % 16:

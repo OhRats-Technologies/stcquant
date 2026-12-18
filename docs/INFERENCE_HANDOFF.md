@@ -83,7 +83,7 @@ dense tensor-core cost.
 
 ## Landed Exact MTP Speculative Architecture (`stcquant/qwen4_runtime/mtp.py`)
 
-Formalized in `STCQuant/TensorVerify.lean` and `STCQuant/ParetoWall.lean` (**744 verified
+Formalized in `STCQuant/TensorVerify.lean` and `STCQuant/ParetoWall.lean` (**931 verified
 theorems**, zero `sorry`s, `./scripts/verify_lean.sh` passing):
 
 1. **Cell-probed MTP draft (`0.335 to 0.364 ms/draft`, zero extra `lm_head` VRAM):**
@@ -331,7 +331,7 @@ New code (all uncommitted): `scripts/dsv41_phase_eval.py` (quality, oracle, spec
 `stcquant/dsv41_verify.py` (deferred-commit `T`-token verify), `scripts/run_dsv41_stc2_swar.py`
 (`dspark=True` loads `mtp.*` stages and serves their experts from the same arena),
 `scripts/dsv41_stc1_quality.py`, `scripts/dsv41_stc1_decode_check.py`. `STCQuant/DSparkBlockVerify.lean`
-is imported in `STCQuant.lean`; `lake build STCQuant` and `./scripts/verify_lean.sh` pass (766 theorems).
+is imported in `STCQuant.lean`; `lake build STCQuant` and `./scripts/verify_lean.sh` pass (960 theorems).
 
 ## Guardrails and Runtime Structure
 
@@ -339,7 +339,7 @@ is imported in `STCQuant.lean`; `lake build STCQuant` and `./scripts/verify_lean
   `patches_core.py`, `patches_dense.py`, `loader.py`, `session.py`, `mtp.py`).
   `scripts/run_qwen4_stc2_local.py` is a thin CLI and backward-compatible proxy preserving all
   benchmark imports.
-- Check `docs/DEAD_ENDS.md` (master index for `docs/dead_ends/*.md`, entries #1 to #50) before any new sweep.
+- Check `docs/DEAD_ENDS.md` (master index for `docs/dead_ends/*.md`, entries #1 to #65) before any new sweep.
 - Use `.agents/skills/handoff/SKILL.md` whenever updating handoffs or switching agents.
 - Answer checks for Qwen4 must use `Qwen4ChatEncoder` (`Qwen/Qwen4-35B-A3B`, trust_remote_code):
   system turn "Reasoning effort is set to off.", `<|im_start|>assistant\n<think></think>`,

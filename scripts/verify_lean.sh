@@ -18,10 +18,10 @@ TMP_AUDIT="$(mktemp /tmp/stcquant_axiom_audit_XXXX.lean)"
 trap 'rm -f "$TMP_AUDIT"' EXIT
 {
   echo "import STCQuant"
-  for f in STCQuant/*.lean; do
+  while IFS= read -r f; do
     ns="$(grep -m1 -oE '^namespace [A-Za-z0-9_.]+' "$f" | awk '{print $2}' || true)"
     grep -oE "^theorem [A-Za-z0-9_']+" "$f" | awk -v ns="$ns" '{if (ns != "") print "#print axioms " ns "." $2; else print "#print axioms " $2}'
-  done
+  done < <(find STCQuant -name '*.lean' | sort)
 } > "$TMP_AUDIT"
 
 OUT="$(lake env lean "$TMP_AUDIT" 2>&1)"

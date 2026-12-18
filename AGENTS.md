@@ -34,10 +34,12 @@ physical analogies are hypotheses, never premises or evidence.
 ## Required checks and safeguards
 
 - Lean 4.36 + Mathlib: `export PATH="$HOME/.elan/bin:$PATH"`. Run
-  `lake env lean STCQuant/Name.lean` during development. Export new modules
+  `lake env lean STCQuant/Name.lean` during development; domain modules use
+  `STCQuant/F2BP/Name.lean` and `STCQuant/Allocation/Name.lean`. Export new modules
   from `STCQuant.lean`. Before any Lean or paper commit run `lake build STCQuant`
-  and `./scripts/verify_lean.sh` (includes the build, proof-gap scan and axiom
-  audit). Zero proof placeholders; only `propext`, `Classical.choice`,
+  and `./scripts/verify_lean.sh` (includes the build, proof-gap scan and
+  recursive axiom audit of `STCQuant/**/*.lean`, currently 960 theorems). Zero
+  proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
   Use the main tree's cache, or share `.lake/packages` in a worktree. Never
   launch a cold worktree Mathlib rebuild.

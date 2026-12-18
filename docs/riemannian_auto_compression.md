@@ -73,10 +73,10 @@ All statements above are machine-checked in Lean 4 with zero `sorry`s and standa
 | `gauge_absorb_input`, `orthogonal_comp` | Sec. 8 (Tiled Packed GEMM) | Input-side gauge absorption identity; composite gauge `RHT128 ∘ Q_butterfly` is orthogonal |
 | `packed_traffic_dominance`, `weight_reuse_traffic_dominance` | Sec. 8 (Tiled Packed GEMM) | Streaming-model traffic Pareto dominance: packed `36/128` B/w < FP16 `2` B/w < FP32 write+read `8` B/w at every shape; tiled reuse strict for `S > 1` |
 | `spec_expected_tokens_eq`, `spec_expected_mono`, `spec_expected_bounds` | Sec. 9 (Speculative Decoding) | Expected tokens per cycle geometric form `(1 - α^(k+1))/(1 - α)`, monotone in `α`, bounded in `[1, k+1]` |
-| `spec_speedup_mono`, `spec_optimal_depth_exists` | Sec. 9 (Speculative Decoding) | Speedup `E(α,k)/(k·c+1)` monotone in `α`; an optimal finite draft depth `k ≤ K` exists |
-| `spec_acceptance_of_kl` | Sec. 9 (Speculative Decoding) | Conditional acceptance bound `α ≥ 1 - c₁√κ·2^{-R}` from the measured `1 - α ≤ c₁√KL` law (hypothesis) plus the KL wall |
+| `spec_speedup_mono`, `spec_optimal_depth_exists` | Sec. 9 (Speculative Decoding) | Speedup `E(α,k)/(k*c+1)` monotone in `α`; an optimal finite draft depth `k ≤ K` exists |
+| `spec_acceptance_of_kl` | Sec. 9 (Speculative Decoding) | Conditional acceptance bound `α ≥ 1 - c₁√κ*2^{-R}` from the measured `1 - α ≤ c₁√KL` law (hypothesis) plus the KL wall |
 | `onebit_term_eq`, `onebit_sign_distortion_expand`, `onebit_sign_optimal` | Sec. 10 (Mixed-Bit Allocation) | Exact 1-bit sign-code distortion identity and optimal scale `α* = (∑|xᵢ|)/d`; relative factor `δ₁(x) = 1 - (∑|xᵢ|)²/(d‖x‖²)` |
-| `successive_refinement_eq`, `residual_vs_direct_iff`, `onebit_residual_vs_direct` | Sec. 10 (Mixed-Bit Allocation) | Ideal successive refinement is rate-additive (no gain); two-stage residual coding beats direct coding iff `δ₁·c₂·4^{R₁} < c_dir` |
+| `successive_refinement_eq`, `residual_vs_direct_iff`, `onebit_residual_vs_direct` | Sec. 10 (Mixed-Bit Allocation) | Ideal successive refinement is rate-additive (no gain); two-stage residual coding beats direct coding iff `δ₁*c₂*4^{R₁} < c_dir` |
 
 ### 2.5 Recursive Self-Auto-Compression Operator
 
@@ -171,7 +171,7 @@ Plain target cache greedy: `33.6 tok/s`. Findings:
 
 ### 3.8 Mixed-Bit Allocation: 1-Bit Stages and Residual Quantization vs Continuous-Rate Direct Coding
 
-Sec. 10 formalizes the discrete alternative and rejects it for near-Shannon codes. The optimal 1-bit sign stage on a vector `x` has exact relative distortion `δ₁(x) = 1 - (∑|xᵢ|)²/(d‖x‖²)` (`onebit_sign_optimal`). Two-stage residual coding at total rate `R₁ + R₂` beats direct coding at the same total rate iff `δ₁·c₂·4^{R₁} < c_dir` (`residual_vs_direct_iff`), and with ideal first-stage codes (`δ₁ = 4^{-R₁}`) the two are exactly equal (`successive_refinement_eq`): residual staging cannot beat the wall, it can only lose the first-stage code-factor gap. Measured on RTX 3090 (Turbo trellis codec at 2 bpw as the direct/residual code family, RHT domain):
+Sec. 10 formalizes the discrete alternative and rejects it for near-Shannon codes. The optimal 1-bit sign stage on a vector `x` has exact relative distortion `δ₁(x) = 1 - (∑|xᵢ|)²/(d‖x‖²)` (`onebit_sign_optimal`). Two-stage residual coding at total rate `R₁ + R₂` beats direct coding at the same total rate iff `δ₁*c₂*4^{R₁} < c_dir` (`residual_vs_direct_iff`), and with ideal first-stage codes (`δ₁ = 4^{-R₁}`) the two are exactly equal (`successive_refinement_eq`): residual staging cannot beat the wall, it can only lose the first-stage code-factor gap. Measured on RTX 3090 (Turbo trellis codec at 2 bpw as the direct/residual code family, RHT domain):
 
 | Source (128-dim blocks) | δ₁ (energy-weighted) | Threshold 4δ₁ | Direct code factor c_dir | Predicted D_res/D_dir at matched rate |
 | :--- | :--- | :--- | :--- | :--- |
@@ -232,7 +232,9 @@ The platonic invariant already used by the decode kernel generalizes directly: *
 
 ## 5. MoE Routing-Weighted & Zipf-Engram Extension (`Qwen4-35B-A3B`)
 
-Extending Riemannian auto-compression from dense models (`Qwen3-4B`) to sparse Mixture-of-Experts with an Engram memory table (`Qwen4-35B-A3B`: `35.0B` core with `40` layers x `256` experts, top-8 active = `3.0B` active params, plus a `20.48B`-element `per_layer_token_embd.weight` Engram table) introduces **no ad hoc heuristics**. Three exact theorems in `STCQuant/EnergyFlowMorphisms.lean` (Sec. 12, **332 verified theorems**, zero `sorry`s, standard axioms only) govern the entire system:
+> **Scope note:** The Qwen4-35B-A3B raw-BF16 frontier table and MTP notes in this section record an earlier `rot_mode=same`, `s_init=0` construction (`F2BP-S1..S4`) and are not the current zero-dataset frontier baseline. Current balanced fresh-stage `F2BP-{1,2}` measurements and Law 2 checks are in `benchmarks/results/f2bp_breakthrough_frontier.json`, with proof modules in `STCQuant/F2BP/{ParameterCollapse,StageAllocation,StartupAndProjection}.lean` and `STCQuant/Allocation/UniversalDynamic.lean`.
+
+Extending Riemannian auto-compression from dense models (`Qwen3-4B`) to sparse Mixture-of-Experts with an Engram memory table (`Qwen4-35B-A3B`: `35.0B` core with `40` layers x `256` experts, top-8 active = `3.0B` active params, plus a `20.48B`-element `per_layer_token_embd.weight` Engram table) introduces **no ad hoc heuristics**. Three exact allocation laws in `STCQuant/EnergyFlowMorphisms.lean` and `STCQuant/Allocation/UniversalDynamic.lean` under the current library snapshot (**960 verified theorems**, zero `sorry`s, standard axioms only) govern the entire system:
 
 1. **Shared-vs-Routed MoE Sparsity Bonus (`moe_routing_waterfilling_gap`):**
    A routed expert active with probability $p_e$ contributes expected KL curvature $p_e \alpha_e$, while a shared tensor (`attn`, `shared_expert`, `embed`, `lm_head`) is active with probability $1$. KKT water-filling yields the exact rate gap

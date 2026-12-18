@@ -1,0 +1,56 @@
+[ckpt] resume_after=-1 start_layer=0/40
+[harness] ready in 11.6s | trunk_vram=5.65GB | dense_linears=424 | active_engram_rows=49054 | other_unquant=58.6MB | vis+mtp=2.61GB
+[34G] pred=34.40G eng=E3 K=0 trunk=bf16_exact_pack
+[34G] L 1/40 checkpointed at 12s
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[34G] L 2/40 checkpointed at 25s
+[34G] L 3/40 checkpointed at 37s
+[34G] L 4/40 checkpointed at 50s
+[34G] L 5/40 checkpointed at 61s
+[34G] L 6/40 checkpointed at 73s
+[34G] L 7/40 checkpointed at 84s
+[34G] L 8/40 checkpointed at 97s
+[34G] L 9/40 checkpointed at 108s
+[34G] L10/40 checkpointed at 121s
+[34G] L11/40 checkpointed at 133s
+[34G] L12/40 checkpointed at 146s
+[34G] L13/40 checkpointed at 158s
+[34G] L14/40 checkpointed at 171s
+[34G] L15/40 checkpointed at 184s
+[34G] L16/40 checkpointed at 197s
+[34G] L17/40 checkpointed at 210s
+[34G] L18/40 checkpointed at 222s
+[34G] L19/40 checkpointed at 235s
+[34G] L20/40 checkpointed at 248s
+[34G] L21/40 checkpointed at 261s
+[34G] L22/40 checkpointed at 274s
+[34G] L23/40 checkpointed at 288s
+[34G] L24/40 checkpointed at 301s
+[34G] L25/40 checkpointed at 314s
+[34G] L26/40 checkpointed at 327s
+[34G] L27/40 checkpointed at 340s
+[34G] L28/40 checkpointed at 353s
+[34G] L29/40 checkpointed at 366s
+[34G] L30/40 checkpointed at 379s
+[34G] L31/40 checkpointed at 392s
+[34G] L32/40 checkpointed at 405s
+[34G] L33/40 checkpointed at 419s
+[34G] L34/40 checkpointed at 431s
+[34G] L35/40 checkpointed at 444s
+[34G] L36/40 checkpointed at 457s
+[34G] L37/40 checkpointed at 470s
+[34G] L38/40 checkpointed at 483s
+[34G] L39/40 checkpointed at 496s
+[34G] L40/40 checkpointed at 510s
+
+=== SOLVER-34G (34.40 GB SINGLE CHECKPOINT) SINGLE-PASS RESULTS ===
+  base           | MATCH(2046): KL=0.03343 Top1= 93.45% PPL=8.554 | FULL: KL=0.03608 Top1= 93.04%
+  rb_0.03        | MATCH(2046): KL=0.02923 Top1= 94.18% PPL=8.590 | FULL: KL=0.03149 Top1= 93.89%
+  rb_0.05        | MATCH(2046): KL=0.03083 Top1= 93.89% PPL=8.583 | FULL: KL=0.03202 Top1= 93.70%
+  rb_0.08        | MATCH(2046): KL=0.03062 Top1= 93.06% PPL=8.584 | FULL: KL=0.03179 Top1= 93.45%
+
+=== SOLVER-34G SINGLE-CHECKPOINT ROUTER-DITHERED JENSEN MIXTURE ===
+  dither=0.015 M=1 | MATCH(2046): KL=0.03979 Top1= 91.64% PPL=8.681
+  dither=0.015 M=2 | MATCH(2046): KL=0.03142 Top1= 92.57% PPL=8.503
+  dither=0.015 M=4 | MATCH(2046): KL=0.02684 Top1= 93.26% PPL=8.440
+  dither=0.015 M=8 | MATCH(2046): KL=0.02419 Top1= 93.65% PPL=8.422

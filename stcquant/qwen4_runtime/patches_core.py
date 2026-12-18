@@ -84,6 +84,7 @@ def patch_hyper(model):
         buf_iw = torch.empty(H, dtype=torch.bfloat16, device=dev)
         buf_inj = torch.empty(G, dtype=torch.bfloat16, device=dev)
         orig = mod.forward
+        mod._orig_hc_forward = orig
 
         def fwd(x, wd=wd, wu=wu, wi=wi, H=H, Hd=Hd, G=G, R=R, mod=mod, orig=orig,
                 buf_m=buf_m, buf_iw=buf_iw, buf_inj=buf_inj):
@@ -324,39 +325,263 @@ def patch_qsa(model):
     from transformers.masking_utils import build_attention_mask_from_topk
     from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+    import math as _math
+    import torch.nn.functional as _F
+
+    def indexer_forward_sliced(self, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
+        cache_pos = kwargs.get('cache_position')
+        if cache is None or cache_pos is None or hidden_states.shape[0] != 1:
+            return self._ref_forward(hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
+        batch_size, seq_length, _ = hidden_states.shape
+        hidden_shape = (batch_size, seq_length, -1, self.index_head_dim)
+        group_size = self.compress_ratio
+        tail = cache.get_compression_tail(self.layer_idx)
+
+        cos, sin = position_embeddings
+        qk = self.index_qk_proj(hidden_states)
+        q, k = torch.split(
+            qk, [self.index_n_heads * self.index_head_dim, self.index_kv_heads * self.index_head_dim], dim=-1
+        )
+        q = self.q_layernorm(q.reshape(*hidden_shape))
+        q = mq.apply_rotary_pos_emb(q, cos=cos, sin=sin, unsqueeze_dim=2)
+        k = k.reshape(*hidden_shape).squeeze(2)
+
+        rope_dim = cos.shape[-1]
+        states = torch.cat((k, cos.expand(batch_size, -1, -1), sin.expand(batch_size, -1, -1)), dim=-1)
+        groups, tail = mq.prepare_compression_groups(states, attention_mask, group_size=group_size, tail=tail, **kwargs)
+        keys, cos_groups, sin_groups = groups.split([self.index_head_dim, rope_dim, rope_dim], dim=-1)
+
+        k = self.k_layernorm(keys.float().mean(dim=2).to(k.dtype))
+        k = mq.apply_rotary_pos_emb(
+            k.unsqueeze(2), cos=cos_groups[:, :, 0], sin=sin_groups[:, :, 0], unsqueeze_dim=2
+        ).squeeze(2)
+
+        kv_len = int(cache_pos[-1].item()) + 1
+        n_groups = max(1, (kv_len + group_size - 1) // group_size)
+        inv_sqrt_d = 1.0 / _math.sqrt(self.index_head_dim)
+
+        qsa_i8 = getattr(self, '_qsa_i8_store', None)
+        if qsa_i8 is not None:
+            # Update compression tail on cache layer WITHOUT allocating a 0.63 GiB BF16 compressed_states buffer
+            c_layer = cache.layers[self.layer_idx]
+            if tail is not None:
+                if "indexer" not in c_layer.compression_tails:
+                    c_layer.compression_tails["indexer"] = tail
+                else:
+                    c_layer.compression_tails["indexer"].copy_(tail)
+            k_q8, k_s = qsa_i8
+            am2d = torch.atleast_2d(attention_mask)
+            past_g = int((am2d[0, -(seq_length + 1)] // group_size).item())
+            n_new = int(k.shape[1])
+            if n_new > 0:
+                kf = k[0].float()
+                amax = kf.abs().amax(dim=-1).clamp_min(1e-12)
+                sc_new = (amax / 127.0).to(torch.float16)
+                q_new = torch.round(kf / sc_new.float().unsqueeze(-1)).clamp(-127, 127).to(torch.int8)
+                k_q8[past_g : past_g + n_new].copy_(q_new)
+                k_s[past_g : past_g + n_new].copy_(sc_new)
+
+            if n_groups <= 4096:
+                k_deq = (k_q8[:n_groups].to(torch.bfloat16) * k_s[:n_groups, None].to(torch.bfloat16))
+                scores = torch.matmul(q[0].to(torch.bfloat16), k_deq.t()).float().relu().sum(dim=-2) * inv_sqrt_d
+                return mq.select_compression_indices(
+                    scores.unsqueeze(0), attention_mask, self.token_budget, group_size=group_size, **kwargs
+                )
+
+            # Memory-bounded tiled top-512 scoring for long context (16K..1M tokens, < 16 MB peak scratch!)
+            counts = am2d[:, -(seq_length + 1) :, None]
+            increments = counts.diff(dim=1)
+            query_counts = counts[:, 1:].masked_fill(increments == 0, 0)
+            sequence_starts = torch.where(increments > 1, query_counts - 1, 0).cummax(dim=1)[0]
+            first_group = (sequence_starts // group_size)[0]       # (seq_length, 1)
+            complete_groups = (query_counts // group_size)[0]      # (seq_length, 1)
+            group_budget = self.token_budget // group_size
+
+            q_bf = q[0].to(torch.bfloat16)  # (seq_length, 4, 128)
+            dev = q.device
+            final_groups = torch.full((seq_length, group_budget), -1, dtype=torch.long, device=dev)
+            q_tile = 128
+            g_tile = 16384
+            for q0 in range(0, seq_length, q_tile):
+                q1 = min(seq_length, q0 + q_tile)
+                ql = q1 - q0
+                qb = q_bf[q0:q1]                                   # (ql, 4, 128)
+                fg_b = first_group[q0:q1]                          # (ql, 1)
+                cg_b = complete_groups[q0:q1]                      # (ql, 1)
+                best_v = torch.full((ql, group_budget), float("-inf"), dtype=torch.float32, device=dev)
+                best_i = torch.full((ql, group_budget), -1, dtype=torch.long, device=dev)
+                for g0 in range(0, n_groups, g_tile):
+                    g1 = min(n_groups, g0 + g_tile)
+                    kg = g1 - g0
+                    k_blk = k_q8[g0:g1].to(torch.bfloat16) * k_s[g0:g1, None].to(torch.bfloat16)
+                    s_blk = torch.matmul(qb, k_blk.t()).float().relu().sum(dim=-2) * inv_sqrt_d  # (ql, kg)
+                    cand = torch.arange(g0, g1, device=dev).unsqueeze(0)
+                    invalid = (cand < fg_b) | (cand >= cg_b)
+                    s_blk.masked_fill_(invalid, float("-inf"))
+                    k_take = min(group_budget, kg)
+                    tv, ti_rel = torch.topk(s_blk, k_take, dim=-1)
+                    ti = ti_rel + g0
+                    ti = torch.where(torch.isfinite(tv), ti, torch.full_like(ti, -1))
+                    comb_v = torch.cat([best_v, tv], dim=-1)
+                    comb_i = torch.cat([best_i, ti], dim=-1)
+                    new_v, sel_pos = torch.topk(comb_v, group_budget, dim=-1)
+                    best_v = new_v
+                    best_i = torch.gather(comb_i, 1, sel_pos)
+                final_groups[q0:q1] = torch.where(torch.isfinite(best_v), best_i, torch.full_like(best_i, -1))
+
+            offsets = torch.arange(group_size, device=dev)
+            indices = (final_groups.unsqueeze(0)[..., None] * group_size + offsets).flatten(-2).clamp_min(-1)
+            if indices.shape[-1] < self.token_budget:
+                indices = _F.pad(indices, (0, self.token_budget - indices.shape[-1]), value=-1)
+            tail_idx = complete_groups.unsqueeze(0) * group_size + offsets[:-1]
+            indices = torch.cat((indices, tail_idx.masked_fill(tail_idx >= query_counts, -1)), dim=-1)
+            return (
+                torch.searchsorted(am2d, indices.flatten(1), right=True, out_int32=True).reshape_as(indices)
+                - 1
+                + am2d[0, 0]
+            )
+
+        k = cache.update_compressed_states(
+            k, self.layer_idx, attention_mask, seq_length, group_size=group_size, tail=tail, groups=groups
+        )
+        # Slice compressed keys to only populated groups (exact: higher groups are masked to -inf)
+        k = k[:, :n_groups]
+
+        scores = torch.einsum("bqhd,bkd->bqhk", q.float(), k.float())
+        scores = scores.relu().sum(dim=-2) * inv_sqrt_d
+        return mq.select_compression_indices(scores, attention_mask, self.token_budget, group_size=group_size, **kwargs)
+
     def forward(self, hidden_states, position_embeddings, attention_mask=None, cache=None, **kwargs):
         input_shape = hidden_states.shape[:-1]
-        if not (_st.QSA_FAST['enabled'] and input_shape[-1] == 1 and cache is not None
-                and self.config._attn_implementation == 'sdpa'):
-            return self._ref_forward(hidden_states, position_embeddings, attention_mask=attention_mask,
-                                     cache=cache, **kwargs)
-        hidden_shape = (*input_shape, -1, self.head_dim)
-        q, gate = torch.chunk(self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2), 2, dim=-1)
-        gate = gate.reshape(*input_shape, -1)
-        q = self.q_norm(q.view(hidden_shape)).transpose(1, 2)
-        k = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
-        v = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
-        cos, sin = position_embeddings
-        q, k = mq.apply_rotary_pos_emb(q, k, cos, sin)
-        k, v = cache.update(k, v, self.layer_idx, kwargs=kwargs)
-        mask = _qsa_prefix_mask(attention_mask, k.shape[-2])
-        if _st.QSA_FAST['check']:
-            idx = self.indexer(hidden_states=hidden_states, position_embeddings=position_embeddings,
-                               attention_mask=attention_mask, cache=cache, **kwargs)
-            ref = build_attention_mask_from_topk(self.config, topk_indices=idx, query_states=q,
-                                                 kv_length=k.shape[-2])
-            assert torch.equal(ref.expand_as(mask) if ref.dim() == 4 else ref, mask), \
-                f"QSA mask mismatch layer {self.layer_idx}"
-        attn = ALL_ATTENTION_FUNCTIONS.get_interface(self.config._attn_implementation, mq.eager_attention_forward)
-        out, w = attn(self, q, k, v, mask, dropout=0.0, scaling=self.scaling, **kwargs)
-        out = out.reshape(*input_shape, -1).contiguous() * torch.sigmoid(gate)
-        return self.o_proj(out), w
+        is_sdpa = (self.config._attn_implementation == 'sdpa')
+        cache_pos = kwargs.get('cache_position')
+
+        # Fast single-token decode path (when QSA_FAST enabled)
+        if _st.QSA_FAST['enabled'] and input_shape[-1] == 1 and cache is not None and is_sdpa:
+            hidden_shape = (*input_shape, -1, self.head_dim)
+            q, gate = torch.chunk(self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2), 2, dim=-1)
+            gate = gate.reshape(*input_shape, -1)
+            q = self.q_norm(q.view(hidden_shape)).transpose(1, 2)
+            k = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
+            v = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+            cos, sin = position_embeddings
+            q, k = mq.apply_rotary_pos_emb(q, k, cos, sin)
+            k, v = cache.update(k, v, self.layer_idx, kwargs=kwargs)
+            mask = _qsa_prefix_mask(attention_mask, k.shape[-2])
+            if _st.QSA_FAST['check']:
+                idx = self.indexer(hidden_states=hidden_states, position_embeddings=position_embeddings,
+                                   attention_mask=attention_mask, cache=cache, **kwargs)
+                ref = build_attention_mask_from_topk(self.config, topk_indices=idx, query_states=q,
+                                                     kv_length=k.shape[-2])
+                assert torch.equal(ref.expand_as(mask) if ref.dim() == 4 else ref, mask), \
+                    f"QSA mask mismatch layer {self.layer_idx}"
+            attn = ALL_ATTENTION_FUNCTIONS.get_interface(self.config._attn_implementation, mq.eager_attention_forward)
+            out, w = attn(self, q, k, v, mask, dropout=0.0, scaling=self.scaling, **kwargs)
+            out = out.reshape(*input_shape, -1).contiguous() * torch.sigmoid(gate)
+            return self.o_proj(out), w
+
+        # Sliced GQA SDPA prefill path: avoids 2+ GiB repeat_kv over full 256K static KV buffer
+        # When self._f2bp_kv is attached, also bypasses 5.00 GiB BF16 StaticCache KV allocation!
+        if cache is not None and is_sdpa and cache_pos is not None and hidden_states.shape[0] == 1:
+            hidden_shape = (*input_shape, -1, self.head_dim)
+            q, gate = torch.chunk(self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2), 2, dim=-1)
+            gate = gate.reshape(*input_shape, -1)
+            q = self.q_norm(q.view(hidden_shape)).transpose(1, 2)
+            k = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
+            v = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+            cos, sin = position_embeddings
+            q, k = mq.apply_rotary_pos_emb(q, k, cos, sin)
+
+            topk_indices = self.indexer(
+                hidden_states=hidden_states,
+                position_embeddings=position_embeddings,
+                attention_mask=attention_mask,
+                cache=cache,
+                **kwargs,
+            )
+
+            f2bp_kv = getattr(self, '_f2bp_kv', None)
+            if f2bp_kv is not None:
+                c0 = int(cache_pos[0].item())
+                c1 = int(cache_pos[-1].item()) + 1
+                c_layer = cache.layers[self.layer_idx]
+                if not getattr(c_layer, 'is_initialized', False):
+                    c_layer.is_initialized = True
+                    c_layer.device = k.device
+                    c_layer.dtype = k.dtype
+                    c_layer.keys = torch.empty(0, device=k.device, dtype=k.dtype)
+                    c_layer.values = torch.empty(0, device=k.device, dtype=k.dtype)
+                    if not hasattr(c_layer, 'cumulative_length') or not torch.is_tensor(c_layer.cumulative_length):
+                        c_layer.cumulative_length = torch.zeros((), dtype=torch.long, device=k.device)
+                if torch.is_tensor(c_layer.cumulative_length):
+                    c_layer.cumulative_length.fill_(c1)
+                else:
+                    c_layer.cumulative_length = c1
+                f2bp_kv.seal_unrotated_range(self.layer_idx, k, v, c0)
+                if c0 == 0:
+                    k_view, v_view = k, v
+                    topk_use = topk_indices
+                    kv_len = c1
+                else:
+                    pref_mask = (topk_indices >= 0) & (topk_indices < c0)
+                    u_pref = torch.unique(topk_indices[pref_mask])
+                    U = int(u_pref.numel())
+                    if U == 0:
+                        k_view, v_view = k, v
+                        topk_use = torch.where(
+                            (topk_indices >= c0) & (topk_indices < c1),
+                            topk_indices - c0,
+                            torch.full_like(topk_indices, -1),
+                        )
+                        kv_len = c1 - c0
+                    elif U >= c0:
+                        kp, vp = f2bp_kv.dequant_range(self.layer_idx, 0, c0)
+                        k_view = torch.cat([kp, k], dim=2)
+                        v_view = torch.cat([vp, v], dim=2)
+                        topk_use = topk_indices
+                        kv_len = c1
+                    else:
+                        # Sparse prefix: dequantize ONLY the U selected slots (O(1) VRAM & O(N) FLOPs up to 1M!)
+                        kp, vp = f2bp_kv.dequant_indices(self.layer_idx, u_pref.to(torch.int32))
+                        k_view = torch.cat([kp, k], dim=2)
+                        v_view = torch.cat([vp, v], dim=2)
+                        flat = topk_indices.reshape(-1)
+                        mapped = torch.full_like(flat, -1)
+                        m_pref = (flat >= 0) & (flat < c0)
+                        if m_pref.any():
+                            mapped[m_pref] = torch.searchsorted(u_pref, flat[m_pref]).to(mapped.dtype)
+                        m_cur = (flat >= c0) & (flat < c1)
+                        if m_cur.any():
+                            mapped[m_cur] = (flat[m_cur] - c0 + U).to(mapped.dtype)
+                        topk_use = mapped.view_as(topk_indices)
+                        kv_len = U + (c1 - c0)
+            else:
+                k, v = cache.update(k, v, self.layer_idx, kwargs=kwargs)
+                kv_len = min(int(cache_pos[-1].item()) + 1, k.shape[-2])
+                k_view = k[:, :, :kv_len]
+                v_view = v[:, :, :kv_len]
+                topk_use = topk_indices
+
+            mask = build_attention_mask_from_topk(
+                self.config, topk_indices=topk_use, query_states=q, kv_length=kv_len
+            )
+            out = _F.scaled_dot_product_attention(
+                q, k_view, v_view, attn_mask=mask, dropout_p=0.0, scale=self.scaling, enable_gqa=True
+            ).transpose(1, 2)
+            out = out.reshape(*input_shape, -1).contiguous() * torch.sigmoid(gate)
+            return self.o_proj(out), None
+
+        return self._ref_forward(hidden_states, position_embeddings, attention_mask=attention_mask,
+                                 cache=cache, **kwargs)
 
     n = 0
     for mod in model.modules():
         if isinstance(mod, mq.Qwen4MoeTextAttention):
             mod._ref_forward = mod.forward
             mod.forward = types.MethodType(forward, mod)
+            if hasattr(mod, 'indexer') and isinstance(mod.indexer, mq.Qwen4MoeTextQSAIndexer):
+                mod.indexer._ref_forward = mod.indexer.forward
+                mod.indexer.forward = types.MethodType(indexer_forward_sliced, mod.indexer)
             n += 1
-    print(f"[qsa] prefix-mask fast path installed on {n} attention layers", flush=True)
+    print(f"[qsa] prefix-mask + sliced-GQA prefill fast path installed on {n} attention layers", flush=True)
 

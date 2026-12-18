@@ -2218,3 +2218,199 @@ extern "C" void launch_f2bp_bitplane_routed_grouped(
         (const uint32_t*)XP, (const int*)XS, (const float*)XSC, (float*)Y,
         M, KB, expand, chunk_blocks);
 }
+
+// ============================================================================
+// Breakthrough v2 kernels (STCQuant/F2BPBreakthrough.lean):
+//   1. Balanced zero-carry start state prev_init = __brev(s_init)
+//      (0xC0000000u for nu6_400 s_init=3; 0x80000000u for F2BP-1 s_init=1),
+//      eliminating the t=0 rank-1 coherent startup bias at 0 bit / 0 cycle cost.
+//   2. Direct 1-bit F2BP-1 (nu=6, 6 mma.b1 planes, 1.0078 bpw routed):
+//      masks = [85, 97, 110, 71, 36, 56], s_init = 1 (prev_init = 0x80000000u).
+//      Reads only C_u32 (half the payload bandwidth of F2BP-2).
+// ============================================================================
+
+static constexpr float R1_C0 = 0.53564000f;
+static constexpr float R1_C1 = 0.40603000f;
+static constexpr float R1_C2 = 0.35813001f;
+static constexpr float R1_C3 = 0.33616999f;
+static constexpr float R1_C4 = 0.21005000f;
+static constexpr float R1_C5 = 0.13555001f;
+static constexpr float R1_C_SUM = R1_C0 + R1_C1 + R1_C2 + R1_C3 + R1_C4 + R1_C5;
+
+__device__ __forceinline__ float eval_6planes_r1_nu6(
+    uint32_t cw, uint32_t prev, uint32_t xb, int w0, int w1, int xs_val)
+{
+    const uint32_t c1 = __funnelshift_l(prev, cw, 1);
+    const uint32_t c2 = __funnelshift_l(prev, cw, 2);
+    const uint32_t c3 = __funnelshift_l(prev, cw, 3);
+    const uint32_t c4 = __funnelshift_l(prev, cw, 4);
+    const uint32_t c5 = __funnelshift_l(prev, cw, 5);
+    const uint32_t c6 = __funnelshift_l(prev, cw, 6);
+
+    // Masks: [85, 97, 110, 71, 36, 56]
+    const uint32_t c06 = cw ^ c6;
+    const uint32_t c25 = c2 ^ c5;
+    const uint32_t c12 = c1 ^ c2;
+    const uint32_t p0 = c06 ^ c2 ^ c4;      // 85  = 0b1010101
+    const uint32_t p1 = c06 ^ c5;           // 97  = 0b1100001
+    const uint32_t p2 = c12 ^ c3 ^ c5 ^ c6; // 110 = 0b1101110
+    const uint32_t p3 = c06 ^ c12;          // 71  = 0b1000111
+    const uint32_t p4 = c25;                // 36  = 0b0100100
+    const uint32_t p5 = c3 ^ c4 ^ c5;       // 56  = 0b0111000
+
+    const uint32_t planes[6] = {p0, p1, p2, p3, p4, p5};
+    const float neg2c[6] = {
+        -2.0f * R1_C0, -2.0f * R1_C1, -2.0f * R1_C2,
+        -2.0f * R1_C3, -2.0f * R1_C4, -2.0f * R1_C5
+    };
+
+    float t = 0.0f;
+    #pragma unroll
+    for (int m = 0; m < 6; ++m) {
+        int d0, d1;
+        mma_and_popc(planes[m], xb, d0, d1);
+        t = fmaf(neg2c[m], (float)(w0 * d0 + w1 * d1), t);
+    }
+    t += __shfl_xor_sync(0xffffffffu, t, 1);
+    t += __shfl_xor_sync(0xffffffffu, t, 2);
+    return t + R1_C_SUM * (float)xs_val;
+}
+
+// 1-stage F2BP-2 routed GEMV with configurable balanced chunk start state (prev_init = __brev(s_init)).
+// Supports both overwrite (accum_mode == 0) and residual add (accum_mode != 0) for fresh multi-stage execution.
+__global__ void f2bp_bitplane_routed_v2_kernel(
+    const uint32_t* __restrict__ A_all, const uint32_t* __restrict__ C_all,
+    const __half* __restrict__ S_all, const int32_t* __restrict__ OFF,
+    const int32_t* __restrict__ EID, const uint32_t* __restrict__ XP,
+    const int* __restrict__ XS, const float* __restrict__ XSC,
+    float* __restrict__ Y, int M, int KB, int expand, int chunk_blocks,
+    uint32_t prev_init, int accum_mode)
+{
+    const int lane = threadIdx.x & 31;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    const int r0 = warp * 8;
+    if (r0 >= M) return;
+    const int item = blockIdx.y;
+    const int xrow = item / expand;
+    const int eid = EID[item];
+    const int off = OFF[eid];
+    const uint32_t* A_u32 = A_all + (size_t)off;
+    const uint32_t* C_u32 = C_all + (size_t)off;
+    const __half* S_row = S_all + (size_t)eid * M;
+
+    const int q = lane & 3;
+    const int row = r0 + (lane >> 2);
+    const int q3_lane = (lane & ~3) | 3;
+    const int w0 = 1 << (2 * q);
+    const int w1 = (q == 3) ? -128 : (1 << (2 * q + 1));
+    const uint32_t* xp = XP + (size_t)xrow * KB * 32 + (lane >> 2) * 4 + q;
+    const int* xs = XS + (size_t)xrow * KB;
+    const float* xsc = XSC + (size_t)xrow * KB;
+
+    float acc = 0.0f;
+    uint32_t c_prev_block = prev_init;
+    const int chunk_mask = chunk_blocks - 1;
+
+    #pragma unroll 2
+    for (int kb = 0; kb < KB; ++kb) {
+        const uint32_t aw = __ldg(&A_u32[((size_t)kb * 4 + q) * M + row]);
+        const uint32_t cw = __ldg(&C_u32[((size_t)kb * 4 + q) * M + row]);
+        const uint32_t xb = __ldg(&xp[(size_t)kb * 32]);
+        const uint32_t cp = __shfl_up_sync(0xffffffffu, cw, 1);
+        const uint32_t prev = (q == 0) ? (((kb & chunk_mask) == 0) ? prev_init : c_prev_block) : cp;
+        c_prev_block = __shfl_sync(0xffffffffu, cw, q3_lane);
+
+        const float t = eval_6planes_nu6(aw, cw, prev, xb, w0, w1, __ldg(&xs[kb]));
+        acc = fmaf(__ldg(&xsc[kb]), t, acc);
+    }
+    if (q == 0) {
+        const float val = acc * __half2float(__ldg(&S_row[row]));
+        if (accum_mode) {
+            Y[(size_t)item * M + row] += val;
+        } else {
+            Y[(size_t)item * M + row] = val;
+        }
+    }
+}
+
+// 1-stage F2BP-1 routed GEMV (1.0078 bpw, 6 mma.b1 planes, balanced prev_init = __brev(s_init)).
+__global__ void f2bp_bitplane_routed_r1_kernel(
+    const uint32_t* __restrict__ C_all,
+    const __half* __restrict__ S_all, const int32_t* __restrict__ OFF,
+    const int32_t* __restrict__ EID, const uint32_t* __restrict__ XP,
+    const int* __restrict__ XS, const float* __restrict__ XSC,
+    float* __restrict__ Y, int M, int KB, int expand, int chunk_blocks,
+    uint32_t prev_init, int accum_mode)
+{
+    const int lane = threadIdx.x & 31;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    const int r0 = warp * 8;
+    if (r0 >= M) return;
+    const int item = blockIdx.y;
+    const int xrow = item / expand;
+    const int eid = EID[item];
+    const int off = OFF[eid];
+    const uint32_t* C_u32 = C_all + (size_t)off;
+    const __half* S_row = S_all + (size_t)eid * M;
+
+    const int q = lane & 3;
+    const int row = r0 + (lane >> 2);
+    const int q3_lane = (lane & ~3) | 3;
+    const int w0 = 1 << (2 * q);
+    const int w1 = (q == 3) ? -128 : (1 << (2 * q + 1));
+    const uint32_t* xp = XP + (size_t)xrow * KB * 32 + (lane >> 2) * 4 + q;
+    const int* xs = XS + (size_t)xrow * KB;
+    const float* xsc = XSC + (size_t)xrow * KB;
+
+    float acc = 0.0f;
+    uint32_t c_prev_block = prev_init;
+    const int chunk_mask = chunk_blocks - 1;
+
+    #pragma unroll 2
+    for (int kb = 0; kb < KB; ++kb) {
+        const uint32_t cw = __ldg(&C_u32[((size_t)kb * 4 + q) * M + row]);
+        const uint32_t xb = __ldg(&xp[(size_t)kb * 32]);
+        const uint32_t cp = __shfl_up_sync(0xffffffffu, cw, 1);
+        const uint32_t prev = (q == 0) ? (((kb & chunk_mask) == 0) ? prev_init : c_prev_block) : cp;
+        c_prev_block = __shfl_sync(0xffffffffu, cw, q3_lane);
+
+        const float t = eval_6planes_r1_nu6(cw, prev, xb, w0, w1, __ldg(&xs[kb]));
+        acc = fmaf(__ldg(&xsc[kb]), t, acc);
+    }
+    if (q == 0) {
+        const float val = acc * __half2float(__ldg(&S_row[row]));
+        if (accum_mode) {
+            Y[(size_t)item * M + row] += val;
+        } else {
+            Y[(size_t)item * M + row] = val;
+        }
+    }
+}
+
+extern "C" void launch_f2bp_bitplane_routed_v2(
+    const void* A, const void* C, const void* S, const void* OFF,
+    const void* EID, const void* XP, const void* XS, const void* XSC,
+    void* Y, int M, int KB, int W, int expand, int chunk_blocks,
+    uint32_t prev_init, int accum_mode, cudaStream_t stream)
+{
+    const int warps_per_cta = 4;
+    dim3 grid((M / 8 + warps_per_cta - 1) / warps_per_cta, W);
+    f2bp_bitplane_routed_v2_kernel<<<grid, warps_per_cta * 32, 0, stream>>>(
+        (const uint32_t*)A, (const uint32_t*)C, (const __half*)S, (const int32_t*)OFF,
+        (const int32_t*)EID, (const uint32_t*)XP, (const int*)XS, (const float*)XSC,
+        (float*)Y, M, KB, expand, chunk_blocks, prev_init, accum_mode);
+}
+
+extern "C" void launch_f2bp_bitplane_routed_r1(
+    const void* C, const void* S, const void* OFF,
+    const void* EID, const void* XP, const void* XS, const void* XSC,
+    void* Y, int M, int KB, int W, int expand, int chunk_blocks,
+    uint32_t prev_init, int accum_mode, cudaStream_t stream)
+{
+    const int warps_per_cta = 4;
+    dim3 grid((M / 8 + warps_per_cta - 1) / warps_per_cta, W);
+    f2bp_bitplane_routed_r1_kernel<<<grid, warps_per_cta * 32, 0, stream>>>(
+        (const uint32_t*)C, (const __half*)S, (const int32_t*)OFF,
+        (const int32_t*)EID, (const uint32_t*)XP, (const int*)XS, (const float*)XSC,
+        (float*)Y, M, KB, expand, chunk_blocks, prev_init, accum_mode);
+}

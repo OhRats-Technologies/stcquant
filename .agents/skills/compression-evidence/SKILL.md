@@ -40,6 +40,14 @@ the difference, and a result that would stop the line of work.
   plus scratch peak, and rate denominator. Separate allocated from reserved
   CUDA memory. Time synchronized prefill and append separately. A single append
   is not sustained generation; a weight sweep is not tokens per second.
+- For comparisons against external GGUF or EXL3 checkpoints, report both
+  text-only stored bytes and manifest-equivalent bytes. List included and
+  excluded MTP, vision, and unquantized tensors. A text-only size win is not an
+  apples-to-apples checkpoint win until both byte totals and exclusions match.
+- Treat a high-rate KLD or Top-1 plateau as an unresolved bottleneck claim until
+  one controlled promotion or swap separates codec NMSE, dense trunk precision,
+  and upstream router flips. Report marginal KLD per added GB at matched byte
+  accounting; do not attribute a plateau to the codec alone.
 - Save raw per-window values, configuration and environment with the result.
   Pool perplexity as exp(total negative log likelihood / scored tokens).
   Check whether attention error covers all positions or just the final query.
