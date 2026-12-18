@@ -1,16 +1,23 @@
 # F2BP and Matched-Protocol Runners
 
 Run one GPU job at a time on `fernix`, check `nvidia-smi` first, and keep `PYTHONPATH=.`.
+Use `.venv-qwen4/bin/python` (pinned torch 2.15.0+cu132, transformers 5.26.0, flash-linear-attention 0.6.2).
+Score routing and codec comparisons against the in-run BF16 path: exact BF16 forwards on different kernels differ by KL `~0.024` (Dead End #70).
 The active zero-dataset frontier uses balanced fresh-stage `F2BP-{1,2}` with joint Gram
 least-squares scales, alternating row signs, uncompressed BF16 self-bootstrapped routing
 (`p_self`), and exact lossless arithmetic-coded BF16 prefixes (`10.507 bpw`) at high rates.
-Superseded uniform/promotion/spherical scripts were removed; their raw JSON outputs remain
+Superseded uniform/promotion/spherical scripts, and the Far Lands matched, rb sweep, HF Jobs and batched ablation runners (recoverable at `e60f773`), were removed; their raw JSON outputs remain
 in `benchmarks/results/` as evidence for Dead Ends #57 to #65.
 
 ## Active Qwen4-35B-A3B runners
 
 | Runner | CLI flags | Inputs | Outputs |
 |---|---|---|---|
+| `benchmarks/build_qwen4_pareto_wall.py` | none (CPU) | matched-run, ideal-ceiling and attribution JSON | **single source for the frontier**: `benchmarks/results/qwen4_pareto_wall.json` (KL and Top-1 walls with recipes, superseded runs with their dominator, ideal ceiling, attribution, Unsloth, BF16 floors) |
+| `benchmarks/modal_qwen4_runner.py` | `::run --script <runner> --args ...` | Modal Volumes at the harness paths | runs a checkpointed runner on an A100-80GB with per-layer volume commits; ask before paid runs |
+| `benchmarks/run_qwen4_ideal_codec_ceiling.py` | `--attribute` (one-component-ideal paths), `--out-name`, `--max-layers` | same harness and `p_self` file; use `.venv-qwen4` | actual vs Gaussian test-channel codec at equal bytes for 8.0 to 34.4 GB, scored vs in-run BF16; `benchmarks/results/qwen4_ideal_codec_ceiling.json`, `qwen4_ideal_codec_attribution.json` |
+| `benchmarks/run_qwen4_calibrated_routing.py` | `--art-dir`, `--max-layers` | same harness, Solver-34G plan | paired `base / rb_0.03 / cal_oracle / cal_recursion / cal_shadow`; `benchmarks/results/qwen4_calibrated_routing_34g.json`; score with `benchmarks/analyze_calibrated_vs_inrun_bf16.py` |
+| `benchmarks/analyze_rb_paired.py` | none | `artifacts/solver34g/ckpt/layer_39.pt` (CPU) | paired intervals for `rb_0.03/0.05/0.08`; `benchmarks/results/qwen4_solver34g_rb_paired.json` |
 | `benchmarks/run_qwen4_breakthrough_matched.py` | none; 14 configs spanning `20.6 GB` to `62.0 GB` (`Uniform`, `Pself`, `Hybrid-Q6`, `Hybrid-K18`) | `/models/Qwen4-35B-A3B`, `/models/Qwen4-35B-A3B-f2bp-eval`, `benchmarks/results/qwen4_pself_ref_routing.npz` | writes `benchmarks/results/qwen4_breakthrough_matched_2046.json` with both exact matched 2,046-token and full 4,094-token metrics |
 | `benchmarks/run_qwen4_lowend_matched.py` | none; extends matched frontier to `13.9 to 29.9 GB` (`Pself-R2.0..4.5`) plus `Hybrid-Q6-K4-PselfR4.5` (`51.37 GB`) | same harness and `p_self` routing file; reuses helpers from `run_qwen4_breakthrough_matched.py` | merges results into `benchmarks/results/qwen4_breakthrough_matched_2046.json` |
 | `benchmarks/run_qwen4_pself_ref_sample.py` | none | stock BF16 Qwen4-35B-A3B | generates `benchmarks/results/qwen4_pself_ref_routing.npz` (`mean r = 0.768`, log `r = 0.901` vs WikiText routing) and `qwen4_pself_ref_routing_audit.json` |

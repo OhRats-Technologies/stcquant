@@ -10,13 +10,20 @@ Configs, all in one pass on identical tokens (paired):
   base        Solver-34G, hard top-8
   rb_0.03     Solver-34G, previous swept scale sigma = 0.03 * std_e(g)
   cal_oracle  eps^2 = ||u - u_bf16||^2 / ||u_bf16||^2 per token (tests the law, not deployable)
-  cal_online  eps^2 = V / ||x||^2 with the depth recursion V <- V + U (gain rho = 1):
-                PLE:  U = D_eng * ||ple_out||^2
+  cal_recursion  eps^2 = V / ||x||^2 with the depth recursion V <- V + U (gain rho = 1):
+                PLE:  U = E||PLE(E_hat + xi) - PLE(E_hat)||^2, xi ~ codec noise law
+                      (per-row isotropic, energy D_eng * ||row||^2), 4 probes; this
+                      self-simulates the codec through the sqrt-gate nonlinearity
                 MoE:  U = sum_c iw_c^2 * (sum_slots w^2 E||dy||^2 + q (1-q) w_k^2 ||y_a - y_b||^2)
               E||dy||^2 uses per-expert weight distortion D = ||W_hat - W||^2 / ||W||^2
               (weight-only, storable) under isotropic codec error. No data, no tuned constant.
 
-Per layer it logs mean true vs predicted eps^2 on the cal_online path.
+  shadow      Solver-34G weights plus one fresh draw of the codec noise law (per-row
+              isotropic, energy D * ||row||^2 for experts and Engram), hard routing
+  cal_shadow  eps^2 = ||u_shadow - u||^2 / ||u||^2: self-simulated codec error propagated
+              through the exact network (one extra forward, no data, no constant)
+
+Per layer it logs mean true vs predicted eps^2 on the cal_recursion and cal_shadow paths.
 Writes benchmarks/results/qwen4_calibrated_routing_34g.json and per-token arrays (.npz).
 Checkpoints the latest layer atomically to artifacts/calibrated_routing_34g/latest.pt.
 """
@@ -44,8 +51,9 @@ from benchmarks.run_qwen4_pareto_fix import encode_progressive_routed_1to8
 from stcquant.f2bp_codec import encode_reconstruct_f2bp
 from stcquant.pareto_solver import solve_pareto_plan
 
-CONFIGS = ["bf16", "base", "rb_0.03", "cal_oracle", "cal_online"]
+CONFIGS = ["bf16", "base", "rb_0.03", "cal_oracle", "cal_recursion", "shadow", "cal_shadow"]
 SQRT2 = math.sqrt(2.0)
+PLE_PROBES = 4
 
 
 def atomic_save(payload, path):
@@ -134,6 +142,9 @@ def main():
     eng_q = encode_reconstruct_f2bp(eng_orig, pl.engram_rate, b_rht=128, D_c=128, rot_mode="fresh",
                                     joint_ls=True, balanced=True, alt_row_sign=True)
     D_eng = float((eng_q.float() - eng_orig.float()).pow(2).sum() / eng_orig.float().pow(2).sum())
+    g_eng = torch.Generator(device=dev).manual_seed(1299709)
+    eng_row_std = (D_eng * eng_q.float().pow(2).sum(-1, keepdim=True) / eng_q.shape[1]).sqrt()
+    eng_s = (eng_q.float() + torch.randn(eng_q.shape, generator=g_eng, device=dev) * eng_row_std).to(eng_q.dtype)
     print(f"[engram] E{pl.engram_rate} D_eng={D_eng:.3e}", flush=True)
 
     pos_embs, attn_masks, conv_masks, ple_ids_list, init_states = [], [], [], [], []
@@ -169,6 +180,9 @@ def main():
 
     ctx = {}
     u_bf16 = [None] * n_ch
+    u_shadow = [None] * n_ch
+    x_bf16 = [None] * n_ch
+    ple_bf16 = [None] * n_ch
     t_pass = time.time()
     for L in range(start, min(NUM_LAYERS, args.max_layers)):
         rates_l = np.unique(pl.routed_plan[L])
@@ -182,6 +196,16 @@ def main():
         o_dn = dn_bank[16].to(dev, dtype=torch.bfloat16)
         del gu_bank, dn_bank
         D_gu, D_dn = per_expert_stats(q_gu, o_gu), per_expert_stats(q_dn, o_dn)
+        def noisy(qw, D):
+            g = torch.Generator(device=dev).manual_seed(104729 + L)
+            out = torch.empty_like(qw)
+            for e in range(0, qw.shape[0], 32):
+                qf = qw[e:e + 32].float()
+                std = (D[e:e + 32, None, None] * qf.pow(2).sum(-1, keepdim=True) / qf.shape[-1]).sqrt()
+                out[e:e + 32] = (qf + torch.randn(qf.shape, generator=g, device=dev) * std).to(qw.dtype)
+            return out
+
+        s_gu, s_dn = noisy(q_gu, D_gu), noisy(q_dn, D_dn)
         rn_gu = torch.cat([q_gu[e:e + 32].float().pow(2).sum(-1) for e in range(0, q_gu.shape[0], 32)])
         cn_dn = torch.cat([q_dn[e:e + 32].float().pow(2).sum(1) for e in range(0, q_dn.shape[0], 32)])
 
@@ -196,13 +220,33 @@ def main():
         def hc_fwd(x):
             out = orig_hc(x)
             ctx["x2"] = x.float().pow(2).sum(-1).reshape(-1)      # residual stream energy
+            xf = x.float().reshape(-1, x.shape[-1])
+            if ctx["mode"] == "bf16":
+                x_bf16[ctx["ci"]] = xf.clone()
+            elif ctx["mode"] == "cal_recursion":
+                ctx["xerr_true"] = (xf - x_bf16[ctx["ci"]]).pow(2).sum(-1)
+                ctx["V_at_mlp"] = V[ctx["ci"]].to(xf.device).clone()
             ctx["iw2"] = out[2].float().pow(2).sum(-1).reshape(-1)
             return out
 
         def ple_fwd(*a, **kw):
             out = orig_ple(*a, **kw)
-            if ctx["mode"] == "cal_online":
-                V[ctx["ci"]] += (D_eng * out.float().pow(2).sum(-1).reshape(-1)).cpu()
+            of = out.float().reshape(-1, out.shape[-1])
+            if ctx["mode"] == "bf16":
+                ple_bf16[ctx["ci"]] = of.clone()
+            if ctx["mode"] == "cal_recursion":
+                ctx["ple_true"] = (of - ple_bf16[ctx["ci"]]).pow(2).sum(-1)
+                v_before = V[ctx["ci"]].clone()
+                gen = torch.Generator(device=dev).manual_seed(7919 * L + ctx["ci"])
+                row_std = (D_eng * eng_q.float().pow(2).sum(-1, keepdim=True) / eng_q.shape[1]).sqrt()
+                acc = torch.zeros(out.shape[1], device=dev)
+                for _ in range(PLE_PROBES):
+                    xi = torch.randn(eng_q.shape, generator=gen, device=dev) * row_std
+                    h.engram_active_gpu = (eng_q.float() + xi).to(eng_q.dtype)
+                    acc += (orig_ple(*a, **kw).float() - out.float()).pow(2).sum(-1).reshape(-1)
+                h.engram_active_gpu = eng_q
+                V[ctx["ci"]] += (acc / PLE_PROBES).cpu()
+                ctx["ple_pred"] = (V[ctx["ci"]] - v_before)
             return out
 
         def gate_fwd(hs):
@@ -211,6 +255,9 @@ def main():
             u = hs.reshape(-1, d).float()
             if mode == "bf16":
                 u_bf16[ci] = u.clone()
+                return logits, topk_w, topk_i
+            if mode == "shadow":
+                u_shadow[ci] = u.clone()
                 return logits, topk_w, topk_i
             ub = u_bf16[ci]
             eps2_true = (u - ub).pow(2).sum(-1) / ub.pow(2).sum(-1).clamp_min(1e-30)
@@ -228,14 +275,19 @@ def main():
             else:
                 if mode == "cal_oracle":
                     eps2 = eps2_true
+                elif mode == "cal_shadow":
+                    eps2 = (u_shadow[ci] - u).pow(2).sum(-1) / u.pow(2).sum(-1).clamp_min(1e-30)
+                    ctx["eps2_pred"] = eps2
                 else:
                     eps2 = V[ci].to(u.device) / ctx["x2"].clamp_min(1e-30)
                     ctx["eps2_pred"] = eps2
                 dw2 = (Wr[top_idx[:, k - 1]] - Wr[top_idx[:, k]]).pow(2).sum(-1)
                 s = (eps2 * u.pow(2).sum(-1) * dw2 / d).sqrt().clamp_min(1e-12)
                 q = 0.5 * (1.0 + torch.erf(margin / (SQRT2 * s)))
+                # Zero input error: the reference decision, ties included, is the observed one.
+                q = torch.where(eps2 > 0, q, torch.ones_like(q))
             w_new = boundary_blend(w_kp1, q, k, gate.norm_topk_prob)
-            if mode == "cal_online":
+            if mode == "cal_recursion":
                 U = moe_error_energy(u, top_idx, w_new, q, k, lyr.mlp.experts.gate_up_proj,
                                      lyr.mlp.experts.down_proj, D_gu, D_dn, rn_gu, cn_dn)
                 ctx["U_moe"] = U * ctx["iw2"]
@@ -250,9 +302,11 @@ def main():
         drow = {"layer": L}
         for name in CONFIGS:
             is_ref = name == "bf16"
-            lyr.mlp.experts.gate_up_proj = torch.nn.Parameter(o_gu if is_ref else q_gu, requires_grad=False)
-            lyr.mlp.experts.down_proj = torch.nn.Parameter(o_dn if is_ref else q_dn, requires_grad=False)
-            h.engram_active_gpu = eng_orig if is_ref else eng_q
+            w_gu = o_gu if is_ref else (s_gu if name == "shadow" else q_gu)
+            w_dn = o_dn if is_ref else (s_dn if name == "shadow" else q_dn)
+            lyr.mlp.experts.gate_up_proj = torch.nn.Parameter(w_gu, requires_grad=False)
+            lyr.mlp.experts.down_proj = torch.nn.Parameter(w_dn, requires_grad=False)
+            h.engram_active_gpu = eng_orig if is_ref else (eng_s if name == "shadow" else eng_q)
             ctx["mode"] = name
             et, ep, qs = [], [], []
             for ci in range(n_ch):
@@ -264,32 +318,45 @@ def main():
                 ).cpu()
                 if not is_ref:
                     et.append(ctx["eps2_true"])
-                if name == "cal_online":
+                if name == "cal_shadow":
+                    ep_s = ctx.setdefault("ep_s", [])
+                    ep_s.append(ctx["eps2_pred"])
+                if name == "cal_recursion":
+                    for key in ("xerr_true", "V_at_mlp", "ple_true", "ple_pred"):
+                        if key in ctx:
+                            drow[key] = drow.get(key, 0.0) + float(ctx.pop(key).float().mean()) / n_ch
                     ep.append(ctx["eps2_pred"])
                     qs.append(ctx["q"])
                     V[ci] += ctx["U_moe"].cpu()
             if et:
                 drow[f"{name}_eps2_true"] = float(torch.cat(et).mean())
-            if name == "cal_online":
+            if name == "cal_shadow":
+                pt, pp = torch.cat(et), torch.cat(ctx.pop("ep_s"))
+                drow["cal_shadow_eps2_pred"] = float(pp.mean())
+                drow["cal_shadow_logeps_corr"] = float(torch.corrcoef(torch.stack([pt.clamp_min(1e-30).log(), pp.clamp_min(1e-30).log()]))[0, 1])
+            if name == "cal_recursion":
                 pt, pp = torch.cat(et), torch.cat(ep)
                 lt, lp = pt.clamp_min(1e-30).log(), pp.clamp_min(1e-30).log()
-                drow["cal_online_eps2_pred"] = float(pp.mean())
-                drow["cal_online_logeps_corr"] = float(torch.corrcoef(torch.stack([lt, lp]))[0, 1])
-                drow["cal_online_soft_frac"] = float((torch.cat(qs) < 0.99).float().mean())
+                drow["cal_recursion_eps2_pred"] = float(pp.mean())
+                drow["cal_recursion_logeps_corr"] = float(torch.corrcoef(torch.stack([lt, lp]))[0, 1])
+                drow["cal_recursion_soft_frac"] = float((torch.cat(qs) < 0.99).float().mean())
 
         gate.forward, lyr.mlp_hyper_connection.forward = orig_gate, orig_hc
         if orig_ple is not None:
             lyr.ple.forward = orig_ple
         lyr.mlp.experts.gate_up_proj = torch.nn.Parameter(torch.empty(0, device="meta"), requires_grad=False)
         lyr.mlp.experts.down_proj = torch.nn.Parameter(torch.empty(0, device="meta"), requires_grad=False)
-        del q_gu, q_dn, o_gu, o_dn, rn_gu, cn_dn
+        del q_gu, q_dn, o_gu, o_dn, s_gu, s_dn, rn_gu, cn_dn
         torch.cuda.empty_cache()
         diag.append(drow)
         atomic_save({"layer": L, "h_states": h_states, "V": V, "diag": diag}, ck_path)
         print(f"[cal] L{L+1:2d}/{NUM_LAYERS} {time.time()-t_pass:.0f}s eps2 true/pred="
-              f"{drow.get('cal_online_eps2_true', 0):.2e}/{drow.get('cal_online_eps2_pred', 0):.2e} "
-              f"corr={drow.get('cal_online_logeps_corr', 0):.2f} soft={drow.get('cal_online_soft_frac', 0):.3f} "
-              f"base={drow.get('base_eps2_true', 0):.2e}", flush=True)
+              f"{drow.get('cal_recursion_eps2_true', 0):.2e}/{drow.get('cal_recursion_eps2_pred', 0):.2e} "
+              f"corr={drow.get('cal_recursion_logeps_corr', 0):.2f} soft={drow.get('cal_recursion_soft_frac', 0):.3f} "
+              f"base={drow.get('base_eps2_true', 0):.2e} | xerr true/V={drow.get('xerr_true', 0):.3e}/"
+              f"{drow.get('V_at_mlp', 0):.3e} | shadow eps2 true/pred={drow.get('cal_shadow_eps2_true', 0):.2e}/"
+              f"{drow.get('cal_shadow_eps2_pred', 0):.2e} corr={drow.get('cal_shadow_logeps_corr', 0):.2f} ple true/pred={drow.get('ple_true', 0):.3e}/{drow.get('ple_pred', 0):.3e}",
+              flush=True)
 
     if args.max_layers < NUM_LAYERS:
         print("[smoke] stopping before readout", flush=True)
@@ -317,8 +384,9 @@ def main():
     B = 64
     nb = len(arrays["base_kl"]) // B
     res["paired"] = []
-    for a, b in [("rb_0.03", "base"), ("cal_oracle", "base"), ("cal_online", "base"),
-                 ("cal_online", "rb_0.03"), ("cal_oracle", "rb_0.03"), ("cal_online", "cal_oracle")]:
+    for a, b in [("rb_0.03", "base"), ("cal_oracle", "base"), ("cal_shadow", "base"),
+                 ("cal_recursion", "base"), ("cal_oracle", "rb_0.03"), ("cal_shadow", "rb_0.03"),
+                 ("cal_shadow", "cal_oracle")]:
         for m in ("kl", "t1"):
             dl = arrays[f"{a}_{m}"][:nb * B] - arrays[f"{b}_{m}"][:nb * B]
             blk = dl.reshape(nb, B).mean(1)

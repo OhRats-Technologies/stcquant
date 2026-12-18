@@ -26,3 +26,6 @@ third_party/exllamav3/
 
 # Per-layer hidden-state checkpoints from long runs (tens of GB)
 artifacts/**/ckpt/
+.venv-qwen4/
+# Resumable run checkpoints (hundreds of MB to GB)
+artifacts/**/latest.pt

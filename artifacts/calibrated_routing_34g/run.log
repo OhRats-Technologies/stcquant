@@ -1,0 +1,68 @@
+[harness] ready in 2.7s | trunk_vram=5.65GB | dense_linears=424 | active_engram_rows=49054 | other_unquant=58.6MB | vis+mtp=2.61GB
+[34G] pred=34.40G eng=E3 K=0 trunk=bf16_exact_pack
+[engram] E3 D_eng=2.394e-02
+[ckpt] start_layer=0/40
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[transformers] `chunk_gated_delta_rule` is falling back to its reference PyTorch implementation because `flash-linear-attention` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[cal] L 1/40 10s eps2 true/pred=0.00e+00/0.00e+00 corr=nan soft=0.000 base=0.00e+00 | xerr true/V=0.000e+00/0.000e+00 | shadow eps2 true/pred=0.00e+00/0.00e+00 corr=nan ple true/pred=0.000e+00/0.000e+00
+[cal] L 2/40 22s eps2 true/pred=3.85e-03/5.25e-04 corr=0.53 soft=0.348 base=3.49e-03 | xerr true/V=2.035e-02/1.302e-02 | shadow eps2 true/pred=3.85e-03/3.80e-03 corr=0.96 ple true/pred=1.260e-02/1.245e-02
+[cal] L 3/40 33s eps2 true/pred=4.61e-03/5.22e-04 corr=0.53 soft=0.381 base=4.45e-03 | xerr true/V=2.356e-02/1.348e-02 | shadow eps2 true/pred=4.59e-03/4.55e-03 corr=0.84 ple true/pred=0.000e+00/0.000e+00
+[cal] L 4/40 44s eps2 true/pred=4.00e-03/5.02e-04 corr=0.45 soft=0.369 base=3.79e-03 | xerr true/V=3.516e-02/1.506e-02 | shadow eps2 true/pred=3.92e-03/3.88e-03 corr=0.77 ple true/pred=0.000e+00/0.000e+00
+[cal] L 5/40 54s eps2 true/pred=4.92e-03/4.66e-04 corr=0.47 soft=0.301 base=4.72e-03 | xerr true/V=1.150e-01/1.642e-02 | shadow eps2 true/pred=4.82e-03/4.72e-03 corr=0.85 ple true/pred=0.000e+00/0.000e+00
+[cal] L 6/40 67s eps2 true/pred=4.75e-03/4.15e-04 corr=0.55 soft=0.344 base=4.68e-03 | xerr true/V=1.265e-01/1.803e-02 | shadow eps2 true/pred=4.63e-03/4.45e-03 corr=0.83 ple true/pred=0.000e+00/0.000e+00
+[cal] L 7/40 78s eps2 true/pred=4.59e-03/4.14e-04 corr=0.49 soft=0.295 base=4.55e-03 | xerr true/V=1.696e-01/1.985e-02 | shadow eps2 true/pred=4.42e-03/4.20e-03 corr=0.82 ple true/pred=0.000e+00/0.000e+00
+[cal] L 8/40 90s eps2 true/pred=5.49e-03/4.15e-04 corr=0.42 soft=0.283 base=5.58e-03 | xerr true/V=1.749e-01/2.045e-02 | shadow eps2 true/pred=5.30e-03/4.99e-03 corr=0.76 ple true/pred=0.000e+00/0.000e+00
+[cal] L 9/40 101s eps2 true/pred=6.44e-03/4.13e-04 corr=0.39 soft=0.277 base=6.59e-03 | xerr true/V=1.850e-01/2.114e-02 | shadow eps2 true/pred=6.18e-03/5.77e-03 corr=0.74 ple true/pred=0.000e+00/0.000e+00
+[cal] L10/40 114s eps2 true/pred=5.77e-03/4.13e-04 corr=0.43 soft=0.325 base=5.97e-03 | xerr true/V=1.988e-01/2.234e-02 | shadow eps2 true/pred=5.52e-03/5.13e-03 corr=0.74 ple true/pred=0.000e+00/0.000e+00
+[cal] L11/40 126s eps2 true/pred=7.59e-03/4.59e-04 corr=0.37 soft=0.285 base=7.93e-03 | xerr true/V=2.210e-01/2.610e-02 | shadow eps2 true/pred=7.27e-03/6.67e-03 corr=0.71 ple true/pred=0.000e+00/0.000e+00
+[cal] L12/40 139s eps2 true/pred=8.60e-03/4.73e-04 corr=0.37 soft=0.348 base=9.00e-03 | xerr true/V=2.466e-01/2.828e-02 | shadow eps2 true/pred=8.19e-03/7.35e-03 corr=0.70 ple true/pred=0.000e+00/0.000e+00
+[cal] L13/40 151s eps2 true/pred=9.57e-03/5.90e-04 corr=0.38 soft=0.359 base=1.01e-02 | xerr true/V=3.128e-01/3.705e-02 | shadow eps2 true/pred=9.11e-03/8.23e-03 corr=0.68 ple true/pred=0.000e+00/0.000e+00
+[cal] L14/40 164s eps2 true/pred=1.17e-02/7.76e-04 corr=0.36 soft=0.415 base=1.24e-02 | xerr true/V=4.525e-01/5.489e-02 | shadow eps2 true/pred=1.11e-02/1.03e-02 corr=0.69 ple true/pred=0.000e+00/0.000e+00
+[cal] L15/40 177s eps2 true/pred=5.40e-03/1.01e-03 corr=0.20 soft=0.343 base=5.50e-03 | xerr true/V=7.305e-01/8.827e-02 | shadow eps2 true/pred=5.16e-03/4.87e-03 corr=0.77 ple true/pred=0.000e+00/0.000e+00
+[cal] L16/40 189s eps2 true/pred=1.26e-02/6.88e-04 corr=0.25 soft=0.311 base=1.33e-02 | xerr true/V=9.251e-01/1.167e-01 | shadow eps2 true/pred=1.20e-02/1.10e-02 corr=0.75 ple true/pred=0.000e+00/0.000e+00
+[cal] L17/40 203s eps2 true/pred=1.72e-02/6.69e-04 corr=0.23 soft=0.347 base=1.82e-02 | xerr true/V=1.114e+00/1.224e-01 | shadow eps2 true/pred=1.62e-02/1.49e-02 corr=0.73 ple true/pred=0.000e+00/0.000e+00
+[cal] L18/40 216s eps2 true/pred=1.99e-02/7.11e-04 corr=0.23 soft=0.379 base=2.13e-02 | xerr true/V=1.580e+00/1.435e-01 | shadow eps2 true/pred=1.88e-02/1.69e-02 corr=0.71 ple true/pred=0.000e+00/0.000e+00
+[cal] L19/40 229s eps2 true/pred=1.08e-02/8.98e-04 corr=0.24 soft=0.333 base=1.16e-02 | xerr true/V=3.383e+00/2.557e-01 | shadow eps2 true/pred=1.03e-02/9.22e-03 corr=0.76 ple true/pred=0.000e+00/0.000e+00
+[cal] L20/40 242s eps2 true/pred=2.29e-02/9.27e-04 corr=0.21 soft=0.334 base=2.44e-02 | xerr true/V=3.739e+00/2.833e-01 | shadow eps2 true/pred=2.19e-02/2.01e-02 corr=0.76 ple true/pred=0.000e+00/0.000e+00
+[cal] L21/40 255s eps2 true/pred=2.73e-02/9.44e-04 corr=0.22 soft=0.350 base=2.92e-02 | xerr true/V=4.053e+00/2.983e-01 | shadow eps2 true/pred=2.58e-02/2.40e-02 corr=0.76 ple true/pred=0.000e+00/0.000e+00
+[cal] L22/40 268s eps2 true/pred=3.36e-02/9.51e-04 corr=0.23 soft=0.412 base=3.62e-02 | xerr true/V=6.165e+00/3.435e-01 | shadow eps2 true/pred=3.11e-02/2.95e-02 corr=0.74 ple true/pred=0.000e+00/0.000e+00
+[cal] L23/40 282s eps2 true/pred=2.67e-02/8.70e-04 corr=0.22 soft=0.431 base=2.88e-02 | xerr true/V=1.035e+01/4.608e-01 | shadow eps2 true/pred=2.48e-02/2.34e-02 corr=0.74 ple true/pred=0.000e+00/0.000e+00
+[cal] L24/40 295s eps2 true/pred=3.50e-02/1.31e-03 corr=0.20 soft=0.516 base=3.74e-02 | xerr true/V=2.326e+01/1.030e+00 | shadow eps2 true/pred=3.20e-02/3.09e-02 corr=0.74 ple true/pred=0.000e+00/0.000e+00
+[cal] L25/40 308s eps2 true/pred=3.18e-02/1.68e-03 corr=0.16 soft=0.384 base=3.41e-02 | xerr true/V=3.679e+01/1.745e+00 | shadow eps2 true/pred=2.93e-02/2.81e-02 corr=0.78 ple true/pred=0.000e+00/0.000e+00
+[cal] L26/40 321s eps2 true/pred=3.44e-02/8.54e-04 corr=0.19 soft=0.388 base=3.71e-02 | xerr true/V=6.439e+01/1.917e+00 | shadow eps2 true/pred=3.14e-02/3.03e-02 corr=0.79 ple true/pred=0.000e+00/0.000e+00
+[cal] L27/40 333s eps2 true/pred=2.61e-02/6.33e-04 corr=0.19 soft=0.380 base=2.79e-02 | xerr true/V=7.978e+01/2.117e+00 | shadow eps2 true/pred=2.34e-02/2.25e-02 corr=0.77 ple true/pred=0.000e+00/0.000e+00
+[cal] L28/40 347s eps2 true/pred=3.89e-02/8.07e-04 corr=0.19 soft=0.401 base=4.20e-02 | xerr true/V=1.199e+02/3.322e+00 | shadow eps2 true/pred=3.54e-02/3.40e-02 corr=0.79 ple true/pred=0.000e+00/0.000e+00
+[cal] L29/40 360s eps2 true/pred=3.79e-02/7.94e-04 corr=0.21 soft=0.404 base=4.08e-02 | xerr true/V=1.286e+02/3.565e+00 | shadow eps2 true/pred=3.43e-02/3.30e-02 corr=0.79 ple true/pred=0.000e+00/0.000e+00
+[cal] L30/40 373s eps2 true/pred=3.61e-02/4.51e-04 corr=0.21 soft=0.387 base=3.87e-02 | xerr true/V=2.001e+02/3.800e+00 | shadow eps2 true/pred=3.26e-02/3.10e-02 corr=0.80 ple true/pred=0.000e+00/0.000e+00
+[cal] L31/40 385s eps2 true/pred=3.97e-02/4.72e-04 corr=0.21 soft=0.344 base=4.24e-02 | xerr true/V=2.070e+02/4.121e+00 | shadow eps2 true/pred=3.58e-02/3.48e-02 corr=0.80 ple true/pred=0.000e+00/0.000e+00
+[cal] L32/40 398s eps2 true/pred=4.32e-02/4.90e-04 corr=0.21 soft=0.316 base=4.64e-02 | xerr true/V=2.175e+02/4.406e+00 | shadow eps2 true/pred=3.93e-02/3.81e-02 corr=0.81 ple true/pred=0.000e+00/0.000e+00
+[cal] L33/40 412s eps2 true/pred=4.72e-02/5.10e-04 corr=0.22 soft=0.308 base=5.07e-02 | xerr true/V=2.324e+02/4.762e+00 | shadow eps2 true/pred=4.29e-02/4.15e-02 corr=0.81 ple true/pred=0.000e+00/0.000e+00
+[cal] L34/40 423s eps2 true/pred=5.14e-02/2.69e-04 corr=0.17 soft=0.301 base=5.52e-02 | xerr true/V=3.211e+02/5.213e+00 | shadow eps2 true/pred=4.66e-02/4.50e-02 corr=0.80 ple true/pred=0.000e+00/0.000e+00
+[cal] L35/40 437s eps2 true/pred=5.09e-02/2.94e-04 corr=0.18 soft=0.301 base=5.44e-02 | xerr true/V=3.437e+02/5.828e+00 | shadow eps2 true/pred=4.55e-02/4.42e-02 corr=0.81 ple true/pred=0.000e+00/0.000e+00
+[cal] L36/40 450s eps2 true/pred=4.21e-02/3.16e-04 corr=0.19 soft=0.316 base=4.47e-02 | xerr true/V=3.679e+02/6.387e+00 | shadow eps2 true/pred=3.75e-02/3.59e-02 corr=0.81 ple true/pred=0.000e+00/0.000e+00
+[cal] L37/40 464s eps2 true/pred=3.76e-02/2.53e-04 corr=0.15 soft=0.316 base=4.04e-02 | xerr true/V=7.115e+02/6.933e+00 | shadow eps2 true/pred=3.30e-02/3.28e-02 corr=0.80 ple true/pred=0.000e+00/0.000e+00
+[cal] L38/40 477s eps2 true/pred=3.05e-02/2.69e-04 corr=0.17 soft=0.331 base=3.27e-02 | xerr true/V=7.627e+02/8.128e+00 | shadow eps2 true/pred=2.67e-02/2.65e-02 corr=0.79 ple true/pred=0.000e+00/0.000e+00
+[cal] L39/40 490s eps2 true/pred=2.65e-02/2.81e-04 corr=0.18 soft=0.259 base=2.85e-02 | xerr true/V=8.346e+02/9.227e+00 | shadow eps2 true/pred=2.32e-02/2.34e-02 corr=0.78 ple true/pred=0.000e+00/0.000e+00
+[cal] L40/40 503s eps2 true/pred=2.53e-02/2.89e-04 corr=0.21 soft=0.296 base=2.73e-02 | xerr true/V=8.717e+02/9.932e+00 | shadow eps2 true/pred=2.23e-02/2.22e-02 corr=0.79 ple true/pred=0.000e+00/0.000e+00
+  bf16        KL=0.02389 Top1= 92.91% PPL=8.604
+  base        KL=0.03459 Top1= 92.08% PPL=8.540
+  rb_0.03     KL=0.02975 Top1= 93.26% PPL=8.618
+  cal_oracle  KL=0.02850 Top1= 92.86% PPL=8.563
+  cal_recursion KL=0.03261 Top1= 92.52% PPL=8.594
+  shadow      KL=0.03948 Top1= 92.08% PPL=8.582
+  cal_shadow  KL=0.02929 Top1= 93.35% PPL=8.579
+  rb_0.03-base dkl=-0.00491 CI[-0.00775,-0.00182]
+  rb_0.03-base dt1=+0.01058 CI[+0.00202,+0.01966]
+  cal_oracle-base dkl=-0.00609 CI[-0.00856,-0.00358]
+  cal_oracle-base dt1=+0.00655 CI[-0.00202,+0.01562]
+  cal_shadow-base dkl=-0.00530 CI[-0.00845,-0.00157]
+  cal_shadow-base dt1=+0.01109 CI[+0.00101,+0.02167]
+  cal_recursion-base dkl=-0.00194 CI[-0.00559,+0.00298]
+  cal_recursion-base dt1=+0.00302 CI[-0.00806,+0.01462]
+  cal_oracle-rb_0.03 dkl=-0.00119 CI[-0.00328,+0.00042]
+  cal_oracle-rb_0.03 dt1=-0.00403 CI[-0.01210,+0.00353]
+  cal_shadow-rb_0.03 dkl=-0.00039 CI[-0.00243,+0.00145]
+  cal_shadow-rb_0.03 dt1=+0.00050 CI[-0.00907,+0.00958]
+  cal_shadow-cal_oracle dkl=+0.00080 CI[-0.00063,+0.00253]
+  cal_shadow-cal_oracle dt1=+0.00454 CI[-0.00454,+0.01411]
+Wrote /home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_calibrated_routing_34g.json in 510s
