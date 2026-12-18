@@ -37,7 +37,7 @@ cp "$ROOT/artifacts/lagrangian_wall/unit_stats.npz" "$STAGE/artifacts/lagrangian
 exec hf jobs uv run \
   --detach \
   --flavor "$FLAVOR" \
-  --name "qwen4-pack-${SUBDIR}" \
+  --name "qwen4-pack-${SUBDIR//./p}" \
   --timeout "$TIMEOUT" \
   --secrets HF_TOKEN \
   -v "hf://models/$MODEL_REPO:/model:ro" \
