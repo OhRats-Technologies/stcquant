@@ -89,12 +89,12 @@ tags:
   <strong>Reverse water-filling quantizations</strong> of a 35B-parameter, 256-expert hybrid-attention MoE, produced with <strong>Probit-MM</strong> allocation and <strong>8-state ECTCQ-rANS</strong>.
 </p>
 
-<p align="center">
-  <a href="{repo_url}"><img src="assets/badges/code.svg" alt="Code"/></a>
-  <a href="{repo_url}/tree/main/STCQuant"><img src="assets/badges/lean4.svg" alt="Lean 4 Proofs"/></a>
-  <a href="{org_url}"><img src="assets/badges/ohrats.svg" alt="OhRats GitHub"/></a>
-  <a href="{repo_url}/blob/main/LICENSE"><img src="assets/badges/license.svg" alt="Apache 2.0"/></a>
-</p>
+<div style="display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin: 12px 0;">
+  <a href="{repo_url}"><img src="assets/badges/code.svg" alt="Code" style="display: inline-block; margin: 0;"/></a>
+  <a href="{repo_url}/tree/main/STCQuant"><img src="assets/badges/lean4.svg" alt="Lean 4 Proofs" style="display: inline-block; margin: 0;"/></a>
+  <a href="{org_url}"><img src="assets/badges/ohrats.svg" alt="OhRats GitHub" style="display: inline-block; margin: 0;"/></a>
+  <a href="{repo_url}/blob/main/LICENSE"><img src="assets/badges/license.svg" alt="Apache 2.0" style="display: inline-block; margin: 0;"/></a>
+</div>
 
 > ***Recommended:*** *We recommend **`water-20.6g`** for 24 GB GPUs (beats `UD-Q4_K_XL` at 1.74x smaller size) and **`water-34.4g`** for maximum fidelity (beats `UD-Q8_K_XL` at 1.80x smaller size). For 16 GB GPUs, **`water-13.9g`** beats `UD-Q2_K_XL` at nearly half the size; when memory is tight, **`water-10g`** beats `UD-IQ2_XS` at 2.40x smaller size, down to **`water-8g`** as the smallest build.*
 
