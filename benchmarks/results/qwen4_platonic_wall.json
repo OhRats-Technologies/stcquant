@@ -1,0 +1,582 @@
+{
+ "protocol": "matched 2,046-token llama.cpp protocol; one Lagrange multiplier per tier; Fisher sensitivities by isotropic probe; measured code lengths",
+ "inputs": {
+  "stats": "/repo/artifacts/lagrangian_wall/unit_stats.npz",
+  "sensitivity": "/repo/benchmarks/results/qwen4_fisher_sensitivity_frozen.json",
+  "packed_json": "/repo/benchmarks/results/qwen4_hybrid_packed_size.json",
+  "expert_slopes": [
+   0.5,
+   0.2,
+   0.08,
+   0.03,
+   0.01,
+   0.003,
+   0.001,
+   0.0003,
+   0.0001,
+   3e-05,
+   1e-05,
+   3e-06,
+   1e-06
+  ],
+  "em_passes": 8
+ },
+ "inrun_bf16_vs_stored_ref": {
+  "matched_tokens": 2046,
+  "matched_kl_mean": 0.02099413052201271,
+  "matched_kl_p99": 0.21578435599803925,
+  "matched_top1_agreement": 0.9335288405418396,
+  "matched_top5_agreement": 0.9995112419128418,
+  "matched_topp_agreement": 0.9935325384140015,
+  "matched_ppl_ref": 8.581386515940567,
+  "matched_ppl_quant": 8.545334861196771
+ },
+ "rows": [
+  {
+   "name": "Lagrange-8G",
+   "target_gb": 8.0,
+   "mu": 8.998497709322584e-12,
+   "predicted_gb": 7.99999999999999,
+   "size_gb": 8.201997314569926,
+   "trunk_gb": 1.6755321921443274,
+   "routed_gb": 4.552840377043024,
+   "engram_gb": 1.9149756333825747,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 394,
+    "klt": 33,
+    "zero": 9782,
+    "slope0": 2144,
+    "slope1": 2616,
+    "slope2": 2363,
+    "slope3": 1890,
+    "slope4": 1184,
+    "slope5": 432,
+    "slope6": 67,
+    "slope7": 2
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 4.756726426738535,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 426
+    },
+    "routed": {
+     "bpw": 1.1166536546506312,
+     "zero": 8780,
+     "lossless": 0,
+     "lossy": 11700
+    },
+    "engram": {
+     "bpw": 0.6963191351427651,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 4306
+   },
+   "matched_kl_ref": 0.2024107277393341,
+   "matched_top1_ref": 0.8069403767585754,
+   "matched_ppl_ref": 9.392740155825173,
+   "matched_kl_run": 0.20166157186031342,
+   "matched_top1_run": 0.8123167157173157,
+   "full_kl_ref": 0.23426054418087006,
+   "full_top1_ref": 0.8172935843467712
+  },
+  {
+   "name": "Lagrange-10G",
+   "target_gb": 10.0,
+   "mu": 5.461628000641579e-12,
+   "predicted_gb": 9.999999999999963,
+   "size_gb": 10.191933850625968,
+   "trunk_gb": 1.8054908925261073,
+   "routed_gb": 5.492984417067798,
+   "engram_gb": 2.834809429032064,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 394,
+    "klt": 33,
+    "zero": 8649,
+    "slope0": 2070,
+    "slope1": 2518,
+    "slope2": 2366,
+    "slope3": 2157,
+    "slope4": 1841,
+    "slope5": 659,
+    "slope6": 198,
+    "slope7": 22
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 5.12815704484773,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 426
+    },
+    "routed": {
+     "bpw": 1.341196417323358,
+     "zero": 7718,
+     "lossless": 0,
+     "lossy": 12762
+    },
+    "engram": {
+     "bpw": 1.0736759636300863,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 3760
+   },
+   "matched_kl_ref": 0.14492952823638916,
+   "matched_top1_ref": 0.8450635671615601,
+   "matched_ppl_ref": 9.037425033243226,
+   "matched_kl_run": 0.1446748822927475,
+   "matched_top1_run": 0.8406646847724915,
+   "full_kl_ref": 0.163653165102005,
+   "full_top1_ref": 0.8468490242958069
+  },
+  {
+   "name": "Lagrange-13.94G",
+   "target_gb": 13.94,
+   "mu": 2.159330285943199e-12,
+   "predicted_gb": 13.939999999999985,
+   "size_gb": 14.321017026641774,
+   "trunk_gb": 2.052507406459929,
+   "routed_gb": 7.4116487088629865,
+   "engram_gb": 4.79821179931886,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 392,
+    "klt": 35,
+    "zero": 6703,
+    "slope0": 1876,
+    "slope1": 2366,
+    "slope2": 2259,
+    "slope3": 2219,
+    "slope4": 2733,
+    "slope5": 1644,
+    "slope6": 529,
+    "slope8": 11,
+    "slope7": 140
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 5.833483800452598,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 426
+    },
+    "routed": {
+     "bpw": 1.8142530806242463,
+     "zero": 5754,
+     "lossless": 0,
+     "lossy": 14726
+    },
+    "engram": {
+     "bpw": 1.7723744228749163,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 2765
+   },
+   "matched_kl_ref": 0.08046233654022217,
+   "matched_top1_ref": 0.8822091817855835,
+   "matched_ppl_ref": 8.688312412431303,
+   "matched_kl_run": 0.08145458996295929,
+   "matched_top1_run": 0.8831866979598999,
+   "full_kl_ref": 0.0859302282333374,
+   "full_top1_ref": 0.8910601139068604
+  },
+  {
+   "name": "Lagrange-16.5G",
+   "target_gb": 16.5,
+   "mu": 1.2379952608905938e-12,
+   "predicted_gb": 16.499999999999982,
+   "size_gb": 17.12534527556675,
+   "trunk_gb": 2.2036886480770312,
+   "routed_gb": 8.700585542696633,
+   "engram_gb": 6.162421972793088,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 392,
+    "klt": 35,
+    "zero": 5644,
+    "slope0": 1729,
+    "slope1": 2230,
+    "slope2": 2160,
+    "slope3": 2200,
+    "slope4": 2857,
+    "slope5": 2347,
+    "slope6": 940,
+    "slope7": 334,
+    "slope8": 38,
+    "slope9": 1
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 6.266309738090917,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 426
+    },
+    "routed": {
+     "bpw": 2.1418195330964296,
+     "zero": 3920,
+     "lossless": 0,
+     "lossy": 16560
+    },
+    "engram": {
+     "bpw": 2.198055932337011,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 1748
+   },
+   "matched_kl_ref": 0.05807364732027054,
+   "matched_top1_ref": 0.8968719244003296,
+   "matched_ppl_ref": 8.669034085106997,
+   "matched_kl_run": 0.05796632543206215,
+   "matched_top1_run": 0.8934506177902222,
+   "full_kl_ref": 0.05929528921842575,
+   "full_top1_ref": 0.9047386646270752
+  },
+  {
+   "name": "Lagrange-18.55G",
+   "target_gb": 18.55,
+   "mu": 8.264269551249146e-13,
+   "predicted_gb": 18.549999999999947,
+   "size_gb": 19.39521120514867,
+   "trunk_gb": 2.3159704079431287,
+   "routed_gb": 9.863357022447541,
+   "engram_gb": 7.157234662758,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 392,
+    "klt": 35,
+    "zero": 4053,
+    "slope0": 2429,
+    "slope1": 2174,
+    "slope2": 2088,
+    "slope3": 2087,
+    "slope4": 2842,
+    "slope5": 2773,
+    "slope6": 1442,
+    "slope7": 484,
+    "slope9": 6,
+    "slope8": 102
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 6.588271976098224,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 426
+    },
+    "routed": {
+     "bpw": 2.4257830937359004,
+     "zero": 1562,
+     "lossless": 0,
+     "lossy": 18918
+    },
+    "engram": {
+     "bpw": 2.5082383422578767,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 557
+   },
+   "matched_kl_ref": 0.051785197108983994,
+   "matched_top1_ref": 0.8998044729232788,
+   "matched_ppl_ref": 8.711620561993708,
+   "matched_kl_run": 0.052741166204214096,
+   "matched_top1_run": 0.897849440574646,
+   "full_kl_ref": 0.0525510273873806,
+   "full_top1_ref": 0.9093796014785767
+  },
+  {
+   "name": "Lagrange-20.59G",
+   "target_gb": 20.59,
+   "mu": 5.704451982515514e-13,
+   "predicted_gb": 20.589999999999936,
+   "size_gb": 20.83575737249321,
+   "trunk_gb": 2.422484956490198,
+   "routed_gb": 11.092069291022653,
+   "engram_gb": 7.262554012980358,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 391,
+    "klt": 34,
+    "zero": 1895,
+    "slope0": 3901,
+    "slope1": 1982,
+    "slope2": 2008,
+    "slope3": 2062,
+    "slope4": 2818,
+    "slope5": 2877,
+    "slope6": 1996,
+    "slope7": 697,
+    "slope8": 220,
+    "slope9": 24,
+    "lossless": 2
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 6.893801370481833,
+     "zero": 0,
+     "lossless": 3,
+     "lossy": 423
+    },
+    "routed": {
+     "bpw": 2.722324068702256,
+     "zero": 206,
+     "lossless": 0,
+     "lossy": 20274
+    },
+    "engram": {
+     "bpw": 2.796975911024506,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 69
+   },
+   "matched_kl_ref": 0.04205597564578056,
+   "matched_top1_ref": 0.9139785170555115,
+   "matched_ppl_ref": 8.639843490086859,
+   "matched_kl_run": 0.04361111298203468,
+   "matched_top1_run": 0.9066471457481384,
+   "full_kl_ref": 0.042837899178266525,
+   "full_top1_ref": 0.9152418375015259
+  },
+  {
+   "name": "Lagrange-24.62G",
+   "target_gb": 24.62,
+   "mu": 2.817475091908119e-13,
+   "predicted_gb": 24.619999999999997,
+   "size_gb": 24.851439668409473,
+   "trunk_gb": 2.6301248731597435,
+   "routed_gb": 13.488723136754968,
+   "engram_gb": 8.67394254649476,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 388,
+    "klt": 31,
+    "lossless": 8,
+    "zero": 49,
+    "slope0": 2485,
+    "slope1": 3665,
+    "slope2": 1847,
+    "slope3": 1928,
+    "slope4": 2655,
+    "slope5": 2919,
+    "slope6": 2763,
+    "slope7": 1550,
+    "slope8": 488,
+    "slope9": 120,
+    "slope10": 11
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 7.48909210393528,
+     "zero": 0,
+     "lossless": 11,
+     "lossy": 415
+    },
+    "routed": {
+     "bpw": 3.3109901630712453,
+     "zero": 16,
+     "lossless": 0,
+     "lossy": 20464
+    },
+    "engram": {
+     "bpw": 3.364018303094775,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 7
+   },
+   "matched_kl_ref": 0.03462086245417595,
+   "matched_top1_ref": 0.9198436141014099,
+   "matched_ppl_ref": 8.630644760785417,
+   "matched_kl_run": 0.0346088781952858,
+   "matched_top1_run": 0.9159335494041443,
+   "full_kl_ref": 0.03367010876536369,
+   "full_top1_ref": 0.9267220497131348
+  },
+  {
+   "name": "Lagrange-30.4G",
+   "target_gb": 30.4,
+   "mu": 1.0345119721044918e-13,
+   "predicted_gb": 30.399999999999885,
+   "size_gb": 30.712037212680222,
+   "trunk_gb": 2.9274143564438924,
+   "routed_gb": 16.96843886086227,
+   "engram_gb": 10.75753488337406,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 364,
+    "lossless": 50,
+    "slope0": 26,
+    "slope1": 1692,
+    "slope2": 4066,
+    "slope3": 1693,
+    "slope4": 2395,
+    "slope5": 2779,
+    "slope6": 2875,
+    "slope7": 2784,
+    "slope8": 1477,
+    "slope9": 536,
+    "klt": 13,
+    "slope10": 137,
+    "slope11": 14,
+    "zero": 6
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 8.343337985827208,
+     "zero": 0,
+     "lossless": 57,
+     "lossy": 369
+    },
+    "routed": {
+     "bpw": 4.154640367875487,
+     "zero": 4,
+     "lossless": 0,
+     "lossy": 20476
+    },
+    "engram": {
+     "bpw": 4.178239780628296,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 2
+   },
+   "matched_kl_ref": 0.031509410589933395,
+   "matched_top1_ref": 0.9247311949729919,
+   "matched_ppl_ref": 8.622600823270385,
+   "matched_kl_run": 0.03195926174521446,
+   "matched_top1_run": 0.9213098883628845,
+   "full_kl_ref": 0.029689794406294823,
+   "full_top1_ref": 0.9301416873931885
+  },
+  {
+   "name": "Lagrange-34.4G",
+   "target_gb": 34.4,
+   "mu": 5.014971663658255e-14,
+   "predicted_gb": 34.39999999999989,
+   "size_gb": 34.64976023369399,
+   "trunk_gb": 3.1282278656566356,
+   "routed_gb": 19.242454839385793,
+   "engram_gb": 12.220428416651565,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 304,
+    "lossless": 124,
+    "slope1": 46,
+    "slope2": 2573,
+    "slope3": 3349,
+    "slope4": 2162,
+    "slope5": 2594,
+    "slope6": 2824,
+    "slope7": 2891,
+    "slope8": 2395,
+    "slope9": 1162,
+    "slope10": 390,
+    "slope11": 84,
+    "slope0": 8,
+    "klt": 1
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 8.928600893697345,
+     "zero": 0,
+     "lossless": 129,
+     "lossy": 297
+    },
+    "routed": {
+     "bpw": 4.733896661358874,
+     "zero": 0,
+     "lossless": 2,
+     "lossy": 20478
+    },
+    "engram": {
+     "bpw": 4.749732706948906,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 0
+   },
+   "matched_kl_ref": 0.02510794624686241,
+   "matched_top1_ref": 0.9281525015830994,
+   "matched_ppl_ref": 8.534116341676754,
+   "matched_kl_run": 0.026494642719626427,
+   "matched_top1_run": 0.9340175986289978,
+   "full_kl_ref": 0.023642851039767265,
+   "full_top1_ref": 0.937469482421875
+  },
+  {
+   "name": "Lagrange-37.45G",
+   "target_gb": 37.45,
+   "mu": 2.813606291819582e-14,
+   "predicted_gb": 37.44999999999997,
+   "size_gb": 37.699696963894986,
+   "trunk_gb": 3.2743518542497267,
+   "routed_gb": 21.019109496939848,
+   "engram_gb": 13.34758650070542,
+   "other_gb": 0.058649112,
+   "choices": {
+    "rht": 263,
+    "lossless": 182,
+    "slope2": 161,
+    "slope3": 3906,
+    "slope4": 2806,
+    "slope5": 2491,
+    "slope6": 2622,
+    "slope7": 2920,
+    "slope8": 2699,
+    "slope9": 1888,
+    "slope10": 691,
+    "slope11": 267,
+    "slope1": 8,
+    "slope0": 2,
+    "klt": 1
+   },
+   "plan_summary": {
+    "trunk": {
+     "bpw": 9.350342400236098,
+     "zero": 0,
+     "lossless": 172,
+     "lossy": 254
+    },
+    "routed": {
+     "bpw": 5.1750185897731615,
+     "zero": 0,
+     "lossless": 23,
+     "lossy": 20457
+    },
+    "engram": {
+     "bpw": 5.189726125451049,
+     "zero": 0,
+     "lossless": 0,
+     "lossy": 1
+    },
+    "pruned_experts": 0
+   },
+   "matched_kl_ref": 0.0244147852063179,
+   "matched_top1_ref": 0.929618775844574,
+   "matched_ppl_ref": 8.611451275253595,
+   "matched_kl_run": 0.022844314575195312,
+   "matched_top1_run": 0.9349951148033142,
+   "full_kl_ref": 0.023910854011774063,
+   "full_top1_ref": 0.9350268840789795
+  }
+ ],
+ "seconds": 4629.190858602524
+}

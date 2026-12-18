@@ -1,0 +1,44 @@
+{
+  "artifacts": {
+    "14": {
+      "allocated_gb": 13.99999999999933,
+      "freq_len": 16,
+      "roundtrip_verified": true,
+      "sha256": "856973a43c8dd32c4c6990f62a6a30a864d6e2c6fd69872febe1fb273056e65a",
+      "shard_file": "platonic_14g_manifest.rans",
+      "target_gb": 14.0
+    },
+    "20": {
+      "allocated_gb": 19.99999999999968,
+      "freq_len": 16,
+      "roundtrip_verified": true,
+      "sha256": "856973a43c8dd32c4c6990f62a6a30a864d6e2c6fd69872febe1fb273056e65a",
+      "shard_file": "platonic_20g_manifest.rans",
+      "target_gb": 20.0
+    },
+    "30": {
+      "allocated_gb": 30.12624411603031,
+      "freq_len": 16,
+      "roundtrip_verified": true,
+      "sha256": "856973a43c8dd32c4c6990f62a6a30a864d6e2c6fd69872febe1fb273056e65a",
+      "shard_file": "platonic_30g_manifest.rans",
+      "target_gb": 30.0
+    },
+    "34": {
+      "allocated_gb": 34.21297812480532,
+      "freq_len": 16,
+      "roundtrip_verified": true,
+      "sha256": "856973a43c8dd32c4c6990f62a6a30a864d6e2c6fd69872febe1fb273056e65a",
+      "shard_file": "platonic_34g_manifest.rans",
+      "target_gb": 34.0
+    },
+    "8": {
+      "allocated_gb": 8.000000000000227,
+      "freq_len": 16,
+      "roundtrip_verified": true,
+      "sha256": "856973a43c8dd32c4c6990f62a6a30a864d6e2c6fd69872febe1fb273056e65a",
+      "shard_file": "platonic_8g_manifest.rans",
+      "target_gb": 8.0
+    }
+  }
+}

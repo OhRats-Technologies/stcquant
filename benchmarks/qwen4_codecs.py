@@ -12,7 +12,7 @@ from stcquant.f2bp_codec import encode_reconstruct_f2bp_frac, largest_pow2_divis
 @torch.no_grad()
 def encode_routed_bank_any(W_cpu: torch.Tensor, rates_needed, device: torch.device):
     E, M, K = W_cpu.shape
-    b_rht = largest_pow2_divisor(K, cap=2048)
+    b_rht = largest_pow2_divisor(K)
     D_use = min(512, b_rht)
     out = {}
     if 0 in rates_needed:

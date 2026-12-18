@@ -109,11 +109,12 @@ def rel_mse(a, b):
 
 
 F2BP2 = ("f2bp", 2, None)  # F2BP rate-2 embedding of the d3_e2_h4 rescue trunk
+F2BP4 = ("f2bp", 4, None)  # all_f2bp4 trunk: 2.8 dB from ideal vs 6.2 dB for RTN int4 (qwen4_trunk4_codec_mse.json)
 
 
 def spec_bytes(sp, t):
-    if sp == F2BP2:
-        return f2bp_tensor_bytes(t.numel(), t.shape[0], 2)
+    if sp[0] == "f2bp":
+        return f2bp_tensor_bytes(t.numel(), t.shape[0], sp[1])
     return int_rot_tensor_bytes(t.numel(), t.shape[0], sp[0], sp[1])
 
 
@@ -134,6 +135,8 @@ def trunk_spec(prof, mk):
         return None if not is_eh and classify_dense(mk) in CRITICAL_DENSE else (8, 0, False)
     if prof == "all_int4_emb4":
         return (4, GROUP, True)
+    if prof == "all_f2bp4":
+        return F2BP4
     if prof == "prot_int4_emb4":
         return None if not is_eh and classify_dense(mk) in CRITICAL_DENSE else (4, GROUP, True)
     if prof == "d3_e2_h4":
@@ -164,6 +167,7 @@ def main():
     ap.add_argument("--attribute", action="store_true",
                     help="add one-component-ideal paths (routed, engram, trunk) per configuration")
     ap.add_argument("--out-name", default="qwen4_ideal_codec_ceiling.json")
+    ap.add_argument("--trunk-test", action="store_true", help="Rescue-4/6/8G with RTN int4 vs F2BP-4 trunk at equal bytes")
     ap.add_argument("--wall", action="store_true", help="every recipe on the Pareto wall (21 sizes, 2 to 62 GB)")
     ap.add_argument("--dry-run", action="store_true", help="print config sizes and exit")
     args = ap.parse_args()
@@ -197,7 +201,15 @@ def main():
 
     sv = {g: solve_pareto_plan(g, p_self, alpha_exp=0.5, name=f"Solver-{g}G") for g in (30.4, 34.4, 35.7, 51.4)}
     pl30, pl34 = sv[30.4], sv[34.4]
-    if args.wall:
+    if args.trunk_test:
+        tb = trunk_bytes
+        # Same total bytes per pair; the F2BP-4 trunk's saved bytes go to the routed plan.
+        configs = []
+        for g, e, rates in ((4.0, -4, (-4, -2, 1)), (6.0, -2, (-4, -2, 1, 2)), (8.0, -2, (-2, 1, 2, 3))):
+            for prof, tag in (("all_int4_emb4", ""), ("all_f2bp4", "-T4F")):
+                configs.append((f"Rescue-{g:.0f}G{tag}", build_rescue_plan(p_self, g * 1e9 - tb(prof) - eng_bytes(e), rates, 0.5),
+                                e, prof))
+    elif args.wall:
         tb = trunk_bytes
         k18 = np.full((NUM_LAYERS, NUM_EXPERTS), 16, dtype=np.int32)
         k18[18:29], k18[29:40] = 6, 5
@@ -279,14 +291,14 @@ def main():
             o = h.trunk_orig_cpu[mk]
             rr = 8.0 * spec_bytes(sp, o) / o.numel()
             out = torch.empty(o.shape, dtype=torch.bfloat16)
-            b_rht = largest_pow2_divisor(o.shape[1], cap=2048)
+            b_rht = largest_pow2_divisor(o.shape[1])
             # Rows are independent (groups and RHT act along columns); blocks bound GPU temporaries.
             for r0 in range(0, o.shape[0], 16384):
                 blk = o[r0:r0 + 16384].to(dev)
                 if codec != "actual":
                     q = ideal(blk, rr, stable_seed(mk, b, r0))
-                elif sp == F2BP2:
-                    q = encode_reconstruct_f2bp(blk, 2, b_rht=b_rht, D_c=min(512, b_rht), rot_mode="fresh",
+                elif sp[0] == "f2bp":
+                    q = encode_reconstruct_f2bp(blk, sp[1], b_rht=b_rht, D_c=min(512, b_rht), rot_mode="fresh",
                                                 joint_ls=True, balanced=True, alt_row_sign=True)
                 else:
                     q = quant_int_rot(blk, b, group_size=grp, rotate=rot)

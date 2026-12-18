@@ -77,3 +77,6 @@ import STCQuant.F2BP.BilinearBitplaneAttention
 import STCQuant.F2BP.SubBitRateDistortion
 import STCQuant.F2BP.RoutingCalibration
 import STCQuant.F2BP.IdealCodecCeiling
+import STCQuant.F2BP.UniversalCompressionWall
+import STCQuant.F2BP.HeuristicFreeWall
+import STCQuant.F2BP.LagrangianWall

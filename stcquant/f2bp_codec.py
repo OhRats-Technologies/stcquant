@@ -11,7 +11,7 @@ STCQuant/F2BPBreakthrough.lean:
   - Exact byte accounting and Lagrangian supporting-line allocation
 """
 import math
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -46,10 +46,11 @@ _RHT_SIGNS: Dict[Tuple[int, str, int], Tuple[torch.Tensor, torch.Tensor]] = {}
 _KERN_CACHE: Dict[Tuple[str, int], Tuple] = {}
 
 
-def largest_pow2_divisor(n: int, cap: int = 2048) -> int:
+def largest_pow2_divisor(n: int, cap: Optional[int] = None) -> int:
     b = n & -n
-    while b > cap:
-        b //= 2
+    if cap is not None:
+        while b > cap:
+            b //= 2
     return b
 
 
@@ -332,7 +333,7 @@ def encode_reconstruct_f2bp(
     """
     N, K = W.shape
     if b_rht <= 0:
-        b_rht = largest_pow2_divisor(K, cap=2048)
+        b_rht = largest_pow2_divisor(K)
     D_use = min(D_c, b_rht)
     plan = stage_plan_for_rate(rate_bits)
     if not plan:
@@ -426,10 +427,10 @@ def quant_int_rot(W: torch.Tensor, bits: int, group_size: int = 128, rotate: boo
         rec = rht_inv(yr, group_size, 0) if rotate else yr
         return rec.to(W.dtype)
     else:
-        y = rht_fwd(wf, largest_pow2_divisor(K, 2048), 0) if rotate else wf
+        y = rht_fwd(wf, largest_pow2_divisor(K), 0) if rotate else wf
         sc = (y.abs().amax(dim=-1, keepdim=True) / qmax).clamp_min(1e-12).to(torch.float16).float()
         yr = (y / sc).round().clamp(-qmax, qmax) * sc
-        rec = rht_inv(yr, largest_pow2_divisor(K, 2048), 0) if rotate else yr
+        rec = rht_inv(yr, largest_pow2_divisor(K), 0) if rotate else yr
         return rec.to(W.dtype)
 
 
@@ -636,7 +637,7 @@ def encode_reconstruct_f2bp_frac(
     import triton
     N, K = W.shape
     if b_rht <= 0:
-        b_rht = largest_pow2_divisor(K, cap=2048)
+        b_rht = largest_pow2_divisor(K)
     D_use = min(D_c, b_rht)
     assert D_use % m == 0 and K % D_use == 0
     C_chunks = K // D_use

@@ -38,7 +38,7 @@ physical analogies are hypotheses, never premises or evidence.
   `STCQuant/F2BP/Name.lean` and `STCQuant/Allocation/Name.lean`. Export new modules
   from `STCQuant.lean`. Before any Lean or paper commit run `lake build STCQuant`
   and `./scripts/verify_lean.sh` (includes the build, proof-gap scan and
-  recursive axiom audit of `STCQuant/**/*.lean`, currently 960 theorems). Zero
+  recursive axiom audit of `STCQuant/**/*.lean`, currently 991 theorems). Zero
   proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
   Use the main tree's cache, or share `.lake/packages` in a worktree. Never

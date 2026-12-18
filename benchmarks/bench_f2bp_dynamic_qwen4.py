@@ -226,19 +226,33 @@ class Qwen4StreamingHarness:
         self.engram_compact_chunk_ids = [
             torch.searchsorted(uniq_ids, nids).to(self.device) for nids in self.engram_chunk_ids
         ]
-        # Load only those U rows from the 128 shards
+        # Load only those U rows (use verified cache in eval_dir when present to avoid 40 GB FUSE reads)
         U = uniq_ids.numel()
-        engram_rows = torch.empty((U, ENGRAM_DIM), dtype=torch.bfloat16)
-        shard_ids = uniq_ids // ENGRAM_ROWS_PER_SHARD
-        local_rows = uniq_ids % ENGRAM_ROWS_PER_SHARD
-        for s_idx in range(ENGRAM_SHARDS):
-            mask = shard_ids == s_idx
-            if not mask.any():
-                continue
-            k = f"model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_{s_idx}.weight"
-            h = self._get_handle(self.weight_map[k])
-            t_sh = h.get_tensor(k)
-            engram_rows[mask] = t_sh[local_rows[mask]]
+        cache_eng = os.path.join(eval_dir, "engram_active_rows.pt") if eval_dir else ""
+        engram_rows = None
+        if cache_eng and os.path.isfile(cache_eng):
+            c_obj = torch.load(cache_eng, map_location="cpu", weights_only=False)
+            if isinstance(c_obj, dict) and "uniq_ids" in c_obj and torch.equal(c_obj["uniq_ids"], uniq_ids):
+                engram_rows = c_obj["rows"].to(torch.bfloat16)
+        if engram_rows is None:
+            engram_rows = torch.empty((U, ENGRAM_DIM), dtype=torch.bfloat16)
+            shard_ids = uniq_ids // ENGRAM_ROWS_PER_SHARD
+            local_rows = uniq_ids % ENGRAM_ROWS_PER_SHARD
+            for s_idx in range(ENGRAM_SHARDS):
+                mask = shard_ids == s_idx
+                if not mask.any():
+                    continue
+                k = f"model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_{s_idx}.weight"
+                h = self._get_handle(self.weight_map[k])
+                t_sh = h.get_tensor(k)
+                engram_rows[mask] = t_sh[local_rows[mask]]
+            if cache_eng:
+                try:
+                    tmp_e = cache_eng + ".tmp"
+                    torch.save({"uniq_ids": uniq_ids, "rows": engram_rows}, tmp_e)
+                    os.replace(tmp_e, cache_eng)
+                except OSError:
+                    pass
         self.engram_orig_cpu = engram_rows  # (U, 128) bf16
         self.engram_active_gpu = engram_rows.to(self.device)
         self._active_chunk_idx = 0

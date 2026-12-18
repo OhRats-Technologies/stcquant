@@ -1,0 +1,58 @@
+[harness] ready in 2.4s | trunk_vram=5.65GB | dense_linears=424 | active_engram_rows=49054 | other_unquant=58.6MB | vis+mtp=2.61GB
+[cfg] Rescue-4G            4.00 GB eng=-4 trunk=all_int4_emb4 hist={-4: 6563, -2: 1253, 1: 2424}
+[cfg] Rescue-4G-T4F        4.00 GB eng=-4 trunk=all_f2bp4 hist={-4: 6451, -2: 1241, 1: 2548}
+[cfg] Rescue-6G            6.00 GB eng=-2 trunk=all_int4_emb4 hist={-4: 4760, -2: 993, 1: 2543, 2: 1944}
+[cfg] Rescue-6G-T4F        6.00 GB eng=-2 trunk=all_f2bp4 hist={-4: 4686, -2: 1025, 1: 2533, 2: 1996}
+[cfg] Rescue-8G            8.00 GB eng=-2 trunk=all_int4_emb4 hist={-2: 3878, 1: 2049, 2: 3761, 3: 552}
+[cfg] Rescue-8G-T4F        8.00 GB eng=-2 trunk=all_f2bp4 hist={-2: 3879, 1: 1978, 2: 3809, 3: 574}
+[engram] r=-4 R_eff=0.250 relMSE actual=7.8896e-01 ideal=7.0748e-01
+[engram] r=-2 R_eff=0.500 relMSE actual=5.8838e-01 ideal=5.0026e-01
+[ckpt] start_layer=0/40
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[ceil] L 1/40 15s routed actual/ideal MSE gap: Rescue+0.50dB Rescue+0.51dB Rescue+0.58dB Rescue+0.58dB Rescue+0.78dB Rescue+0.77dB
+[ceil] L 2/40 31s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.44dB Rescue+0.49dB Rescue+0.49dB Rescue+0.69dB Rescue+0.69dB
+[ceil] L 3/40 47s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.45dB Rescue+0.50dB Rescue+0.50dB Rescue+0.71dB Rescue+0.71dB
+[ceil] L 4/40 65s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.44dB Rescue+0.44dB Rescue+0.64dB Rescue+0.64dB
+[ceil] L 5/40 81s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.45dB Rescue+0.49dB Rescue+0.49dB Rescue+0.69dB Rescue+0.69dB
+[ceil] L 6/40 97s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.44dB Rescue+0.48dB Rescue+0.48dB Rescue+0.71dB Rescue+0.71dB
+[ceil] L 7/40 113s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.43dB Rescue+0.47dB Rescue+0.47dB Rescue+0.70dB Rescue+0.70dB
+[ceil] L 8/40 130s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.47dB Rescue+0.47dB Rescue+0.67dB Rescue+0.66dB
+[ceil] L 9/40 147s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.47dB Rescue+0.47dB Rescue+0.70dB Rescue+0.70dB
+[ceil] L10/40 164s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.43dB Rescue+0.46dB Rescue+0.46dB Rescue+0.68dB Rescue+0.67dB
+[ceil] L11/40 180s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.44dB Rescue+0.44dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L12/40 196s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.47dB Rescue+0.47dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L13/40 213s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.47dB Rescue+0.47dB Rescue+0.67dB Rescue+0.67dB
+[ceil] L14/40 230s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.44dB Rescue+0.48dB Rescue+0.48dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L15/40 247s routed actual/ideal MSE gap: Rescue+0.49dB Rescue+0.50dB Rescue+0.56dB Rescue+0.57dB Rescue+0.75dB Rescue+0.75dB
+[ceil] L16/40 264s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.44dB Rescue+0.44dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L17/40 280s routed actual/ideal MSE gap: Rescue+0.41dB Rescue+0.42dB Rescue+0.45dB Rescue+0.45dB Rescue+0.67dB Rescue+0.67dB
+[ceil] L18/40 298s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.46dB Rescue+0.46dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L19/40 314s routed actual/ideal MSE gap: Rescue+0.46dB Rescue+0.46dB Rescue+0.50dB Rescue+0.50dB Rescue+0.70dB Rescue+0.69dB
+[ceil] L20/40 331s routed actual/ideal MSE gap: Rescue+0.40dB Rescue+0.40dB Rescue+0.42dB Rescue+0.42dB Rescue+0.63dB Rescue+0.63dB
+[ceil] L21/40 348s routed actual/ideal MSE gap: Rescue+0.40dB Rescue+0.41dB Rescue+0.42dB Rescue+0.42dB Rescue+0.65dB Rescue+0.65dB
+[ceil] L22/40 365s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.48dB Rescue+0.49dB Rescue+0.70dB Rescue+0.70dB
+[ceil] L23/40 381s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.43dB Rescue+0.47dB Rescue+0.48dB Rescue+0.69dB Rescue+0.69dB
+[ceil] L24/40 399s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.43dB Rescue+0.47dB Rescue+0.48dB Rescue+0.70dB Rescue+0.70dB
+[ceil] L25/40 416s routed actual/ideal MSE gap: Rescue+0.40dB Rescue+0.40dB Rescue+0.42dB Rescue+0.43dB Rescue+0.64dB Rescue+0.64dB
+[ceil] L26/40 434s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.43dB Rescue+0.48dB Rescue+0.48dB Rescue+0.69dB Rescue+0.69dB
+[ceil] L27/40 451s routed actual/ideal MSE gap: Rescue+0.46dB Rescue+0.46dB Rescue+0.50dB Rescue+0.50dB Rescue+0.71dB Rescue+0.71dB
+[ceil] L28/40 468s routed actual/ideal MSE gap: Rescue+0.41dB Rescue+0.41dB Rescue+0.46dB Rescue+0.46dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L29/40 484s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.46dB Rescue+0.46dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L30/40 501s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.49dB Rescue+0.49dB Rescue+0.71dB Rescue+0.71dB
+[ceil] L31/40 517s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.43dB Rescue+0.47dB Rescue+0.47dB Rescue+0.69dB Rescue+0.69dB
+[ceil] L32/40 534s routed actual/ideal MSE gap: Rescue+0.41dB Rescue+0.42dB Rescue+0.46dB Rescue+0.46dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L33/40 550s routed actual/ideal MSE gap: Rescue+0.41dB Rescue+0.42dB Rescue+0.46dB Rescue+0.46dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L34/40 567s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.42dB Rescue+0.45dB Rescue+0.45dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L35/40 583s routed actual/ideal MSE gap: Rescue+0.42dB Rescue+0.43dB Rescue+0.46dB Rescue+0.46dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L36/40 600s routed actual/ideal MSE gap: Rescue+0.43dB Rescue+0.44dB Rescue+0.46dB Rescue+0.46dB Rescue+0.68dB Rescue+0.68dB
+[ceil] L37/40 617s routed actual/ideal MSE gap: Rescue+0.40dB Rescue+0.41dB Rescue+0.45dB Rescue+0.45dB Rescue+0.67dB Rescue+0.67dB
+[ceil] L38/40 634s routed actual/ideal MSE gap: Rescue+0.40dB Rescue+0.41dB Rescue+0.44dB Rescue+0.45dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L39/40 651s routed actual/ideal MSE gap: Rescue+0.41dB Rescue+0.41dB Rescue+0.44dB Rescue+0.44dB Rescue+0.66dB Rescue+0.66dB
+[ceil] L40/40 668s routed actual/ideal MSE gap: Rescue+0.44dB Rescue+0.44dB Rescue+0.47dB Rescue+0.48dB Rescue+0.73dB Rescue+0.73dB
+  Rescue-4G            4.00G | vs in-run BF16: actual KL=2.53241 T1= 34.07% ideal KL=1.41423 T1= 51.56% dKL=-1.11818 CI[-1.23232, -1.00638] | vs stored ref: actual 2.53473 ideal 1.40964
+  Rescue-4G-T4F        4.00G | vs in-run BF16: actual KL=2.25590 T1= 39.49% ideal KL=1.43483 T1= 52.98% dKL=-0.82107 CI[-0.92404, -0.72835] | vs stored ref: actual 2.25531 ideal 1.43002
+  Rescue-6G            6.00G | vs in-run BF16: actual KL=0.69551 T1= 64.76% ideal KL=0.51888 T1= 70.04% dKL=-0.17663 CI[-0.21537, -0.13534] | vs stored ref: actual 0.69550 ideal 0.51803
+  Rescue-6G-T4F        6.00G | vs in-run BF16: actual KL=0.63603 T1= 67.89% ideal KL=0.52122 T1= 70.58% dKL=-0.11482 CI[-0.151, -0.07528] | vs stored ref: actual 0.63223 ideal 0.51610
+  Rescue-8G            8.00G | vs in-run BF16: actual KL=0.45867 T1= 70.48% ideal KL=0.31813 T1= 76.88% dKL=-0.14054 CI[-0.16412, -0.11705] | vs stored ref: actual 0.46203 ideal 0.31513
+  Rescue-8G-T4F        8.00G | vs in-run BF16: actual KL=0.38239 T1= 74.19% ideal KL=0.31714 T1= 77.27% dKL=-0.06525 CI[-0.09934, -0.03609] | vs stored ref: actual 0.37975 ideal 0.31130
+Wrote /home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_trunk4_test.json in 711s

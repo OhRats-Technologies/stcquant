@@ -44,7 +44,7 @@ from stcquant.pareto_solver import solve_pareto_plan
 def encode_progressive_routed_1to8(W_cpu: torch.Tensor, device: torch.device, needed_rates) -> Dict[int, torch.Tensor]:
     """Incrementally encode (256, M, K) BF16 tensor into requested rates in {1..8} + exact 16."""
     E, M, K = W_cpu.shape
-    b_rht = largest_pow2_divisor(K, cap=2048)
+    b_rht = largest_pow2_divisor(K)
     D_use = min(512, b_rht)
     need = set(int(r) for r in needed_rates if r != 16)
     max_r = max(need) if need else 0

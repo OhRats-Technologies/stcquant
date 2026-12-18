@@ -9,8 +9,8 @@ Read the relevant category before launching any sweep or kernel prototype.
 | Category | Entries | File |
 |---|---:|---|
 | KV Cache, Rotations, and Spectral Transforms | 12 | [docs/dead_ends/kv_and_transforms.md](dead_ends/kv_and_transforms.md) |
-| Trellis Encoders, Codebooks, and Bit-Plane Representations | 17 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
-| Rate Allocation Surrogates and Dense Weight Codes | 13 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
+| Trellis Encoders, Codebooks, and Bit-Plane Representations | 18 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
+| Rate Allocation Surrogates and Dense Weight Codes | 14 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
 | Decode Kernels, Speculative Branching, and lm_head Acceleration | 12 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
 
 ## How to Add a New Entry
@@ -94,3 +94,5 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 68 | [Scalar `__popc` and register XOR-sign-flip decoding for F2BP-KV attention](dead_ends/decode_kernels_and_lmhead.md#68-scalar-__popc-and-register-xor-sign-flip-decoding-for-f2bp-kv-attention) | `decode_kernels_and_lmhead` |
 | 69 | [Sweep-picked soft-boundary routing scale `rb_0.03` as an optimum and as a Top-1 lever on Solver-34G](dead_ends/trellis_and_codebooks.md#69-sweep-picked-soft-boundary-routing-scale-rb_003-as-an-optimum-and-as-a-top-1-lever-on-solver-34g) | `trellis_and_codebooks` |
 | 70 | [Linear error-energy recursion (`rho = 1`, isotropic transfer) as the online noise scale for calibrated routing](dead_ends/trellis_and_codebooks.md#70-linear-error-energy-recursion-rho--1-isotropic-transfer-as-the-online-noise-scale-for-calibrated-routing) | `trellis_and_codebooks` |
+| 71 | [Two or three fixed table passes for empirical-table ECTCQ, and hand-paired (delta, lam) rate tables](dead_ends/trellis_and_codebooks.md#71-two-or-three-fixed-table-passes-for-empirical-table-ectcq-and-hand-paired-delta-lam-rate-tables) | `trellis_and_codebooks` |
+| 72 | [Second-order Fisher sensitivities (isotropic noise probes) as allocation weights for top-k MoE](dead_ends/rate_allocation_and_dense.md#72-second-order-fisher-sensitivities-isotropic-noise-probes-as-allocation-weights-for-top-k-moe) | `rate_allocation_and_dense` |

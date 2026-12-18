@@ -331,7 +331,7 @@ New code (all uncommitted): `scripts/dsv41_phase_eval.py` (quality, oracle, spec
 `stcquant/dsv41_verify.py` (deferred-commit `T`-token verify), `scripts/run_dsv41_stc2_swar.py`
 (`dspark=True` loads `mtp.*` stages and serves their experts from the same arena),
 `scripts/dsv41_stc1_quality.py`, `scripts/dsv41_stc1_decode_check.py`. `STCQuant/DSparkBlockVerify.lean`
-is imported in `STCQuant.lean`; `lake build STCQuant` and `./scripts/verify_lean.sh` pass (960 theorems).
+is imported in `STCQuant.lean`; `lake build STCQuant` and `./scripts/verify_lean.sh` pass (991 theorems).
 
 ## Guardrails and Runtime Structure
 
