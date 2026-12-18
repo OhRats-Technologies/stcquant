@@ -100,12 +100,12 @@ def summarize(units: Units, plan: Dict) -> Dict:
 from stcquant.platonic_pack import pack_rht_ectcq, unpack_rht_ectcq
 
 
-def upload_with_retry(api: HfApi, local_path: str, repo_path: str, repo_id: str, msg: str, retries: int = 5):
+def upload_folder_with_retry(api: HfApi, folder_path: str, path_in_repo: str, repo_id: str, msg: str, retries: int = 8):
     for attempt in range(retries):
         try:
-            api.upload_file(
-                path_or_fileobj=local_path,
-                path_in_repo=repo_path,
+            api.upload_folder(
+                folder_path=folder_path,
+                path_in_repo=path_in_repo,
                 repo_id=repo_id,
                 repo_type="model",
                 commit_message=msg,
@@ -114,8 +114,9 @@ def upload_with_retry(api: HfApi, local_path: str, repo_path: str, repo_id: str,
         except Exception as e:
             if attempt + 1 >= retries:
                 raise
-            wait = 5 * (attempt + 1)
-            print(f"[upload retry {attempt+1}/{retries}] {repo_path}: {e} (sleep {wait}s)", flush=True)
+            is_429 = "429" in str(e) or "Too Many Requests" in str(e)
+            wait = 120 * (attempt + 1) if is_429 else 10 * (attempt + 1)
+            print(f"[upload_folder retry {attempt+1}/{retries}] {path_in_repo}: {e} (sleep {wait}s)", flush=True)
             time.sleep(wait)
 
 
@@ -175,6 +176,7 @@ def main():
     ap.add_argument("--mm-iters", type=int, default=4)
     ap.add_argument("--em-passes", type=int, default=8)
     ap.add_argument("--out-dir", default="/tmp/platonic_pack_out")
+    ap.add_argument("--upload-every", type=int, default=12)
     args = ap.parse_args()
 
     subdir = args.subdir or f"platonic-{args.target_gb:g}g"
@@ -219,13 +221,31 @@ def main():
             handles[sh] = safe_open(os.path.join(args.model_dir, sh), framework="pt", device="cpu")
         return handles[sh].get_tensor(key)
 
+    batch_dir = os.path.join(args.out_dir, "batch")
+    os.makedirs(batch_dir, exist_ok=True)
+    pending_files = []
+
+    def flush_batch(force: bool = False):
+        if not pending_files:
+            return
+        if not force and len(pending_files) < args.upload_every:
+            return
+        names = list(pending_files)
+        msg = f"Add {subdir}: {len(names)} shards ({names[0]}..{names[-1]})"
+        upload_folder_with_retry(api, batch_dir, subdir, args.repo_id, msg)
+        for fn in names:
+            p = os.path.join(batch_dir, fn)
+            if os.path.exists(p):
+                os.remove(p)
+        pending_files.clear()
+        print(f"  [hub commit] flushed {len(names)} files to {subdir}", flush=True)
+
     def emit_shard(fname: str, tensors: Dict[str, torch.Tensor]):
-        repo_path = f"{subdir}/{fname}"
-        local_path = os.path.join(args.out_dir, fname)
+        local_path = os.path.join(batch_dir, fname)
         save_file(tensors, local_path)
         sz = os.path.getsize(local_path)
-        upload_with_retry(api, local_path, repo_path, args.repo_id, f"Add {repo_path} ({sz/1e6:.1f} MB)")
-        os.remove(local_path)
+        pending_files.append(fname)
+        flush_batch(force=False)
         return sz
 
     shard_sizes: Dict[str, int] = {}
@@ -317,11 +337,11 @@ def main():
         del out; gc.collect(); torch.cuda.empty_cache()
         print(f"  [engram {g:02d}/15] uploaded {sz/1e6:.1f} MB in {time.time()-tE:.1f}s", flush=True)
 
-    # 4. Upload manifest
-    manifest_path = os.path.join(args.out_dir, "platonic_manifest.json")
+    # 4. Write water_manifest.json and flush remaining shards in one final Hub commit
+    manifest_path = os.path.join(batch_dir, "water_manifest.json")
     json.dump(
         {
-            "format": "platonic-ectcq-nu8-rans-v1",
+            "format": "water-ectcq-nu8-rans-v1",
             "target_gb": args.target_gb,
             "predicted_gb": plan["pred_bytes"] / 1e9,
             "mu": mu,
@@ -335,8 +355,8 @@ def main():
         open(manifest_path, "w"),
         indent=2,
     )
-    upload_with_retry(api, manifest_path, f"{subdir}/platonic_manifest.json", args.repo_id,
-                      f"Add {subdir}/platonic_manifest.json")
+    pending_files.append("water_manifest.json")
+    flush_batch(force=True)
     print(f"[DONE] {subdir} finished in {time.time()-t0:.1f}s", flush=True)
 
 
