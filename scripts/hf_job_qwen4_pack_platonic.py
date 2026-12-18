@@ -33,15 +33,70 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 REPO = os.environ.get("PLATONIC_REPO", "/repo")
+if os.path.isdir(REPO):
+    os.chdir(REPO)
 sys.path.insert(0, REPO)
 
-from benchmarks.run_qwen4_platonic_wall import load_units, summarize
 from stcquant.lagrangian_plan import (
     CHOICES,
+    Units,
     load_probit_flip_model,
     solve_probit_mm,
     subtract_frozen_floor,
 )
+
+
+def load_units(stats_path: str, sens_path: str, packed_json: str) -> Units:
+    st = np.load(stats_path)
+    sens = json.load(open(sens_path))
+    su = sens["units"]
+    exp_path = sens["experts_npz"]
+    if not os.path.exists(exp_path):
+        cand = os.path.join(os.path.dirname(sens_path), os.path.basename(exp_path))
+        if os.path.exists(cand):
+            exp_path = cand
+    w_exp = np.load(exp_path)["w_expert"]
+    pk = json.load(open(packed_json))["pack"]
+    eng_bpw, routed_bpw, trunk_bpw = pk["category_bits_per_weight"]
+    names, kinds = st["names"], st["kinds"]
+    w = np.zeros(len(names))
+    ll = np.zeros(len(names))
+    for i, (n, k) in enumerate(zip(names, kinds)):
+        k = str(k)
+        if k.startswith("expert."):
+            _, L, e = k.split(".")
+            w[i], ll[i] = w_exp[int(L), int(e)], routed_bpw
+        elif k == "engram":
+            w[i], ll[i] = su["engram"]["w_per_weight"], eng_bpw
+        elif k == "head":
+            w[i], ll[i] = su["embed" if str(n) == "model.embed_tokens.weight" else "lm_head"]["w_per_weight"], trunk_bpw
+        else:
+            w[i], ll[i] = su[k]["w_per_weight"], trunk_bpw
+    numel = st["rows"].astype(np.float64) * st["cols"].astype(np.float64)
+    return Units(names=names, kinds=kinds, numel=numel, mean_sq=st["mean_sq"], quantiles=st["quantiles"],
+                 w=w, lossless_bpw=ll)
+
+
+def summarize(units: Units, plan: Dict) -> Dict:
+    out = {}
+    groups = {
+        "trunk": np.array([str(k).startswith("trunk.") or str(k) in ("head", "head_dense") for k in units.kinds]),
+        "routed": np.array([str(k).startswith("expert.") for k in units.kinds]),
+        "engram": np.array([str(k) == "engram" for k in units.kinds]),
+    }
+    for g, m in groups.items():
+        out[g] = {
+            "bpw": float(plan["bits"][m].sum() / units.numel[m].sum()),
+            **{c: int((plan["choice"][m] == j).sum()) for j, c in enumerate(CHOICES)},
+        }
+    em = groups["routed"]
+    ek = units.kinds[em]
+    zero = plan["choice"][em] == 0
+    per_expert: Dict[str, int] = {}
+    for k, z in zip(ek, zero):
+        per_expert[str(k)] = per_expert.get(str(k), 0) + int(z)
+    out["pruned_experts"] = sum(1 for v in per_expert.values() if v == 2)
+    return out
 from stcquant.platonic_pack import pack_rht_ectcq, unpack_rht_ectcq
 
 
