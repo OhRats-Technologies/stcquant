@@ -122,7 +122,7 @@ def main():
         ax1.plot(*zip(*uns_kl), color=t["s2"], lw=2.1, marker="s", ms=6, mec=t["bg"], mew=1.4, zorder=3,
                  label="Unsloth UD GGUF (matched)")
         ax1.plot(*zip(*plat_kl), color=t["s1"], lw=2.5, marker="o", ms=6.5, mec=t["bg"], mew=1.4, zorder=4,
-                 label="Water Quants (OhRat, fully open)")
+                 label="Water Quants")
 
         ax1.set_yscale("log")
         ax1.set_ylim(0.019, 0.28)
@@ -154,7 +154,7 @@ def main():
         ax2.plot(*zip(*uns_t1), color=t["s2"], lw=2.1, marker="s", ms=6, mec=t["bg"], mew=1.4, zorder=3,
                  label="Unsloth UD GGUF (matched)")
         ax2.plot(*zip(*plat_t1), color=t["s1"], lw=2.5, marker="o", ms=6.5, mec=t["bg"], mew=1.4, zorder=4,
-                 label="Water Quants (OhRat, fully open)")
+                 label="Water Quants")
 
         ax2.set_ylim(79.5, 95.0)
         ax2.set_ylabel("Top-1 agreement with BF16 (%)", labelpad=6)
@@ -198,7 +198,7 @@ def main():
         ax.plot(*zip(*u_ex), color=t["s2"], lw=2.0, ls="--", marker="s", ms=6, mec=t["bg"], mew=1.4, zorder=3,
                 label="Unsloth UD GGUF (matched)")
         ax.plot(*zip(*w_ex), color=t["s1"], lw=2.5, marker="o", ms=6.5, mec=t["bg"], mew=1.4, zorder=4,
-                label="Water Quants (OhRat, fully open)")
+                label="Water Quants")
 
         ex_water_offsets = {
             0: (7, 4), 1: (7, 4), 2: (7, 4), 3: (7, 4),
