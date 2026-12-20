@@ -37,7 +37,7 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, Dynami
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
-from water.trellis2d import Trellis2DLinear, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16, load_trellis2d_into_model
+from water.trellis2d import Trellis2DLinear, fused_qkv_norm_rope_kv_bf16, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16, load_trellis2d_into_model
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -211,26 +211,35 @@ class MuseTextCausalLM(nn.Module):
             hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
 
             attn = layer.self_attn
-            if hasattr(attn, "qkvg_proj"):
+            if hasattr(attn, "qkvg_proj") and B == 1 and self.head_dim == 128:
                 qkvg = attn.qkvg_proj(hn)
-                q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
-                q = q_raw.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-                k = k_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                v = v_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                qk_w = getattr(attn.qk_norm, "weight", None)
+                qk_eps = float(getattr(attn.qk_norm, "variance_epsilon", getattr(attn.qk_norm, "eps", 1e-6)))
+                q = fused_qkv_norm_rope_kv_bf16(
+                    qkvg, qk_w, cos, sin, kv.k[i], kv.v[i],
+                    self.num_heads, self.num_kv_heads,
+                    bool(self.layer_rope_theta[i]), float(attn.qk_scale_factor),
+                    eps=qk_eps, pos0=pos0,
+                )
+                gate_raw = qkvg[:, :, -attn.qkvg_splits[-1] :]
             else:
-                q = attn.q_proj(hn).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-                k = attn.k_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                v = attn.v_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                gate_raw = None
-
-            q = attn.qk_norm(q) * attn.qk_scale_factor
-            k = attn.qk_norm(k)
-
-            if self.layer_rope_theta[i]:
-                q, k = _apply_rope(q, k, cos, sin)
-
-            kv.k[i][:, :, pos0:pos1, :] = k
-            kv.v[i][:, :, pos0:pos1, :] = v
+                if hasattr(attn, "qkvg_proj"):
+                    qkvg = attn.qkvg_proj(hn)
+                    q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
+                    q = q_raw.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                    k = k_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                    v = v_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                else:
+                    q = attn.q_proj(hn).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                    k = attn.k_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                    v = attn.v_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                    gate_raw = None
+                q = attn.qk_norm(q) * attn.qk_scale_factor
+                k = attn.qk_norm(k)
+                if self.layer_rope_theta[i]:
+                    q, k = _apply_rope(q, k, cos, sin)
+                kv.k[i][:, :, pos0:pos1, :] = k
+                kv.v[i][:, :, pos0:pos1, :] = v
 
             if self.layer_types[i] == "sliding_attention":
                 k_all = kv.k[i][:, :, sw_start:pos1, :]
@@ -266,7 +275,7 @@ class MuseTextCausalLM(nn.Module):
             residual = h
             hn = fused_rmsnorm_bf16(h, layer.pre_feedforward_layernorm._fused_w, layer.pre_feedforward_layernorm._fused_eps)
             if hasattr(layer.mlp, "gu_proj"):
-                gu = layer.mlp.gu_proj(hn)
+                gu = layer.mlp.gu_proj(hn, return_fp16_prefill=True)
                 mlp_out = layer.mlp.down_proj(fused_silu_mul_bf16(gu))
             else:
                 mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
@@ -321,23 +330,35 @@ class MuseTextCausalLM(nn.Module):
                     residual = h
                     hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
                     attn = layer.self_attn
-                    if hasattr(attn, "qkvg_proj"):
+                    if hasattr(attn, "qkvg_proj") and self.head_dim == 128:
                         qkvg = attn.qkvg_proj(hn)
-                        q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
-                        q = q_raw.view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
-                        k = k_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                        v = v_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                        qk_w = getattr(attn.qk_norm, "weight", None)
+                        qk_eps = float(getattr(attn.qk_norm, "variance_epsilon", getattr(attn.qk_norm, "eps", 1e-6)))
+                        q = fused_qkv_norm_rope_kv_bf16(
+                            qkvg, qk_w, cos, sin, kv.k[i], kv.v[i],
+                            self.num_heads, self.num_kv_heads,
+                            bool(self.layer_rope_theta[i]), float(attn.qk_scale_factor),
+                            eps=qk_eps, write_idx=self._g_write_idx,
+                        )
+                        gate_raw = qkvg[:, :, -attn.qkvg_splits[-1] :]
                     else:
-                        q = attn.q_proj(hn).view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
-                        k = attn.k_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                        v = attn.v_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                        gate_raw = None
-                    q = attn.qk_norm(q) * attn.qk_scale_factor
-                    k = attn.qk_norm(k)
-                    if self.layer_rope_theta[i]:
-                        q, k = _apply_rope(q, k, cos, sin)
-                    kv.k[i].index_copy_(2, self._g_write_idx, k)
-                    kv.v[i].index_copy_(2, self._g_write_idx, v)
+                        if hasattr(attn, "qkvg_proj"):
+                            qkvg = attn.qkvg_proj(hn)
+                            q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
+                            q = q_raw.view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
+                            k = k_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                            v = v_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                        else:
+                            q = attn.q_proj(hn).view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
+                            k = attn.k_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                            v = attn.v_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                            gate_raw = None
+                        q = attn.qk_norm(q) * attn.qk_scale_factor
+                        k = attn.qk_norm(k)
+                        if self.layer_rope_theta[i]:
+                            q, k = _apply_rope(q, k, cos, sin)
+                        kv.k[i].index_copy_(2, self._g_write_idx, k)
+                        kv.v[i].index_copy_(2, self._g_write_idx, v)
                     amask = ms if self.layer_types[i] == "sliding_attention" else mf
                     attn_out = F.scaled_dot_product_attention(
                         q, kv.k[i][:, :, :m_lim, :], kv.v[i][:, :, :m_lim, :],

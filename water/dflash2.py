@@ -379,11 +379,23 @@ class DFlash2DraftModel(nn.Module):
         dtype = target_hidden_concat.dtype
         self._ensure_buffers(dev, dtype)
 
+        if getattr(self, "_ingest_graph", None) is not None and L_new <= 8:
+            self._g_ing_h[:, :L_new, :].copy_(target_hidden_concat)
+            pos_real = torch.arange(self._ctx_len, self._ctx_len + L_new, device=dev, dtype=torch.long)
+            self._g_ing_pos[:L_new].copy_(pos_real)
+            self._g_ing_slots[:L_new].copy_(pos_real % self._buf_cap)
+            if L_new < 8:
+                dummy_slot = (self._ctx_len + L_new) % self._buf_cap
+                self._g_ing_pos[L_new:].fill_(self._ctx_len + L_new)
+                self._g_ing_slots[L_new:].fill_(dummy_slot)
+            self._ingest_graph.replay()
+            self._ctx_len += L_new
+            return
+
         ctx = self.hidden_norm(self.fc(target_hidden_concat))
         pos = torch.arange(self._ctx_len, self._ctx_len + L_new, device=dev, dtype=torch.long)
         cos, sin = self.rotary_emb(pos, ctx.dtype)
 
-        # Ring-write into static buffer [0 .. _buf_cap - 1]
         slots = (pos % self._buf_cap)
         for i, layer in enumerate(self.layers):
             k_new, v_new = layer.self_attn.project_context_kv(ctx, cos, sin)
@@ -431,6 +443,34 @@ class DFlash2DraftModel(nn.Module):
             self._g_top3 = _body()
         torch.cuda.synchronize(device)
         self._graph = g
+
+        # Capture B=8 ingest_target_features CUDA Graph (covers 95%+ of speculative steps!)
+        fc_in = self.fc.K if hasattr(self.fc, "K") else self.fc.in_features
+        self._g_ing_h = torch.zeros((1, 8, fc_in), device=device, dtype=dtype)
+        self._g_ing_pos = torch.arange(0, 8, device=device, dtype=torch.long)
+        self._g_ing_slots = torch.arange(0, 8, device=device, dtype=torch.long)
+
+        def _ingest_body():
+            ctx = self.hidden_norm(self.fc(self._g_ing_h))
+            cos_i, sin_i = self.rotary_emb(self._g_ing_pos, ctx.dtype)
+            for i, layer in enumerate(self.layers):
+                k_new, v_new = layer.self_attn.project_context_kv(ctx, cos_i, sin_i)
+                self._k_buf[i].index_copy_(2, self._g_ing_slots, k_new)
+                self._v_buf[i].index_copy_(2, self._g_ing_slots, v_new)
+
+        s_ing = torch.cuda.Stream(device=device)
+        s_ing.wait_stream(torch.cuda.current_stream(device))
+        with torch.cuda.stream(s_ing):
+            for _ in range(3):
+                _ingest_body()
+        torch.cuda.current_stream(device).wait_stream(s_ing)
+        torch.cuda.synchronize(device)
+
+        g_ing = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g_ing):
+            _ingest_body()
+        torch.cuda.synchronize(device)
+        self._ingest_graph = g_ing
 
     @torch.no_grad()
     def draft_block(

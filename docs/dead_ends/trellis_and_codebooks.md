@@ -331,3 +331,9 @@ Measured on RTX 3090 (`sm_86`) across all 26.51B linear weights of `Muse-Glimmer
 Disposition: rejected in favor of a single unified **2D Bitshift-Trellis LUT** (`s_cb[256]` `1 KB` at `2.0 bpw`,
 `s_cb[1024]` `4 KB` at `2.5` and `3.0 bpw`: `0.08551 / 0.04394 / 0.02424` $\mathcal{N}(0,1)$ MSE,
 `19.94 to 23.15 ms` full 30B linear pass on RTX 3090, `~2.5 ms` for the 5-layer DFlash-2 drafter).
+
+### 77. Two-stage residual 2.0+2.0 bpw Trellis2D vs single-stage byte-aligned 4.0 bpw (`S=4, Br=256`)
+
+**Hypothesis:** Reusing the existing `2.0 bpw` (`1 KB` SMEM) 2D trellis codebook in two residual stages would provide a cheap `4.0 bpw` tier without a larger shared-memory LUT.
+
+**Result:** On $\mathcal{N}(0, 1)$, 2-stage residual `2.0 + 2.0` scored MSE `0.00844` (`+3.34 dB` above Shannon, `2x` LDS lookups per half2), whereas single-stage byte-aligned `4.0 bpw` (`S = 4, Br = 256`, `4 KB` `s_cb[1024]`) scored MSE `0.00760` (`+2.89 dB`, `1.52x` better than scalar uniform `4.0 bpw`) and runs at `700 GB/s` (`0.190 ms` on `39936 x 6656` fused `Gate + Up`) with zero cross-word bit-unpacking.

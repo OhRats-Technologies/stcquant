@@ -1390,3 +1390,114 @@ extern "C" __global__ void sigmoid_mul_bf16(
     r.y = af.y / (1.0f + expf(-gf.y));
     y2[idx] = __float22bfloat162_rn(r);
 }
+
+
+// ===========================================================================
+// BREAKTHROUGH 1: FUSED QKV-SPLIT + QK-RMSNORM + SCALE + ROPE + KV-SCATTER
+// Replaces ~25 PyTorch ops/layer with ONE kernel for BOTH prefill and decode!
+// Grid: L * (H_q + H_kv) blocks, 128 threads (1 thread per head_dim element d in 0..127).
+// ===========================================================================
+extern "C" __global__ void qkv_norm_rope_kv_bf16(
+    const __nv_bfloat16* __restrict__ qkvg,     // (L, qkvg_stride) where [Q(H_q*128) | K(H_kv*128) | V(H_kv*128) | ...]
+    const __nv_bfloat16* __restrict__ qk_w,     // (128,) or nullptr (for MuseGlimmerRMSNorm with_scale=False -> nullptr)
+    const __nv_bfloat16* __restrict__ cos_t,    // (L, 128)
+    const __nv_bfloat16* __restrict__ sin_t,    // (L, 128)
+    const long long* __restrict__ write_idx,      // (L,) KV cache slot index per token, or nullptr (uses pos0 + t)
+    __nv_bfloat16* __restrict__ Q_out,          // (H_q, L, 128)
+    __nv_bfloat16* __restrict__ K_cache,        // (H_kv, M_SEQ, 128)
+    __nv_bfloat16* __restrict__ V_cache,        // (H_kv, M_SEQ, 128)
+    int L, int H_q, int H_kv, int qkvg_stride, int M_SEQ, int pos0,
+    int do_rope, float qk_scale, float eps
+) {
+    int n_tot_h = H_q + H_kv;
+    int bid = blockIdx.x;
+    int t = bid / n_tot_h;
+    int h = bid - t * n_tot_h;
+    if (t >= L) return;
+
+    int d = threadIdx.x;  // 0..127
+    int warp_id = d >> 5;
+    int lane = d & 31;
+    __shared__ float s_warp[4];
+    __shared__ float s_val[128];
+
+    const __nv_bfloat16* row = qkvg + (size_t)t * (size_t)qkvg_stride;
+
+    if (h < H_q) {
+        // Query head h
+        float x = __bfloat162float(row[(size_t)h * 128u + d]);
+        float sq = x * x;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, off);
+        if (lane == 0) s_warp[warp_id] = sq;
+        __syncthreads();
+        float mean_sq = (s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3]) * (1.0f / 128.0f);
+        float inv_rms = rsqrtf(mean_sq + eps);
+        float v = x * inv_rms;
+        if (qk_w != nullptr) v *= __bfloat162float(qk_w[d]);
+        v *= qk_scale;
+
+        if (do_rope) {
+            s_val[d] = v;
+            __syncthreads();
+            float c = __bfloat162float(cos_t[(size_t)t * 128u + d]);
+            float s = __bfloat162float(sin_t[(size_t)t * 128u + d]);
+            float rot = (d < 64) ? -s_val[d + 64] : s_val[d - 64];
+            v = v * c + rot * s;
+        }
+        Q_out[((size_t)h * (size_t)L + (size_t)t) * 128u + d] = __float2bfloat16(v);
+    } else {
+        // KV head kv_h = h - H_q: normalize + RoPE K, and scatter BOTH K and V into cache!
+        int kv_h = h - H_q;
+        int dst_slot = (write_idx != nullptr) ? (int)write_idx[t] : (pos0 + t);
+        size_t kv_off = ((size_t)kv_h * (size_t)M_SEQ + (size_t)dst_slot) * 128u + d;
+
+        float x = __bfloat162float(row[((size_t)H_q + (size_t)kv_h) * 128u + d]);
+        float sq = x * x;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, off);
+        if (lane == 0) s_warp[warp_id] = sq;
+        __syncthreads();
+        float mean_sq = (s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3]) * (1.0f / 128.0f);
+        float inv_rms = rsqrtf(mean_sq + eps);
+        float v = x * inv_rms;
+        if (qk_w != nullptr) v *= __bfloat162float(qk_w[d]);
+
+        if (do_rope) {
+            s_val[d] = v;
+            __syncthreads();
+            float c = __bfloat162float(cos_t[(size_t)t * 128u + d]);
+            float s = __bfloat162float(sin_t[(size_t)t * 128u + d]);
+            float rot = (d < 64) ? -s_val[d + 64] : s_val[d - 64];
+            v = v * c + rot * s;
+        }
+        K_cache[kv_off] = __float2bfloat16(v);
+        // Copy V directly in the same block (zero extra launch!)
+        V_cache[kv_off] = row[((size_t)H_q + (size_t)H_kv + (size_t)kv_h) * 128u + d];
+    }
+}
+
+// ===========================================================================
+// BREAKTHROUGH 2: ZERO-COPY PREFILL FP16 -> BF16 FUSED SILU*MUL
+// Reads cuBLAS FP16 output of gu_proj directly without an intermediate FP16->BF16 pass!
+// ===========================================================================
+extern "C" __global__ void silu_mul_fp16_to_bf16(
+    const __half* __restrict__ GU,  // (B, 2*H) contiguous FP16 [gate | up]
+    __nv_bfloat16* __restrict__ Y,  // (B, H) BF16
+    int B, int H
+) {
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    size_t H2 = (size_t)(H >> 1);
+    size_t tot2 = (size_t)B * H2;
+    if (idx >= tot2) return;
+    size_t b = idx / H2;
+    size_t j = idx - b * H2;
+    const __half2* gu2 = reinterpret_cast<const __half2*>(GU + b * (size_t)(2 * H));
+    __nv_bfloat162* y2 = reinterpret_cast<__nv_bfloat162*>(Y + b * (size_t)H);
+    float2 g = __half22float2(gu2[j]);
+    float2 u = __half22float2(gu2[j + H2]);
+    float2 r;
+    r.x = (g.x / (1.0f + expf(-g.x))) * u.x;
+    r.y = (g.y / (1.0f + expf(-g.y))) * u.y;
+    y2[j] = __float22bfloat162_rn(r);
+}

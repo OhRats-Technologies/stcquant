@@ -173,6 +173,21 @@ extern "C" void water_sigmoid_mul_bf16(
     void* args[5] = {&a, &g, &y, &B, &D};
     g_launch((CUfunction)fn, grid, 1, 1, 256, 1, 1, 0, (CUstream)stream, args, nullptr);
 }
+
+extern "C" void water_qkv_norm_rope_kv_bf16(
+    void* fn, uint64_t qkvg, uint64_t qk_w, uint64_t cos_t, uint64_t sin_t, uint64_t widx,
+    uint64_t q_out, uint64_t k_cache, uint64_t v_cache,
+    int L, int H_q, int H_kv, int qkvg_stride, int M_SEQ, int pos0,
+    int do_rope, float qk_scale, float eps, void* stream
+) {
+    ensure_cuda_syms();
+    unsigned grid = (unsigned)(L * (H_q + H_kv));
+    void* args[17] = {
+        &qkvg, &qk_w, &cos_t, &sin_t, &widx, &q_out, &k_cache, &v_cache,
+        &L, &H_q, &H_kv, &qkvg_stride, &M_SEQ, &pos0, &do_rope, &qk_scale, &eps
+    };
+    g_launch((CUfunction)fn, grid, 1, 1, 128, 1, 1, 0, (CUstream)stream, args, nullptr);
+}
 """
 
 def _get_dispatch_lib():
@@ -182,8 +197,10 @@ def _get_dispatch_lib():
     import subprocess, tempfile
     cache_dir = os.path.join(tempfile.gettempdir(), "water_trellis2d_cache")
     os.makedirs(cache_dir, exist_ok=True)
-    cpp_path = os.path.join(cache_dir, "trellis2d_dispatch.cpp")
-    so_path = os.path.join(cache_dir, "libtrellis2d_dispatch_v3.so")
+    import hashlib
+    h8 = hashlib.sha256(_DISPATCH_CPP.encode()).hexdigest()[:8]
+    cpp_path = os.path.join(cache_dir, f"water_dispatch_{h8}.cpp")
+    so_path = os.path.join(cache_dir, f"libwater_dispatch_{h8}.so")
     if not os.path.isfile(so_path):
         with open(cpp_path, "w") as f:
             f.write(_DISPATCH_CPP)
@@ -213,6 +230,14 @@ def _get_dispatch_lib():
         ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
     ]
     lib.water_sigmoid_mul_bf16.restype = None
+    lib.water_qkv_norm_rope_kv_bf16.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
+    ]
+    lib.water_qkv_norm_rope_kv_bf16.restype = None
     _DISPATCH_LIB = lib
     return lib
 
@@ -284,7 +309,7 @@ def _get_cuda_fns():
         "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
         "rht_pre_gemm_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
-        "rmsnorm_bf16", "silu_mul_bf16", "sigmoid_mul_bf16",
+        "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16",
     ):
         e, fn = driver.cuModuleGetFunction(mod, name.encode())
         assert e == driver.CUresult.CUDA_SUCCESS, name
@@ -805,7 +830,7 @@ class Trellis2DLinear(nn.Module):
             off += n_act
         return y_all
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, return_fp16_prefill: bool = False) -> torch.Tensor:
         orig_shape = x.shape
         x2 = x.reshape(-1, self.K)
         if self.mode == 0:
@@ -863,7 +888,9 @@ class Trellis2DLinear(nn.Module):
                 ptrs_deq = (ctypes.c_void_p * len(args_deq))(*[ctypes.addressof(a) for a in args_deq])
                 driver.cuLaunchKernel(self._fn_deq, self._deq_blocks, 1, 1, 128, 1, 1, 0, stream, ptrs_deq, 0)
 
-                y = torch.nn.functional.linear(xp_buf, w_fp16).to(self.dtype)
+                y = torch.nn.functional.linear(xp_buf, w_fp16)
+                if not return_fp16_prefill:
+                    y = y.to(self.dtype)
                 return y.view(*orig_shape[:-1], self.N)
             xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
@@ -1121,7 +1148,7 @@ def fused_rmsnorm_bf16(
 
 
 def fused_silu_mul_bf16(gu: torch.Tensor) -> torch.Tensor:
-    """Single-pass fused silu(gu[..., :H]) * gu[..., H:] directly on contiguous (..., 2*H) BF16."""
+    """Single-pass fused silu(gu[..., :H]) * gu[..., H:] on contiguous (..., 2*H) BF16 or FP16 -> BF16."""
     orig_shape = gu.shape
     H = orig_shape[-1] // 2
     guc = gu.contiguous()
@@ -1129,9 +1156,46 @@ def fused_silu_mul_bf16(gu: torch.Tensor) -> torch.Tensor:
     out = torch.empty((*orig_shape[:-1], H), device=guc.device, dtype=torch.bfloat16)
     fns = _get_cuda_fns()
     lib = _get_dispatch_lib()
+    fn_key = "silu_mul_fp16_to_bf16" if guc.dtype == torch.float16 else "silu_mul_bf16"
     stream = torch.cuda.current_stream(guc.device).cuda_stream
-    lib.water_silu_mul_bf16(int(fns["silu_mul_bf16"]), guc.data_ptr(), out.data_ptr(), B, H, stream)
+    lib.water_silu_mul_bf16(int(fns[fn_key]), guc.data_ptr(), out.data_ptr(), B, H, stream)
     return out
+
+
+def fused_qkv_norm_rope_kv_bf16(
+    qkvg: torch.Tensor,
+    qk_weight: Optional[torch.Tensor],
+    cos_t: torch.Tensor,
+    sin_t: torch.Tensor,
+    k_cache: torch.Tensor,
+    v_cache: torch.Tensor,
+    H_q: int,
+    H_kv: int,
+    do_rope: bool,
+    qk_scale: float,
+    eps: float = 1e-6,
+    pos0: int = 0,
+    write_idx: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Single-kernel QKV-split + QK-RMSNorm + scale + RoPE + KV-cache scatter -> Q (1, H_q, L, 128)."""
+    qkvgc = qkvg.contiguous()
+    L = qkvgc.shape[1]
+    qkvg_stride = qkvgc.shape[-1]
+    M_SEQ = k_cache.shape[2]
+    q_out = torch.empty((1, H_q, L, 128), device=qkvgc.device, dtype=torch.bfloat16)
+    w_p = qk_weight.contiguous().data_ptr() if qk_weight is not None else 0
+    wi_p = write_idx.contiguous().data_ptr() if write_idx is not None else 0
+    fns = _get_cuda_fns()
+    lib = _get_dispatch_lib()
+    stream = torch.cuda.current_stream(qkvgc.device).cuda_stream
+    lib.water_qkv_norm_rope_kv_bf16(
+        int(fns["qkv_norm_rope_kv_bf16"]),
+        qkvgc.data_ptr(), w_p, cos_t.contiguous().data_ptr(), sin_t.contiguous().data_ptr(), wi_p,
+        q_out.data_ptr(), k_cache.data_ptr(), v_cache.data_ptr(),
+        L, H_q, H_kv, qkvg_stride, M_SEQ, int(pos0),
+        1 if do_rope else 0, float(qk_scale), float(eps), stream,
+    )
+    return q_out
 
 
 def fused_sigmoid_mul_bf16(a: torch.Tensor, g: torch.Tensor) -> torch.Tensor:

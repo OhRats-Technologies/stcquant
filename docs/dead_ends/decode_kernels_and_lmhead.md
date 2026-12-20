@@ -244,3 +244,15 @@ Measured on RTX 3090 (`sm_86`, 8.9 TOPS non-dual-issue INT32) across all 26.51B 
 
 Disposition: keep ECTCQ + rANS for archival/storage checkpoints (best disk compression ratio),
 but reject variable-length serial rANS for real-time Tensor Core speculative inference.
+
+### 76. Scalar 128-thread GQA attention kernel (`gqa_attn_b16_bf16`) vs bucketed PyTorch SDPA (`M_SEQ = 512, 2048`)
+
+**Hypothesis:** Replacing masked PyTorch SDPA (`6.79 ms` across 52 layers at `M_SEQ = 2048`) with a custom 128-thread-per-(head, query) CUDA kernel reading only `0..seq_len` would cut verify attention time.
+
+**Result:** Measured `0.348 ms/layer` (`18.08 ms` across 52 layers at `pos0 = 256`) because each query token reloads the KV cache without Tensor Core QK tiling. Bucketed PyTorch SDPA CUDA Graphs (`M_SEQ = 512, 2048`) ran in `0.051 ms/layer` (`2.67 ms` across 52 layers at `M_SEQ = 512`), `6.8x` faster. Deleted `gqa_attn_b16_bf16`.
+
+### 78. DFlash-2 `CandidateSelector` over softcapped logits and 1D chain tail slots (`pos 10..15`)
+
+**Hypothesis:** Enabling `CandidateSelector` Viterbi reranking over DFlash-2 unary logits and verifying 15-token 1D chains would maximize acceptance length $	au$.
+
+**Result:** On Muse-Glimmer-1.5-30B, `project_logits` softcaps logits to `[-20, 20]` (top-16 spread `1.12`), which is swamped by `CandidateSelector` transition scores (spread `3.62`, std `0.90`), dropping $	au$ from `3.75` (unary argmax) to `2.68` (or `3.49` with raw `lm_head` logits). Separately, per-position survival profiling showed 1D chain slots `10..15` survive less than `5%` of steps (`0.0%` at slot 15). Replacing the dead tail with the `TREE16` topology inside the same `B = 16` verification batch (proved dominant in `Water/Speculative/ThroughputWall.lean`) lifted $	au$ from `3.79` to `4.12` (`4.74` on coding tasks) at identical `ms/step`, and freeing unused `candidate_selector` codebooks saved `207 MB` VRAM.
