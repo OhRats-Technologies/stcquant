@@ -1,25 +1,17 @@
-FROM python:3.14-alpine
+FROM golang:1.27.5-alpine AS builder
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    WATER_HOST=0.0.0.0 \
-    WATER_PORT=8080 \
-    WATER_HOME=/data
+WORKDIR /build
+COPY deploy/server/go.mod deploy/server/main.go ./
+RUN CGO_ENABLED=0 go build -o /app/stcquant-server .
 
+FROM alpine:3.25
 WORKDIR /app
-
-RUN addgroup -g 1000 appuser \
-    && adduser -D -u 1000 -G appuser appuser \
-    && mkdir -p /data \
-    && chown -R appuser:appuser /data
-
-COPY --chown=appuser:appuser . .
-
+RUN apk upgrade --no-cache \
+    && addgroup -g 1000 appuser && adduser -D -u 1000 -G appuser appuser
+COPY --from=builder /app/stcquant-server ./stcquant-server
+COPY site/ /srv/site/
+RUN chown -R appuser:appuser /app /srv/site
 USER appuser
-
+ENV SITE_DIR=/srv/site PORT=8080
 EXPOSE 8080
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
-
-CMD ["sh", "-c", "if [ -z \"${WATER_PASSWORD:-}\" ] && [ -n \"${SITE_PASSWORD:-}\" ]; then export WATER_PASSWORD=\"$SITE_PASSWORD\"; fi; exec python -m water_server"]
+CMD ["./stcquant-server"]
