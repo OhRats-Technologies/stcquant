@@ -1,0 +1,35 @@
+{
+ "pack": {
+  "path": "/home/fer/.cache/qwen4_hybrid_exact_bf16.pack",
+  "bytes": 49607222875,
+  "tensors": 590,
+  "chunks": 36082,
+  "weights": 37772001280,
+  "bits_per_weight": 10.506665507557665,
+  "category_weights": [
+   20480458752,
+   14495514624,
+   2796027904
+  ],
+  "category_encoded_chunk_bytes": [
+   26800982925,
+   19028240511,
+   3777664133
+  ],
+  "category_bits_per_weight": [
+   10.468899452,
+   10.501588114,
+   10.80865932
+  ],
+  "scan_seconds": 63.13,
+  "pack_seconds": 340.5,
+  "verify": {
+   "tensors": 590,
+   "weights": 37772001280,
+   "mismatches": 0,
+   "verified": true,
+   "seconds": 473.29
+  }
+ },
+ "other_unquant_bytes": 58649112
+}

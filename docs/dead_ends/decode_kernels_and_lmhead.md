@@ -228,3 +228,19 @@ DSpark does not reduce.
 ## 68. Scalar `__popc` and register XOR-sign-flip decoding for F2BP-KV attention
 * **Measured (`T = 8`, `N = 2048`, 10 layers, RTX 3090):** Scalar `__popc` bit-plane `Q @ K^T` (`1.941 ms`, `cos = 0.999597`) and register-only XOR-sign-flip decode (`1.938 ms`, `cos = 0.999993`) are `2.5x` slower than shared-memory `s_lut[64]` (`0.779 ms`) because Ampere scalar `POPC` throughput is 4x below FP32 FMA.
 * **Disposition:** Rejected in scalar form; bit-plane attention must target `mma.sync.aligned.m16n8k128.b1.xor.popc` (`0.259-0.318 ms`, `6.1x-7.5x` faster).
+
+## 73. Sequential warp-rANS decode for speculative verification on RTX 3090
+
+Assumption: fusing warp-rANS decompression with GEMV (`water/fast_runtime.py`, `kernels/water_fast.cu`)
+lets `water-12g` (`8.5 GB` linear weights) approach the RTX 3090 HBM2e ceiling (`~10.6 ms/pass`)
+so that DFlash-2 speculative verification reaches 400 to 500 tok/s.
+
+Measured on RTX 3090 (`sm_86`, 8.9 TOPS non-dual-issue INT32) across all 26.51B linear weights of
+`Muse-Glimmer-1.5-30B`:
+- Serial 1-weight rANS state dependency (`state = fk * (state >> 10) + slot - ck` plus table lookup
+  and `__ballot_sync`) executes ~45 INT32/SMEM ops per weight (`1.19T` ops per pass).
+- Full-model linear pass time is `208.9 ms/pass` (`0.840 ms` on `19968 x 6656` `gate_proj`,
+  `9.260 ms` on `lm_head`), capping DFlash-2 at ~24 to 38 tok/s regardless of HBM size.
+
+Disposition: keep ECTCQ + rANS for archival/storage checkpoints (best disk compression ratio),
+but reject variable-length serial rANS for real-time Tensor Core speculative inference.

@@ -280,3 +280,26 @@ weighted by routing frequency, where `AM/GM = 2.94` and `h ~ 0`) or improve the 
   - The free-routing floor varies `2.5%` (median) between probe seeds, about `0.001` to `0.002` at layer 0. Excesses of early units (`embed 0.002`, `routed.0 0.0025`, `engram 0.0045`) are within one to two floor spreads at 4,096 tokens and one draw.
   - At the 20.59 GB plan from frozen sensitivities, the measured base KL is `0.063` against a floor of `0.036`.
 * **Open:** a separable per-unit loss `w_u D_u + b_u sqrt(D_u)` keeps the one-multiplier rule exact (`lagrangian_choice_optimal` needs only a separable cost), and the cross-unit sqrt coupling is handled by tangent steps (`sqrt_le_tangent`, `tangent_step_descends`). It needs `b_u` measured above the floor spread: replicated draws or more tokens.
+
+## 74. Scalar uniform quantization after K-FAC, two-sided RHT, and Fisher allocation on Muse-Glimmer-1.5-30B
+
+Assumption: keeping Water's full frontend (two-sided K-FAC Cauchy-Schwarz preconditioning,
+two-sided permuted RHT whitening, and greedy-optimal Fisher bit allocation over `{2, 3, 4}` bits)
+with a 1D symmetric mid-rise scalar uniform grid (`LOP3 + HSUB2` + `cp.async` + FP16 `mma.sync`)
+preserves Water-level KL while running at the RTX 3090 HBM ceiling (`10.6 to 18.6 ms/pass`).
+
+Measured on the exact matched `2x2048` (`2,046`-token) WikiText-2 test split for `Muse-Glimmer-1.5-30B`:
+- `8.717 GB` text (`2.500 bpw`, `55.4% / 39.3% / 5.3%` at `2/3/4b`): Mean KL = `0.39279`, Top-1 = `73.36%`
+  vs Water ECTCQ `water-12g` (`8.721 GB`): Mean KL = `0.10084`, Top-1 = `86.85%` (`3.90x` worse KL).
+- `10.509 GB` text (`3.014 bpw`, `23.7% / 51.1% / 25.2%` at `2/3/4b`): Mean KL = `0.16006`, Top-1 = `83.63%`
+  vs Water ECTCQ `water-14g` (`10.510 GB`): Mean KL = `0.05093`, Top-1 = `92.03%` (`3.14x` worse KL)
+  and GGUF `UD-IQ2_XXS` (`10.741 GB`): Mean KL = `0.08516`, Top-1 = `89.10%`.
+- `12.289 GB` text (`3.526 bpw`, `6.4% / 34.7% / 58.9%` at `2/3/4b`): Mean KL = `0.07754`, Top-1 = `89.15%`
+  vs Water ECTCQ `water-16g` (`12.288 GB`): Mean KL = `0.02386`, Top-1 = `93.45%` (`3.25x` worse KL).
+
+Cause: 1D scalar uniform quantization forfeits both high-dimensional shaping gain (`+0.255 bpw`) and
+granular gain (`~0.15 to 0.25 bpw`), giving `~2x` to `2.5x` higher Gaussian MSE per layer that
+compounds across 52 layers (`~0.9 to 1.0 bpw` penalty at every tier).
+
+Disposition: rejected as a codec for the 30B target model. Use a fixed-rate vector/trellis LUT
+(`2D Bitshift-Trellis LUT`) that retains shaping and granular gain without rANS.

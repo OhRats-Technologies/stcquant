@@ -1,0 +1,76 @@
+{
+  "gguf_matched": {
+    "NVFP4": {
+      "name": "NVFP4",
+      "text_size_gb": 16.359,
+      "total_with_bf16_mmproj_gb": 20.209,
+      "returncode": 0,
+      "seconds": 940.9,
+      "kl_mean": 0.033962,
+      "kl_p99": 0.412615,
+      "kl_p999": 1.087574,
+      "top1_percent": 92.864,
+      "log": "/tmp/muse_llama_kl_NVFP4.log"
+    },
+    "UD-Q4_K_XL": {
+      "name": "UD-Q4_K_XL",
+      "text_size_gb": 15.686,
+      "total_with_bf16_mmproj_gb": 19.536,
+      "returncode": 0,
+      "seconds": 366.7,
+      "kl_mean": 0.047754,
+      "kl_p99": 0.581462,
+      "kl_p999": 1.481036,
+      "top1_percent": 92.278,
+      "log": "/tmp/muse_llama_kl_UD-Q4_K_XL.log"
+    },
+    "UD-IQ4_XS": {
+      "name": "UD-IQ4_XS",
+      "text_size_gb": 15.679,
+      "total_with_bf16_mmproj_gb": 19.529,
+      "returncode": 0,
+      "seconds": 351.2,
+      "kl_mean": 0.02019,
+      "kl_p99": 0.199832,
+      "kl_p999": 0.785298,
+      "top1_percent": 93.891,
+      "log": "/tmp/muse_llama_kl_UD-IQ4_XS.log"
+    },
+    "UD-Q3_K_XL": {
+      "name": "UD-Q3_K_XL",
+      "text_size_gb": 14.115,
+      "total_with_bf16_mmproj_gb": 17.965,
+      "returncode": 0,
+      "seconds": 318.3,
+      "kl_mean": 0.030907,
+      "kl_p99": 0.298772,
+      "kl_p999": 0.897011,
+      "top1_percent": 92.326,
+      "log": "/tmp/muse_llama_kl_UD-Q3_K_XL.log"
+    },
+    "UD-Q2_K_XL": {
+      "name": "UD-Q2_K_XL",
+      "text_size_gb": 12.439,
+      "total_with_bf16_mmproj_gb": 16.289,
+      "returncode": 0,
+      "seconds": 265.4,
+      "kl_mean": 0.058436,
+      "kl_p99": 0.582213,
+      "kl_p999": 2.08996,
+      "top1_percent": 91.496,
+      "log": "/tmp/muse_llama_kl_UD-Q2_K_XL.log"
+    },
+    "UD-IQ2_XXS": {
+      "name": "UD-IQ2_XXS",
+      "text_size_gb": 10.741,
+      "total_with_bf16_mmproj_gb": 14.591,
+      "returncode": 0,
+      "seconds": 262.6,
+      "kl_mean": 0.085159,
+      "kl_p99": 0.829708,
+      "kl_p999": 1.94843,
+      "top1_percent": 89.101,
+      "log": "/tmp/muse_llama_kl_UD-IQ2_XXS.log"
+    }
+  }
+}

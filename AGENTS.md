@@ -1,4 +1,4 @@
-# STCQuant working agreement
+# Water working agreement
 
 Goal: a small, fast model that preserves specified predictions. Track packed weights,
 KV storage, peak memory, held-out quality and end-to-end latency separately. Prefer
@@ -34,31 +34,32 @@ physical analogies are hypotheses, never premises or evidence.
 ## Required checks and safeguards
 
 - Lean 4.36 + Mathlib: `export PATH="$HOME/.elan/bin:$PATH"`. Run
-  `lake env lean STCQuant/Name.lean` during development; domain modules use
-  `STCQuant/F2BP/Name.lean` and `STCQuant/Allocation/Name.lean`. Export new modules
-  from `STCQuant.lean`. Before any Lean or paper commit run `lake build STCQuant`
+  `lake env lean Water/Name.lean` during development; domain modules live in
+  `Water/Allocation/`, `Water/Codec/`, `Water/Routing/` and `Water/KV/`. Export new
+  modules from `Water.lean`. Before any Lean or paper commit run `lake build Water`
   and `./scripts/verify_lean.sh` (includes the build, proof-gap scan and
-  recursive axiom audit of `STCQuant/**/*.lean`, currently 991 theorems). Zero
+  recursive axiom audit of `Water/**/*.lean`, currently 120 theorems). Zero
   proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
   Use the main tree's cache, or share `.lake/packages` in a worktree. Never
   launch a cold worktree Mathlib rebuild.
 - GPU: one benchmark at a time. Check `nvidia-smi` for active compute jobs.
-  Default local Python for Torch/HF: `/home/fer/Projects/jepa-loop-world-model/.venv/bin/python`.
-  Use `PYTHONPATH=.`. Run relevant tests, including `scripts/test_sstcq.py` for
-  core changes. Verify exact snapshot and parquet paths with `ls -lL` before
+  Python for Torch/HF and Qwen4: `.venv-qwen4/bin/python`.
+  Use `PYTHONPATH=.`. Run relevant tests, including `scripts/test_water.py` for
+  codec, planner or packer changes. Verify exact snapshot and parquet paths with `ls -lL` before
   long runs. Never print or commit `.env` or tokens. Keep `.env` mode 600.
 - Account for every byte including scales, alignment, metadata, coefficients
   and protected tokens. Include maintenance, routing, transfers and replay in
-  end-to-end timings. Keep GGUF type 144 compatible: 36 bytes per 128 weights.
-  Do not conflate the 34-byte delay prototype, 35-byte Turbo and GGUF layouts.
+  end-to-end timings. Report entropy-coded code lengths and packed byte totals
+  separately. Packed rANS `k | coset` tables use 2^16 slots (`k_bits` key);
+  packs without `k_bits` are 12-bit and must still decode.
 - Write concise, objective English. No em dashes, emoji or U+00B7 in prose,
   UI, graphics, videos or code strings. Separate measurements from guidance.
 
 ## Manuscripts
 
 Use [academic-paper](.agents/skills/academic-paper/SKILL.md) for paper work.
-`paper/main.tex` is the eight-page spherical-code paper. Keep it mathematical:
+`paper/main.tex` is the Water paper. Keep it mathematical:
 no proof-assistant, repository or file references. Cite numbered results and
 support every displayed claim. Balance additions with cuts. Abstract: problem,
 gap, method and at most three contextualized numbers. Describe setup before
@@ -71,8 +72,7 @@ noise, and generate all paper figures from JSON with
 run `latexmk -pdf -interaction=nonstopmode main.tex` in `paper/`; check page
 count, unresolved references and new overfull boxes. Always commit and push
 `paper/main.tex` and `paper/main.pdf` together in the same commit when landing
-that change. `paper/trellis_optimization.tex` is a separate manuscript.
+that change.
 
-Historical OPQuant notes, machine snapshots and old roadmaps are recoverable
-with `git show 5d51430:AGENTS.md`. Use current files and measured artifacts for
-today's claims. The root library is `STCQuant`, not the old `OPQ` build target.
+The previous project, its runtimes, papers and Lean library are at tag
+`stcquant-archive`. Use current files and measured artifacts for today's claims.

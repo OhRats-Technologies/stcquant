@@ -83,15 +83,15 @@ tags:
   <img src="assets/banner.png" alt="Qwen4-35B-A3B Water Quants" width="100%"/>
 </p>
 
-## Qwen4-35B-A3B · Water Quants
+## Qwen4-35B-A3B: Water Quants
 
 <p align="center">
-  <strong>Reverse water-filling quantizations</strong> of a 35B-parameter, 256-expert hybrid-attention MoE, produced with <strong>Probit-MM</strong> allocation and <strong>8-state ECTCQ-rANS</strong>.
+  <strong>Reverse water-filling quantizations</strong> of a 35B-parameter, 256-expert hybrid-attention MoE, produced with <strong>Probit-MM</strong> allocation and <strong>256-state (nu = 8) ECTCQ-rANS</strong>.
 </p>
 
 <div style="display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin: 12px 0;">
   <a href="{repo_url}"><img src="assets/badges/code.svg" alt="Code" style="display: inline-block; margin: 0;"/></a>
-  <a href="{repo_url}/tree/main/STCQuant"><img src="assets/badges/lean4.svg" alt="Lean 4 Proofs" style="display: inline-block; margin: 0;"/></a>
+  <a href="{repo_url}/tree/main/Water"><img src="assets/badges/lean4.svg" alt="Lean 4 Proofs" style="display: inline-block; margin: 0;"/></a>
   <a href="{org_url}"><img src="assets/badges/ohrats.svg" alt="OhRats GitHub" style="display: inline-block; margin: 0;"/></a>
   <a href="{repo_url}/blob/main/LICENSE"><img src="assets/badges/license.svg" alt="Apache 2.0" style="display: inline-block; margin: 0;"/></a>
 </div>
@@ -125,12 +125,12 @@ Subtracting the irreducible BF16 cross-kernel disagreement (`0.02424`) isolates 
 
 ## Method
 
-> ***Method summary.*** *Reverse water-filling (Probit-MM) assigns exact bitrates across every trunk tensor, routed expert, and Engram table under a total byte budget; 8-state ECTCQ-rANS encodes each tensor to its assigned rate with bit-exact GPU round-trip verification. No private calibration datasets and no closed-source algorithms are used.*
+> ***Method summary.*** *Reverse water-filling (Probit-MM) assigns exact bitrates across every trunk tensor, routed expert, and Engram table under a total byte budget; 256-state (nu = 8) ECTCQ-rANS encodes each tensor to its assigned rate with bit-exact GPU round-trip verification. No private calibration datasets and no closed-source algorithms are used.*
 
 | Method | Description |
 |---|---|
-| **Reverse Water-Filling (Probit-MM)** ([code]({repo_url}/blob/main/stcquant/lagrangian_plan.py), [proofs]({repo_url}/blob/main/STCQuant/F2BP/LagrangianWall.lean)) | One-multiplier Lagrangian allocation derived from Fisher-Rao energy sensitivity and a 1-parameter Probit-Margin MoE routing law, solved in 4 Majorize-Minimize tangent iterations. Replaces heuristic gap rules and per-layer tuning tables with formally verified optimality conditions. |
-| **ECTCQ-rANS (`nu = 8`)** ([code]({repo_url}/blob/main/stcquant/platonic_pack.py)) | 8-state Entropy-Constrained Trellis Coded Quantization with Ungerboeck coset partitioning and conditional rANS entropy coding. Packed and verified bit-exact on GPU via NVRTC/Triton kernels. |
+| **Reverse Water-Filling (Probit-MM)** ([code]({repo_url}/blob/main/water/plan.py), [proofs]({repo_url}/blob/main/Water/Allocation/Lagrangian.lean)) | One-multiplier Lagrangian allocation derived from Fisher-Rao energy sensitivity and a 1-parameter Probit-Margin MoE routing law, solved in 4 Majorize-Minimize tangent iterations. Replaces heuristic gap rules and per-layer tuning tables with formally verified optimality conditions. |
+| **ECTCQ-rANS (`nu = 8`)** ([code]({repo_url}/blob/main/water/pack.py)) | 256-state Entropy-Constrained Trellis Coded Quantization with Ungerboeck coset partitioning and conditional rANS entropy coding. Packed and verified bit-exact on GPU via NVRTC/Triton kernels. |
 
 Developed by [OhRats Technologies]({org_url}).
 """

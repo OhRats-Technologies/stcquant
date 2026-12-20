@@ -1,0 +1,58 @@
+{
+ "protocol": "Exact matched 2,046-token llama.cpp subset (rows 1024..2046 per chunk) + full 4,094-token WikiText-103",
+ "unsloth_matched": {
+  "UD-Q4_K_XL": {
+   "size_gb": 36.239,
+   "matched_kl_mean": 0.04354,
+   "matched_top1_percent": 90.469
+  },
+  "UD-Q5_K_XL": {
+   "size_gb": 43.199,
+   "matched_kl_mean": 0.034336,
+   "matched_top1_percent": 91.447
+  },
+  "UD-Q6_K_XL": {
+   "size_gb": 52.211,
+   "matched_kl_mean": 0.032015,
+   "matched_top1_percent": 91.887
+  },
+  "UD-IQ2_XS": {
+   "size_gb": 24.474,
+   "matched_kl_mean": 0.172999,
+   "matched_top1_percent": 82.845
+  },
+  "UD-Q2_K_XL": {
+   "size_gb": 27.682,
+   "matched_kl_mean": 0.108435,
+   "matched_top1_percent": 86.413
+  },
+  "UD-Q3_K_XL": {
+   "size_gb": 30.881,
+   "matched_kl_mean": 0.065749,
+   "matched_top1_percent": 89.198
+  },
+  "UD-Q8_K_XL": {
+   "size_gb": 62.291,
+   "matched_kl_mean": 0.026114,
+   "matched_top1_percent": 92.815
+  }
+ },
+ "floors": {
+  "cross_kernel_bf16": {
+   "h200_vs_3090_ref": {
+    "kl": 0.02424,
+    "top1": 0.9335
+   },
+   "3090_ref_vs_inrun": {
+    "kl": 0.0239,
+    "top1": 0.9291
+   },
+   "h200_ref_vs_inrun": {
+    "kl": 0.02308,
+    "top1": 0.9296
+   },
+   "source": "docs/dead_ends/trellis_and_codebooks.md #70"
+  }
+ },
+ "provenance": "Extracted from the pre-cleanup qwen4_pareto_wall.json (tag stcquant-archive). Unsloth rows come from benchmarks/results/qwen4_unsloth_matched_*.json via benchmarks/unsloth_gguf_matched.py."
+}

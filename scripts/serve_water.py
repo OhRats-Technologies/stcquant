@@ -1,0 +1,735 @@
+#!/usr/bin/env python3
+"""Unified OpenAI-compatible speculative inference server for Water Trellis2D models.
+
+Supports both:
+  - Muse-Glimmer-1.5-30B + DFlash-2 (block_size=16) with lean static-KV fast forward
+  - Qwen4-35B-A3B + DFlash-2 (block_size=8, e.g. RadixArk/Qwen4-35B-A3B-Dflash2) or AR
+
+Usage:
+  # Benchmark live tokens/sec + acceptance length tau on RTX 3090:
+  PYTHONPATH=. .venv-qwen4/bin/python scripts/serve_water.py \
+      --model-dir /home/fer/water_muse_out/muse-trellis-9.5g \
+      --draft-dir /home/fer/water_muse_out/dflash2-trellis3 \
+      --bench --max-new-tokens 128
+
+  # Start OpenAI-compatible HTTP server on port 8000:
+  PYTHONPATH=. .venv-qwen4/bin/python scripts/serve_water.py \
+      --model-dir /home/fer/water_muse_out/muse-trellis-9.5g \
+      --draft-dir /home/fer/water_muse_out/dflash2-trellis3 \
+      --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Dict, Iterator, List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, DynamicCache
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from water.dflash2 import DFlash2DraftModel, RotaryEmbedding
+from water.trellis2d import load_trellis2d_into_model
+
+
+def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+    d = x.shape[-1] // 2
+    return torch.cat((-x[..., d:], x[..., :d]), dim=-1)
+
+
+def _apply_rope(q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
+    return (q * cos) + (_rotate_half(q) * sin), (k * cos) + (_rotate_half(k) * sin)
+
+
+class StaticKVCache:
+    """Zero-allocation preallocated KV cache for fast Muse-Glimmer decode/verify."""
+
+    def __init__(
+        self,
+        num_layers: int,
+        num_kv_heads: int,
+        head_dim: int,
+        max_seq_len: int,
+        device: torch.device,
+        dtype: torch.dtype,
+    ):
+        self.max_seq_len = max_seq_len
+        self.k = [
+            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
+            for _ in range(num_layers)
+        ]
+        self.v = [
+            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
+            for _ in range(num_layers)
+        ]
+        self.seq_len = 0
+
+    def reset(self):
+        self.seq_len = 0
+
+    def get_seq_length(self) -> int:
+        return self.seq_len
+
+    def crop(self, delta: int):
+        # Negative delta removes tokens from end (matching transformers DynamicCache)
+        if delta < 0:
+            self.seq_len = max(0, self.seq_len + delta)
+        else:
+            self.seq_len = min(self.seq_len, delta)
+
+
+class _LanguageModelWrapper(nn.Module):
+    def __init__(self, text_config):
+        super().__init__()
+        from transformers.models.muse_glimmer.modeling_muse_glimmer import MuseGlimmerTextModel
+        self.language_model = MuseGlimmerTextModel(text_config)
+
+
+class MuseTextCausalLM(nn.Module):
+    """Text-only Muse-Glimmer wrapper with a lean zero-overhead static-KV forward path."""
+
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        tc = config.text_config
+        self.model = _LanguageModelWrapper(tc)
+        self.lm_head = nn.Linear(tc.hidden_size, tc.vocab_size, bias=False)
+        self.output_multiplier = float(getattr(tc, "output_multiplier", 1.0))
+        self.softcap = float(getattr(tc, "final_logit_softcapping", 0.0) or 0.0)
+        self.num_heads = int(tc.num_attention_heads)
+        self.num_kv_heads = int(tc.num_key_value_heads)
+        self.head_dim = int(tc.head_dim)
+        self.sliding_window = int(getattr(tc, "sliding_window", 2048))
+        self.layer_rope_theta = list(tc.layer_rope_theta)
+        self.layer_types = list(tc.layer_types)
+
+    def project_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        logits = self.lm_head(hidden_states)
+        if self.output_multiplier != 1.0:
+            logits = logits * self.output_multiplier
+        if self.softcap > 0.0:
+            logits = torch.tanh(logits / self.softcap) * self.softcap
+        return logits
+
+    @torch.no_grad()
+    def forward_fast(
+        self,
+        input_ids: torch.Tensor,
+        kv: StaticKVCache,
+        capture_layer_ids: Optional[List[int]] = None,
+    ) -> Tuple[torch.Tensor, Dict[int, torch.Tensor]]:
+        """Lean forward avoiding Hugging Face DynamicCache/mask/wrapper overhead."""
+        lm = self.model.language_model
+        B, L = input_ids.shape
+        pos0 = kv.seq_len
+        pos1 = pos0 + L
+        dev = input_ids.device
+
+        h = lm.embed_tokens(input_ids)
+        pos_ids = torch.arange(pos0, pos1, device=dev, dtype=torch.long).unsqueeze(0)
+        cos, sin = lm.rotary_emb(h, pos_ids)
+        cos = cos.unsqueeze(1)  # (1, 1, L, D)
+        sin = sin.unsqueeze(1)
+
+        # Build causal mask once for L > 1 (tiny L x KV_len boolean tensor)
+        if L > 1:
+            q_pos = torch.arange(pos0, pos1, device=dev)[:, None]
+            k_full = torch.arange(0, pos1, device=dev)[None, :]
+            mask_full = k_full <= q_pos  # (L, pos1)
+            sw_start = max(0, pos1 - self.sliding_window)
+            k_sw = torch.arange(sw_start, pos1, device=dev)[None, :]
+            mask_sw = (k_sw <= q_pos) & (k_sw > (q_pos - self.sliding_window))
+        else:
+            mask_full = None
+            sw_start = max(0, pos1 - self.sliding_window)
+            mask_sw = None
+
+        capture_set = set(capture_layer_ids) if capture_layer_ids else set()
+        captured: Dict[int, torch.Tensor] = {}
+
+        rep = self.num_heads // self.num_kv_heads
+        for i, layer in enumerate(lm.layers):
+            residual = h
+            hn = layer.input_layernorm(h)
+
+            attn = layer.self_attn
+            q = attn.q_proj(hn).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+            k = attn.k_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = attn.v_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+
+            q = attn.qk_norm(q) * attn.qk_scale_factor
+            k = attn.qk_norm(k)
+
+            if self.layer_rope_theta[i]:
+                q, k = _apply_rope(q, k, cos, sin)
+
+            kv.k[i][:, :, pos0:pos1, :] = k
+            kv.v[i][:, :, pos0:pos1, :] = v
+
+            if self.layer_types[i] == "sliding_attention":
+                k_all = kv.k[i][:, :, sw_start:pos1, :]
+                v_all = kv.v[i][:, :, sw_start:pos1, :]
+                amask = mask_sw
+            else:
+                k_all = kv.k[i][:, :, :pos1, :]
+                v_all = kv.v[i][:, :, :pos1, :]
+                amask = mask_full
+
+            attn_out = F.scaled_dot_product_attention(
+                q, k_all, v_all, attn_mask=amask, scale=attn.scaling, enable_gqa=(rep > 1)
+            )
+            attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
+            attn_out = attn_out * torch.sigmoid(attn.gate_proj(hn))
+            attn_out = attn.o_proj(attn_out)
+            h = residual + layer.post_attention_layernorm(attn_out)
+
+            residual = h
+            hn = layer.pre_feedforward_layernorm(h)
+            mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+            h = residual + layer.post_feedforward_layernorm(mlp_out)
+
+            if i in capture_set:
+                captured[i] = h
+
+        kv.seq_len = pos1
+        return lm.norm(h), captured
+
+    @torch.no_grad()
+    def capture_verify_graph(
+        self,
+        kv: StaticKVCache,
+        capture_layer_ids: Optional[List[int]],
+        block_size: int,
+        device: torch.device,
+    ):
+        """Capture the entire 52-layer B=block_size verify + lm_head + argmax into ONE CUDAGraph."""
+        lm = self.model.language_model
+        L = block_size
+        M_SEQ = kv.max_seq_len
+        cap_ids = list(capture_layer_ids) if capture_layer_ids else []
+        cap_set = set(cap_ids)
+        rep = self.num_heads // self.num_kv_heads
+
+        self._g_L = L
+        self._g_M_SEQ = M_SEQ
+        self._g_input_ids = torch.zeros((1, L), device=device, dtype=torch.long)
+        self._g_pos_ids = torch.arange(0, L, device=device, dtype=torch.long).unsqueeze(0)
+        self._g_write_idx = torch.arange(0, L, device=device, dtype=torch.long)
+        self._g_mask_full = torch.zeros((1, 1, L, M_SEQ), device=device, dtype=torch.bool)
+        self._g_mask_sw = torch.zeros((1, 1, L, M_SEQ), device=device, dtype=torch.bool)
+        self._g_tril = torch.tril(torch.ones((L, L), device=device, dtype=torch.bool))
+        self._g_mask_full[:, :, :, :L] = self._g_tril
+        self._g_mask_sw[:, :, :, :L] = self._g_tril
+        self._g_kv_range = torch.arange(0, M_SEQ, device=device, dtype=torch.long)[None, :]
+
+        def _body():
+            h = lm.embed_tokens(self._g_input_ids)
+            cos, sin = lm.rotary_emb(h, self._g_pos_ids)
+            cos = cos.unsqueeze(1)
+            sin = sin.unsqueeze(1)
+            captured = {}
+            for i, layer in enumerate(lm.layers):
+                residual = h
+                hn = layer.input_layernorm(h)
+                attn = layer.self_attn
+                q = attn.q_proj(hn).view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
+                k = attn.k_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                v = attn.v_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                q = attn.qk_norm(q) * attn.qk_scale_factor
+                k = attn.qk_norm(k)
+                if self.layer_rope_theta[i]:
+                    q, k = _apply_rope(q, k, cos, sin)
+                kv.k[i].index_copy_(2, self._g_write_idx, k)
+                kv.v[i].index_copy_(2, self._g_write_idx, v)
+                amask = self._g_mask_sw if self.layer_types[i] == "sliding_attention" else self._g_mask_full
+                attn_out = F.scaled_dot_product_attention(
+                    q, kv.k[i], kv.v[i], attn_mask=amask, scale=attn.scaling, enable_gqa=(rep > 1)
+                )
+                attn_out = attn_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
+                attn_out = attn_out * torch.sigmoid(attn.gate_proj(hn))
+                attn_out = attn.o_proj(attn_out)
+                h = residual + layer.post_attention_layernorm(attn_out)
+
+                residual = h
+                hn = layer.pre_feedforward_layernorm(h)
+                mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+                h = residual + layer.post_feedforward_layernorm(mlp_out)
+
+                if i in cap_set:
+                    captured[i] = h
+
+            last_h = lm.norm(h)
+            logits = self.project_logits(last_h)[0]
+            preds = logits.argmax(dim=-1)
+            cat_h = torch.cat([captured[lid] for lid in cap_ids], dim=-1) if cap_ids else last_h
+            return preds, cat_h
+
+        s = torch.cuda.Stream(device=device)
+        s.wait_stream(torch.cuda.current_stream(device))
+        with torch.cuda.stream(s):
+            for _ in range(3):
+                _ = _body()
+        torch.cuda.current_stream(device).wait_stream(s)
+        torch.cuda.synchronize(device)
+
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            self._g_preds, self._g_cat_h = _body()
+        torch.cuda.synchronize(device)
+        self._verify_graph = g
+
+    @torch.no_grad()
+    def verify_step_graphed(
+        self,
+        block_ids: List[int],
+        kv: StaticKVCache,
+    ) -> Tuple[List[int], torch.Tensor]:
+        L = self._g_L
+        pos0 = kv.seq_len
+        pos1 = pos0 + L
+        dev = self._g_input_ids.device
+
+        self._g_input_ids[0].copy_(torch.tensor(block_ids, device=dev, dtype=torch.long))
+        q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)
+        self._g_pos_ids[0].copy_(q_pos)
+        self._g_write_idx.copy_(q_pos)
+
+        # Update full and sliding-window causal masks in-place on GPU
+        k_pos = self._g_kv_range  # (1, M_SEQ)
+        q_col = q_pos[:, None]    # (L, 1)
+        self._g_mask_full[0, 0].copy_(k_pos <= q_col)
+        self._g_mask_sw[0, 0].copy_((k_pos <= q_col) & (k_pos > (q_col - self.sliding_window)))
+
+        self._verify_graph.replay()
+        kv.seq_len = pos1
+        return [int(x) for x in self._g_preds.tolist()], self._g_cat_h
+
+
+
+class WaterEngine:
+    """Unified VRAM-resident Water Trellis2D + DFlash-2 speculative decoding engine."""
+
+    def __init__(
+        self,
+        model_dir: str,
+        draft_dir: Optional[str],
+        device: torch.device,
+        max_seq_len: int = 2048,
+        use_selector: bool = False,
+    ):
+        self.device = device
+        self.dtype = torch.bfloat16
+        self.use_selector = use_selector
+        self._lock = threading.Lock()
+
+        t0 = time.time()
+        self.tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+        cfg = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
+        self.model_type = getattr(cfg, "model_type", "")
+
+        if self.model_type == "muse_glimmer":
+            from transformers.models.muse_glimmer.modeling_muse_glimmer import MuseGlimmerTextRotaryEmbedding
+            tc = cfg.text_config
+            eos = tc.eos_token_id
+            self.eos_ids = set(eos if isinstance(eos, list) else [eos, 200001, 200008])
+            with torch.device("meta"):
+                self.target = MuseTextCausalLM(cfg)
+            info_t = load_trellis2d_into_model(self.target, model_dir, device=device, dtype=self.dtype)
+            self.target.model.language_model.rotary_emb = MuseGlimmerTextRotaryEmbedding(config=tc).to(device)
+            self.target.eval()
+            self.kv = StaticKVCache(
+                num_layers=tc.num_hidden_layers,
+                num_kv_heads=tc.num_key_value_heads,
+                head_dim=tc.head_dim,
+                max_seq_len=max_seq_len,
+                device=device,
+                dtype=self.dtype,
+            )
+            self._is_muse = True
+        else:
+            # Generic CausalLM (e.g., Qwen4-35B-A3B or Qwen3)
+            eos = getattr(cfg, "eos_token_id", None)
+            self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
+            with torch.device("meta"):
+                self.target = AutoModelForCausalLM.from_config(cfg, trust_remote_code=True)
+            info_t = load_trellis2d_into_model(self.target, model_dir, device=device, dtype=self.dtype)
+            self.target.eval()
+            self.kv = None
+            self._is_muse = False
+
+        vram_t = torch.cuda.memory_allocated(device) / 1e9
+        print(
+            f"[engine] Target ({self.model_type}) loaded in {time.time()-t0:.1f}s: "
+            f"{info_t['quantized']} Trellis2D linears, {info_t['passthrough']} passthrough | VRAM={vram_t:.2f} GB",
+            flush=True,
+        )
+
+        self.drafter: Optional[DFlash2DraftModel] = None
+        if draft_dir:
+            td = time.time()
+            with open(os.path.join(draft_dir, "config.json")) as f:
+                d_cfg = json.load(f)
+            if os.path.isfile(os.path.join(draft_dir, "trellis2d_manifest.json")):
+                with torch.device("meta"):
+                    self.drafter = DFlash2DraftModel(d_cfg)
+                info_d = load_trellis2d_into_model(self.drafter, draft_dir, device=device, dtype=self.dtype)
+                rope_theta = d_cfg.get("rope_parameters", {}).get("rope_theta", d_cfg.get("rope_theta", 500000.0))
+                self.drafter.rotary_emb = RotaryEmbedding(d_cfg["head_dim"], theta=rope_theta).to(device)
+                self.drafter.eval()
+                print(
+                    f"[engine] DFlash-2 Trellis2D drafter loaded in {time.time()-td:.1f}s: "
+                    f"{info_d['quantized']} Trellis2D linears | total VRAM={torch.cuda.memory_allocated(device)/1e9:.2f} GB",
+                    flush=True,
+                )
+            else:
+                self.drafter = DFlash2DraftModel.from_pretrained_bf16(draft_dir, device=device)
+                print(
+                    f"[engine] DFlash-2 BF16 drafter loaded in {time.time()-td:.1f}s | "
+                    f"total VRAM={torch.cuda.memory_allocated(device)/1e9:.2f} GB",
+                    flush=True,
+                )
+
+            if self._is_muse:
+                tg = time.time()
+                self.target.capture_verify_graph(
+                    self.kv, self.drafter.target_layer_ids, self.drafter.block_size, device=device
+                )
+                self.drafter.capture_draft_graph(
+                    embed_fn=self._embed_fn(), lm_head_fn=self._lm_head_fn(), device=device, dtype=self.dtype
+                )
+                print(f"[engine] Captured target + DFlash-2 CUDA Graphs in {time.time()-tg:.2f}s!", flush=True)
+            else:
+                self._captured: Dict[int, torch.Tensor] = {}
+                self._hook_handles = []
+                lm_layers = self.target.model.layers
+                for lid in self.drafter.target_layer_ids:
+                    def _make_hook(layer_id: int):
+                        def _hook(_mod, _inp, out):
+                            self._captured[layer_id] = out[0] if isinstance(out, tuple) else out
+                        return _hook
+                    self._hook_handles.append(lm_layers[lid].register_forward_hook(_make_hook(lid)))
+
+    def _target_step(
+        self,
+        input_ids: torch.Tensor,
+        cache,
+        capture_ids: Optional[List[int]],
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        if self._is_muse:
+            last_h, cap = self.target.forward_fast(input_ids, self.kv, capture_layer_ids=capture_ids)
+            logits = self.target.project_logits(last_h)
+            cat_h = torch.cat([cap[lid] for lid in capture_ids], dim=-1) if capture_ids else None
+            return logits, cat_h
+        out = self.target(input_ids=input_ids, past_key_values=cache, use_cache=True)
+        cat_h = (
+            torch.cat([self._captured[lid] for lid in capture_ids], dim=-1)
+            if capture_ids else None
+        )
+        return out.logits, cat_h
+
+    def _embed_fn(self):
+        return self.target.model.language_model.embed_tokens if self._is_muse else self.target.get_input_embeddings()
+
+    def _lm_head_fn(self):
+        return self.target.project_logits if self._is_muse else self.target.lm_head
+
+    @torch.no_grad()
+    def generate_stream(
+        self,
+        prompt_ids: List[int],
+        max_new_tokens: int = 256,
+        temperature: float = 0.0,
+    ) -> Iterator[Tuple[List[int], dict]]:
+        with self._lock:
+            dev = self.device
+            if self._is_muse:
+                self.kv.reset()
+                cache = self.kv
+            else:
+                cache = DynamicCache()
+            if self.drafter is not None:
+                self.drafter.reset_cache()
+
+            capture_ids = self.drafter.target_layer_ids if self.drafter is not None else None
+            t_prefill = time.perf_counter()
+            inp = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
+            logits, cat_h = self._target_step(inp, cache, capture_ids)
+            last_logits = logits[0, -1]
+            if temperature > 0.0:
+                probs = torch.softmax(last_logits.float() / temperature, dim=-1)
+                anchor = int(torch.multinomial(probs, 1).item())
+            else:
+                anchor = int(last_logits.argmax().item())
+
+            if self.drafter is not None and cat_h is not None:
+                self.drafter.ingest_target_features(cat_h)
+
+            torch.cuda.synchronize()
+            prefill_ms = (time.perf_counter() - t_prefill) * 1000.0
+
+            generated = [anchor]
+            stats = {
+                "prefill_ms": round(prefill_ms, 2),
+                "steps": 0,
+                "total_tokens": 1,
+                "accepted_drafts": 0,
+                "decode_s": 0.0,
+            }
+            yield [anchor], stats
+            if anchor in self.eos_ids or max_new_tokens <= 1:
+                return
+
+            t_dec0 = time.perf_counter()
+            embed_fn = self._embed_fn()
+            lm_head_fn = self._lm_head_fn()
+
+            while len(generated) < max_new_tokens:
+                if self.drafter is None:
+                    step_inp = torch.tensor([[anchor]], device=dev, dtype=torch.long)
+                    logits, _ = self._target_step(step_inp, cache, None)
+                    nxt = int(logits[0, 0].argmax().item())
+                    generated.append(nxt)
+                    anchor = nxt
+                    stats["steps"] += 1
+                    stats["total_tokens"] = len(generated)
+                    stats["decode_s"] = time.perf_counter() - t_dec0
+                    yield [nxt], stats
+                    if nxt in self.eos_ids:
+                        break
+                    continue
+
+                draft_toks = self.drafter.draft_block(
+                    anchor, embed_fn=embed_fn, lm_head_fn=lm_head_fn, use_selector=self.use_selector
+                )
+                block_ids = [anchor] + draft_toks
+                if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
+                    preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
+                else:
+                    block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
+                    block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
+                    preds = block_logits[0].argmax(dim=-1).tolist()
+
+                n_acc = 0
+                for k in range(len(draft_toks)):
+                    if preds[k] == draft_toks[k]:
+                        n_acc += 1
+                    else:
+                        break
+                bonus_tok = preds[n_acc]
+                new_toks = draft_toks[:n_acc] + [bonus_tok]
+
+                n_reject = len(draft_toks) - n_acc
+                if n_reject > 0:
+                    cache.crop(-n_reject)
+                if cat_h is not None:
+                    self.drafter.ingest_target_features(cat_h[:, : n_acc + 1, :])
+
+                emitted = []
+                hit_eos = False
+                for tok in new_toks:
+                    if len(generated) >= max_new_tokens:
+                        break
+                    generated.append(tok)
+                    emitted.append(tok)
+                    if tok in self.eos_ids:
+                        hit_eos = True
+                        break
+
+                anchor = bonus_tok
+                stats["steps"] += 1
+                stats["accepted_drafts"] += n_acc
+                stats["total_tokens"] = len(generated)
+                stats["decode_s"] = time.perf_counter() - t_dec0
+                yield emitted, stats
+                if hit_eos:
+                    break
+
+
+def run_benchmark(engine: WaterEngine, max_new_tokens: int = 128):
+    prompt = "Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints."
+    messages = [{"role": "user", "content": prompt}]
+    try:
+        text_in = engine.tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+    except Exception:
+        text_in = prompt
+    prompt_ids = engine.tokenizer.encode(text_in, add_special_tokens=False)
+    print(f"\n[bench] Prompt tokens={len(prompt_ids)}, max_new_tokens={max_new_tokens}", flush=True)
+
+    # Warmup 16 tokens
+    for _ in engine.generate_stream(prompt_ids, max_new_tokens=16):
+        pass
+    torch.cuda.synchronize()
+
+    out_ids: List[int] = []
+    last_stats = {}
+    t0 = time.perf_counter()
+    for toks, st in engine.generate_stream(prompt_ids, max_new_tokens=max_new_tokens):
+        out_ids.extend(toks)
+        last_stats = st
+    torch.cuda.synchronize()
+    total_s = time.perf_counter() - t0
+    dec_s = max(last_stats.get("decode_s", total_s), 1e-6)
+    steps = max(last_stats.get("steps", 1), 1)
+    tau = (len(out_ids) - 1) / steps if steps > 0 else 1.0
+    tok_s = (len(out_ids) - 1) / dec_s
+    step_ms = (dec_s * 1000.0) / steps
+
+    print(f"\n=== LIVE BENCHMARK RESULT (RTX 3090, Water Trellis2D + DFlash-2) ===")
+    print(f"  Prefill:        {last_stats.get('prefill_ms', 0):.1f} ms ({len(prompt_ids)} prompt tokens)")
+    print(f"  Generated:      {len(out_ids)} tokens in {steps} verify steps ({dec_s:.3f} s)")
+    print(f"  Mean accept tau:{tau:.2f} tokens/step (step latency = {step_ms:.2f} ms)")
+    print(f"  LIVE SPEED:     {tok_s:.1f} tok/s")
+    print(f"  Peak VRAM:      {torch.cuda.max_memory_allocated()/1e9:.2f} GB")
+    print("\n--- Generated Output ---")
+    print(engine.tokenizer.decode(out_ids, skip_special_tokens=True))
+
+
+def start_server(engine: WaterEngine, host: str, port: int, model_name: str):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            sys.stderr.write(f"[http] {self.address_string()} - {fmt % args}\n")
+
+        def _send_json(self, code: int, obj: dict):
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._send_json(200, {"status": "ok"})
+            elif self.path == "/v1/models":
+                self._send_json(200, {
+                    "object": "list",
+                    "data": [{"id": model_name, "object": "model", "owned_by": "water"}],
+                })
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            if self.path not in ("/v1/chat/completions", "/v1/completions"):
+                self._send_json(404, {"error": "not found"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            max_tokens = int(body.get("max_tokens", 256))
+            temperature = float(body.get("temperature", 0.0))
+            stream = bool(body.get("stream", False))
+
+            if self.path == "/v1/chat/completions":
+                messages = body.get("messages", [])
+                try:
+                    prompt_text = engine.tokenizer.apply_chat_template(
+                        messages, tokenize=False, add_generation_prompt=True
+                    )
+                except Exception:
+                    prompt_text = "\n".join(m.get("content", "") for m in messages)
+            else:
+                prompt_text = body.get("prompt", "")
+
+            prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
+            req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            created = int(time.time())
+
+            if stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                prev_text = ""
+                acc_ids: List[int] = []
+                for new_toks, _st in engine.generate_stream(prompt_ids, max_new_tokens=max_tokens, temperature=temperature):
+                    acc_ids.extend(new_toks)
+                    cur_text = engine.tokenizer.decode(acc_ids, skip_special_tokens=True)
+                    delta = cur_text[len(prev_text):]
+                    prev_text = cur_text
+                    if delta:
+                        chunk = {
+                            "id": req_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model_name,
+                            "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                        }
+                        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                done_chunk = {
+                    "id": req_id,
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": model_name,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+                self.wfile.write(f"data: {json.dumps(done_chunk)}\n\ndata: [DONE]\n\n".encode("utf-8"))
+                self.wfile.flush()
+            else:
+                out_ids: List[int] = []
+                last_st = {}
+                for new_toks, st in engine.generate_stream(prompt_ids, max_new_tokens=max_tokens, temperature=temperature):
+                    out_ids.extend(new_toks)
+                    last_st = st
+                text = engine.tokenizer.decode(out_ids, skip_special_tokens=True)
+                self._send_json(200, {
+                    "id": req_id,
+                    "object": "chat.completion",
+                    "created": created,
+                    "model": model_name,
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": text},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {
+                        "prompt_tokens": len(prompt_ids),
+                        "completion_tokens": len(out_ids),
+                        "total_tokens": len(prompt_ids) + len(out_ids),
+                    },
+                    "water_stats": last_st,
+                })
+
+    srv = ThreadingHTTPServer((host, port), Handler)
+    print(f"[server] Listening on http://{host}:{port}/v1/chat/completions (model={model_name})", flush=True)
+    srv.serve_forever()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--draft-dir", default=None)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--model-name", default="Muse-Glimmer-1.5-30B-Water")
+    ap.add_argument("--max-seq-len", type=int, default=2048)
+    ap.add_argument("--bench", action="store_true")
+    ap.add_argument("--max-new-tokens", type=int, default=128)
+    ap.add_argument("--use-selector", action="store_true")
+    args = ap.parse_args()
+
+    dev = torch.device("cuda")
+    engine = WaterEngine(
+        args.model_dir,
+        args.draft_dir,
+        device=dev,
+        max_seq_len=args.max_seq_len,
+        use_selector=args.use_selector,
+    )
+    if args.bench:
+        run_benchmark(engine, max_new_tokens=args.max_new_tokens)
+    else:
+        start_server(engine, args.host, args.port, args.model_name)
+
+
+if __name__ == "__main__":
+    main()

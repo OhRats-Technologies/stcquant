@@ -29,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", default="/models/Qwen4-35B-A3B")
     ap.add_argument("--quantiles", type=int, required=True)
-    ap.add_argument("--out", default="artifacts/lagrangian_wall/unit_stats.npz")
+    ap.add_argument("--out", default="artifacts/water/unit_stats.npz")
     a = ap.parse_args()
     q = (np.arange(a.quantiles) + 0.5) / a.quantiles
     wm = json.load(open(os.path.join(a.model_dir, "model.safetensors.index.json")))["weight_map"]

@@ -1,10 +1,10 @@
 ---
 name: academic-paper
-description: Write or revise the SS-TCQ paper (paper/main.tex) as a mathematics paper. Use whenever editing main.tex, the abstract, theorems, or appendix, or when adding any result, number, or claim to the paper.
+description: Write or revise the Water paper (paper/main.tex) as a mathematics paper. Use whenever editing main.tex, the abstract, theorems, or appendix, or when adding any result, number, or claim to the paper.
 license: MIT
 ---
 
-# Academic Paper Writing (STCQuant)
+# Academic Paper Writing (Water)
 
 The paper is a mathematics paper, not a repository tour. It must read
 correctly to a reader who has never seen the codebase.
@@ -92,7 +92,7 @@ correctly to a reader who has never seen the codebase.
    - Open the Abstract directly with `"We introduce <Method>, ..."` in plain language. Explain the problem, gap, and core idea simply without overwhelming the reader.
    - Keep the Abstract to 2–3 high-level contextualized takeaways; do not recite every table cell in prose. Let figures and tables carry granular numbers.
 10. **Consistent method naming (avoid raw set symbols in prose/tables/legends):**
-    - Use the method name (`STCQuant`) consistently in prose, captions, tables, and figure legends. Reserve mathematical set notation (`\mathcal{C}^*`) strictly for formal definitions, theorems, and appendix proofs.
+    - Use the method name (`Water`) consistently in prose, captions, tables, and figure legends. Reserve mathematical set notation (`\mathcal{C}^*`) strictly for formal definitions, theorems, and appendix proofs.
 11. **Clean Theory vs. Systems separation & spacious Appendix:**
     - Keep the main theory sections intuitive (explain *why* each mechanism exists before writing the equation) with clean Lemma boxes; move heavy derivations, bit-level tap formulas, and full proofs into a spacious `\onecolumn` Appendix (one clear subsection per Theorem/Lemma).
     - Separate GPU systems/kernel architecture into its own concise subsection rather than interleaving hardware constants (`Q, B, L`, byte layouts) inside core coding theory.

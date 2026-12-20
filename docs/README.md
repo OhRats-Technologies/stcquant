@@ -1,54 +1,88 @@
-# STCQuant: research handoff
+# Water: research handoff
 
-**Decision:**
-1. **Qwen4-35B-A3B official F2BP local decode (RTX 3090):** `/models/Qwen4-35B-A3B-F2BP` (20.41 GB stored, 16.40 GB loaded with MTP, 17.93 GB peak) runs with BF16 dense patched to int8 `dense_int8_bf16mma`, native F2BP routed experts and Engram, and native F2BP MTP draft tensors. Live full-head MTP speculative decoding (`--mtp`, `stcquant/qwen4_runtime/mtp.py`, `docs/INFERENCE_HANDOFF.md`) reaches **707.1 tok/s** (`1.414 ms/tok`, 7.94 tok/cycle) on `bench_512` and **489.8 / 449.3 / 315.8 tok/s** on `chat_math / chat_code / chat_science`; `T=1` baseline is **168 to 170 tok/s** (`benchmarks/results/mtp_e2e_qwen4_f2bp_official.json`). Parity against the patched T=1 baseline is 128/128 on math and `bench_512`, and diverges on code (token 115) and science (token 12); MTP verify T=1..8 is self-consistent, and the split is isolated to cross-kernel reduction-order differences (GDN and dense TC vs T=1 GEMV).
-2. **KV cache:** keep direct coding as the speed control; predictive KV remains a research path for cache-traffic reduction.
-3. **Negative results:** archived in a modular index at [docs/DEAD_ENDS.md](DEAD_ENDS.md) pointing to categorized files in `docs/dead_ends/` (entries #1 to #65).
-4. **DeepSeek-V4.1 on one RTX 3090 + SATA SSD:** full-quality `stc2-2.19` decodes at 1.3 tok/s, bounded by routed-expert reads from disk (0.7 to 0.9 GB/token). FP8 dense trunk, DSpark block-5 verify (3.5 to 4.0 tokens/cycle on math/code) and `stc-1.0` do not move that bound or fail quality (Dead Ends #49, #50; `docs/INFERENCE_HANDOFF.md` Phase Outcomes).
+## Decision
 
-## The three questions
+1. **Weights.** Water (one-multiplier Fisher-weighted allocation, probit route-flip term,
+   `nu = 8` ECTCQ with RHT or KLT, conditional rANS) is the only weight method in this
+   repository. On Qwen4-35B-A3B, for each matched Unsloth UD GGUF tier from UD-IQ2_XS to
+   UD-Q8_K_XL, a Water tier at 42% to 59% of its size has lower KL and higher top-1. The one
+   exception is UD-Q5_K_XL (43.20 GB, KL 0.0343): Water-24.62G (24.85 GB) has KL 0.0346 and
+   higher top-1 (`benchmarks/results/qwen4_water_wall.json`, ten tiers from 8.20 to 37.70 GB).
+2. **KV cache.** The bit-plane codec with block-mean subtraction and cross-layer K/V
+   water-filling is the KV path (`water/bitplane.py`, `benchmarks/kv_bitplane_qwen3.py`). A
+   matched comparison against SealKV (same models, task accuracy, end-to-end throughput) is
+   not done yet.
+3. **History.** STCQuant, SSTCQ, STC2, F2BP, `p_self` routing, the Qwen4 and DeepSeek runtimes
+   and both earlier papers are at tag `stcquant-archive` (commit `99a6e04`). Negative results
+   stay in [DEAD_ENDS.md](DEAD_ENDS.md); paths named there refer to that tag.
 
-1. **What must survive?** A future prediction law determines an information budget. A deterministic online machine additionally needs a cover closed under every allowed update. See [predictive states and memory](PHILOSOPHY.md#1-information-and-online-memory).
-2. **Which code?** Minimize the specified loss within legal packed formats. A variance proxy and a worst-case logit certificate have different optimal bit allocations. See [quantization](PHILOSOPHY.md#2-quantization) and the [conditional weight model](riemannian_auto_compression.md).
-3. **Which execution?** Move or eliminate operations only under a proved identity. Include the cost of metadata, reconstruction, fitting and updates. See [efficiency morphisms](PHILOSOPHY.md#3-efficiency-morphisms).
+## Host, artifacts, commit policy
 
-## Decision evidence (KV cache control, Qwen3-4B)
+- Local host `ferpc`: RTX 3090 (24 GB), 62 GiB RAM. Long Qwen4 walls and packs run as
+  Hugging Face H200 jobs (`scripts/run_wall_hf_job.sh`, `scripts/run_pack_hf_job.sh`); ask
+  before any paid run.
+- Model: `/models/Qwen4-35B-A3B` (stock BF16). Evaluation cache:
+  `/models/Qwen4-35B-A3B-f2bp-eval/` (`wt_ids.pt`, `wt_ref_logits_3090.pt`,
+  `engram_active_rows.pt`). llama.cpp reference logits:
+  `/home/fer/.cache/qwen4_wikitext_hfref_llama_logits.bin`.
+- Python for Qwen4 work: `.venv-qwen4/bin/python` with `PYTHONPATH=.`.
+- Changes are left uncommitted unless the user asks for a commit.
 
-Qwen3-4B-Instruct-2507, RTX 3090, four disjoint WikiText-103 windows of 2,048 tokens. Weights remain BF16. Each compressed method protects 16 tokens. [Raw results](../benchmarks/results/predictive_kv_3090.json) and [protocol](../benchmarks/bench_predictive_kv.py).
+## Measured (matched 2,046-token protocol)
 
-| Cache | Actual bits/KV element | KV MiB | PPL | Append ms | Peak MiB |
-|---|---:|---:|---:|---:|---:|
-| BF16 | 16 | 288.00 | 8.732 | 24.7 | 8024 |
-| Direct | 3.388 | 60.99 | 9.117 | 83.1 | 7807 |
-| Full-rank prediction | 3.377 | 60.79 | 9.113 | 100.5 | 7809 |
-| Adaptive prediction | 3.377 | 60.79 | 9.213 | 105.7 | 7809 |
-| Direct | 3.931 | 70.76 | 9.077 | 83.8 | 7811 |
-| Full-rank prediction | 3.920 | 70.55 | 8.979 | 100.4 | 7814 |
-| Adaptive prediction | 3.920 | 70.55 | 8.947 | 105.2 | 7814 |
+Metric: KL(ref || quant) and top-1 agreement on rows 1024 to 2046 of two 2,048-token
+WikiText-103 windows against `wt_ref_logits_3090.pt`. Unsloth tiers use `llama-perplexity`
+on CPU against the same logits (`benchmarks/unsloth_gguf_matched.py`). Size: arithmetic code
+length under the transmitted tables plus every table, scalar, basis and uncompressed tensor
+of the text model.
 
-## Active Qwen4-35B-A3B Frontier & Next Falsifiable Questions
+| Tier | GB | KL | Top-1 |
+|---|---:|---:|---:|
+| Water-8G | 8.20 | 0.2024 | 80.69% |
+| Water-10G | 10.19 | 0.1449 | 84.51% |
+| Water-13.94G | 14.32 | 0.0805 | 88.22% |
+| Water-16.5G | 17.13 | 0.0581 | 89.69% |
+| Water-18.55G | 19.40 | 0.0518 | 89.98% |
+| Water-20.59G | 20.84 | 0.0421 | 91.40% |
+| Water-24.62G | 24.85 | 0.0346 | 91.98% |
+| Water-30.4G | 30.71 | 0.0315 | 92.47% |
+| Water-34.4G | 34.65 | 0.0251 | 92.82% |
+| Water-37.45G | 37.70 | 0.0244 | 92.96% |
 
-- **Qwen4-35B-A3B zero-dataset Pareto frontier (measured; beats matched Unsloth across Q4, Q5, Q6, and Q8):** `benchmarks/results/qwen4_breakthrough_matched_2046.json` (`benchmarks/run_qwen4_breakthrough_matched.py`, `benchmarks/run_qwen4_lowend_matched.py`) evaluates both exact matched 2,046-token `llama-perplexity` protocol metrics (rows `1024..2046` of each 2,048-token WikiText-103 chunk against the same HF BF16 reference file `/home/fer/.cache/qwen4_wikitext_hfref_llama_logits.bin`) and full 4,094-token metrics. Combining balanced fresh-stage `F2BP-{1,2}` with uncompressed BF16 self-bootstrapped routing (`p_self`, `mean r = 0.768`, log `r = 0.901`) and lossless arithmetic-coded BF16 (`10.507 bpw`, 0 mismatches across `37.77B` weights in `benchmarks/results/qwen4_hybrid_packed_size.json`) beats every tested matched Unsloth tier with zero external calibration data:
-  - Low/Mid `p_self`: `Pself-R2.0-E1` (`13.94 GB`, matched KLD `0.17236`, Top-1 `83.53%`), `Pself-G3D3E2-A0.5` (`20.59 GB`, `0.07603 / 88.07%`, `-48.3%` KLD vs uniform at identical bytes), `Pself-R4.5-E3` (`29.86 GB`, `0.04243 / 91.54%`, beats matched `UD-Q4_K_XL` at `-6.38 GB`).
-  - Q4/Q5 tiers: `Pself-Q4-R5.3E4-A0.5` (`35.68 GB`, `0.03334 / 91.64%`) and `Pself-Q5-R5.6E4-BF16T` (`37.45 GB`, `0.03116 / 92.33%`) beat matched Unsloth `UD-Q4_K_XL` (`36.24 GB`, `0.04354 / 90.47%`), `UD-Q5_K_XL` (`43.20 GB`, `0.03434 / 91.45%`), and `UD-Q6_K_XL` (`52.21 GB`, `0.03202 / 91.89%`).
-  - Q6/Q8 exact-prefix hybrids: `Hybrid-Q6-K4-PselfR4.5` (`51.37 GB`, `0.02635 / 93.45%`) beats matched `UD-Q6_K_XL` (`52.21 GB`, `0.03202 / 91.89%`) by `-17.7%` KLD and `+1.56%` Top-1; `Hybrid-K18-11R6-11R5` (`61.95 GB`, `0.01377 / 94.57%` matched, `0.01419 / 95.38%` full) stays strictly under `UD-Q8_K_XL` (`62.3 GB`).
-  - Plots regenerated at `benchmarks/results/f2bp_vs_unsloth.{png,svg}` via `benchmarks/plot_f2bp_ladder.py`. Closed-form Pareto configuration solver, universal allocation, and codec proofs live in `STCQuant/F2BP/` and `STCQuant/Allocation/` (`991` verified theorems in `./scripts/verify_lean.sh`, zero sorrys, standard axioms only; `STCQuant/README.md`). Dead Ends #57 to #70 record rejected alternatives (`docs/DEAD_ENDS.md`). Exact runner flags and outputs are documented in `benchmarks/README.md`.
-- **F2BP-4 trunk replaces RTN int4 at the low end (measured, `benchmarks/bench_trunk4_codec_mse.py`, `run_qwen4_ideal_codec_ceiling.py --trunk-test`, `benchmarks/analyze_trunk4_paired.py`):** on all 2.80 G trunk weights, F2BP-4 has relMSE `6.8e-3` at `4.02` bits (`2.8 dB` from ideal) vs RTN int4 RHT-128 `1.37e-2` at `4.125` bits (`6.2 dB`), and saves `37 MB`. At equal total bytes (saved bytes moved into routed experts), paired vs in-run BF16: Rescue-4G KL `2.532 -> 2.256` (Top-1 `+5.4 pp`), 6G `0.696 -> 0.636` (`+3.1 pp`), 8G `0.459 -> 0.382` (`+3.7 pp`); all intervals exclude zero. At 8G this is 72% of the trunk-only ideal headroom. Not yet applied to the 2G (`d3_e2_h4`) or 10G (`prot_int4_emb4`) trunks.
-- **Pareto wall (`benchmarks/results/qwen4_pareto_wall.json`, rebuild with `benchmarks/build_qwen4_pareto_wall.py`):** the one file for current best-per-size recipes. 21 runs form the KL wall from `2 GB` to `62 GB`; 18 older runs (Far Lands, Uniform, early Hybrid, Solver-39G/42G) are listed as superseded with the run that dominates them.
-- **Calibrated soft-boundary routing (measured, `benchmarks/run_qwen4_calibrated_routing.py`; proofs `STCQuant/F2BP/RoutingCalibration.lean`):** on Solver-34G against the in-run BF16 path, the per-token posterior with the true noise scale lowers KL by `19%` (`0.03368 -> 0.02740`, Top-1 `+1.11 pp`). The deployable shadow estimator (one extra forward with a fresh draw of the codec noise law; no data, no constant) predicts router-input error within `1%` to `10%` per layer and lowers KL by `16%`, tying the swept `rb_0.03` (`-13%`) without a sweep.
-- **Codec headroom at fixed bytes (measured, `benchmarks/run_qwen4_ideal_codec_ceiling.py`, `benchmarks/results/qwen4_ideal_codec_ceiling.json`):** replacing every quantized tensor by the Gaussian backward test channel at the same bytes (`D = 4^-R_eff`, scale overhead included), scored against the in-run BF16 path, lowers matched KL by `30% / 28% / 19% / 8.5% / 14%` at `8.00 / 13.94 / 20.59 / 30.40 / 34.40 GB` (Top-1 `+6.4 / +2.2 / +2.3 / +1.0 / +0.3 pp`; 30 GB CI includes 0). The ideal codec at each size matches the actual codec 2 to 4 GB larger. Routed-expert weight MSE sits `0.7 / 0.9 / 1.0 / 2.1 / 2.6 dB` above ideal and Engram `0.7 / 1.6 / 1.8 / 3.4 dB` at rates `1/2, 1, 2, 3`: the gap grows with rate.
-  - Full wall (`--wall`, `benchmarks/results/qwen4_ideal_codec_wall.json`, all 21 recipes, paired vs in-run BF16): the ideal codec lowers KL significantly at every size up to `24.6 GB` (largest at `4 GB`: `-1.12`, Top-1 `+17 pp`; `10 GB`: `-0.095`), by `0.002` to `0.005` from `30` to `41 GB` (mostly within noise), and by `0.003` at `51.4` and `62 GB`, where exact components leave only the compressed experts to improve. Scored against the stored reference, sizes above `35 GB` hit the cross-kernel floor, so the figure plots wall value plus paired delta.
-  - Attribution (one component ideal at a time, `--attribute`, `benchmarks/results/qwen4_ideal_codec_attribution.json`): at `8 GB` the RHT int4 trunk carries the headroom (KL `-0.106` of `-0.141`, Top-1 `+5.7 pp`), routed `-0.034`; at `14 GB` routed `-0.024` and Engram rate 1 `-0.019`; at `20.6 GB` routed `-0.0074` and trunk `-0.0033`; at `30.4 / 34.4 GB` only Engram rate 3 is significant (`-0.0024 / -0.0069`). Next codec targets by size: dense trunk at 4 bits, low-rate routed experts, Engram at rate 3.
-- **Exact MTP verify runner (landed; next lever is dense byte reduction or split-slot expert batching):** Live `--mtp` (`stcquant/qwen4_runtime/mtp.py`, `benchmarks/results/mtp_e2e_qwen4.json`) reaches **445 tok/s** (math), **429 tok/s** (code), **268 tok/s** (science), and **622 to 678 tok/s** (`bench_512`) with exact full int8 `lm_head` verification and `7/8` chat QA. Unique-expert CTA grouping (`patches/stc2_bitplane_grouped.cu`) was tested bit-exact and rejected as Dead End #46 (hot-expert stragglers beat L2-cached uniform `stc2_bitplane_u`).
-- **Dense weight byte reduction (lossy lever):** Uniform dense int4 and hyper-connection RHT-int4 both fail the 1.5x int8 KL gate against the corrected layer-0 reference (`docs/dead_ends/rate_allocation_and_dense.md` #35, #45). Calibrated 5.125-bit GPTQ+RHT int5 passes combined KL (1.27x) but loses to data-free `int6rot_rtn` (6.125 bpw, 1.17x) out of domain, and 3-level `mixalloc_4_6_8` fails the gate (#48). Dropped calibrated dense int5 and `mixalloc`; keep `int8` for `--mtp` speed, or revisit data-free `int6rot_rtn` (`4+2` bit split).
-- **Decision-subspace allocation (theory track):** `STCQuant/DecisionSubspace.lean`, `STCQuant/KroneckerWaterFilling.lean`, and `STCQuant/WaterFill.lean` unify the two-sided allocation wall (`benchmarks/results/decision_ranks_qwen4_heretic.json`: 6.9 and 5.9 dB predicted quadratic gain over input-only at layers 30 and 39; end-to-end validation open).
+The BF16 cross-kernel floor on this protocol is KL 0.0242, top-1 93.35%
+(`qwen4_baselines.json`). Tier names give the planned size, predicted from the N(0,1) slope
+calibration (`ectcq_predict_rd`); measured code lengths are 0.7% to 4.6% larger.
 
-## Future TODOs
+KV (Qwen3-4B, WikiText-2, SealKV causal frame, `benchmarks/results/qwen3_4b_kv_bitplane.json`):
+`Bitplane-K4V2-BMS` 3.41 stored bits per value, KL 3.99e-3; `Bitplane-K4V4-BMS` 4.41, KL 1.42e-3.
 
-- **F2BP-KV (lookup-free bit-plane KV cache with BMS, crediting SealKV):**
-  - Formalized in `STCQuant/Allocation/SealedBitplaneKV.lean` (BMS orthogonal decomposition + closed-form attention fusion, LUT-wall vs lookup-free bit-plane roofline, 2x to 8x online Viterbi complexity separation vs `CPTC L=10`, and heterogeneous cross-layer K/V water-filling).
-  - Baseline measured on `Qwen/Qwen3-4B` WikiText-2 (`benchmarks/results/qwen3_4b_sealed_f2bp_kv.json`): `F2BP-K4V2-BMS` (`3.41 bpw`, `3.986e-3` KL), `F2BP-K4V4-BMS` (`4.41 bpw`, `1.418e-3` KL), `F2BP-WFk4-2.0b-BMS` (`2.41 bpw`, `21.271e-3` KL).
-  - Next: replace raw unnormalized `var(E_V)` with RMSNorm-relative variance ratio `var(E_l) / var(X_l)` for cross-layer K/V water-filling at `3.41 / 4.41 bpw`, validate on `Qwen3-8B` (65,504 tokens), and build the fused lookup-free `XOR`+`POPC` / `mma.b1` decode-attention kernel with BMS rank-1 epilogue to surpass SealKV's `2.83x` LUT ceiling.
-- **F2BP Pareto Solver & Packing for Local Serving:**
-  - Add `Pself-R2.6-E1` (`16.5 GB`) to straighten the low-end slope and set `E3 -> E4` at `>= 37 GB` before `E16` at `>= 48 GB` in `stcquant/pareto_solver.py`.
-  - Pack variable-rate `p_self` `F2BP` checkpoints (e.g., `F2BP-21G` fitting inside 24 GB VRAM on RTX 3090) and expose an OpenAI-compatible local server for OpenCode.
+## Open issues
+
+1. **Sensitivity contexts depend on the evaluation text.** `qwen4_self_tokens.npz` holds
+   one-step samples from the BF16 next-token distribution at each position of the two
+   evaluation windows (`benchmarks/qwen4_self_sample.py`). No labels and no external corpus
+   enter, but the Fisher probe and the route-flip model see contexts conditioned on the
+   evaluation prefixes. Next: sample autoregressively from the model alone, rerun
+   `qwen4_fisher_probe.py` (frozen and free routing, both controls) and `qwen4_route_flip.py`,
+   then rerun the wall. Pass: every tier stays within the run-to-run spread of its current
+   KL. Fail: report the new wall and record the gap in DEAD_ENDS.
+2. **Packed sizes.** The wall reports code lengths. The rANS packer adds lane states, lane
+   offsets and 16-bit tables per tensor. The n-gram table's wall size is measured on the
+   49,054 rows the evaluation addresses and scaled to all 160,003,584 rows (6 to 13 GB of
+   each tier). Measure packed totals per tier, full table included, from
+   `water_manifest.json` and report both.
+3. **Packer alphabet fix.** Before 2026-12-18 the `k | coset` rANS tables had 4,096 slots and
+   gave every index of `[-kmax, kmax]` a nonzero frequency. Tensors with outliers at high rate
+   (alphabet above 4,096) failed the round-trip check. Tables now have 2^16 slots and zero
+   frequency for unobserved indices; `unpack_rht_ectcq` still reads 12-bit packs (no `k_bits`
+   key). Packs started before the fix wrote keys with the old `__platonic__` prefix; repack a
+   tier from scratch rather than resuming it, so one tier uses one prefix.
+4. **SealKV comparison.** Run the KV codec under SealKV's protocol (Qwen3-8B and GPT-OSS
+   models, their task suites, vLLM decode throughput at 64K) and build the fused XOR plus
+   popcount decode-attention kernel.
+
+## Checks
+
+- `PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py` (GPU): RHT round trip, slope
+  optimality, rate monotonicity, bit-exact rANS including a 9,383-symbol outlier alphabet.
+- `./scripts/verify_lean.sh`: builds `Water`, zero `sorry`, 120 theorems on standard axioms.

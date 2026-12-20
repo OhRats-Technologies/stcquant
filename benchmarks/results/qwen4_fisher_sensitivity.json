@@ -1,6 +1,6 @@
 {
  "method": "isotropic noise probe, KL to the in-run BF16 path on model-sampled contexts",
- "tokens": "/home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_pself_ref_tokens.npz",
+ "tokens": "/home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_self_tokens.npz",
  "num_tokens": 4096,
  "eps": 0.0009765625,
  "eps_check": 0.00390625,

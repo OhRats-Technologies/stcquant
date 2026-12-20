@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use STCQuant in your research or software, please cite it as below."
-title: "STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes"
+message: "If you use Water in your research or software, please cite it as below."
+title: "Water: One-Multiplier Fisher-Weighted Allocation and Entropy-Constrained Trellis Coding for Language Models"
 type: software
 authors:
   - family-names: "Nogueira"
@@ -9,7 +9,5 @@ authors:
   - family-names: "Sprenger"
     given-names: "Noah"
     affiliation: "University of Ottawa / OhRats Technologies"
-repository-code: "https://github.com/OhRats-Technologies/stcquant"
-url: "https://stcquant.ohrats.party/"
 license: Apache-2.0
 year: 2026

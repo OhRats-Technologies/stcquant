@@ -1,0 +1,419 @@
+"""Exact DFlash-2 block-diffusion drafter and speculative decoding engine.
+
+Supports both:
+  - Muse-Glimmer-1.5-30B-assistant (5 layers, block_size=16, grouped dynamic conv, CandidateSelector)
+  - RadixArk/Qwen4-35B-A3B-Dflash2 (5 layers, block_size=8, standard sliding-window DFlash-2)
+
+Includes optional CUDA Graph capture for zero-overhead parallel drafting.
+"""
+from __future__ import annotations
+
+import json
+import os
+from typing import Callable, List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from safetensors import safe_open
+
+
+class RMSNorm(nn.Module):
+    def __init__(self, hidden_size: int, eps: float = 1e-5):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(hidden_size))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        xf = x.float()
+        var = xf.pow(2).mean(dim=-1, keepdim=True)
+        return (xf * torch.rsqrt(var + self.eps)).to(x.dtype) * self.weight
+
+
+def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+    d = x.shape[-1] // 2
+    return torch.cat((-x[..., d:], x[..., :d]), dim=-1)
+
+
+def _apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    return (x * cos) + (_rotate_half(x) * sin)
+
+
+class RotaryEmbedding(nn.Module):
+    def __init__(self, head_dim: int, theta: float = 500000.0):
+        super().__init__()
+        inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    def forward(self, position_ids: torch.Tensor, dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+        freqs = torch.outer(position_ids.float(), self.inv_freq.to(position_ids.device))
+        emb = torch.cat((freqs, freqs), dim=-1)
+        return emb.cos().to(dtype)[None, None, :, :], emb.sin().to(dtype)[None, None, :, :]
+
+
+def _grouped_dynamic_conv(
+    x: torch.Tensor,
+    delta_kernel: torch.Tensor,
+    base_kernel: torch.Tensor,
+    group_size: int,
+) -> torch.Tensor:
+    B, L, D = x.shape
+    K = base_kernel.shape[0]
+    G = D // group_size
+    xg = x.view(B, L, G, group_size)
+    bk = base_kernel.view(1, 1, K, G, group_size)
+    w = bk + delta_kernel.unsqueeze(-1)
+    out = xg * w[:, :, 0]
+    for tap in range(1, K):
+        if tap < L:
+            shifted = F.pad(xg[:, :-tap], (0, 0, 0, 0, tap, 0))
+            out = out + shifted * w[:, :, tap]
+    return out.reshape(B, L, D)
+
+
+class GroupedDynamicCausalConv(nn.Module):
+    def __init__(self, hidden_size: int, kernel_size: int = 2, group_size: int = 16):
+        super().__init__()
+        self.hidden_size = hidden_size
+        self.kernel_size = kernel_size
+        self.group_size = group_size
+        self.num_groups = hidden_size // group_size
+        self.base_kernel = nn.Parameter(torch.zeros(2, kernel_size, hidden_size))
+        self.kernel_projection = nn.Linear(hidden_size, 2 * kernel_size * self.num_groups, bias=False)
+
+    def prepare(self, h: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        proj = self.kernel_projection(h).view(*h.shape[:-1], 2, self.kernel_size, self.num_groups)
+        return _grouped_dynamic_conv(h, proj[..., 0, :, :], self.base_kernel[0], self.group_size), proj[..., 1, :, :]
+
+    def finish(self, h: torch.Tensor, post_dk: torch.Tensor) -> torch.Tensor:
+        return _grouped_dynamic_conv(h, post_dk, self.base_kernel[1], self.group_size)
+
+
+class DFlash2Attention(nn.Module):
+    def __init__(self, cfg: dict, layer_idx: int):
+        super().__init__()
+        self.layer_idx = layer_idx
+        self.hidden_size = cfg["hidden_size"]
+        self.num_heads = cfg["num_attention_heads"]
+        self.num_kv_heads = cfg["num_key_value_heads"]
+        self.head_dim = cfg["head_dim"]
+        self.sliding_window = cfg.get("sliding_window", 2048)
+
+        self.q_proj = nn.Linear(self.hidden_size, self.num_heads * self.head_dim, bias=False)
+        self.k_proj = nn.Linear(self.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
+        self.v_proj = nn.Linear(self.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
+        self.o_proj = nn.Linear(self.num_heads * self.head_dim, self.hidden_size, bias=False)
+        self.q_norm = RMSNorm(self.head_dim, eps=cfg["rms_norm_eps"])
+        self.k_norm = RMSNorm(self.head_dim, eps=cfg["rms_norm_eps"])
+
+    def project_context_kv(
+        self, ctx: torch.Tensor, cos_ctx: torch.Tensor, sin_ctx: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        B, L, _ = ctx.shape
+        k = self.k_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        k = _apply_rope(self.k_norm(k), cos_ctx, sin_ctx)
+        return k, v
+
+    def forward(
+        self,
+        h: torch.Tensor,
+        cos_q: torch.Tensor,
+        sin_q: torch.Tensor,
+        k_ctx: Optional[torch.Tensor],
+        v_ctx: Optional[torch.Tensor],
+        attn_mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        B, L, _ = h.shape
+        q = self.q_proj(h).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+
+        q = _apply_rope(self.q_norm(q), cos_q, sin_q)
+        k = _apply_rope(self.k_norm(k), cos_q, sin_q)
+
+        if k_ctx is not None and k_ctx.shape[2] > 0:
+            k = torch.cat((k_ctx, k), dim=2)
+            v = torch.cat((v_ctx, v), dim=2)
+
+        attn_out = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=attn_mask, is_causal=False, enable_gqa=(self.num_heads != self.num_kv_heads)
+        )
+        attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
+        return self.o_proj(attn_out)
+
+
+class DFlash2MLP(nn.Module):
+    def __init__(self, cfg: dict):
+        super().__init__()
+        h = cfg["hidden_size"]
+        inter = cfg["intermediate_size"]
+        self.gate_proj = nn.Linear(h, inter, bias=False)
+        self.up_proj = nn.Linear(h, inter, bias=False)
+        self.down_proj = nn.Linear(inter, h, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
+class DFlash2DecoderLayer(nn.Module):
+    def __init__(self, cfg: dict, layer_idx: int):
+        super().__init__()
+        df = cfg["dflash_config"]
+        self.input_layernorm = RMSNorm(cfg["hidden_size"], eps=cfg["rms_norm_eps"])
+        self.post_attention_layernorm = RMSNorm(cfg["hidden_size"], eps=cfg["rms_norm_eps"])
+        self.self_attn = DFlash2Attention(cfg, layer_idx)
+        self.mlp = DFlash2MLP(cfg)
+        has_conv = "conv_kernel_size" in df
+        self.attention_conv = (
+            GroupedDynamicCausalConv(
+                cfg["hidden_size"],
+                kernel_size=df["conv_kernel_size"],
+                group_size=df.get("conv_group_size", 16),
+            )
+            if has_conv else None
+        )
+        self.mlp_conv = (
+            GroupedDynamicCausalConv(
+                cfg["hidden_size"],
+                kernel_size=df["conv_kernel_size"],
+                group_size=df.get("conv_group_size", 16),
+            )
+            if has_conv else None
+        )
+
+    def forward(
+        self,
+        h: torch.Tensor,
+        cos_q: torch.Tensor,
+        sin_q: torch.Tensor,
+        k_ctx: Optional[torch.Tensor],
+        v_ctx: Optional[torch.Tensor],
+        attn_mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        residual = h
+        hn = self.input_layernorm(h)
+        if self.attention_conv is not None:
+            hn, post_attn_dk = self.attention_conv.prepare(hn)
+            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask)
+            attn_out = self.attention_conv.finish(attn_out, post_attn_dk)
+        else:
+            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask)
+        h = residual + attn_out
+
+        residual = h
+        hn = self.post_attention_layernorm(h)
+        if self.mlp_conv is not None:
+            hn, post_mlp_dk = self.mlp_conv.prepare(hn)
+            mlp_out = self.mlp(hn)
+            mlp_out = self.mlp_conv.finish(mlp_out, post_mlp_dk)
+        else:
+            mlp_out = self.mlp(hn)
+        h = residual + mlp_out
+        return h
+
+
+class CandidateSelector(nn.Module):
+    """DFlash-2 bilinear predecessor/hidden/candidate Markov path selector."""
+
+    def __init__(self, hidden_size: int, vocab_size: int, rank: int = 256, top_k: int = 16):
+        super().__init__()
+        self.top_k = top_k
+        self.hidden_projection = nn.Linear(hidden_size, rank, bias=False)
+        self.predecessor_codebook = nn.Parameter(torch.empty(vocab_size, rank))
+        self.successor_codebook = nn.Parameter(torch.empty(vocab_size, rank))
+
+    @torch.no_grad()
+    def select_path(
+        self,
+        unary_logits: torch.Tensor,
+        hidden_states: torch.Tensor,
+        anchor_token: int,
+    ) -> List[int]:
+        L = unary_logits.shape[0]
+        top_vals, top_ids = torch.topk(unary_logits[1:].float(), k=self.top_k, dim=-1)
+        proj_h = self.hidden_projection(hidden_states[1:]).float()
+        dev = unary_logits.device
+        out_ids = torch.empty(L - 1, device=dev, dtype=torch.long)
+        pred = torch.tensor(anchor_token, device=dev, dtype=torch.long)
+        for i in range(L - 1):
+            pred_vec = self.predecessor_codebook[pred].float()
+            ctx = pred_vec * proj_h[i]
+            cands = top_ids[i]
+            succ = self.successor_codebook[cands].float()
+            scores = top_vals[i] + (succ @ ctx)
+            pred = cands[scores.argmax()]
+            out_ids[i] = pred
+        return [int(x) for x in out_ids.tolist()]
+
+
+class DFlash2DraftModel(nn.Module):
+    """Unified 5-layer DFlash-2 drafter with static KV cache and CUDA Graph capture."""
+
+    def __init__(self, cfg: dict):
+        super().__init__()
+        self.cfg = cfg
+        df = cfg["dflash_config"]
+        self.block_size = int(df["block_size"])
+        self.mask_token_id = int(df["mask_token_id"])
+        self.target_layer_ids = [int(x) for x in df["target_layer_ids"]]
+        self.sliding_window = int(cfg.get("sliding_window", 2048))
+        self.num_kv_heads = int(cfg["num_key_value_heads"])
+        self.head_dim = int(cfg["head_dim"])
+
+        in_fc = cfg["hidden_size"] * len(self.target_layer_ids)
+        self.fc = nn.Linear(in_fc, cfg["hidden_size"], bias=False)
+        self.hidden_norm = RMSNorm(cfg["hidden_size"], eps=cfg["rms_norm_eps"])
+        self.layers = nn.ModuleList(
+            [DFlash2DecoderLayer(cfg, i) for i in range(cfg["num_hidden_layers"])]
+        )
+        self.norm = RMSNorm(cfg["hidden_size"], eps=cfg["rms_norm_eps"])
+        rope_theta = cfg.get("rope_parameters", {}).get("rope_theta", cfg.get("rope_theta", 500000.0))
+        self.rotary_emb = RotaryEmbedding(cfg["head_dim"], theta=rope_theta)
+        self.candidate_selector = (
+            CandidateSelector(
+                hidden_size=cfg["hidden_size"],
+                vocab_size=cfg["vocab_size"],
+                rank=int(df["selector_rank"]),
+                top_k=int(df.get("selector_top_k", 16)),
+            )
+            if "selector_rank" in df else None
+        )
+
+        # Static preallocated context KV buffers (lazy allocated on first reset_cache)
+        self._k_buf: List[torch.Tensor] = []
+        self._v_buf: List[torch.Tensor] = []
+        self._ctx_len: int = 0
+        self._buf_cap: int = self.sliding_window
+        self._graph: Optional[torch.cuda.CUDAGraph] = None
+
+    def _ensure_buffers(self, device: torch.device, dtype: torch.dtype):
+        if not self._k_buf:
+            self._k_buf = [
+                torch.zeros((1, self.num_kv_heads, self._buf_cap, self.head_dim), device=device, dtype=dtype)
+                for _ in range(len(self.layers))
+            ]
+            self._v_buf = [
+                torch.zeros((1, self.num_kv_heads, self._buf_cap, self.head_dim), device=device, dtype=dtype)
+                for _ in range(len(self.layers))
+            ]
+
+    def reset_cache(self):
+        self._ctx_len = 0
+
+    @torch.no_grad()
+    def ingest_target_features(self, target_hidden_concat: torch.Tensor):
+        L_new = target_hidden_concat.shape[1]
+        if L_new == 0:
+            return
+        dev = target_hidden_concat.device
+        dtype = target_hidden_concat.dtype
+        self._ensure_buffers(dev, dtype)
+
+        ctx = self.hidden_norm(self.fc(target_hidden_concat))
+        pos = torch.arange(self._ctx_len, self._ctx_len + L_new, device=dev, dtype=torch.long)
+        cos, sin = self.rotary_emb(pos, ctx.dtype)
+
+        # Ring-write into static buffer [0 .. _buf_cap - 1]
+        slots = (pos % self._buf_cap)
+        for i, layer in enumerate(self.layers):
+            k_new, v_new = layer.self_attn.project_context_kv(ctx, cos, sin)
+            self._k_buf[i].index_copy_(2, slots, k_new)
+            self._v_buf[i].index_copy_(2, slots, v_new)
+        self._ctx_len += L_new
+
+    @torch.no_grad()
+    def capture_draft_graph(
+        self,
+        embed_fn: Callable[[torch.Tensor], torch.Tensor],
+        lm_head_fn: Callable[[torch.Tensor], torch.Tensor],
+        device: torch.device,
+        dtype: torch.dtype = torch.bfloat16,
+    ):
+        """Capture the entire 5-layer parallel draft + lm_head + argmax into ONE CUDAGraph."""
+        self._ensure_buffers(device, dtype)
+        B_sz = self.block_size
+        self._g_tok_ids = torch.full((1, B_sz), self.mask_token_id, device=device, dtype=torch.long)
+        self._g_pos_ids = torch.arange(0, B_sz, device=device, dtype=torch.long)
+        # Mask over [k_buf (buf_cap) | block (B_sz)]
+        self._g_mask = torch.zeros((1, 1, B_sz, self._buf_cap + B_sz), device=device, dtype=torch.bool)
+        self._g_mask[:, :, :, self._buf_cap :] = True
+
+        def _body():
+            h = embed_fn(self._g_tok_ids)
+            cos_q, sin_q = self.rotary_emb(self._g_pos_ids, h.dtype)
+            for i, layer in enumerate(self.layers):
+                h = layer(h, cos_q, sin_q, self._k_buf[i], self._v_buf[i], attn_mask=self._g_mask)
+            h_norm = self.norm(h)
+            logits = lm_head_fn(h_norm)[0]
+            return logits[1:].argmax(dim=-1)
+
+        s = torch.cuda.Stream(device=device)
+        s.wait_stream(torch.cuda.current_stream(device))
+        with torch.cuda.stream(s):
+            for _ in range(3):
+                _ = _body()
+        torch.cuda.current_stream(device).wait_stream(s)
+        torch.cuda.synchronize(device)
+
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            self._g_draft_ids = _body()
+        torch.cuda.synchronize(device)
+        self._graph = g
+
+    @torch.no_grad()
+    def draft_block(
+        self,
+        anchor_token: int,
+        embed_fn: Callable[[torch.Tensor], torch.Tensor],
+        lm_head_fn: Callable[[torch.Tensor], torch.Tensor],
+        use_selector: bool = False,
+    ) -> List[int]:
+        B_sz = self.block_size
+        if self._graph is not None and not use_selector:
+            dev = self._g_tok_ids.device
+            self._g_tok_ids[0, 0] = anchor_token
+            self._g_pos_ids.copy_(torch.arange(self._ctx_len, self._ctx_len + B_sz, device=dev, dtype=torch.long))
+            valid_ctx = min(self._ctx_len, self._buf_cap)
+            if valid_ctx < self._buf_cap:
+                self._g_mask[:, :, :, :valid_ctx] = True
+                self._g_mask[:, :, :, valid_ctx : self._buf_cap] = False
+            else:
+                self._g_mask[:, :, :, : self._buf_cap] = True
+            self._graph.replay()
+            return [int(x) for x in self._g_draft_ids.tolist()]
+
+        dev = next(self.parameters()).device
+        tok_ids = torch.full((1, B_sz), self.mask_token_id, device=dev, dtype=torch.long)
+        tok_ids[0, 0] = anchor_token
+        h = embed_fn(tok_ids)
+        pos = torch.arange(self._ctx_len, self._ctx_len + B_sz, device=dev, dtype=torch.long)
+        cos_q, sin_q = self.rotary_emb(pos, h.dtype)
+        valid_ctx = min(self._ctx_len, self._buf_cap)
+        for i, layer in enumerate(self.layers):
+            kc = self._k_buf[i][:, :, :valid_ctx, :] if (self._k_buf and valid_ctx > 0) else None
+            vc = self._v_buf[i][:, :, :valid_ctx, :] if (self._v_buf and valid_ctx > 0) else None
+            h = layer(h, cos_q, sin_q, kc, vc)
+        h_norm = self.norm(h)
+        logits = lm_head_fn(h_norm)[0]
+        if use_selector and self.candidate_selector is not None:
+            return self.candidate_selector.select_path(logits, h_norm[0], anchor_token)
+        return [int(x) for x in logits[1:].argmax(dim=-1).tolist()]
+
+    @classmethod
+    def from_pretrained_bf16(cls, model_dir: str, device: torch.device) -> "DFlash2DraftModel":
+        with open(os.path.join(model_dir, "config.json")) as f:
+            cfg = json.load(f)
+        model = cls(cfg).to(dtype=torch.bfloat16)
+        sf_path = os.path.join(model_dir, "model.safetensors")
+        sd = {}
+        with safe_open(sf_path, framework="pt", device="cpu") as f:
+            for k in f.keys():
+                sd[k] = f.get_tensor(k)
+        missing, unexpected = model.load_state_dict(sd, strict=False)
+        if missing:
+            raise RuntimeError(f"DFlash2DraftModel missing keys: {missing}")
+        if unexpected:
+            raise RuntimeError(f"DFlash2DraftModel unexpected keys: {unexpected}")
+        return model.to(device).eval()

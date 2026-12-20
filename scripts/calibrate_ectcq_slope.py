@@ -19,7 +19,7 @@ import torch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from stcquant.platonic_codec import _run_ectcq_emp_gpu  # noqa: E402
+from water.codec import _run_ectcq_emp_gpu  # noqa: E402
 
 
 def measure(X, delta, lam):

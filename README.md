@@ -1,87 +1,109 @@
-<p align="center">
-  <a href="https://stcquant.ohrats.party">
-    <img src="site/assets/banner.png" alt="STCQuant" width="100%" />
-  </a>
-</p>
-
-<h1 align="center">STCQuant</h1>
+<h1 align="center">Water</h1>
 
 <p align="center">
-  <a href="https://stcquant.ohrats.party"><img src="https://img.shields.io/badge/website-stcquant.ohrats.party-c45b2c.svg" alt="website" /></a>
   <a href="paper/main.pdf"><img src="https://img.shields.io/badge/preprint-PDF-2e6da4.svg" alt="preprint" /></a>
-  <a href="https://ohrats.party/blog/stcquant/"><img src="https://img.shields.io/badge/blog-ohrats.party-6c5ce7.svg" alt="blog" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green.svg" alt="license" /></a>
-  <a href="STCQuant/"><img src="https://img.shields.io/badge/proofs-Lean%204-5b4b3a.svg" alt="Lean 4" /></a>
+  <a href="Water/"><img src="https://img.shields.io/badge/proofs-Lean%204-5b4b3a.svg" alt="Lean 4" /></a>
 </p>
 
-STCQuant studies spherical tail-biting trellis codes for vector, weight and KV-cache compression. Start with the [research handoff](docs/README.md) for measured tradeoffs, [theory](docs/PHILOSOPHY.md) for assumptions, and [negative results](docs/DEAD_ENDS.md) for known limits.
+Water compresses the weights of a large language model to a byte budget with one
+Lagrange multiplier. Every tensor, routed expert and lookup table chooses its own
+operating point (prune, store exactly, or code with an entropy-constrained trellis code)
+at a shared slope weighted by its measured Fisher sensitivity. A route-flip term handles
+the discontinuity of top-k routing. No external calibration data enters: sensitivities
+come from the model's own predictive distribution and its own weights. The same
+allocation rule assigns bits across layers and between keys and values in a bit-plane
+KV-cache codec.
 
-## Results
+## Results: Qwen4-35B-A3B
 
 <p align="center">
-  <img src="paper/social/01_pareto.png" alt="KV-Cache Compression vs. Error" width="88%" />
+  <img src="benchmarks/results/qwen4_water_wall.png" alt="Water vs Unsloth UD GGUF on Qwen4-35B-A3B" width="100%" />
 </p>
 
-<p align="center">
-  <img src="paper/social/05_flashdecode.png" alt="Fused FlashDecode Latency" width="88%" />
-</p>
+Matched protocol: rows 1024 to 2046 of two 2,048-token WikiText-103 windows, KL and
+top-1 agreement against the same stored BF16 reference logits that `llama-perplexity`
+scores the Unsloth UD GGUF files against. Sizes count every byte of the text model:
+codes, tables, scales, bases and the uncompressed remainder.
 
-The plots above describe specific kernels. In the [full-model predictive KV experiment](benchmarks/results/predictive_kv_3090.json), a 2,048-token Qwen3-4B cache used 70.55 MiB instead of 288 MiB, but a single append took 105.2 ms versus 24.7 ms for BF16. See the [preprint](paper/main.pdf) for the spherical code and the [separate optimizer manuscript](paper/trellis_optimization.pdf) for training experiments.
+| Water tier | Size (GB) | KL | Top-1 | Unsloth tier with higher KL and lower top-1 | Size (GB) | KL | Top-1 |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Water-10G | 10.19 | 0.1449 | 84.51% | UD-IQ2_XS | 24.47 | 0.1730 | 82.84% |
+| Water-13.94G | 14.32 | 0.0805 | 88.22% | UD-Q2_K_XL | 27.68 | 0.1084 | 86.41% |
+| Water-16.5G | 17.13 | 0.0581 | 89.69% | UD-Q3_K_XL | 30.88 | 0.0657 | 89.20% |
+| Water-20.59G | 20.84 | 0.0421 | 91.40% | UD-Q4_K_XL | 36.24 | 0.0435 | 90.47% |
+| Water-30.4G | 30.71 | 0.0315 | 92.47% | UD-Q6_K_XL | 52.21 | 0.0320 | 91.89% |
+| Water-34.4G | 34.65 | 0.0251 | 92.82% | UD-Q8_K_XL | 62.29 | 0.0261 | 92.81% |
 
-## Quick Start
+Two BF16 forwards on different kernels already differ by KL 0.0242 and top-1 93.35% on this
+protocol, so tiers at 34.6 GB and above sit at that floor. Raw data:
+[`qwen4_water_wall.json`](benchmarks/results/qwen4_water_wall.json),
+[`qwen4_baselines.json`](benchmarks/results/qwen4_baselines.json).
 
-```python
-import torch
-from stcquant import SphericalTrellisQuantizer, make_rht_signs
+## Method
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
-x = torch.randn(1024, 128, device=device)
-signs = make_rht_signs(128, seed=2026, device=device)
+1. **Sensitivity.** For each unit (dense tensor, each expert's projections, the Engram table),
+   an isotropic weight-noise probe with routing frozen measures the Fisher trace
+   `tr(F_uu)` on token contexts sampled from the model. The BF16 rounding floor is subtracted.
+2. **Route flips.** Top-k routing is discontinuous, so a probit model
+   `sum_L a_L mean_t Phi(-m_tL / sqrt(S_L(D)))` adds the expected flip loss; router margins
+   and error transfer `G` are measured, and one flip-to-KL constant is fitted.
+   Majorize-minimize tangent steps turn it into per-unit effective weights.
+3. **Allocation.** One multiplier `mu`: each unit independently minimizes
+   `w_u * squared_error + mu * bits` over its operating set. Total bits fall monotonically
+   in `mu`, so bisection meets any byte budget.
+4. **Codec.** 256-state (`nu = 8`) entropy-constrained trellis-coded quantization with
+   Ungerboeck coset partitioning, after a full-row randomized Hadamard transform or an
+   FP16 KLT basis, coded with conditional rANS and verified bit-exact on the GPU.
 
-quant = SphericalTrellisQuantizer(nu=6, device=device)
-x_mse = quant.quantize(x, rate_bpe=3.0, mu=0.0, signs=signs)          # MSE scale for selected path
-x_ip  = quant.quantize(x, rate_bpe=3.0, mu=float("inf"), signs=signs) # Self-inner-product scale
+## Layout
+
+- `water/`: ECTCQ-rANS archival codec (`codec.py`, `pack.py`, `engine.py`, `plan.py`),
+  unified 2D Bitshift-Trellis LUT Tensor Core runtime (`trellis2d.py`), DFlash-2
+  block-diffusion drafter (`dflash2.py`), RHT (`rht.py`), KV bit-plane codec
+  (`bitplane.py`), and Qwen4 streaming harness (`qwen4.py`).
+- `kernels/`: CUDA sources compiled at runtime with NVRTC (`ectcq.cu`, `rans.cu`,
+  `trellis2d.cu` with fused shared-memory RHT + FP16 `mma.sync`) and the lossless BF16
+  coder (`lossless_bf16_pack.cpp`).
+
+## Serving (Water Trellis2D + DFlash-2)
+
+Pack a dense or MoE checkpoint (`2.0`, `2.5`, `3.0` bpw Fisher-allocated 2D Bitshift-Trellis LUT)
+and serve with CUDA-graphed DFlash-2 speculative decoding (supports both `Muse-Glimmer-1.5-30B`
+and `Qwen4-35B-A3B` + `RadixArk/Qwen4-35B-A3B-Dflash2`):
+
+```bash
+PYTHONPATH=. .venv-qwen4/bin/python scripts/pack_trellis2d.py \
+    --model-dir /models/Muse-Glimmer-1.5-30B \
+    --out-dir /path/to/muse-trellis-9.5g --target-gb 9.5 \
+    --sensitivities /path/to/sensitivities.json --act-rms /path/to/act_rms.npz \
+    --skip-regex "vision_tower|vision_adapter|vision_projection" --exclude "embed_tokens"
+
+PYTHONPATH=. .venv-qwen4/bin/python scripts/serve_water.py \
+    --model-dir /path/to/muse-trellis-9.5g \
+    --draft-dir /path/to/dflash2-trellis3 \
+    --host 0.0.0.0 --port 8000
+```
+- `benchmarks/`: runners and raw results. See [benchmarks/README.md](benchmarks/README.md).
+- `scripts/`: unit statistics, slope calibration, Hugging Face jobs, tests, Lean audit.
+- `Water/`: Lean 4 proofs of the allocation, codec, routing and KV results.
+- `paper/`: preprint source and figure generation.
+- `docs/`: [research handoff](docs/README.md), [negative results](docs/DEAD_ENDS.md),
+  [theory notes](docs/PHILOSOPHY.md).
+
+The previous project (spherical trellis codes, bit-plane weight codecs, runtimes and
+papers) is preserved at the git tag `stcquant-archive`.
+
+## Verify
+
+```bash
+PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py
 ```
 
-This throughput path approximates shape selection. For the exact triangular-ball CPU reference use `quant.quantize_rotated_exact(y, shape_bits=B)` on rotated rows. The rank budget excludes the signed scale. For a complete matrix byte budget use `quant.encode_shared(y, codec, max_bytes=budget)` with an `EnumerativeBallCodec`.
-
-## Verify & Reproduce
-
-```sh
-# Python + Triton test suite
-PYTHONPATH=. python scripts/test_sstcq.py
-PYTHONPATH=. python scripts/test_predictive_kv.py  # CUDA and nvcc
-
-# Machine-checked Lean 4 proofs (zero sorrys, standard axioms only)
+```bash
 ./scripts/verify_lean.sh
-
-# Benchmark suites (RTX 3090)
-python benchmarks/bench_canonical_sstcq.py
-python benchmarks/bench_modern_baselines.py
 ```
-
-## Repository Layout
-
-- `stcquant/` - Core library (`trellis.py`, `ball_codec.py`, `conformal.py`, `quantizer.py`, `triton_kernels.py`, `fused_attention.py`).
-- `STCQuant/` - Formally verified Lean 4 proofs.
-- `benchmarks/` - Synthetic, OpenAI retrieval, LLM KV-cache, and GPU latency benchmarks.
-- `paper/` - LaTeX preprint (`paper/main.tex`, `paper/main.pdf`) and figure generation scripts.
-- `site/` - Project landing page (`https://stcquant.ohrats.party`).
 
 ## Citation
 
-If you use STCQuant in your research, see [`CITATION.cff`](CITATION.cff) or cite:
-
-```bibtex
-@misc{nogueira2026stcquant,
-  title  = {STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes},
-  author = {Nogueira, Fernando and Sprenger, Noah},
-  year   = {2026},
-  note   = {Preprint. Work in progress.},
-  url    = {https://github.com/OhRats-Technologies/stcquant}
-}
-```
-
-## License
-
-Licensed under the [Apache License 2.0](LICENSE).
+See [`CITATION.cff`](CITATION.cff).

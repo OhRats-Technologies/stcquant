@@ -1,14 +1,15 @@
 ---
 name: decode-kernels
-description: Fuse, replace or speed up GPU decode kernels in the Qwen4 or DeepSeek STC2 runners. Use before writing a CUDA or Triton kernel, changing a decode patch in scripts/run_qwen4_stc2_local.py, or claiming a decode speedup.
+description: Fuse, replace or speed up GPU decode kernels (Water weight decode, bit-plane KV attention). Use before writing a CUDA or Triton kernel or claiming a decode speedup.
 ---
 
 # Decode kernels
 
 ## Choose the target
 
-1. Profile first: `DECODE_PROFILE=out.json ... run_qwen4_stc2_local.py --bench --no-vision`
-   dumps GPU time and launch counts per kernel. Rank by ms per token, not by count.
+1. Profile first (Nsight Systems or `torch.profiler`): GPU time and launch counts
+   per kernel. Rank by ms per token, not by count. The earlier Qwen4 runtime and
+   its profiler hook are at tag `stcquant-archive`.
 2. Classify each item before acting:
    - Bandwidth bound: large weight reads near the roof. lm_head reaches
      859 GB/s against 936 peak. Rescheduling such a kernel does not help;
@@ -34,8 +35,9 @@ description: Fuse, replace or speed up GPU decode kernels in the Qwen4 or DeepSe
 
 ## Prove, then mirror
 
-- Write the algebraic invariant a fusion relies on in Lean
-  (`STCQuant/DecodeFusion.lean`):
+- Write the algebraic invariant a fusion relies on in Lean (bit-plane attention
+  identities are in `Water/KV/BitplaneAttention.lean`; earlier fusion invariants
+  are in `STCQuant/DecodeFusion.lean` at tag `stcquant-archive`):
   - stacked rows are independent;
   - the split-softmax merge holds for any shifts;
   - the delta-rule columns separate, so state may be updated in place.
@@ -61,12 +63,10 @@ description: Fuse, replace or speed up GPU decode kernels in the Qwen4 or DeepSe
   error floor, not just fused-versus-reference.
 - CUDA graphs: no host data in the step. Persistent buffers per module. Device
   counters must reset themselves (the last-block pattern).
-- Lossy changes go through `benchmarks/bench_dense_int8_oracle.py`:
-  - set `INT8_SELECT`, `DENSE_CODE` and `ORACLE_TAG`;
-  - compare only against a reference from the same code state;
-  - then run chat QA (`benchmarks/bench_chat_qa.py int8`, 8 of 8).
-- Benchmark one job at a time with `--bench --no-vision`. Report ms/token
-  before and after, and add a row to `docs/INFERENCE_HANDOFF.md`.
+- Lossy changes are scored on the matched protocol against a reference from the
+  same code state (`matched_kl_run`), not only the stored reference.
+- Benchmark one job at a time. Report ms/token before and after, and record a
+  decision change in `docs/README.md`.
 
 ## Traps
 

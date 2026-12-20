@@ -12,14 +12,12 @@ paper/*.fls
 paper/*.log
 paper/*.out
 *.egg-info/
-stcquant/_ball_dp*.so
-patches/libstc2_walsh_gemv.so
 checkpoints/
 
-# Local DeepSeek-V4.1-Flash-1214 STCQuant download
+# Local DeepSeek-V4.1-Flash-1214 download (archived project)
 dsv41_local/
 
-# External engine forks (e.g., llama.cpp-stc2)
+# External engine forks (e.g., llama.cpp)
 external/
 .venv-exl3/
 third_party/exllamav3/
@@ -29,3 +27,4 @@ artifacts/**/ckpt/
 .venv-qwen4/
 # Resumable run checkpoints (hundreds of MB to GB)
 artifacts/**/latest.pt
+*.so

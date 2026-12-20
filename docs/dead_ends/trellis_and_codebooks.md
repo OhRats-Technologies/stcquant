@@ -311,3 +311,23 @@ at the cost of breaking 3-plane `mma.b1` bit-plane algebra.
 * **Exact cause:** The table update is a coordinate step on the Lagrangian; at low rate the zero-symbol mass moves slowly, so a fixed small pass count stops far from the fixed point, and `J(delta)` at fixed `lam` is not unimodal.
 * **Measured on real experts (32 gate_up matrices of layer 10, shared slope):** the Lagrangian after 8 passes is within `0.012%` (unit slope `0.3`, `1.16 bpw`), `0.0003%` (`0.0297`, `2.84 bpw`) and `0.0004%` (`1.2e-4`, `6.81 bpw`) of the value at the stopping rule, at `1/25` to `1/30` of the time; after 2 passes the gap at `1.2 bpw` is `0.4%`. Real RHT-rotated weights converge much faster than the i.i.d. Gaussian case above.
 * **Disposition:** Passes now run while `D + lam * bits` decreases (`n_em` is only a compute cap, reported with results). The step for a slope comes from `benchmarks/results/ectcq_slope_calibration.json` (`scripts/calibrate_ectcq_slope.py`, scan then refine). The legacy table remains only for the rate-targeted `encode_reconstruct_platonic`.
+
+## 75. Per-weight IMUL-hash bitshift trellis and 6-plane GF(2) FP16-reconstructed bit-plane trellis on RTX 3090
+
+Assumption: (a) a register-only `IMUL`-hash Triangular-Gaussian bitshift trellis (`decode_tri_half2`),
+(b) a 6-plane GF(2) bit-plane trellis (`water/bitplane.py`) reconstructed into FP16 MMA fragments,
+or (c) sign-factored 4D `LDS.64` Trellis-LUT (`4` dedicated sign bits + `4D` magnitude LUT)
+simultaneously minimizes MSE and saturates RTX 3090 HBM2e (`sm_86`) at `B = 16`.
+
+Measured on RTX 3090 (`sm_86`) across all 26.51B linear weights of `Muse-Glimmer-1.5-30B`:
+- `IMUL`-hash Triangular-Gaussian (`2.0 bpw`, `6.63 GB`, 2 `m_tiles`/warp + `cp.async` + FP16 MMA):
+  `17.01 ms` (`B = 8`), `21.40 ms` (`B = 16`, `310 GB/s`) due to half-rate INT32 `IMUL` throughput.
+- 6-plane GF(2) bit-plane trellis (`2.0 bpw`, `6.63 GB`, SWAR plane gen + FP16 MMA):
+  `32.49 ms` (`B = 8`) / `34.15 ms` (`B = 16`) via 5x `HADD2`, and `56.44 ms` / `54.61 ms` via 64-entry LUT.
+- Sign-factored 4D `LDS.64` Trellis-LUT (`2.0 bpw`, `2 KB` SMEM): `17.25 ms` (`B = 8`) / `20.02 ms` (`B = 16`),
+  only `0.53 ms` faster than 2D Bitshift-Trellis LUT (`20.55 ms` at `B = 16`), while spending `1.0 bpw` on
+  explicit signs degrades $\mathcal{N}(0, 1)$ MSE (`0.09142` vs `0.08551` at `2.0 bpw`, `0.04601` vs `0.04394` at `2.5 bpw`).
+
+Disposition: rejected in favor of a single unified **2D Bitshift-Trellis LUT** (`s_cb[256]` `1 KB` at `2.0 bpw`,
+`s_cb[1024]` `4 KB` at `2.5` and `3.0 bpw`: `0.08551 / 0.04394 / 0.02424` $\mathcal{N}(0,1)$ MSE,
+`19.94 to 23.15 ms` full 30B linear pass on RTX 3090, `~2.5 ms` for the 5-layer DFlash-2 drafter).

@@ -3,7 +3,7 @@
  "freeze_routing": false,
  "operating_point": null,
  "kl_base": 0.0,
- "tokens": "/home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_pself_ref_tokens.npz",
+ "tokens": "/home/fer/Documents/OhRats-Technologies/stcquant/benchmarks/results/qwen4_self_tokens.npz",
  "num_tokens": 4096,
  "eps": 1e-09,
  "eps_check": 4e-09,

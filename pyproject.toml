@@ -3,10 +3,11 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "stcquant"
-version = "0.1.0"
-description = "STCQuant: Exact Quantization with Spherical Tail-Biting Trellis Codes"
+name = "water"
+version = "0.2.0"
+description = "Water: one-multiplier Fisher-weighted allocation and entropy-constrained trellis coding for LLM weights and KV caches"
 requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "torch", "safetensors"]
 
 [tool.setuptools.packages.find]
-include = ["stcquant*"]
+include = ["water*"]

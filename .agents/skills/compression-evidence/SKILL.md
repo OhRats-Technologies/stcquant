@@ -1,6 +1,6 @@
 ---
 name: compression-evidence
-description: Evaluate an STCQuant implementation, exact codec, CUDA or llama.cpp transformation, or measured speed, storage and quality comparison. Use before running a benchmark or interpreting benchmark JSON. For decode kernel work also use decode-kernels.
+description: Evaluate a Water implementation, exact codec, CUDA or llama.cpp transformation, or measured speed, storage and quality comparison. Use before running a benchmark or interpreting benchmark JSON. For decode kernel work also use decode-kernels.
 ---
 
 # Compression evidence
@@ -18,17 +18,17 @@ the difference, and a result that would stop the line of work.
 - For predictive KV, test cold replay from stored bytes alone, prefix and
   incremental parity, no future leakage, protected rows and causal masking.
   Count auxiliary state even if it lives outside the nominal cache.
-- For weight inference, verify the real exported GGUF in llama.cpp. Type 144
-  uses CPU seed-42 signs; CUDA RNG differs. Check which rotations the consumer
-  actually executes. Keep a standalone fast layout distinct from the deployed
-  path. Do not overwrite the stock engine.
+- For weight packs, decode the stored bytes with the consumer's own unpacker
+  and compare bit for bit with the encoder's reconstruction. Check which
+  rotations and seeds the consumer actually executes. Do not overwrite a stock
+  engine.
 
 ## Measure the decision
 
 - Parallel agents: give each a file tag, one shared GPU lock
-  (`flock /tmp/stcquant_gpu.lock`) and an explicit list of files it may edit.
-  Agents tend to export their Lean modules to `STCQuant.lean`; after they
-  finish, import every new module and run `lake build STCQuant` plus
+  (`flock /tmp/water_gpu.lock`) and an explicit list of files it may edit.
+  Agents tend to export their Lean modules to `Water.lean`; after they
+  finish, import every new module and run `lake build Water` plus
   `./scripts/verify_lean.sh` once. The audit fails on unimported modules.
 
 - Use one GPU job at a time. Check available VRAM and input files first. Use

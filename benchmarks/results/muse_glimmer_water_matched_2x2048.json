@@ -1,0 +1,92 @@
+{
+  "model": "/models/Muse-Glimmer-1.5-30B",
+  "protocol": "matched 2x2048 (2,046-token) WikiText-2 test split",
+  "n_tokens": 2046,
+  "rows": [
+    {
+      "name": "water-12g",
+      "path": "/home/fer/water_muse_out/water-12g",
+      "manifest_mtime": 1797710700.03,
+      "total_size_gb": 12.567,
+      "text_size_gb": 8.721,
+      "kl_mean": 0.10084354132413864,
+      "kl_p99": 1.0065478086471558,
+      "kl_p999": 2.247269630432129,
+      "top1_percent": 86.852,
+      "top5_percent": 98.876,
+      "unpack_s": 143.7,
+      "fwd_s": 14.3
+    },
+    {
+      "name": "water-14g",
+      "path": "/home/fer/water_muse_out/water-14g",
+      "manifest_mtime": 1797710700.15,
+      "total_size_gb": 14.357,
+      "text_size_gb": 10.51,
+      "kl_mean": 0.05092736333608627,
+      "kl_p99": 0.5547542572021484,
+      "kl_p999": 1.3053208589553833,
+      "top1_percent": 92.033,
+      "top5_percent": 99.609,
+      "unpack_s": 149.5,
+      "fwd_s": 14.7
+    },
+    {
+      "name": "water-16g",
+      "path": "/home/fer/water_muse_out/water-16g",
+      "manifest_mtime": 1797710700.28,
+      "total_size_gb": 16.134,
+      "text_size_gb": 12.288,
+      "kl_mean": 0.023864485323429108,
+      "kl_p99": 0.25641918182373047,
+      "kl_p999": 0.6112642288208008,
+      "top1_percent": 93.451,
+      "top5_percent": 99.902,
+      "unpack_s": 154.6,
+      "fwd_s": 15.0
+    },
+    {
+      "name": "water-18g",
+      "path": "/home/fer/water_muse_out/water-18g",
+      "manifest_mtime": 1797710700.39,
+      "total_size_gb": 18.072,
+      "text_size_gb": 14.225,
+      "kl_mean": 0.012017649598419666,
+      "kl_p99": 0.13259883224964142,
+      "kl_p999": 0.3099120855331421,
+      "top1_percent": 95.699,
+      "top5_percent": 100.0,
+      "unpack_s": 153.2,
+      "fwd_s": 14.8
+    },
+    {
+      "name": "water-20g",
+      "path": "/home/fer/water_muse_out/water-20g",
+      "manifest_mtime": 1797710700.55,
+      "total_size_gb": 20.072,
+      "text_size_gb": 16.225,
+      "kl_mean": 0.0061445399187505245,
+      "kl_p99": 0.0686882883310318,
+      "kl_p999": 0.22070938348770142,
+      "top1_percent": 96.97,
+      "top5_percent": 100.0,
+      "unpack_s": 158.0,
+      "fwd_s": 14.2
+    },
+    {
+      "name": "water-24g",
+      "path": "/home/fer/water_muse_out/water-24g",
+      "manifest_mtime": 1797710700.68,
+      "total_size_gb": 24.076,
+      "text_size_gb": 20.23,
+      "kl_mean": 0.0019462580094113946,
+      "kl_p99": 0.01696433313190937,
+      "kl_p999": 0.05397367477416992,
+      "top1_percent": 98.534,
+      "top5_percent": 100.0,
+      "unpack_s": 216.3,
+      "fwd_s": 102.8
+    }
+  ],
+  "seconds": 1195.8
+}

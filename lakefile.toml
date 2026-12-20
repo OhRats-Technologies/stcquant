@@ -1,7 +1,7 @@
-name = "stcquant"
+name = "water"
 version = "0.1.0"
 keywords = ["math", "quantization", "kv-cache", "voronoi", "fwht", "machine-learning"]
-defaultTargets = ["STCQuant"]
+defaultTargets = ["Water"]
 
 [leanOptions]
 pp.unicode.fun = true
@@ -14,4 +14,4 @@ scope = "leanprover-community"
 rev = "v4.36.0"
 
 [[lean_lib]]
-name = "STCQuant"
+name = "Water"

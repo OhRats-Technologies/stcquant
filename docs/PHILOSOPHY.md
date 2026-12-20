@@ -1,5 +1,9 @@
 # Predictive information, quantization and efficient execution
 
+Sections 1 to 4 and the codec notes below describe the earlier project. Paths of the
+form `STCQuant/...`, `stcquant/...` and the STC2 and F2BP formats are at git tag
+`stcquant-archive`. The current Water theorems are listed in `Water/README.md`.
+
 > **Choose the distortion metric and resource budget. Optimize within a stated feasible set. Then change coordinates to make the same code cheaper to execute.**
 
 An exact change of representation preserves the decoded vector. It does not establish that the encoder found the best vector, that the metric predicts task quality, or that the implementation minimizes latency. These are separate claims with separate tests.
@@ -87,7 +91,7 @@ This single equation unifies:
 - **Routing and KV:** Two interior components have rate gap $\tfrac12\log_2(\gamma_i/\gamma_j)$. The routing-only gap $\tfrac12\log_2(E/k)$ assumes uniform routing and equal conditional sensitivities. At zero rate a component may still have nonzero energy.
 - **Self-calibration:** Sampling from the model removes the need for an external calibration corpus. Transfer to another distribution remains an empirical question.
 
-Current codec, attention, and allocation theorems are in `STCQuant/F2BP/{ParameterCollapse,StageAllocation,StartupAndProjection,BilinearBitplaneAttention,SubBitRateDistortion,RoutingCalibration,IdealCodecCeiling}.lean` and `STCQuant/Allocation/{UniversalDynamic,QuantQualityPrediction,ParetoSolver,SealedBitplaneKV}.lean` (991 verified theorems in the current snapshot). For F2BP, fresh per-stage rotations, balanced starts and joint Gram projection replace the superseded same-RHT, `s_init = 0` stage baseline; treat older `F2BP-S1..S4` notes as historical.
+Water's allocation, codec, routing and KV theorems are in `Water/Allocation/`, `Water/Codec/`, `Water/Routing/` and `Water/KV/` (120 verified theorems). The archived library at tag `stcquant-archive` holds the F2BP stage, startup and projection results. For F2BP, fresh per-stage rotations, balanced starts and joint Gram projection replace the superseded same-RHT, `s_init = 0` stage baseline; treat older `F2BP-S1..S4` notes as historical.
 
 ### Trellis shape and scale
 The spherical code uses a triangular-energy constraint. Fixed-width Turbo STC2 instead selects four nonuniform magnitudes per coordinate with trellis-constrained signs. The spherical shell certificate does not transfer to this code. A pinned Viterbi pass minimizes additive error for a fixed scale and boundary state. Warmup, boundary selection and alternating scale refinement are not a global nearest-codeword certificate.
@@ -203,7 +207,7 @@ Information theory immediately predicts both the barrier and the exit:
 
 ### Unifying storage and execution through algebraic morphisms
 
-The same discipline governs execution speed. Quantizing weights or KV states into `GF(2)`-linear bit-planes is not merely a storage format; it is an algebraic homomorphism into hardware `mma.b1` XOR+POPC contractions (`f2bp_bilinear_mmab1_homomorphism`). Because the bilinear inner product of a $B_q$-plane bipolar query with an $S$-stage, $P$-plane bit-plane key factors identically into shift-weighted `popc(u xor v)`, attention scoring avoids table lookups entirely and exposes exact softmax weights before value reconstruction, where dropping tail mass $\delta$ is certified to perturb the output by at most $\delta V_{\max}$ direct or $2\delta V_{\max}$ renormalized (`softmax_tail_pruning_direct_bound`, `softmax_tail_pruning_renorm_bound`).
+The same discipline governs execution speed. Quantizing weights or KV states into `GF(2)`-linear bit-planes is not merely a storage format; it is an algebraic homomorphism into hardware `mma.b1` XOR+POPC contractions (`bitplane_bilinear_mmab1_homomorphism`). Because the bilinear inner product of a $B_q$-plane bipolar query with an $S$-stage, $P$-plane bit-plane key factors identically into shift-weighted `popc(u xor v)`, attention scoring avoids table lookups entirely and exposes exact softmax weights before value reconstruction, where dropping tail mass $\delta$ is certified to perturb the output by at most $\delta V_{\max}$ direct or $2\delta V_{\max}$ renormalized (`softmax_tail_pruning_direct_bound`, `softmax_tail_pruning_renorm_bound`).
 
 Taken together, these results form one coherent view of neural compression and inference:
 1. **Measure the true information barrier first.** Distinguish smooth rate-distortion limits ($4^{-R}$), discrete routing discontinuities, and exact symbol entropy ($H_{16}$).

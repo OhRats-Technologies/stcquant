@@ -1,4 +1,10 @@
-# STCQuant Dead Ends (Master Index)
+# Dead Ends (Master Index)
+
+Entries 1 to 72 were recorded while the repository held the earlier project. Code,
+results and Lean paths named in them (`stcquant/`, `STCQuant/`, `patches/`,
+`benchmarks/*.py`, most `benchmarks/results/*.json`) are at git tag `stcquant-archive`.
+The superseded weight codecs (spherical trellis, STC2, F2BP bit-plane weights) and
+`p_self` routing allocation are recorded here and in that tag, not in the current tree.
 
 Falsified assumptions and rejected directions, organized into thematic files under
 `docs/dead_ends/` so the archive stays extensible without growing into a single multi-thousand-line file.
@@ -96,3 +102,6 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 70 | [Linear error-energy recursion (`rho = 1`, isotropic transfer) as the online noise scale for calibrated routing](dead_ends/trellis_and_codebooks.md#70-linear-error-energy-recursion-rho--1-isotropic-transfer-as-the-online-noise-scale-for-calibrated-routing) | `trellis_and_codebooks` |
 | 71 | [Two or three fixed table passes for empirical-table ECTCQ, and hand-paired (delta, lam) rate tables](dead_ends/trellis_and_codebooks.md#71-two-or-three-fixed-table-passes-for-empirical-table-ectcq-and-hand-paired-delta-lam-rate-tables) | `trellis_and_codebooks` |
 | 72 | [Second-order Fisher sensitivities (isotropic noise probes) as allocation weights for top-k MoE](dead_ends/rate_allocation_and_dense.md#72-second-order-fisher-sensitivities-isotropic-noise-probes-as-allocation-weights-for-top-k-moe) | `rate_allocation_and_dense` |
+| 73 | [Sequential warp-rANS decode for speculative verification on RTX 3090](dead_ends/decode_kernels_and_lmhead.md#73-sequential-warp-rans-decode-for-speculative-verification-on-rtx-3090) | `decode_kernels_and_lmhead` |
+| 74 | [Scalar uniform quantization after K-FAC, two-sided RHT, and Fisher allocation on Muse-Glimmer-1.5-30B](dead_ends/rate_allocation_and_dense.md#74-scalar-uniform-quantization-after-k-fac-two-sided-rht-and-fisher-allocation-on-muse-glimmer-15-30b) | `rate_allocation_and_dense` |
+| 75 | [Per-weight IMUL-hash bitshift trellis and 6-plane GF(2) FP16-reconstructed bit-plane trellis on RTX 3090](dead_ends/trellis_and_codebooks.md#75-per-weight-imul-hash-bitshift-trellis-and-6-plane-gf2-fp16-reconstructed-bit-plane-trellis-on-rtx-3090) | `trellis_and_codebooks` |
