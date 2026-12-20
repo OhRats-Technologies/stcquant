@@ -188,6 +188,30 @@ extern "C" void water_qkv_norm_rope_kv_bf16(
     };
     g_launch((CUfunction)fn, grid, 1, 1, 128, 1, 1, 0, (CUstream)stream, args, nullptr);
 }
+
+extern "C" void water_moe_r3_bf16(
+    void* fn_pre, void* fn_moe,
+    uint64_t x_in, uint64_t s1_k, uint64_t s2_k, uint64_t xp_scratch,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_scale,
+    uint64_t expert_ids, uint64_t tok_ids, uint64_t y_out,
+    int B_in, int n_pairs, int N, int K, int b_k, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    uint64_t zero_p = 0ULL;
+    int n_blks_k = K / b_k;
+    int nt_k = b_k / 2;
+    if (nt_k > 256) nt_k = 256;
+    if (nt_k < 32) nt_k = 32;
+    void* pre_args[10] = {&x_in, &zero_p, &zero_p, &s1_k, &s2_k, &xp_scratch, &B_in, &K, &K, &b_k};
+    g_launch((CUfunction)fn_pre, (unsigned)(B_in * n_blks_k), 1, 1, (unsigned)nt_k, 1, 1, (unsigned)(b_k * 4), st, pre_args, nullptr);
+
+    int n_m32 = (N + 31) >> 5;
+    int n_m_blks = (n_m32 + 3) >> 2;
+    unsigned grid = (unsigned)(n_pairs * n_m_blks);
+    void* moe_args[10] = {&w_packed, &cb_u32, &row_scale, &xp_scratch, &expert_ids, &tok_ids, &y_out, &n_pairs, &N, &K};
+    g_launch((CUfunction)fn_moe, grid, 1, 1, 128, 1, 1, 0, st, moe_args, nullptr);
+}
 """
 
 def _get_dispatch_lib():
@@ -238,6 +262,14 @@ def _get_dispatch_lib():
         ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
     ]
     lib.water_qkv_norm_rope_kv_bf16.restype = None
+    lib.water_moe_r3_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+    ]
+    lib.water_moe_r3_bf16.restype = None
     _DISPATCH_LIB = lib
     return lib
 
@@ -309,7 +341,7 @@ def _get_cuda_fns():
         "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
         "rht_pre_gemm_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
-        "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16",
+        "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
     ):
         e, fn = driver.cuModuleGetFunction(mod, name.encode())
         assert e == driver.CUresult.CUDA_SUCCESS, name
@@ -1124,6 +1156,29 @@ def load_trellis2d_into_model(
             if parent is not None:
                 parent.register_buffer(b_attr, buf.to(device=device), persistent=False)
 
+    # Load 3D MoE experts into Trellis2DMoEExperts modules if present
+    moe_q = manifest.get("moe_quantized", {})
+    if moe_q:
+        by_prefix: Dict[str, Dict[str, dict]] = {}
+        for full_k, entry in moe_q.items():
+            if full_k.endswith(".gate_up_proj"):
+                by_prefix.setdefault(full_k[:-len(".gate_up_proj")], {})["gu"] = entry
+            elif full_k.endswith(".down_proj"):
+                by_prefix.setdefault(full_k[:-len(".down_proj")], {})["dn"] = entry
+        for mod_prefix, pair in by_prefix.items():
+            if "gu" not in pair or "dn" not in pair:
+                continue
+            gu_p, dn_p = {}, {}
+            with safe_open(os.path.join(packed_dir, pair["gu"]["shard"]), framework="pt", device="cpu") as sf:
+                for pk, fk in pair["gu"]["keys"].items():
+                    gu_p[pk] = sf.get_tensor(fk)
+            with safe_open(os.path.join(packed_dir, pair["dn"]["shard"]), framework="pt", device="cpu") as sf:
+                for pk, fk in pair["dn"]["keys"].items():
+                    dn_p[pk] = sf.get_tensor(fk)
+            moe_mod = Trellis2DMoEExperts(gu_p, dn_p, device=device, dtype=dtype)
+            _set_submodule(model, _map_key(mod_prefix), moe_mod)
+            n_quant += 2
+
     return {"quantized": n_quant, "passthrough": n_pass}
 
 
@@ -1211,3 +1266,145 @@ def fused_sigmoid_mul_bf16(a: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
     stream = torch.cuda.current_stream(ac.device).cuda_stream
     lib.water_sigmoid_mul_bf16(int(fns["sigmoid_mul_bf16"]), ac.data_ptr(), gc.data_ptr(), out.data_ptr(), B, D, stream)
     return out
+
+
+@torch.no_grad()
+def pack_moe_trellis2d(
+    W_3d: torch.Tensor,
+    rate: float = 3.0,
+    dev: torch.device = torch.device("cuda"),
+    seed_offset: int = 300007,
+    chunk_experts: int = 32,
+) -> Dict[str, torch.Tensor]:
+    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + 3.0 bpw 2D Bitshift-Trellis."""
+    assert rate == 3.0, f"pack_moe_trellis2d currently supports rate=3.0 (got {rate})"
+    assert W_3d.ndim == 3
+    E, N, K = W_3d.shape
+    assert K % 128 == 0 and N % 32 == 0, f"Expected N%32==0, K%128==0, got {(E, N, K)}"
+    b_k = min(largest_pow2_divisor(K), 4096)
+    s1_k, s2_k = get_rht_signs(b_k, dev, seed_offset)
+
+    spec = RATE_SPECS[rate]
+    n_s, n_br = spec["n_states"], spec["n_branches"]
+    cb = get_universal_codebooks(dev)[rate].float()  # (n_s, n_br, 2) float32
+    lane_r, lane_c = _get_mma_lane_indices(dev)
+    n_m32 = N // 32
+    n_k128 = K // 128
+
+    W_packed_chunks = []
+    row_inv_chunks = []
+
+    for e0 in range(0, E, chunk_experts):
+        e1 = min(E, e0 + chunk_experts)
+        ec = e1 - e0
+        Wf = W_3d[e0:e1].to(dev, dtype=torch.float32, non_blocking=True)  # (ec, N, K)
+        # Apply shared 1-sided input RHT on K: (ec*N, K)
+        W_rht = rht_fwd(Wf.reshape(ec * N, K), b_k, seed_offset).reshape(ec, N, K)
+        row_rms = W_rht.pow(2).mean(dim=-1).sqrt().clamp_min(1e-8)  # (ec, N)
+        W_norm = W_rht / row_rms.unsqueeze(-1)  # (ec, N, K)
+
+        # Reshape to (ec * n_m32, n_k128, 2, 16, 64, 2)
+        W_t = W_norm.view(ec * n_m32, 2, 16, n_k128, 64, 2).permute(0, 3, 1, 2, 4, 5).contiguous()
+        W_lanes = W_t[:, :, :, lane_r, lane_c, :]  # (ec*n_m32, n_k128, 2, 32, 32, 2)
+        branches, _ = viterbi_encode_2d(W_lanes.reshape(-1, 32, 2), cb, n_s, n_br)
+        branches = branches.view(ec * n_m32, n_k128, 2, 32, 32)
+        packed = _pack_branches_to_u32(branches, rate)  # (ec*n_m32, n_k128, 2, 6, 32) uint32
+        packed = packed.view(ec, n_m32, n_k128, 2, 6, 32)
+        W_packed_chunks.append(packed.cpu())
+        row_inv_chunks.append(row_rms.cpu())
+
+    W_packed = torch.cat(W_packed_chunks, dim=0)  # (E, n_m32, n_k128, 2, 6, 32) uint32
+    row_inv = torch.cat(row_inv_chunks, dim=0)    # (E, N) float32
+    meta = torch.tensor([E, N, K, b_k, int(round(rate * 10)), 4], dtype=torch.int64)
+    return {
+        "W_packed": W_packed,
+        "row_inv": row_inv,
+        "s1_k": s1_k.cpu(),
+        "s2_k": s2_k.cpu(),
+        "meta": meta,
+    }
+
+
+class Trellis2DMoEExperts(nn.Module):
+    """Drop-in replacement for Qwen4MoeTextExperts using fused 3D 3.0 bpw Trellis2D CUDA kernels."""
+
+    def __init__(
+        self,
+        gu_packed: Dict[str, torch.Tensor],
+        dn_packed: Dict[str, torch.Tensor],
+        device: torch.device,
+        dtype: torch.dtype = torch.bfloat16,
+    ):
+        super().__init__()
+        self.dev = device
+        self.dtype = dtype
+
+        gu_meta = gu_packed["meta"].tolist()
+        dn_meta = dn_packed["meta"].tolist()
+        self.num_experts, self.gu_N, self.gu_K, self.gu_bk = int(gu_meta[0]), int(gu_meta[1]), int(gu_meta[2]), int(gu_meta[3])
+        self.dn_N, self.dn_K, self.dn_bk = int(dn_meta[1]), int(dn_meta[2]), int(dn_meta[3])
+
+        self.register_buffer("gu_W", gu_packed["W_packed"].to(device, non_blocking=True).contiguous())
+        self.register_buffer("gu_rs", gu_packed["row_inv"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+        self.register_buffer("gu_s1", gu_packed["s1_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+        self.register_buffer("gu_s2", gu_packed["s2_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+
+        self.register_buffer("dn_W", dn_packed["W_packed"].to(device, non_blocking=True).contiguous())
+        self.register_buffer("dn_rs", dn_packed["row_inv"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+        self.register_buffer("dn_s1", dn_packed["s1_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+        self.register_buffer("dn_s2", dn_packed["s2_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
+
+        cb_h = get_universal_codebooks(device)[3.0].to(torch.float16).contiguous()
+        self.register_buffer("cb_u32", cb_h.view(torch.uint32).reshape(-1), persistent=False)
+
+        fns = _get_cuda_fns()
+        self._fn_pre_p = int(fns["rht_pre_gemm_bf16"])
+        self._fn_moe_p = int(fns["trellis2d_moe_r3_bf16"])
+        self._dispatch = _get_dispatch_lib()
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        # hidden_states: (B, K), top_k_index: (B, top_k), top_k_weights: (B, top_k)
+        B, K = hidden_states.shape
+        top_k = top_k_index.shape[1]
+        n_pairs = B * top_k
+        dev = hidden_states.device
+        stream = torch.cuda.current_stream(dev).cuda_stream
+
+        x_in = hidden_states.contiguous()
+        e_ids = top_k_index.reshape(-1).to(torch.int32).contiguous()
+        t_ids = torch.arange(B, device=dev, dtype=torch.int32).unsqueeze(1).expand(B, top_k).reshape(-1).contiguous()
+
+        # 1. Batched gate_up_proj: (B, 2048) -> (n_pairs, 1024) BF16
+        xp_gu = torch.empty((B, self.gu_K), device=dev, dtype=torch.float16)
+        gu_out = torch.empty((n_pairs, self.gu_N), device=dev, dtype=torch.bfloat16)
+        self._dispatch.water_moe_r3_bf16(
+            self._fn_pre_p, self._fn_moe_p,
+            x_in.data_ptr(), self.gu_s1.data_ptr(), self.gu_s2.data_ptr(), xp_gu.data_ptr(),
+            self.gu_W.data_ptr(), self.cb_u32.data_ptr(), self.gu_rs.data_ptr(),
+            e_ids.data_ptr(), t_ids.data_ptr(), gu_out.data_ptr(),
+            B, n_pairs, self.gu_N, self.gu_K, self.gu_bk, stream,
+        )
+
+        # 2. Fused silu(gate) * up: (n_pairs, 1024) -> (n_pairs, 512) BF16
+        act = fused_silu_mul_bf16(gu_out)
+
+        # 3. Batched down_proj: (n_pairs, 512) -> (n_pairs, 2048) BF16 (tok_ids=nullptr -> 1-to-1)
+        xp_dn = torch.empty((n_pairs, self.dn_K), device=dev, dtype=torch.float16)
+        dn_out = torch.empty((n_pairs, self.dn_N), device=dev, dtype=torch.bfloat16)
+        self._dispatch.water_moe_r3_bf16(
+            self._fn_pre_p, self._fn_moe_p,
+            act.data_ptr(), self.dn_s1.data_ptr(), self.dn_s2.data_ptr(), xp_dn.data_ptr(),
+            self.dn_W.data_ptr(), self.cb_u32.data_ptr(), self.dn_rs.data_ptr(),
+            e_ids.data_ptr(), 0, dn_out.data_ptr(),
+            n_pairs, n_pairs, self.dn_N, self.dn_K, self.dn_bk, stream,
+        )
+
+        # 4. Weighted sum across top_k experts -> (B, 2048) BF16
+        dn_3d = dn_out.view(B, top_k, self.dn_N)
+        w = top_k_weights.to(torch.bfloat16).unsqueeze(-1)
+        return (dn_3d * w).sum(dim=1)

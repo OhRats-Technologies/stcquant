@@ -823,6 +823,209 @@ def run_benchmark(engine: WaterEngine, max_new_tokens: int = 128):
     print(engine.tokenizer.decode(out_ids, skip_special_tokens=True))
 
 
+def _split_reasoning(text: str) -> Tuple[str, str]:
+    """Split <think>...</think> or Muse to=self reasoning traces into (reasoning_content, content)."""
+    if "<think>" in text and "</think>" in text:
+        pre, rest = text.split("</think>", 1)
+        r = pre.split("<think>", 1)[-1].strip()
+        return r, rest.lstrip()
+    if text.startswith("thought\n") and "\n\n" in text:
+        r, rest = text[len("thought\n"):].split("\n\n", 1)
+        return r.strip(), rest.lstrip()
+    return "", text
+
+
+class WaterModelManager:
+    """LM Studio-style JIT model manager for single-GPU serving (only keeps last loaded model in VRAM)."""
+
+    def __init__(self, registry: Dict[str, dict], device: torch.device, max_seq_len: int = 2048):
+        self.registry = registry
+        self.device = device
+        self.default_max_seq_len = max_seq_len
+        self.active_id: Optional[str] = None
+        self.active_engine: Optional[WaterEngine] = None
+        import threading
+        self._lock = threading.Lock()
+
+    def unload(self):
+        if self.active_engine is not None:
+            print(f"[water-daemon] Unloading {self.active_id}...", flush=True)
+            del self.active_engine
+            self.active_engine = None
+            self.active_id = None
+            import gc
+            gc.collect()
+            torch.cuda.empty_cache()
+
+    def get_engine(self, model_id: Optional[str] = None) -> Tuple[str, WaterEngine]:
+        with self._lock:
+            if not model_id or model_id not in self.registry:
+                model_id = self.active_id or next(iter(self.registry.keys()))
+            if self.active_id == model_id and self.active_engine is not None:
+                return model_id, self.active_engine
+            self.unload()
+            spec = self.registry[model_id]
+            print(f"[water-daemon] JIT loading {model_id} from {spec['model_dir']}...", flush=True)
+            eng = WaterEngine(
+                spec["model_dir"],
+                spec.get("draft_dir"),
+                device=self.device,
+                max_seq_len=int(spec.get("max_seq_len", self.default_max_seq_len)),
+                use_selector=bool(spec.get("use_selector", False)),
+                use_tree=bool(spec.get("use_tree", True)),
+            )
+            self.active_id = model_id
+            self.active_engine = eng
+            return model_id, eng
+
+
+def start_daemon(manager: WaterModelManager, host: str, port: int):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            sys.stderr.write(f"[water-daemon] {self.address_string()} - {fmt % args}\n")
+
+        def _cors(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def _send_json(self, code: int, obj: dict):
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self._cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._send_json(200, {
+                    "status": "ok",
+                    "loaded_model": manager.active_id,
+                    "vram_gb": round(torch.cuda.memory_allocated() / 1e9, 2),
+                })
+            elif self.path in ("/v1/models", "/api/v1/models"):
+                data = [
+                    {
+                        "id": mid,
+                        "object": "model",
+                        "owned_by": "water",
+                        "loaded": (mid == manager.active_id),
+                    }
+                    for mid in manager.registry.keys()
+                ]
+                self._send_json(200, {"object": "list", "data": data})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+
+            if self.path == "/api/v1/unload":
+                with manager._lock:
+                    manager.unload()
+                self._send_json(200, {"status": "unloaded"})
+                return
+
+            if self.path == "/api/v1/load":
+                mid, _ = manager.get_engine(body.get("model"))
+                self._send_json(200, {"status": "loaded", "model": mid})
+                return
+
+            if self.path not in ("/v1/chat/completions", "/v1/completions"):
+                self._send_json(404, {"error": "not found"})
+                return
+
+            req_model = body.get("model")
+            model_id, engine = manager.get_engine(req_model)
+            max_tokens = int(body.get("max_tokens", 1024))
+            temperature = float(body.get("temperature", 0.0))
+            stream = bool(body.get("stream", False))
+
+            if self.path == "/v1/chat/completions":
+                messages = body.get("messages", [])
+                try:
+                    prompt_text = engine.tokenizer.apply_chat_template(
+                        messages, tokenize=False, add_generation_prompt=True
+                    )
+                except Exception:
+                    prompt_text = "\n".join(m.get("content", "") for m in messages)
+            else:
+                prompt_text = body.get("prompt", "")
+
+            prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
+            req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            created = int(time.time())
+
+            if stream:
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                prev_text = ""
+                acc_ids: List[int] = []
+                for new_toks, _st in engine.generate_stream(prompt_ids, max_new_tokens=max_tokens, temperature=temperature):
+                    acc_ids.extend(new_toks)
+                    cur_text = engine.tokenizer.decode(acc_ids, skip_special_tokens=True)
+                    delta = cur_text[len(prev_text):]
+                    prev_text = cur_text
+                    if delta:
+                        chunk = {
+                            "id": req_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model_id,
+                            "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                        }
+                        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                done_chunk = {
+                    "id": req_id,
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": model_id,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+                self.wfile.write(f"data: {json.dumps(done_chunk)}\n\ndata: [DONE]\n\n".encode("utf-8"))
+                self.wfile.flush()
+            else:
+                out_ids: List[int] = []
+                last_st = {}
+                for new_toks, st in engine.generate_stream(prompt_ids, max_new_tokens=max_tokens, temperature=temperature):
+                    out_ids.extend(new_toks)
+                    last_st = st
+                raw_text = engine.tokenizer.decode(out_ids, skip_special_tokens=True)
+                reasoning, content = _split_reasoning(raw_text)
+                msg = {"role": "assistant", "content": content}
+                if reasoning:
+                    msg["reasoning_content"] = reasoning
+                self._send_json(200, {
+                    "id": req_id,
+                    "object": "chat.completion",
+                    "created": created,
+                    "model": model_id,
+                    "choices": [{"index": 0, "message": msg, "finish_reason": "stop"}],
+                    "usage": {
+                        "prompt_tokens": len(prompt_ids),
+                        "completion_tokens": len(out_ids),
+                        "total_tokens": len(prompt_ids) + len(out_ids),
+                    },
+                    "water_stats": last_st,
+                })
+
+    srv = ThreadingHTTPServer((host, port), Handler)
+    print(f"[water-daemon] Listening on http://{host}:{port}/v1 (models={list(manager.registry.keys())})", flush=True)
+    srv.serve_forever()
+
+
 def start_server(engine: WaterEngine, host: str, port: int, model_name: str):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -935,11 +1138,13 @@ def start_server(engine: WaterEngine, host: str, port: int, model_name: str):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--model-dir", default=None)
     ap.add_argument("--draft-dir", default=None)
+    ap.add_argument("--daemon", action="store_true", help="Run LM Studio-style JIT multi-model Water daemon")
+    ap.add_argument("--registry", default=None, help="JSON file mapping model_id -> {model_dir, draft_dir, max_seq_len}")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--model-name", default="Muse-Glimmer-1.5-30B-Water")
+    ap.add_argument("--model-name", default="muse-glimmer-1.5-30b")
     ap.add_argument("--max-seq-len", type=int, default=2048)
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--max-new-tokens", type=int, default=128)
@@ -948,6 +1153,40 @@ def main():
     args = ap.parse_args()
 
     dev = torch.device("cuda")
+    if args.daemon or args.registry:
+        if args.registry:
+            registry = json.load(open(args.registry))
+        else:
+            # Auto-discover standard local Water checkpoints
+            registry = {}
+            muse_dir = "/home/fer/water_muse_out/muse-trellis-12g-m4"
+            muse_df = "/home/fer/water_muse_out/dflash2-trellis3-m4"
+            if os.path.isdir(muse_dir):
+                registry["muse-glimmer-1.5-30b"] = {
+                    "model_dir": muse_dir,
+                    "draft_dir": muse_df if os.path.isdir(muse_df) else None,
+                    "max_seq_len": args.max_seq_len,
+                }
+            q4_dir = "/home/fer/water_qwen4_out/qwen4-trellis-14g-m4"
+            q4_df = "/home/fer/water_qwen4_out/dflash2-qwen4-trellis3-m4"
+            if os.path.isdir(q4_dir):
+                registry["qwen4-35b-a3b"] = {
+                    "model_dir": q4_dir,
+                    "draft_dir": q4_df if os.path.isdir(q4_df) else None,
+                    "max_seq_len": args.max_seq_len,
+                }
+            if not registry and args.model_dir:
+                registry[args.model_name] = {
+                    "model_dir": args.model_dir,
+                    "draft_dir": args.draft_dir,
+                    "max_seq_len": args.max_seq_len,
+                }
+        mgr = WaterModelManager(registry, device=dev, max_seq_len=args.max_seq_len)
+        start_daemon(mgr, args.host, args.port)
+        return
+
+    if not args.model_dir:
+        ap.error("--model-dir is required unless --daemon or --registry is specified")
     engine = WaterEngine(
         args.model_dir,
         args.draft_dir,

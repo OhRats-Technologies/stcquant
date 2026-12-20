@@ -36,7 +36,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from water.trellis2d import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_tensor_trellis2d
+from water.trellis2d import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
 
 
 def list_safetensors_files(model_dir: str):
@@ -60,6 +60,7 @@ def main():
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--target-gb", type=float, default=None, help="Target GB for quantized 2D weights (Fisher mode)")
     ap.add_argument("--uniform-rate", type=float, default=None, choices=[2.0, 2.5, 3.0, 4.0], help="Fixed rate for all 2D weights")
+    ap.add_argument("--moe-rate", type=float, default=None, choices=[3.0], help="Rate for 3D MoE expert tensors (e.g. 3.0)")
     ap.add_argument("--sensitivities", default=None)
     ap.add_argument("--act-rms", default=None)
     ap.add_argument("--exclude", default=None, help="Regex for tensors to keep verbatim (e.g. vision|embed_tokens)")
@@ -91,6 +92,7 @@ def main():
     # Pass 1: Scan shapes & mean_sq for Fisher rate allocation
     quant_names = []
     q_rows, q_cols, q_w, q_msq = [], [], [], []
+    moe_names = set()
     passthrough_keys = set()
 
     for sf_path, keys in files_map.items():
@@ -99,13 +101,23 @@ def main():
                 if skip_re and skip_re.search(k):
                     continue
                 sh = list(f.get_slice(k).get_shape())
+                is_3d_moe = (
+                    args.moe_rate is not None
+                    and len(sh) == 3
+                    and "experts" in k
+                    and (sh[1] % 32 == 0)
+                    and (sh[2] % 128 == 0)
+                    and not (excl_re and excl_re.search(k))
+                )
                 is_2d_linear = (
                     len(sh) == 2
                     and k.endswith(".weight")
                     and min(sh[0], sh[1]) >= args.min_dim
                     and not (excl_re and excl_re.search(k))
                 )
-                if is_2d_linear:
+                if is_3d_moe:
+                    moe_names.add(k)
+                elif is_2d_linear:
                     quant_names.append(k)
                     q_rows.append(sh[0])
                     q_cols.append(sh[1])
@@ -168,6 +180,7 @@ def main():
         "source_model": args.model_dir,
         "avg_bpw": round(avg_bpw, 4),
         "quantized": {},
+        "moe_quantized": {},
         "passthrough": {},
     }
     shard_tensors = {}
@@ -233,6 +246,22 @@ def main():
                     done += 1
                     if done % 50 == 0 or done == len(quant_names):
                         print(f"  [pack] {done}/{len(quant_names)} quantized ({time.time()-t0:.1f}s)", flush=True)
+                elif k in moe_names:
+                    W = f.get_tensor(k)
+                    packed = pack_moe_trellis2d(W, rate=float(args.moe_rate), dev=dev)
+                    del W
+                    t_bytes = sum(v.numel() * v.element_size() for v in packed.values())
+                    if shard_bytes > 0 and shard_bytes + t_bytes > max_shard_bytes:
+                        flush_shard()
+                    shard_name = f"trellis2d-{shard_idx:03d}.safetensors"
+                    sub_keys = {}
+                    for pk, pv in packed.items():
+                        full_k = f"{k}::{pk}"
+                        shard_tensors[full_k] = pv
+                        sub_keys[pk] = full_k
+                    manifest["moe_quantized"][k] = {"shard": shard_name, "rate": float(args.moe_rate), "keys": sub_keys}
+                    shard_bytes += t_bytes
+                    print(f"  [pack-moe] {len(manifest['moe_quantized'])}/{len(moe_names)} {k} ({time.time()-t0:.1f}s)", flush=True)
                 elif k in passthrough_keys:
                     T = f.get_tensor(k)
                     t_bytes = T.numel() * T.element_size()
@@ -246,7 +275,7 @@ def main():
     flush_shard()
 
     # Copy config & tokenizer metadata if present
-    for meta in ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+    for meta in ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "encoding_qwen4.py", "processing_qwen4.py", "processor_config.json", "preprocessor_config.json"):
         src = os.path.join(args.model_dir, meta)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(args.out_dir, meta))

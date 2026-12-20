@@ -1501,3 +1501,132 @@ extern "C" __global__ void silu_mul_fp16_to_bf16(
     r.y = (g.y / (1.0f + expf(-g.y))) * u.y;
     y2[j] = __float22bfloat162_rn(r);
 }
+
+
+// ===========================================================================
+// FUSED 3D MoE TRELLIS2D KERNEL (3.0 bpw, mode=4, 1-sided RHT, direct BF16)
+// Grid: (n_pairs * n_m_blks) blocks, 128 threads (4 warps, 32 rows/warp = 128 rows/CTA).
+// Each CTA computes 128 output rows of Y[p, :] = (W[expert_ids[p]] @ X[tok_ids[p]]) * row_scale[expert_ids[p]]
+// Zero Python loops, zero atomicAdd, 100% CUDA Graph compatible!
+// ===========================================================================
+static __device__ __forceinline__ float h2_dot(uint32_t a_u32, uint32_t x_u32) {
+    __half2 a = *reinterpret_cast<const __half2*>(&a_u32);
+    __half2 x = *reinterpret_cast<const __half2*>(&x_u32);
+    float2 af = __half22float2(a);
+    float2 xf = __half22float2(x);
+    return fmaf(af.x, xf.x, af.y * xf.y);
+}
+
+extern "C" __global__ void trellis2d_moe_r3_bf16(
+    const uint32_t* __restrict__ W_packed,   // (E, n_m32, n_k128, 2, 6, 32) uint32
+    const uint32_t* __restrict__ cb1024,     // (1024,) uint32 half2 LUT
+    const float* __restrict__ row_scale,     // (E, N) float32
+    const uint32_t* __restrict__ X_h2,       // (B_in, K/2) half2 (RHT-transformed)
+    const int* __restrict__ expert_ids,      // (n_pairs,) int32
+    const int* __restrict__ tok_ids,         // (n_pairs,) int32 (or nullptr -> tok_id = p)
+    __nv_bfloat16* __restrict__ Y_out,       // (n_pairs, N) BF16
+    int n_pairs, int N, int K
+) {
+    __shared__ uint32_t s_cb[1024];
+    __shared__ uint32_t s_X[64];  // 128 halfs = 64 half2 per K-tile
+
+    int tid = threadIdx.x;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) s_cb[tid + i * 128] = cb1024[tid + i * 128];
+    __syncthreads();
+
+    int n_m32 = (N + 31) >> 5;
+    int n_m_blks = (n_m32 + 3) >> 2;
+    int bid = blockIdx.x;
+    int p = bid / n_m_blks;
+    int m_blk = bid - p * n_m_blks;
+    if (p >= n_pairs) return;
+
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    int gid = lane >> 2;
+    int tid_g = lane & 3;
+    int m32 = (m_blk << 2) + wid;
+    int m0 = m32 << 5;
+
+    int e = expert_ids[p];
+    int tok = (tok_ids != nullptr) ? tok_ids[p] : p;
+    int n_k128 = K >> 7;
+    int K_h2 = K >> 1;
+
+    const uint32_t* x_row = X_h2 + (size_t)tok * (size_t)K_h2;
+    size_t expert_stride = (size_t)n_m32 * (size_t)n_k128 * 384u;
+    const uint32_t* w_base = W_packed + (size_t)e * expert_stride + (size_t)m32 * (size_t)n_k128 * 384u + lane;
+
+    float acc0_0 = 0.0f, acc1_0 = 0.0f;
+    float acc0_1 = 0.0f, acc1_1 = 0.0f;
+
+    for (int kt = 0; kt < n_k128; ++kt) {
+        if (tid < 64) s_X[tid] = x_row[(size_t)(kt << 6) + tid];
+        __syncthreads();
+
+        if (m32 < n_m32) {
+            const uint32_t* w_ptr = w_base + (size_t)kt * 384u;
+            #pragma unroll
+            for (int mt = 0; mt < 2; ++mt) {
+                const uint32_t* wp = w_ptr + mt * 192;
+                uint32_t w0 = __ldg(wp), w1 = __ldg(wp + 32), w2 = __ldg(wp + 64);
+                uint32_t w3 = __ldg(wp + 96), w4 = __ldg(wp + 128), w5 = __ldg(wp + 160);
+                uint32_t ch[8];
+                ch[0] = w0 & 0xFFFFFFu;
+                ch[1] = (w0 >> 24) | ((w1 & 0xFFFFu) << 8);
+                ch[2] = (w1 >> 16) | ((w2 & 0xFFu) << 16);
+                ch[3] = w2 >> 8;
+                ch[4] = w3 & 0xFFFFFFu;
+                ch[5] = (w3 >> 24) | ((w4 & 0xFFFFu) << 8);
+                ch[6] = (w4 >> 16) | ((w5 & 0xFFu) << 16);
+                ch[7] = w5 >> 8;
+
+                float a_r0 = 0.0f, a_r1 = 0.0f;
+                uint32_t prev = 0u;
+                #pragma unroll
+                for (int sub = 0; sub < 8; ++sub) {
+                    uint32_t c = ch[sub];
+                    uint32_t x0 = c & 63u, x1 = (c >> 6) & 63u, x2 = (c >> 12) & 63u, x3 = (c >> 18) & 63u;
+                    uint32_t w_a0 = s_cb[((prev & 15u) << 6) | x0];
+                    uint32_t w_a1 = s_cb[((x0 & 15u) << 6) | x1];
+                    uint32_t w_a2 = s_cb[((x1 & 15u) << 6) | x2];
+                    uint32_t w_a3 = s_cb[((x2 & 15u) << 6) | x3];
+                    prev = x3;
+
+                    uint32_t xv0 = s_X[(sub << 3) + tid_g];
+                    uint32_t xv1 = s_X[(sub << 3) + tid_g + 4];
+                    a_r0 += h2_dot(w_a0, xv0) + h2_dot(w_a2, xv1);
+                    a_r1 += h2_dot(w_a1, xv0) + h2_dot(w_a3, xv1);
+                }
+                if (mt == 0) { acc0_0 += a_r0; acc1_0 += a_r1; }
+                else         { acc0_1 += a_r0; acc1_1 += a_r1; }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (m32 >= n_m32) return;
+
+    // Reduce across tid_g in 0..3 (4 lanes own each row's K-slice)
+    #pragma unroll
+    for (int off = 2; off > 0; off >>= 1) {
+        acc0_0 += __shfl_xor_sync(0xffffffffu, acc0_0, off);
+        acc1_0 += __shfl_xor_sync(0xffffffffu, acc1_0, off);
+        acc0_1 += __shfl_xor_sync(0xffffffffu, acc0_1, off);
+        acc1_1 += __shfl_xor_sync(0xffffffffu, acc1_1, off);
+    }
+
+    if (tid_g == 0) {
+        const float* rs = row_scale + (size_t)e * (size_t)N;
+        __nv_bfloat16* y_row = Y_out + (size_t)p * (size_t)N;
+        int r00 = m0 + gid;
+        int r01 = r00 + 8;
+        int r10 = m0 + 16 + gid;
+        int r11 = r10 + 8;
+        if (r00 < N) y_row[r00] = __float2bfloat16(acc0_0 * rs[r00]);
+        if (r01 < N) y_row[r01] = __float2bfloat16(acc1_0 * rs[r01]);
+        if (r10 < N) y_row[r10] = __float2bfloat16(acc0_1 * rs[r10]);
+        if (r11 < N) y_row[r11] = __float2bfloat16(acc1_1 * rs[r11]);
+    }
+}
