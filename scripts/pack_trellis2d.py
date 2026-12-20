@@ -59,12 +59,13 @@ def main():
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--target-gb", type=float, default=None, help="Target GB for quantized 2D weights (Fisher mode)")
-    ap.add_argument("--uniform-rate", type=float, default=None, choices=[2.0, 2.5, 3.0], help="Fixed rate for all 2D weights")
+    ap.add_argument("--uniform-rate", type=float, default=None, choices=[2.0, 2.5, 3.0, 4.0], help="Fixed rate for all 2D weights")
     ap.add_argument("--sensitivities", default=None)
     ap.add_argument("--act-rms", default=None)
     ap.add_argument("--exclude", default=None, help="Regex for tensors to keep verbatim (e.g. vision|embed_tokens)")
     ap.add_argument("--skip-regex", default=None, help="Regex for tensors to omit completely (e.g. vision_tower)")
     ap.add_argument("--min-dim", type=int, default=128)
+    ap.add_argument("--no-fuse-groups", action="store_true")
     args = ap.parse_args()
 
     if args.target_gb is None and args.uniform_rate is None:
@@ -129,10 +130,25 @@ def main():
             np.array(q_msq, dtype=np.float64),
             target_bytes=int(args.target_gb * 1e9),
         )
+        if not args.no_fuse_groups:
+            # Lock sibling projections sharing the same input activation to matching rates for vertical fusion
+            groups = defaultdict(list)
+            for n in quant_names:
+                for suf in (".self_attn.q_proj.weight", ".self_attn.k_proj.weight", ".self_attn.v_proj.weight", ".self_attn.gate_proj.weight"):
+                    if n.endswith(suf):
+                        groups[(n[:-len(suf)], "qkvg")].append(n)
+                for suf in (".mlp.gate_proj.weight", ".mlp.up_proj.weight"):
+                    if n.endswith(suf):
+                        groups[(n[:-len(suf)], "gu")].append(n)
+            for grp_names in groups.values():
+                if len(grp_names) >= 2:
+                    r_max = max(rate_map[n] for n in grp_names)
+                    for n in grp_names:
+                        rate_map[n] = r_max
         print(f"[plan] Planned {len(quant_names)} quantized tensors -> est {est_bytes/1e9:.3f} GB", flush=True)
 
-    r_counts = {2.0: 0, 2.5: 0, 3.0: 0}
-    r_params = {2.0: 0, 2.5: 0, 3.0: 0}
+    r_counts = {2.0: 0, 2.5: 0, 3.0: 0, 4.0: 0}
+    r_params = {2.0: 0, 2.5: 0, 3.0: 0, 4.0: 0}
     for n, r, c in zip(quant_names, q_rows, q_cols):
         rt = rate_map[n]
         r_counts[rt] += 1
@@ -182,8 +198,25 @@ def main():
                 if k in rate_map:
                     W = f.get_tensor(k)
                     rt = rate_map[k]
+                    is_grp = (not args.no_fuse_groups) and any(
+                        k.endswith(suf) for suf in (
+                            ".self_attn.q_proj.weight", ".self_attn.k_proj.weight",
+                            ".self_attn.v_proj.weight", ".self_attn.gate_proj.weight",
+                            ".mlp.gate_proj.weight", ".mlp.up_proj.weight",
+                        )
+                    )
+                    # Use canonical group act_rms so siblings have bit-identical col_scale
+                    cr_key = k
+                    if is_grp:
+                        if ".self_attn." in k:
+                            cand = k.rsplit(".self_attn.", 1)[0] + ".self_attn.q_proj.weight"
+                            if cand in act_rms: cr_key = cand
+                        elif ".mlp." in k:
+                            cand = k.rsplit(".mlp.", 1)[0] + ".mlp.gate_proj.weight"
+                            if cand in act_rms: cr_key = cand
                     packed = pack_tensor_trellis2d(
-                        W, rate=rt, dev=dev, col_rms=act_rms.get(k), row_rms=None
+                        W, rate=rt, dev=dev, col_rms=act_rms.get(cr_key), row_rms=None,
+                        one_sided=True, shared_col_scale=is_grp,
                     )
                     del W
                     t_bytes = sum(v.numel() * v.element_size() for v in packed.values())

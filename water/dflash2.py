@@ -16,6 +16,33 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors import safe_open
+from water.trellis2d import fused_rmsnorm_bf16, fused_silu_mul_bf16
+
+
+
+# Optimal 16-node speculative verification tree for DFlash-2 (block_size=16):
+#   0: root (anchor, depth 0)
+#   1..9: main top-1 spine (depths 1..9)
+#   10: 2nd-best at depth 1 (parent 0)
+#   11: top-1 at depth 2 under node 10 (parent 10)
+#   12: 3rd-best at depth 1 (parent 0)
+#   13: 2nd-best at depth 2 under node 1 (parent 1)
+#   14: top-1 at depth 3 under node 13 (parent 13)
+#   15: 2nd-best at depth 3 under node 2 (parent 2)
+TREE16_PARENTS: List[int] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 10, 0, 1, 13, 2]
+TREE16_DEPTHS: List[int]  = [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1,  2, 1, 2,  3, 3]
+
+
+def build_tree_ancestor_mask(parents: List[int], device: torch.device) -> torch.Tensor:
+    """Return (L, L) bool tensor where mask[i, j] is True iff j is an ancestor of i (or j == i)."""
+    L = len(parents)
+    m = torch.zeros((L, L), dtype=torch.bool)
+    for i in range(L):
+        cur = i
+        while cur >= 0:
+            m[i, cur] = True
+            cur = parents[cur]
+    return m.to(device)
 
 
 class RMSNorm(nn.Module):
@@ -25,6 +52,8 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.is_cuda and x.dtype == torch.bfloat16 and self.weight.dtype == torch.bfloat16:
+            return fused_rmsnorm_bf16(x, self.weight, self.eps)
         xf = x.float()
         var = xf.pow(2).mean(dim=-1, keepdim=True)
         return (xf * torch.rsqrt(var + self.eps)).to(x.dtype) * self.weight
@@ -110,8 +139,14 @@ class DFlash2Attention(nn.Module):
         self, ctx: torch.Tensor, cos_ctx: torch.Tensor, sin_ctx: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         B, L, _ = ctx.shape
-        k = self.k_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-        v = self.v_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        if hasattr(self, "kv_proj"):
+            kv = self.kv_proj(ctx)
+            k_r, v_r = kv.split(self.kv_splits, dim=-1)
+            k = k_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = v_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        else:
+            k = self.k_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = self.v_proj(ctx).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
         k = _apply_rope(self.k_norm(k), cos_ctx, sin_ctx)
         return k, v
 
@@ -125,9 +160,16 @@ class DFlash2Attention(nn.Module):
         attn_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         B, L, _ = h.shape
-        q = self.q_proj(h).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-        k = self.k_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-        v = self.v_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        if hasattr(self, "qkv_proj"):
+            qkv = self.qkv_proj(h)
+            q_r, k_r, v_r = qkv.split(self.qkv_splits, dim=-1)
+            q = q_r.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+            k = k_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = v_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        else:
+            q = self.q_proj(h).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+            k = self.k_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = self.v_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
 
         q = _apply_rope(self.q_norm(q), cos_q, sin_q)
         k = _apply_rope(self.k_norm(k), cos_q, sin_q)
@@ -153,6 +195,9 @@ class DFlash2MLP(nn.Module):
         self.down_proj = nn.Linear(inter, h, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if hasattr(self, "gu_proj"):
+            gu = self.gu_proj(x)
+            return self.down_proj(fused_silu_mul_bf16(gu))
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
 
@@ -287,6 +332,30 @@ class DFlash2DraftModel(nn.Module):
         self._buf_cap: int = self.sliding_window
         self._graph: Optional[torch.cuda.CUDAGraph] = None
 
+    def fuse_layers(self) -> Tuple[int, int]:
+        """Vertically fuse [q, k, v] -> qkv_proj, [k, v] -> kv_proj, and [gate, up] -> gu_proj."""
+        from water.trellis2d import Trellis2DLinear
+        n_qkv = 0
+        n_gu = 0
+        for layer in self.layers:
+            attn = layer.self_attn
+            qkv_mods = [attn.q_proj, attn.k_proj, attn.v_proj]
+            if Trellis2DLinear.can_fuse_vertical(qkv_mods):
+                attn.qkv_proj = Trellis2DLinear.fuse_vertical(qkv_mods)
+                attn.qkv_splits = [m.N for m in qkv_mods]
+                attn.kv_proj = Trellis2DLinear.fuse_vertical([attn.k_proj, attn.v_proj])
+                attn.kv_splits = [attn.k_proj.N, attn.v_proj.N]
+                del attn.q_proj, attn.k_proj, attn.v_proj
+                n_qkv += 1
+            mlp = layer.mlp
+            gu_mods = [mlp.gate_proj, mlp.up_proj]
+            if Trellis2DLinear.can_fuse_vertical(gu_mods):
+                mlp.gu_proj = Trellis2DLinear.fuse_vertical(gu_mods)
+                mlp.gu_splits = [m.N for m in gu_mods]
+                del mlp.gate_proj, mlp.up_proj
+                n_gu += 1
+        return n_qkv, n_gu
+
     def _ensure_buffers(self, device: torch.device, dtype: torch.dtype):
         if not self._k_buf:
             self._k_buf = [
@@ -346,7 +415,8 @@ class DFlash2DraftModel(nn.Module):
                 h = layer(h, cos_q, sin_q, self._k_buf[i], self._v_buf[i], attn_mask=self._g_mask)
             h_norm = self.norm(h)
             logits = lm_head_fn(h_norm)[0]
-            return logits[1:].argmax(dim=-1)
+            top3 = torch.topk(logits[1:], k=3, dim=-1).indices
+            return top3
 
         s = torch.cuda.Stream(device=device)
         s.wait_stream(torch.cuda.current_stream(device))
@@ -358,7 +428,7 @@ class DFlash2DraftModel(nn.Module):
 
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g):
-            self._g_draft_ids = _body()
+            self._g_top3 = _body()
         torch.cuda.synchronize(device)
         self._graph = g
 
@@ -382,7 +452,7 @@ class DFlash2DraftModel(nn.Module):
             else:
                 self._g_mask[:, :, :, : self._buf_cap] = True
             self._graph.replay()
-            return [int(x) for x in self._g_draft_ids.tolist()]
+            return [int(x) for x in self._g_top3[:, 0].tolist()]
 
         dev = next(self.parameters()).device
         tok_ids = torch.full((1, B_sz), self.mask_token_id, device=dev, dtype=torch.long)
@@ -400,6 +470,55 @@ class DFlash2DraftModel(nn.Module):
         if use_selector and self.candidate_selector is not None:
             return self.candidate_selector.select_path(logits, h_norm[0], anchor_token)
         return [int(x) for x in logits[1:].argmax(dim=-1).tolist()]
+
+
+    @torch.no_grad()
+    def draft_tree(
+        self,
+        anchor_token: int,
+        embed_fn: Callable[[torch.Tensor], torch.Tensor],
+        lm_head_fn: Callable[[torch.Tensor], torch.Tensor],
+    ) -> List[int]:
+        """Return 16 token IDs matching TREE16_PARENTS / TREE16_DEPTHS from one parallel draft."""
+        assert self.block_size == 16
+        if self._graph is not None:
+            dev = self._g_tok_ids.device
+            self._g_tok_ids[0, 0] = anchor_token
+            self._g_pos_ids.copy_(torch.arange(self._ctx_len, self._ctx_len + 16, device=dev, dtype=torch.long))
+            valid_ctx = min(self._ctx_len, self._buf_cap)
+            if valid_ctx < self._buf_cap:
+                self._g_mask[:, :, :, :valid_ctx] = True
+                self._g_mask[:, :, :, valid_ctx : self._buf_cap] = False
+            else:
+                self._g_mask[:, :, :, : self._buf_cap] = True
+            self._graph.replay()
+            top3 = self._g_top3[:9].tolist()
+        else:
+            dev = next(self.parameters()).device
+            tok_ids = torch.full((1, 16), self.mask_token_id, device=dev, dtype=torch.long)
+            tok_ids[0, 0] = anchor_token
+            h = embed_fn(tok_ids)
+            pos = torch.arange(self._ctx_len, self._ctx_len + 16, device=dev, dtype=torch.long)
+            cos_q, sin_q = self.rotary_emb(pos, h.dtype)
+            valid_ctx = min(self._ctx_len, self._buf_cap)
+            for i, layer in enumerate(self.layers):
+                kc = self._k_buf[i][:, :, :valid_ctx, :] if (self._k_buf and valid_ctx > 0) else None
+                vc = self._v_buf[i][:, :, :valid_ctx, :] if (self._v_buf and valid_ctx > 0) else None
+                h = layer(h, cos_q, sin_q, kc, vc)
+            logits = lm_head_fn(self.norm(h))[0]
+            top3 = torch.topk(logits[1:10], k=3, dim=-1).indices.tolist()
+
+        # Map into TREE16 layout:
+        # 0: anchor | 1..9: spine top1[0..8] | 10: top3[0][1] | 11: top3[1][0] | 12: top3[0][2]
+        # 13: top3[1][1] | 14: top3[2][0] | 15: top3[2][1]
+        return [
+            anchor_token,
+            top3[0][0], top3[1][0], top3[2][0], top3[3][0], top3[4][0],
+            top3[5][0], top3[6][0], top3[7][0], top3[8][0],
+            top3[0][1], top3[1][0], top3[0][2],
+            top3[1][1], top3[2][0],
+            top3[2][1],
+        ]
 
     @classmethod
     def from_pretrained_bf16(cls, model_dir: str, device: torch.device) -> "DFlash2DraftModel":

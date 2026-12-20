@@ -36,8 +36,8 @@ import torch.nn.functional as F
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, DynamicCache
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from water.dflash2 import DFlash2DraftModel, RotaryEmbedding
-from water.trellis2d import load_trellis2d_into_model
+from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
+from water.trellis2d import Trellis2DLinear, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16, load_trellis2d_into_model
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -63,11 +63,11 @@ class StaticKVCache:
     ):
         self.max_seq_len = max_seq_len
         self.k = [
-            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
+            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
             for _ in range(num_layers)
         ]
         self.v = [
-            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
+            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
             for _ in range(num_layers)
         ]
         self.seq_len = 0
@@ -79,11 +79,19 @@ class StaticKVCache:
         return self.seq_len
 
     def crop(self, delta: int):
-        # Negative delta removes tokens from end (matching transformers DynamicCache)
         if delta < 0:
             self.seq_len = max(0, self.seq_len + delta)
         else:
             self.seq_len = min(self.seq_len, delta)
+
+    def compact_accepted(self, pos0: int, accepted_nodes: List[int]):
+        m = len(accepted_nodes)
+        if accepted_nodes != list(range(m)):
+            src = torch.tensor([pos0 + idx for idx in accepted_nodes], device=self.k[0].device, dtype=torch.long)
+            for i in range(len(self.k)):
+                self.k[i][:, :, pos0 : pos0 + m, :] = self.k[i].index_select(2, src)
+                self.v[i][:, :, pos0 : pos0 + m, :] = self.v[i].index_select(2, src)
+        self.seq_len = pos0 + m
 
 
 class _LanguageModelWrapper(nn.Module):
@@ -110,6 +118,44 @@ class MuseTextCausalLM(nn.Module):
         self.sliding_window = int(getattr(tc, "sliding_window", 2048))
         self.layer_rope_theta = list(tc.layer_rope_theta)
         self.layer_types = list(tc.layer_types)
+
+
+    def fuse_layers(self) -> Tuple[int, int]:
+        """Vertically fuse [q, k, v, gate] -> qkvg_proj and [gate, up] -> gu_proj per layer."""
+        lm = self.model.language_model
+        n_qkvg = 0
+        n_gu = 0
+        for layer in lm.layers:
+            attn = layer.self_attn
+            qkvg_mods = [attn.q_proj, attn.k_proj, attn.v_proj, attn.gate_proj]
+            if Trellis2DLinear.can_fuse_vertical(qkvg_mods):
+                attn.qkvg_proj = Trellis2DLinear.fuse_vertical(qkvg_mods)
+                attn.qkvg_splits = [m.N for m in qkvg_mods]
+                del attn.q_proj, attn.k_proj, attn.v_proj, attn.gate_proj
+                n_qkvg += 1
+            mlp = layer.mlp
+            gu_mods = [mlp.gate_proj, mlp.up_proj]
+            if Trellis2DLinear.can_fuse_vertical(gu_mods):
+                mlp.gu_proj = Trellis2DLinear.fuse_vertical(gu_mods)
+                mlp.gu_splits = [m.N for m in gu_mods]
+                del mlp.gate_proj, mlp.up_proj
+                n_gu += 1
+        # Pre-fold (1.0 + weight) for CenteredRMSNorm so fused_rmsnorm_bf16 runs with zero extra arithmetic
+        def _prep_norm(mod):
+            if hasattr(mod, "weight") and mod.weight is not None and not getattr(mod, "_water_folded", False):
+                cls_name = type(mod).__name__
+                w = (1.0 + mod.weight.data.float()).to(torch.bfloat16) if "Centered" in cls_name else mod.weight.data.to(torch.bfloat16)
+                mod.register_buffer("_fused_w", w.contiguous(), persistent=False)
+                mod._fused_eps = float(getattr(mod, "eps", getattr(mod, "variance_epsilon", 1e-6)))
+                mod._water_folded = True
+
+        for layer in lm.layers:
+            _prep_norm(layer.input_layernorm)
+            _prep_norm(layer.post_attention_layernorm)
+            _prep_norm(layer.pre_feedforward_layernorm)
+            _prep_norm(layer.post_feedforward_layernorm)
+        _prep_norm(lm.norm)
+        return n_qkvg, n_gu
 
     def project_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         logits = self.lm_head(hidden_states)
@@ -139,17 +185,21 @@ class MuseTextCausalLM(nn.Module):
         cos = cos.unsqueeze(1)  # (1, 1, L, D)
         sin = sin.unsqueeze(1)
 
-        # Build causal mask once for L > 1 (tiny L x KV_len boolean tensor)
-        if L > 1:
+        # Use native FlashAttention (is_causal=True, attn_mask=None) during prefill when pos0 == 0
+        use_flash_full = (pos0 == 0 and L > 1)
+        use_flash_sw = (pos0 == 0 and L > 1 and L <= self.sliding_window)
+        sw_start = max(0, pos1 - self.sliding_window)
+        if L > 1 and not use_flash_full:
             q_pos = torch.arange(pos0, pos1, device=dev)[:, None]
             k_full = torch.arange(0, pos1, device=dev)[None, :]
-            mask_full = k_full <= q_pos  # (L, pos1)
-            sw_start = max(0, pos1 - self.sliding_window)
+            mask_full = k_full <= q_pos
+        else:
+            mask_full = None
+        if L > 1 and not use_flash_sw:
+            q_pos = torch.arange(pos0, pos1, device=dev)[:, None]
             k_sw = torch.arange(sw_start, pos1, device=dev)[None, :]
             mask_sw = (k_sw <= q_pos) & (k_sw > (q_pos - self.sliding_window))
         else:
-            mask_full = None
-            sw_start = max(0, pos1 - self.sliding_window)
             mask_sw = None
 
         capture_set = set(capture_layer_ids) if capture_layer_ids else set()
@@ -158,12 +208,20 @@ class MuseTextCausalLM(nn.Module):
         rep = self.num_heads // self.num_kv_heads
         for i, layer in enumerate(lm.layers):
             residual = h
-            hn = layer.input_layernorm(h)
+            hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
 
             attn = layer.self_attn
-            q = attn.q_proj(hn).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-            k = attn.k_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-            v = attn.v_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            if hasattr(attn, "qkvg_proj"):
+                qkvg = attn.qkvg_proj(hn)
+                q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
+                q = q_raw.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                k = k_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                v = v_raw.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            else:
+                q = attn.q_proj(hn).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                k = attn.k_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                v = attn.v_proj(hn).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                gate_raw = None
 
             q = attn.qk_norm(q) * attn.qk_scale_factor
             k = attn.qk_norm(k)
@@ -177,30 +235,50 @@ class MuseTextCausalLM(nn.Module):
             if self.layer_types[i] == "sliding_attention":
                 k_all = kv.k[i][:, :, sw_start:pos1, :]
                 v_all = kv.v[i][:, :, sw_start:pos1, :]
-                amask = mask_sw
+                if use_flash_sw:
+                    attn_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, is_causal=True, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                else:
+                    attn_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, attn_mask=mask_sw, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
             else:
                 k_all = kv.k[i][:, :, :pos1, :]
                 v_all = kv.v[i][:, :, :pos1, :]
-                amask = mask_full
+                if use_flash_full:
+                    attn_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, is_causal=True, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                else:
+                    attn_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, attn_mask=mask_full, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
 
-            attn_out = F.scaled_dot_product_attention(
-                q, k_all, v_all, attn_mask=amask, scale=attn.scaling, enable_gqa=(rep > 1)
-            )
             attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
-            attn_out = attn_out * torch.sigmoid(attn.gate_proj(hn))
+            gate_val = gate_raw if gate_raw is not None else attn.gate_proj(hn)
+            attn_out = fused_sigmoid_mul_bf16(attn_out, gate_val)
             attn_out = attn.o_proj(attn_out)
-            h = residual + layer.post_attention_layernorm(attn_out)
+            h = fused_rmsnorm_bf16(
+                attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps, residual=residual
+            )
 
             residual = h
-            hn = layer.pre_feedforward_layernorm(h)
-            mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
-            h = residual + layer.post_feedforward_layernorm(mlp_out)
+            hn = fused_rmsnorm_bf16(h, layer.pre_feedforward_layernorm._fused_w, layer.pre_feedforward_layernorm._fused_eps)
+            if hasattr(layer.mlp, "gu_proj"):
+                gu = layer.mlp.gu_proj(hn)
+                mlp_out = layer.mlp.down_proj(fused_silu_mul_bf16(gu))
+            else:
+                mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+            h = fused_rmsnorm_bf16(
+                mlp_out, layer.post_feedforward_layernorm._fused_w, layer.post_feedforward_layernorm._fused_eps, residual=residual
+            )
 
             if i in capture_set:
                 captured[i] = h
 
         kv.seq_len = pos1
-        return lm.norm(h), captured
+        return fused_rmsnorm_bf16(h, lm.norm._fused_w, lm.norm._fused_eps), captured
 
     @torch.no_grad()
     def capture_verify_graph(
@@ -210,81 +288,110 @@ class MuseTextCausalLM(nn.Module):
         block_size: int,
         device: torch.device,
     ):
-        """Capture the entire 52-layer B=block_size verify + lm_head + argmax into ONE CUDAGraph."""
+        """Capture bucketed CUDA Graphs (e.g. M_SEQ=512 and kv.max_seq_len) for fast SDPA."""
         lm = self.model.language_model
         L = block_size
-        M_SEQ = kv.max_seq_len
         cap_ids = list(capture_layer_ids) if capture_layer_ids else []
         cap_set = set(cap_ids)
         rep = self.num_heads // self.num_kv_heads
 
         self._g_L = L
-        self._g_M_SEQ = M_SEQ
         self._g_input_ids = torch.zeros((1, L), device=device, dtype=torch.long)
         self._g_pos_ids = torch.arange(0, L, device=device, dtype=torch.long).unsqueeze(0)
         self._g_write_idx = torch.arange(0, L, device=device, dtype=torch.long)
-        self._g_mask_full = torch.zeros((1, 1, L, M_SEQ), device=device, dtype=torch.bool)
-        self._g_mask_sw = torch.zeros((1, 1, L, M_SEQ), device=device, dtype=torch.bool)
-        self._g_tril = torch.tril(torch.ones((L, L), device=device, dtype=torch.bool))
-        self._g_mask_full[:, :, :, :L] = self._g_tril
-        self._g_mask_sw[:, :, :, :L] = self._g_tril
-        self._g_kv_range = torch.arange(0, M_SEQ, device=device, dtype=torch.long)[None, :]
 
-        def _body():
-            h = lm.embed_tokens(self._g_input_ids)
-            cos, sin = lm.rotary_emb(h, self._g_pos_ids)
-            cos = cos.unsqueeze(1)
-            sin = sin.unsqueeze(1)
-            captured = {}
-            for i, layer in enumerate(lm.layers):
-                residual = h
-                hn = layer.input_layernorm(h)
-                attn = layer.self_attn
-                q = attn.q_proj(hn).view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
-                k = attn.k_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                v = attn.v_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-                q = attn.qk_norm(q) * attn.qk_scale_factor
-                k = attn.qk_norm(k)
-                if self.layer_rope_theta[i]:
-                    q, k = _apply_rope(q, k, cos, sin)
-                kv.k[i].index_copy_(2, self._g_write_idx, k)
-                kv.v[i].index_copy_(2, self._g_write_idx, v)
-                amask = self._g_mask_sw if self.layer_types[i] == "sliding_attention" else self._g_mask_full
-                attn_out = F.scaled_dot_product_attention(
-                    q, kv.k[i], kv.v[i], attn_mask=amask, scale=attn.scaling, enable_gqa=(rep > 1)
-                )
-                attn_out = attn_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
-                attn_out = attn_out * torch.sigmoid(attn.gate_proj(hn))
-                attn_out = attn.o_proj(attn_out)
-                h = residual + layer.post_attention_layernorm(attn_out)
+        buckets = sorted(set([b for b in (512, kv.max_seq_len) if b <= kv.max_seq_len]))
+        self._verify_buckets: Dict[int, dict] = {}
 
-                residual = h
-                hn = layer.pre_feedforward_layernorm(h)
-                mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
-                h = residual + layer.post_feedforward_layernorm(mlp_out)
+        for m_seq in buckets:
+            mask_full = torch.zeros((1, 1, L, m_seq), device=device, dtype=torch.bool)
+            mask_sw = torch.zeros((1, 1, L, m_seq), device=device, dtype=torch.bool)
+            tril = torch.tril(torch.ones((L, L), device=device, dtype=torch.bool))
+            mask_full[:, :, :, :L] = tril
+            mask_sw[:, :, :, :L] = tril
+            kv_range = torch.arange(0, m_seq, device=device, dtype=torch.long)[None, :]
 
-                if i in cap_set:
-                    captured[i] = h
+            def _body(mf=mask_full, ms=mask_sw, m_lim=m_seq):
+                h = lm.embed_tokens(self._g_input_ids)
+                cos, sin = lm.rotary_emb(h, self._g_pos_ids)
+                cos = cos.unsqueeze(1)
+                sin = sin.unsqueeze(1)
+                captured = {}
+                for i, layer in enumerate(lm.layers):
+                    residual = h
+                    hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
+                    attn = layer.self_attn
+                    if hasattr(attn, "qkvg_proj"):
+                        qkvg = attn.qkvg_proj(hn)
+                        q_raw, k_raw, v_raw, gate_raw = qkvg.split(attn.qkvg_splits, dim=-1)
+                        q = q_raw.view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
+                        k = k_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                        v = v_raw.view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                    else:
+                        q = attn.q_proj(hn).view(1, L, self.num_heads, self.head_dim).transpose(1, 2)
+                        k = attn.k_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                        v = attn.v_proj(hn).view(1, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                        gate_raw = None
+                    q = attn.qk_norm(q) * attn.qk_scale_factor
+                    k = attn.qk_norm(k)
+                    if self.layer_rope_theta[i]:
+                        q, k = _apply_rope(q, k, cos, sin)
+                    kv.k[i].index_copy_(2, self._g_write_idx, k)
+                    kv.v[i].index_copy_(2, self._g_write_idx, v)
+                    amask = ms if self.layer_types[i] == "sliding_attention" else mf
+                    attn_out = F.scaled_dot_product_attention(
+                        q, kv.k[i][:, :, :m_lim, :], kv.v[i][:, :, :m_lim, :],
+                        attn_mask=amask, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                    attn_out = attn_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
+                    gate_val = gate_raw if gate_raw is not None else attn.gate_proj(hn)
+                    attn_out = fused_sigmoid_mul_bf16(attn_out, gate_val)
+                    attn_out = attn.o_proj(attn_out)
+                    h = fused_rmsnorm_bf16(
+                        attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps, residual=residual
+                    )
 
-            last_h = lm.norm(h)
-            logits = self.project_logits(last_h)[0]
-            preds = logits.argmax(dim=-1)
-            cat_h = torch.cat([captured[lid] for lid in cap_ids], dim=-1) if cap_ids else last_h
-            return preds, cat_h
+                    residual = h
+                    hn = fused_rmsnorm_bf16(h, layer.pre_feedforward_layernorm._fused_w, layer.pre_feedforward_layernorm._fused_eps)
+                    if hasattr(layer.mlp, "gu_proj"):
+                        gu = layer.mlp.gu_proj(hn)
+                        mlp_out = layer.mlp.down_proj(fused_silu_mul_bf16(gu))
+                    else:
+                        mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+                    h = fused_rmsnorm_bf16(
+                        mlp_out, layer.post_feedforward_layernorm._fused_w, layer.post_feedforward_layernorm._fused_eps, residual=residual
+                    )
 
-        s = torch.cuda.Stream(device=device)
-        s.wait_stream(torch.cuda.current_stream(device))
-        with torch.cuda.stream(s):
-            for _ in range(3):
-                _ = _body()
-        torch.cuda.current_stream(device).wait_stream(s)
-        torch.cuda.synchronize(device)
+                    if i in cap_set:
+                        captured[i] = h
 
-        g = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(g):
-            self._g_preds, self._g_cat_h = _body()
-        torch.cuda.synchronize(device)
-        self._verify_graph = g
+                last_h = fused_rmsnorm_bf16(h, lm.norm._fused_w, lm.norm._fused_eps)
+                logits = self.project_logits(last_h)[0]
+                preds = logits.argmax(dim=-1)
+                cat_h = torch.cat([captured[lid] for lid in cap_ids], dim=-1) if cap_ids else last_h
+                return preds, cat_h
+
+            s = torch.cuda.Stream(device=device)
+            s.wait_stream(torch.cuda.current_stream(device))
+            with torch.cuda.stream(s):
+                for _ in range(3):
+                    _ = _body()
+            torch.cuda.current_stream(device).wait_stream(s)
+            torch.cuda.synchronize(device)
+
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):
+                preds_out, cat_out = _body()
+            torch.cuda.synchronize(device)
+            self._verify_buckets[m_seq] = {
+                "graph": g,
+                "mask_full": mask_full,
+                "mask_sw": mask_sw,
+                "kv_range": kv_range,
+                "preds": preds_out,
+                "cat_h": cat_out,
+            }
+        self._verify_graph = True
 
     @torch.no_grad()
     def verify_step_graphed(
@@ -297,20 +404,63 @@ class MuseTextCausalLM(nn.Module):
         pos1 = pos0 + L
         dev = self._g_input_ids.device
 
+        # Pick smallest bucket >= pos1
+        bucket_sz = next(b for b in sorted(self._verify_buckets.keys()) if pos1 <= b)
+        bk = self._verify_buckets[bucket_sz]
+
         self._g_input_ids[0].copy_(torch.tensor(block_ids, device=dev, dtype=torch.long))
         q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)
         self._g_pos_ids[0].copy_(q_pos)
         self._g_write_idx.copy_(q_pos)
 
-        # Update full and sliding-window causal masks in-place on GPU
-        k_pos = self._g_kv_range  # (1, M_SEQ)
-        q_col = q_pos[:, None]    # (L, 1)
-        self._g_mask_full[0, 0].copy_(k_pos <= q_col)
-        self._g_mask_sw[0, 0].copy_((k_pos <= q_col) & (k_pos > (q_col - self.sliding_window)))
+        k_pos = bk["kv_range"]
+        q_col = q_pos[:, None]
+        bk["mask_full"][0, 0].copy_(k_pos <= q_col)
+        bk["mask_sw"][0, 0].copy_((k_pos <= q_col) & (k_pos > (q_col - self.sliding_window)))
 
-        self._verify_graph.replay()
+        bk["graph"].replay()
         kv.seq_len = pos1
-        return [int(x) for x in self._g_preds.tolist()], self._g_cat_h
+        return [int(x) for x in bk["preds"].tolist()], bk["cat_h"]
+
+    @torch.no_grad()
+    def verify_tree_graphed(
+        self,
+        tree_ids: List[int],
+        kv: StaticKVCache,
+    ) -> Tuple[List[int], torch.Tensor]:
+        """Verify a 16-node TREE16 batch inside the exact same B=16 CUDA Graph!"""
+        L = self._g_L
+        assert L == 16 and len(tree_ids) == 16
+        pos0 = kv.seq_len
+        pos1 = pos0 + L
+        dev = self._g_input_ids.device
+
+        if not hasattr(self, "_g_tree_depths"):
+            self._g_tree_depths = torch.tensor(TREE16_DEPTHS, device=dev, dtype=torch.long)
+            self._g_tree_mask = build_tree_ancestor_mask(TREE16_PARENTS, device=dev)  # (16, 16)
+
+        bucket_sz = next(b for b in sorted(self._verify_buckets.keys()) if pos1 <= b)
+        bk = self._verify_buckets[bucket_sz]
+
+        self._g_input_ids[0].copy_(torch.tensor(tree_ids, device=dev, dtype=torch.long))
+        q_pos = pos0 + self._g_tree_depths  # (16,)
+        self._g_pos_ids[0].copy_(q_pos)
+        self._g_write_idx.copy_(torch.arange(pos0, pos1, device=dev, dtype=torch.long))
+
+        k_pos = bk["kv_range"]  # (1, m_seq)
+        q_col = q_pos[:, None]  # (16, 1)
+        # Past slots [0, pos0) are visible to all nodes (subject to sliding window)
+        past_full = k_pos < pos0
+        past_sw = past_full & (k_pos > (q_col - self.sliding_window))
+        bk["mask_full"][0, 0].copy_(past_full)
+        bk["mask_sw"][0, 0].copy_(past_sw)
+        # Tree slots [pos0, pos0+16) use exact ancestor mask
+        bk["mask_full"][0, 0, :, pos0:pos1].copy_(self._g_tree_mask)
+        bk["mask_sw"][0, 0, :, pos0:pos1].copy_(self._g_tree_mask)
+
+        bk["graph"].replay()
+        return [int(x) for x in bk["preds"].tolist()], bk["cat_h"]
+
 
 
 
@@ -324,10 +474,13 @@ class WaterEngine:
         device: torch.device,
         max_seq_len: int = 2048,
         use_selector: bool = False,
+        use_tree: bool = True,
     ):
         self.device = device
         self.dtype = torch.bfloat16
+        torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = True
         self.use_selector = use_selector
+        self.use_tree = use_tree
         self._lock = threading.Lock()
 
         t0 = time.time()
@@ -344,6 +497,10 @@ class WaterEngine:
                 self.target = MuseTextCausalLM(cfg)
             info_t = load_trellis2d_into_model(self.target, model_dir, device=device, dtype=self.dtype)
             self.target.model.language_model.rotary_emb = MuseGlimmerTextRotaryEmbedding(config=tc).to(device)
+            n_qkvg, n_gu = self.target.fuse_layers()
+            if n_qkvg or n_gu:
+                torch.cuda.empty_cache()
+                print(f"[engine] Vertically fused {n_qkvg} QKV+Gate and {n_gu} Gate+Up layers!", flush=True)
             self.target.eval()
             self.kv = StaticKVCache(
                 num_layers=tc.num_hidden_layers,
@@ -383,6 +540,13 @@ class WaterEngine:
                 info_d = load_trellis2d_into_model(self.drafter, draft_dir, device=device, dtype=self.dtype)
                 rope_theta = d_cfg.get("rope_parameters", {}).get("rope_theta", d_cfg.get("rope_theta", 500000.0))
                 self.drafter.rotary_emb = RotaryEmbedding(d_cfg["head_dim"], theta=rope_theta).to(device)
+                dn_qkv, dn_gu = self.drafter.fuse_layers()
+                if dn_qkv or dn_gu:
+                    torch.cuda.empty_cache()
+                    print(f"[engine] Vertically fused DFlash-2: {dn_qkv} QKV/KV and {dn_gu} Gate+Up layers!", flush=True)
+                if not self.use_selector and getattr(self.drafter, "candidate_selector", None) is not None:
+                    self.drafter.candidate_selector = None
+                    torch.cuda.empty_cache()
                 self.drafter.eval()
                 print(
                     f"[engine] DFlash-2 Trellis2D drafter loaded in {time.time()-td:.1f}s: "
@@ -506,31 +670,77 @@ class WaterEngine:
                         break
                     continue
 
-                draft_toks = self.drafter.draft_block(
-                    anchor, embed_fn=embed_fn, lm_head_fn=lm_head_fn, use_selector=self.use_selector
+                can_tree = (
+                    self.use_tree
+                    and self._is_muse
+                    and self.drafter.block_size == 16
+                    and hasattr(self.target, "_verify_graph")
+                    and (self.kv.seq_len + 16 <= self.kv.max_seq_len)
                 )
-                block_ids = [anchor] + draft_toks
-                if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
-                    preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
+                if can_tree:
+                    pos0 = self.kv.seq_len
+                    tree_ids = self.drafter.draft_tree(
+                        anchor, embed_fn=embed_fn, lm_head_fn=lm_head_fn
+                    )
+                    preds, cat_h = self.target.verify_tree_graphed(tree_ids, self.kv)
+                    # Build children map once on engine
+                    if not hasattr(self, "_tree_children"):
+                        ch: Dict[int, List[int]] = {i: [] for i in range(16)}
+                        for idx, par in enumerate(TREE16_PARENTS):
+                            if par >= 0:
+                                ch[par].append(idx)
+                        self._tree_children = ch
+                    cur = 0
+                    accepted_nodes = [0]
+                    acc_toks: List[int] = []
+                    while True:
+                        nxt_pred = preds[cur]
+                        matched = None
+                        for child in self._tree_children[cur]:
+                            if tree_ids[child] == nxt_pred:
+                                matched = child
+                                break
+                        if matched is None:
+                            break
+                        accepted_nodes.append(matched)
+                        acc_toks.append(tree_ids[matched])
+                        cur = matched
+                    n_acc = len(acc_toks)
+                    bonus_tok = preds[cur]
+                    new_toks = acc_toks + [bonus_tok]
+                    self.kv.compact_accepted(pos0, accepted_nodes)
+                    if cat_h is not None:
+                        if accepted_nodes == list(range(len(accepted_nodes))):
+                            self.drafter.ingest_target_features(cat_h[:, : len(accepted_nodes), :])
+                        else:
+                            idx_t = torch.tensor(accepted_nodes, device=dev, dtype=torch.long)
+                            self.drafter.ingest_target_features(cat_h.index_select(1, idx_t))
                 else:
-                    block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
-                    block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
-                    preds = block_logits[0].argmax(dim=-1).tolist()
-
-                n_acc = 0
-                for k in range(len(draft_toks)):
-                    if preds[k] == draft_toks[k]:
-                        n_acc += 1
+                    draft_toks = self.drafter.draft_block(
+                        anchor, embed_fn=embed_fn, lm_head_fn=lm_head_fn, use_selector=self.use_selector
+                    )
+                    block_ids = [anchor] + draft_toks
+                    if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
+                        preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
                     else:
-                        break
-                bonus_tok = preds[n_acc]
-                new_toks = draft_toks[:n_acc] + [bonus_tok]
+                        block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
+                        block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
+                        preds = block_logits[0].argmax(dim=-1).tolist()
 
-                n_reject = len(draft_toks) - n_acc
-                if n_reject > 0:
-                    cache.crop(-n_reject)
-                if cat_h is not None:
-                    self.drafter.ingest_target_features(cat_h[:, : n_acc + 1, :])
+                    n_acc = 0
+                    for k in range(len(draft_toks)):
+                        if preds[k] == draft_toks[k]:
+                            n_acc += 1
+                        else:
+                            break
+                    bonus_tok = preds[n_acc]
+                    new_toks = draft_toks[:n_acc] + [bonus_tok]
+
+                    n_reject = len(draft_toks) - n_acc
+                    if n_reject > 0:
+                        cache.crop(-n_reject)
+                    if cat_h is not None:
+                        self.drafter.ingest_target_features(cat_h[:, : n_acc + 1, :])
 
                 emitted = []
                 hit_eos = False
@@ -715,6 +925,7 @@ def main():
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--max-new-tokens", type=int, default=128)
     ap.add_argument("--use-selector", action="store_true")
+    ap.add_argument("--no-tree", action="store_true")
     args = ap.parse_args()
 
     dev = torch.device("cuda")
@@ -724,6 +935,7 @@ def main():
         device=dev,
         max_seq_len=args.max_seq_len,
         use_selector=args.use_selector,
+        use_tree=not args.no_tree,
     )
     if args.bench:
         run_benchmark(engine, max_new_tokens=args.max_new_tokens)

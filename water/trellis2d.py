@@ -21,6 +21,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from cuda.bindings import driver
 from water.engine import _solve_kfac_scales
 from water.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor, rht2_fwd, rht_fwd, rht_inv
 
@@ -28,6 +29,7 @@ RATE_SPECS = {
     2.0: {"n_states": 16, "n_branches": 16, "bits_per_step": 4, "u32_per_lane": 4, "mse": 0.08551},
     2.5: {"n_states": 32, "n_branches": 32, "bits_per_step": 5, "u32_per_lane": 5, "mse": 0.04394},
     3.0: {"n_states": 16, "n_branches": 64, "bits_per_step": 6, "u32_per_lane": 6, "mse": 0.02424},
+    4.0: {"n_states": 4, "n_branches": 256, "bits_per_step": 8, "u32_per_lane": 8, "mse": 0.00760},
 }
 
 _CUDA_MOD = None
@@ -38,6 +40,8 @@ _LANE_IDX_CACHE: Dict[str, Tuple[torch.Tensor, torch.Tensor]] = {}
 _DISPATCH_LIB = None
 _SCRATCH_XP: Dict[str, torch.Tensor] = {}
 _SCRATCH_YF: Dict[str, torch.Tensor] = {}
+_SCRATCH_W_DEQ: Dict[str, torch.Tensor] = {}
+_SCRATCH_XP_PREFILL: Dict[str, torch.Tensor] = {}
 
 _DISPATCH_CPP = r"""
 #include <stdint.h>
@@ -92,6 +96,28 @@ extern "C" void trellis2d_fused_bf16(
 
     // 3. Tensor Core 2D Bitshift-Trellis LUT GEMM in chunks of <= 8 or <= 16
     int off = 0;
+    if (mode == 4) {
+        while (off < B) {
+            int rem = B - off;
+            int n_act = (rem <= 8) ? rem : (rem < 16 ? rem : 16);
+            void* fn_g = (rem <= 8) ? fn_gemm8 : fn_gemm16;
+            uint64_t x_ptr = xp_scratch + (uint64_t)off * (uint64_t)K_pad * 2ULL;
+            uint64_t yf_ptr = yf_scratch + (uint64_t)off * (uint64_t)N * 4ULL;
+            uint64_t yb_ptr = y_out + (uint64_t)off * (uint64_t)N * 2ULL;
+            void* g_args[10] = {&w_packed, &cb_u32, &x_ptr, &yf_ptr, &yb_ptr, &row_inv, &N, &K_pad, &n_act, &k_splits};
+            g_launch((CUfunction)fn_g, (unsigned)blocks, 1, 1, 128, 1, 1, 0, st, g_args, nullptr);
+            off += n_act;
+        }
+        // Only run row_scale_to_bf16 when k_splits > 1 (or bias != 0)! When ks==1 & bias==0, DONE!
+        if (k_splits > 1) {
+            size_t tot = (size_t)B * (size_t)N;
+            unsigned grid = (unsigned)((tot + 255) / 256);
+            void* post_args[6] = {&yf_scratch, &row_inv, &bias, &y_out, &B, &N};
+            g_launch((CUfunction)fn_post, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
+        }
+        return;
+    }
+
     while (off < B) {
         int rem = B - off;
         int n_act = (rem <= 8) ? rem : (rem < 16 ? rem : 16);
@@ -118,6 +144,35 @@ extern "C" void trellis2d_fused_bf16(
         g_launch((CUfunction)fn_post, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
     }
 }
+
+extern "C" void water_rmsnorm_bf16(
+    void* fn, uint64_t x, uint64_t w, uint64_t res, uint64_t y,
+    int B, int D, float eps, void* stream
+) {
+    ensure_cuda_syms();
+    void* args[7] = {&x, &w, &res, &y, &B, &D, &eps};
+    g_launch((CUfunction)fn, (unsigned)B, 1, 1, 256, 1, 1, 0, (CUstream)stream, args, nullptr);
+}
+
+extern "C" void water_silu_mul_bf16(
+    void* fn, uint64_t gu, uint64_t y, int B, int H, void* stream
+) {
+    ensure_cuda_syms();
+    size_t tot2 = (size_t)B * (size_t)(H >> 1);
+    unsigned grid = (unsigned)((tot2 + 255) / 256);
+    void* args[4] = {&gu, &y, &B, &H};
+    g_launch((CUfunction)fn, grid, 1, 1, 256, 1, 1, 0, (CUstream)stream, args, nullptr);
+}
+
+extern "C" void water_sigmoid_mul_bf16(
+    void* fn, uint64_t a, uint64_t g, uint64_t y, int B, int D, void* stream
+) {
+    ensure_cuda_syms();
+    size_t tot2 = (size_t)B * (size_t)(D >> 1);
+    unsigned grid = (unsigned)((tot2 + 255) / 256);
+    void* args[5] = {&a, &g, &y, &B, &D};
+    g_launch((CUfunction)fn, grid, 1, 1, 256, 1, 1, 0, (CUstream)stream, args, nullptr);
+}
 """
 
 def _get_dispatch_lib():
@@ -128,7 +183,7 @@ def _get_dispatch_lib():
     cache_dir = os.path.join(tempfile.gettempdir(), "water_trellis2d_cache")
     os.makedirs(cache_dir, exist_ok=True)
     cpp_path = os.path.join(cache_dir, "trellis2d_dispatch.cpp")
-    so_path = os.path.join(cache_dir, "libtrellis2d_dispatch.so")
+    so_path = os.path.join(cache_dir, "libtrellis2d_dispatch_v3.so")
     if not os.path.isfile(so_path):
         with open(cpp_path, "w") as f:
             f.write(_DISPATCH_CPP)
@@ -145,21 +200,43 @@ def _get_dispatch_lib():
         ctypes.c_void_p,
     ]
     lib.trellis2d_fused_bf16.restype = None
+    lib.water_rmsnorm_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+    ]
+    lib.water_rmsnorm_bf16.restype = None
+    lib.water_silu_mul_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+    ]
+    lib.water_silu_mul_bf16.restype = None
+    lib.water_sigmoid_mul_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+    ]
+    lib.water_sigmoid_mul_bf16.restype = None
     _DISPATCH_LIB = lib
     return lib
 
 
-def _get_scratch(dev: torch.device, need_xp: int, need_yf: int) -> Tuple[int, int]:
-    key = str(dev)
-    xp = _SCRATCH_XP.get(key)
-    if xp is None or xp.numel() < need_xp:
-        xp = torch.empty(max(need_xp, 16 * 33280), device=dev, dtype=torch.float16)
-        _SCRATCH_XP[key] = xp
-    yf = _SCRATCH_YF.get(key)
-    if yf is None or yf.numel() < need_yf:
-        yf = torch.empty(max(need_yf, 16 * 202048), device=dev, dtype=torch.float32)
-        _SCRATCH_YF[key] = yf
-    return xp.data_ptr(), yf.data_ptr()
+def _get_scratch(dev: torch.device, need_xp: int, need_yf: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    # Permanently pinned B<=16 scratch buffers so CUDA Graphs NEVER dangle after large prefills!
+    CAP_XP = 16 * 65536
+    CAP_YF = 16 * 262144
+    if need_xp <= CAP_XP and need_yf <= CAP_YF:
+        key = str(dev)
+        xp = _SCRATCH_XP.get(key)
+        if xp is None:
+            xp = torch.empty(CAP_XP, device=dev, dtype=torch.float16)
+            _SCRATCH_XP[key] = xp
+        yf = _SCRATCH_YF.get(key)
+        if yf is None:
+            yf = torch.empty(CAP_YF, device=dev, dtype=torch.float32)
+            _SCRATCH_YF[key] = yf
+        return xp, yf
+    # Large prefill (B > 16): temporary tensors so pinned graph buffers are untouched
+    return (
+        torch.empty(need_xp, device=dev, dtype=torch.float16),
+        torch.empty(need_yf, device=dev, dtype=torch.float32),
+    )
 
 
 
@@ -201,10 +278,13 @@ def _get_cuda_fns():
     _CUDA_MOD = mod
 
     for name in (
-        "trellis2d_r2_n8", "trellis2d_r2_n16",
-        "trellis2d_r25_n8", "trellis2d_r25_n16",
-        "trellis2d_r3_n8", "trellis2d_r3_n16",
-        "rht_pre_gemm_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16",
+        "trellis2d_r2_n8", "trellis2d_r2_n16", "trellis2d_r2_bf16_n8", "trellis2d_r2_bf16_n16",
+        "trellis2d_r25_n8", "trellis2d_r25_n16", "trellis2d_r25_bf16_n8", "trellis2d_r25_bf16_n16",
+        "trellis2d_r3_n8", "trellis2d_r3_n16", "trellis2d_r3_bf16_n8", "trellis2d_r3_bf16_n16",
+        "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
+        "rht_pre_gemm_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
+        "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
+        "rmsnorm_bf16", "silu_mul_bf16", "sigmoid_mul_bf16",
     ):
         e, fn = driver.cuModuleGetFunction(mod, name.encode())
         assert e == driver.CUresult.CUDA_SUCCESS, name
@@ -288,18 +368,23 @@ def get_universal_codebooks(device: torch.device, cache_path: Optional[str] = No
         "trellis2d_codebooks.pt",
     )
     cpath = cache_path or default_cache
+    cbs_cpu: Dict[str, torch.Tensor] = {}
     if os.path.isfile(cpath):
         raw = torch.load(cpath, map_location="cpu", weights_only=True)
-        cbs = {float(k): v.to(device=device, dtype=torch.float16).contiguous() for k, v in raw.items()}
-        _CODEBOOK_CACHE[key] = cbs
-        return cbs
+        cbs_cpu = {str(float(k)): v for k, v in raw.items()}
+        if all(str(float(r)) in cbs_cpu for r in RATE_SPECS):
+            cbs = {float(k): v.to(device=device, dtype=torch.float16).contiguous() for k, v in cbs_cpu.items()}
+            _CODEBOOK_CACHE[key] = cbs
+            return cbs
 
     # Train universal N(0, 1) codebooks deterministically once (~2s on GPU)
     gen = torch.Generator(device="cpu").manual_seed(20261219)
     X_tr = torch.randn(1024, 32, 2, generator=gen, dtype=torch.float32).to(device)
-    cbs_cpu: Dict[str, torch.Tensor] = {}
     cbs: Dict[float, torch.Tensor] = {}
     for rate, spec in RATE_SPECS.items():
+        if str(float(rate)) in cbs_cpu:
+            cbs[rate] = cbs_cpu[str(float(rate))].to(device=device, dtype=torch.float16).contiguous()
+            continue
         n_s, n_br = spec["n_states"], spec["n_branches"]
         cb = (torch.randn(n_s * n_br, 2, generator=gen, dtype=torch.float32) * 0.9).to(device)
         x_flat = X_tr.reshape(-1, 2)
@@ -388,6 +473,14 @@ def _pack_branches_to_u32(branches: torch.Tensor, rate: float) -> torch.Tensor:
         w5 = (ch[..., 6] >> 16) | (ch[..., 7] << 8)
         words = torch.stack([w0, w1, w2, w3, w4, w5], dim=-2)  # (n_m32, n_k128, 2, 6, 32)
         return words.to(torch.uint32).contiguous()
+    elif rate == 4.0:
+        # 32 x 8-bit = 8 uint32_t per lane = 2 halves x 4 uint32_t (uint4) per lane
+        # Kernel expects layout: (n_m32, n_k128, 2_halves, 2_mtiles, 32_lanes, 4_u32)
+        b4 = b.reshape(*b.shape[:-1], 2, 4, 4)  # (n_m32, n_k128, 2_mtiles, 32_lanes, 2_halves, 4_words, 4_bytes)
+        shifts = torch.arange(0, 32, 8, device=b.device, dtype=torch.int64)
+        words = (b4 << shifts).sum(dim=-1)  # (n_m32, n_k128, 2_mtiles, 32_lanes, 2_halves, 4_words)
+        words = words.permute(0, 1, 4, 2, 3, 5).contiguous()  # (n_m32, n_k128, 2_halves, 2_mtiles, 32_lanes, 4_words)
+        return words.to(torch.uint32).contiguous()
     raise ValueError(f"Unsupported rate: {rate}")
 
 
@@ -399,6 +492,8 @@ def pack_tensor_trellis2d(
     col_rms: Optional[np.ndarray] = None,
     row_rms: Optional[np.ndarray] = None,
     seed_offset: int = 100003,
+    one_sided: bool = True,
+    shared_col_scale: bool = False,
 ) -> Dict[str, torch.Tensor]:
     """Pack a 2D weight matrix (N, K) with Water K-FAC + RHT + 2D Bitshift-Trellis LUT."""
     assert rate in RATE_SPECS, f"Unsupported rate {rate}"
@@ -409,7 +504,13 @@ def pack_tensor_trellis2d(
     Wf = W.to(dev, dtype=torch.float32, non_blocking=True)
 
     # 1. Exact K-FAC Cauchy-Schwarz diagonal preconditioning
-    row_fp16, col_fp16, _ = _solve_kfac_scales(Wf, col_rms, row_rms)
+    if shared_col_scale and col_rms is not None:
+        # Pure activation-side column preconditioning so vertically fused siblings share identical col_inv
+        cr = torch.as_tensor(col_rms, device=dev, dtype=torch.float32).clamp_min(1e-6)
+        cr = (cr / cr.mean()).sqrt().clamp(0.125, 8.0)
+        row_fp16, col_fp16 = None, cr.to(torch.float16)
+    else:
+        row_fp16, col_fp16, _ = _solve_kfac_scales(Wf, col_rms, row_rms)
     row_scale_cpu = None
     col_scale_cpu = None
     if row_fp16 is not None:
@@ -453,7 +554,27 @@ def pack_tensor_trellis2d(
     n_m32 = N_pad // 32
     n_k128 = K_pad // 128
 
-    if use_two_sided:
+    row_eff_scale_cpu = None
+    if one_sided:
+        mode = 4
+        perm_k, _ = get_rht_perm(K, dev, seed_offset + 31)
+        row_rms_vec = torch.empty(N, device=dev, dtype=torch.float32)
+        for r0 in range(0, N, 4096):
+            r1 = min(N, r0 + 4096)
+            blk = Wf[r0:r1].index_select(1, perm_k)
+            blk = rht_fwd(blk, b_k, seed_offset)
+            rsc = blk.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp_min(1e-8)
+            row_rms_vec[r0:r1] = rsc.squeeze(-1)
+            Wf[r0:r1] = blk.div_(rsc)
+            del blk, rsc
+        # Fold K-FAC row_scale inverse into row_rms_vec so inference applies 1 scale!
+        if row_scale_cpu is not None:
+            row_rms_vec.div_(row_scale_cpu.to(dev, dtype=torch.float32))
+            row_scale_cpu = None
+        row_eff_scale_cpu = row_rms_vec.cpu()
+        del row_rms_vec
+        X_mat = Wf
+    elif use_two_sided:
         mode = 3
         X_mat = rht2_fwd(Wf, b_n, b_k, seed_offset)
         del Wf
@@ -461,7 +582,6 @@ def pack_tensor_trellis2d(
     else:
         mode = 2
         row_sign = torch.where((torch.arange(N, device=dev) & 1) == 0, 1.0, -1.0)[:, None]
-        # Process in-place in 4096-row chunks to keep VRAM low on 202048x6656 lm_head
         for r0 in range(0, N, 4096):
             r1 = min(N, r0 + 4096)
             blk = Wf[r0:r1].mul(row_sign[r0:r1])
@@ -473,6 +593,8 @@ def pack_tensor_trellis2d(
     u32_per_lane = spec["u32_per_lane"]
     if rate == 2.0:
         packed_cpu = torch.empty((n_m32, n_k128, 2, 32, 4), dtype=torch.uint32)
+    elif rate == 4.0:
+        packed_cpu = torch.empty((n_m32, n_k128, 2, 2, 32, 4), dtype=torch.uint32)
     else:
         packed_cpu = torch.empty((n_m32, n_k128, 2, u32_per_lane, 32), dtype=torch.uint32)
 
@@ -505,7 +627,9 @@ def pack_tensor_trellis2d(
     }
     if col_scale_cpu is not None:
         out["col_scale"] = col_scale_cpu
-    if row_scale_cpu is not None:
+    if row_eff_scale_cpu is not None:
+        out["row_eff_scale"] = row_eff_scale_cpu
+    elif row_scale_cpu is not None:
         out["row_scale"] = row_scale_cpu
     return out
 
@@ -554,9 +678,13 @@ class Trellis2DLinear(nn.Module):
         else:
             self.col_inv = None
 
-        if "row_scale" in packed:
+        if "row_eff_scale" in packed:
             self.register_buffer(
-                "row_inv", (1.0 / packed["row_scale"].to(device, dtype=torch.float32)), persistent=False
+                "row_inv", packed["row_eff_scale"].to(device, dtype=torch.float32).contiguous(), persistent=False
+            )
+        elif "row_scale" in packed:
+            self.register_buffer(
+                "row_inv", (1.0 / packed["row_scale"].to(device, dtype=torch.float32)).contiguous(), persistent=False
             )
         else:
             self.row_inv = None
@@ -565,7 +693,15 @@ class Trellis2DLinear(nn.Module):
         self.register_buffer("s1_k", s1_k.contiguous(), persistent=False)
         self.register_buffer("s2_k", s2_k.contiguous(), persistent=False)
 
-        if self.mode == 3:
+        if self.mode == 4:
+            perm_k, _ = get_rht_perm(self.K, device, self.seed_offset + 31)
+            self.register_buffer("perm_k", perm_k.contiguous(), persistent=False)
+            self.perm_n = None
+            self.inv_n = None
+            self.s1_n = None
+            self.s2_n = None
+            self.row_sign = None
+        elif self.mode == 3:
             perm_k, _ = get_rht_perm(self.K, device, self.seed_offset + 31)
             perm_n, inv_n = get_rht_perm(self.N, device, self.seed_offset + 17)
             s1_n, s2_n = get_rht_signs(self.b_n, device, self.seed_offset + 1)
@@ -597,12 +733,18 @@ class Trellis2DLinear(nn.Module):
         self.blocks = n_m_blks * ks
 
         fns = _get_cuda_fns()
-        key_r = {2.0: "r2", 2.5: "r25", 3.0: "r3"}[self.rate]
-        self._fn8 = fns[f"trellis2d_{key_r}_n8"]
-        self._fn16 = fns[f"trellis2d_{key_r}_n16"]
+        key_r = {2.0: "r2", 2.5: "r25", 3.0: "r3", 4.0: "r4"}[self.rate]
+        if self.mode == 4:
+            self._fn8 = fns[f"trellis2d_{key_r}_bf16_n8"]
+            self._fn16 = fns[f"trellis2d_{key_r}_bf16_n16"]
+            self._fn_post_mod = fns["row_scale_to_bf16"]
+        else:
+            self._fn8 = fns[f"trellis2d_{key_r}_n8"]
+            self._fn16 = fns[f"trellis2d_{key_r}_n16"]
+            self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"] if self.mode == 3 else fns["rht_post_gemm_mode2_bf16"]
         self._fn_pre = fns["rht_pre_gemm_bf16"]
-        self._fn_post3 = fns["rht_post_gemm_mode3_bf16"]
-        self._fn_post2 = fns["rht_post_gemm_mode2_bf16"]
+        self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
+        self._deq_blocks = ((n_m32 * n_kt) + 3) // 4
         self._use_fused_rht = (
             self.dtype == torch.bfloat16
             and self.b_k <= 4096
@@ -612,7 +754,7 @@ class Trellis2DLinear(nn.Module):
         self._fn_pre_p = int(self._fn_pre)
         self._fn8_p = int(self._fn8)
         self._fn16_p = int(self._fn16)
-        self._fn_post_p = int(self._fn_post3 if self.mode == 3 else self._fn_post2)
+        self._fn_post_p = int(self._fn_post_mod)
         self._col_inv_p = self.col_inv.data_ptr() if self.col_inv is not None else 0
         self._perm_k_p = self.perm_k.data_ptr() if self.perm_k is not None else 0
         self._s1_k_p = self.s1_k.data_ptr()
@@ -675,7 +817,55 @@ class Trellis2DLinear(nn.Module):
         if self._use_fused_rht and x2.dtype == torch.bfloat16:
             x2c = x2 if x2.is_contiguous() else x2.contiguous()
             B = x2c.shape[0]
-            xp_p, yf_p = _get_scratch(self.dev, B * self.K_pad, B * self.N)
+            if self.mode == 4 and B >= 32 and self.bias is None:
+                # High-throughput prefill path: 1-pass RHT_pre + 1-pass dequant to FP16 + cuBLAS Tensor Core GEMM
+                need_xp = B * self.K_pad
+                key = str(self.dev)
+                xp_all = _SCRATCH_XP_PREFILL.get(key)
+                if xp_all is None or xp_all.numel() < need_xp:
+                    xp_all = torch.empty(need_xp, device=self.dev, dtype=torch.float16)
+                    _SCRATCH_XP_PREFILL[key] = xp_all
+                xp_buf = xp_all[:need_xp].view(B, self.K_pad)
+                stream = torch.cuda.current_stream(self.dev).cuda_stream
+                n_blks_k = self.K // self.b_k
+                nt_k = max(32, min(256, self.b_k // 2))
+                args_pre = [
+                    ctypes.c_uint64(x2c.data_ptr()),
+                    ctypes.c_uint64(self._col_inv_p),
+                    ctypes.c_uint64(self._perm_k_p),
+                    ctypes.c_uint64(self._s1_k_p),
+                    ctypes.c_uint64(self._s2_k_p),
+                    ctypes.c_uint64(xp_buf.data_ptr()),
+                    ctypes.c_int32(B),
+                    ctypes.c_int32(self.K),
+                    ctypes.c_int32(self.K_pad),
+                    ctypes.c_int32(self.b_k),
+                ]
+                ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
+                driver.cuLaunchKernel(self._fn_pre, B * n_blks_k, 1, 1, nt_k, 1, 1, self.b_k * 4, stream, ptrs_pre, 0)
+
+                need_w = self.N * self.K_pad
+                key = str(self.dev)
+                w_buf = _SCRATCH_W_DEQ.get(key)
+                if w_buf is None or w_buf.numel() < need_w:
+                    w_buf = torch.empty(need_w, device=self.dev, dtype=torch.float16)
+                    _SCRATCH_W_DEQ[key] = w_buf
+                w_fp16 = w_buf[:need_w].view(self.N, self.K_pad)
+
+                args_deq = [
+                    ctypes.c_uint64(self._w_p),
+                    ctypes.c_uint64(self._cb_p),
+                    ctypes.c_uint64(self._row_inv_p),
+                    ctypes.c_uint64(w_fp16.data_ptr()),
+                    ctypes.c_int32(self.N),
+                    ctypes.c_int32(self.K_pad),
+                ]
+                ptrs_deq = (ctypes.c_void_p * len(args_deq))(*[ctypes.addressof(a) for a in args_deq])
+                driver.cuLaunchKernel(self._fn_deq, self._deq_blocks, 1, 1, 128, 1, 1, 0, stream, ptrs_deq, 0)
+
+                y = torch.nn.functional.linear(xp_buf, w_fp16).to(self.dtype)
+                return y.view(*orig_shape[:-1], self.N)
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
             self._dispatch.trellis2d_fused_bf16(
@@ -683,7 +873,7 @@ class Trellis2DLinear(nn.Module):
                 x2c.data_ptr(), self._col_inv_p, self._perm_k_p, self._s1_k_p, self._s2_k_p,
                 self._w_p, self._cb_p,
                 self._s1_n_p, self._s2_n_p, self._perm_n_p, self._row_inv_p, self._bias_p,
-                xp_p, yf_p, y.data_ptr(),
+                xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
                 B, self.N, self.K, self.K_pad, self.b_k, self.b_n,
                 self.mode, self.blocks, self.k_splits, self.scale,
                 stream,
@@ -721,6 +911,45 @@ class Trellis2DLinear(nn.Module):
         return y.reshape(*orig_shape[:-1], self.N)
 
 
+
+    @classmethod
+    def can_fuse_vertical(cls, mods: List["Trellis2DLinear"]) -> bool:
+        if not mods or not all(isinstance(m, cls) for m in mods):
+            return False
+        m0 = mods[0]
+        if m0.mode != 4 or m0.bias is not None:
+            return False
+        for m in mods[1:]:
+            if m.mode != 4 or m.K != m0.K or m.rate != m0.rate or m.seed_offset != m0.seed_offset or m.bias is not None:
+                return False
+            if (m.N % 32) != 0 or (m0.N % 32) != 0:
+                return False
+            if (m.col_inv is None) != (m0.col_inv is None):
+                return False
+            if m.col_inv is not None and not torch.allclose(m.col_inv, m0.col_inv, rtol=1e-4, atol=1e-6):
+                return False
+        return True
+
+    @classmethod
+    def fuse_vertical(cls, mods: List["Trellis2DLinear"]) -> "Trellis2DLinear":
+        """Fuse multiple mode-4 Trellis2DLinear layers sharing the same input X into ONE layer."""
+        assert cls.can_fuse_vertical(mods)
+        m0 = mods[0]
+        N_tot = sum(m.N for m in mods)
+        W_cat = torch.cat([m.W_packed for m in mods], dim=0).contiguous()
+        rs_cat = torch.cat([m.row_inv for m in mods], dim=0).contiguous()
+        packed = {
+            "mode": torch.tensor(4, dtype=torch.int32),
+            "shape": torch.tensor([N_tot, m0.K, m0.seed_offset], dtype=torch.int64),
+            "rate": torch.tensor(m0.rate, dtype=torch.float32),
+            "scale": torch.tensor(1.0, dtype=torch.float32),
+            "W_packed": W_cat,
+            "row_eff_scale": rs_cat,
+        }
+        if m0.col_inv is not None:
+            packed["col_scale"] = (1.0 / m0.col_inv).to(torch.float16)
+        return cls(packed, bias=None, dtype=m0.dtype, device=m0.dev)
+
 def allocate_trellis2d_rates(
     names: List[str],
     rows: np.ndarray,
@@ -741,10 +970,11 @@ def allocate_trellis2d_rates(
     for i, name in enumerate(names):
         g = float(gains.get(name, 1.0))
         eff_w = float(w_sens[i]) * float(mean_sq[i]) / max(g, 1e-12)
-        add_bytes = int(numels[i]) // 16  # +0.5 bpw = numel / 16 bytes
-        for r_from, r_to in ((2.0, 2.5), (2.5, 3.0)):
+        for r_from, r_to in ((2.0, 2.5), (2.5, 3.0), (3.0, 4.0)):
             dd = RATE_SPECS[r_from]["mse"] - RATE_SPECS[r_to]["mse"]
-            candidates.append((eff_w * dd, name, r_from, r_to, add_bytes))
+            d_bits = r_to - r_from
+            add_bytes = int(round(numels[i] * d_bits / 8.0))
+            candidates.append((eff_w * dd / d_bits, name, r_from, r_to, add_bytes))
 
     candidates.sort(key=lambda x: -x[0])
     for score, name, r_from, r_to, add_bytes in candidates:
@@ -867,3 +1097,52 @@ def load_trellis2d_into_model(
                 parent.register_buffer(b_attr, buf.to(device=device), persistent=False)
 
     return {"quantized": n_quant, "passthrough": n_pass}
+
+
+def fused_rmsnorm_bf16(
+    x: torch.Tensor,
+    weight: Optional[torch.Tensor],
+    eps: float = 1e-6,
+    residual: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Single-pass fused BF16 RMSNorm (optionally fused with residual addition: residual + norm(x))."""
+    orig_shape = x.shape
+    D = orig_shape[-1]
+    xc = x.contiguous()
+    B = xc.numel() // D
+    out = torch.empty_like(xc)
+    w_p = weight.contiguous().data_ptr() if weight is not None else 0
+    r_p = residual.contiguous().data_ptr() if residual is not None else 0
+    fns = _get_cuda_fns()
+    lib = _get_dispatch_lib()
+    stream = torch.cuda.current_stream(xc.device).cuda_stream
+    lib.water_rmsnorm_bf16(int(fns["rmsnorm_bf16"]), xc.data_ptr(), w_p, r_p, out.data_ptr(), B, D, float(eps), stream)
+    return out.view(orig_shape)
+
+
+def fused_silu_mul_bf16(gu: torch.Tensor) -> torch.Tensor:
+    """Single-pass fused silu(gu[..., :H]) * gu[..., H:] directly on contiguous (..., 2*H) BF16."""
+    orig_shape = gu.shape
+    H = orig_shape[-1] // 2
+    guc = gu.contiguous()
+    B = guc.numel() // (2 * H)
+    out = torch.empty((*orig_shape[:-1], H), device=guc.device, dtype=torch.bfloat16)
+    fns = _get_cuda_fns()
+    lib = _get_dispatch_lib()
+    stream = torch.cuda.current_stream(guc.device).cuda_stream
+    lib.water_silu_mul_bf16(int(fns["silu_mul_bf16"]), guc.data_ptr(), out.data_ptr(), B, H, stream)
+    return out
+
+
+def fused_sigmoid_mul_bf16(a: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """Single-pass fused a * sigmoid(g) on contiguous BF16 tensors."""
+    ac = a.contiguous()
+    gc = g.contiguous()
+    D = ac.shape[-1]
+    B = ac.numel() // D
+    out = torch.empty_like(ac)
+    fns = _get_cuda_fns()
+    lib = _get_dispatch_lib()
+    stream = torch.cuda.current_stream(ac.device).cuda_stream
+    lib.water_sigmoid_mul_bf16(int(fns["sigmoid_mul_bf16"]), ac.data_ptr(), gc.data_ptr(), out.data_ptr(), B, D, stream)
+    return out
