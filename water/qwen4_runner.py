@@ -96,6 +96,9 @@ class Qwen4FastRunner:
         self.ws_attn_flat = torch.empty((B, 4096), device=device, dtype=self.dtype)
         self.ws_moe_out = torch.empty((B, 2048), device=device, dtype=self.dtype)
         self.ws_inj = torch.empty((B, 4), device=device, dtype=self.dtype)
+        self.ws_ab = torch.empty((B, 64), device=device, dtype=self.dtype)
+        self.ws_r_idx = torch.empty((B, 8), device=device, dtype=torch.int32)
+        self.ws_r_w = torch.empty((B, 8), device=device, dtype=self.dtype)
 
         # Device scalars for CUDA graphs
         self._g_past = torch.zeros(1, device=device, dtype=torch.int32)
@@ -338,6 +341,9 @@ class Qwen4FastRunner:
             attn_flat = self.ws_attn_flat[:T]
             moe_out = self.ws_moe_out[:T]
             inj_ws = self.ws_inj[:T]
+            ab_ws = self.ws_ab[:T]
+            r_idx_ws = self.ws_r_idx[:T]
+            r_w_ws = self.ws_r_w[:T]
             q_stride = self.block_size
         else:
             streams = torch.empty((T, 8192), device=self.device, dtype=self.dtype)
@@ -350,6 +356,9 @@ class Qwen4FastRunner:
             attn_flat = torch.empty((T, 4096), device=self.device, dtype=self.dtype)
             moe_out = torch.empty((T, 2048), device=self.device, dtype=self.dtype)
             inj_ws = torch.empty((T, 4), device=self.device, dtype=self.dtype)
+            ab_ws = torch.empty((T, 64), device=self.device, dtype=self.dtype)
+            r_idx_ws = torch.empty((T, 8), device=self.device, dtype=torch.int32)
+            r_w_ws = torch.empty((T, 8), device=self.device, dtype=self.dtype)
             q_stride = T
 
         streams.copy_(emb.repeat(1, 4))
@@ -380,7 +389,8 @@ class Qwen4FastRunner:
                 else:
                     qkv = gdn.in_proj_qkv(mixed)
                     z = gdn.in_proj_z(mixed)
-                ab = F.linear(mixed, self.gdn_ab_w[li])
+                self.lib.launch_qwen4_gdn_ab_proj(mixed.data_ptr(), self.gdn_ab_w[li].data_ptr(), ab_ws.data_ptr(), T, stream)
+                ab = ab_ws
 
                 if commit_now:
                     K_cur = torch.empty((T, 2048), device=self.device, dtype=self.dtype)
@@ -465,11 +475,15 @@ class Qwen4FastRunner:
             sh_out = sh.down_proj(sh_act)
             sg = F.linear(mixed_ws, mlp.shared_expert_gate.weight)
 
-            _, r_w, r_idx = mlp.gate(mixed_ws)
             if isinstance(mlp.experts, Trellis2DMoEExperts):
-                dn_raw = mlp.experts.forward_raw(mixed_ws, r_idx)
+                r_logits = F.linear(mixed_ws, mlp.gate.weight)
+                self.lib.launch_qwen4_router_top8(
+                    r_logits.data_ptr(), r_idx_ws.data_ptr(), r_w_ws.data_ptr(),
+                    int(bool(mlp.gate.norm_topk_prob)), T, stream,
+                )
+                dn_raw = mlp.experts.forward_raw(mixed_ws, r_idx_ws)
                 self.lib.launch_qwen4_moe_accum_shared(
-                    dn_raw.data_ptr(), r_w.to(self.dtype).contiguous().data_ptr(),
+                    dn_raw.data_ptr(), r_w_ws.data_ptr(),
                     sg.contiguous().data_ptr(), sh_out.contiguous().data_ptr(),
                     moe_out.data_ptr(), T, stream,
                 )

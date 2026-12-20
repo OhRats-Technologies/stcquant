@@ -755,13 +755,47 @@ extern "C" __global__ void trellis2d_r3_bf16_n16(const uint32_t* W, const uint32
 // ===========================================================================
 
 static __device__ __forceinline__ void fwht_smem(float* s, int b, int tid, int nthreads) {
-    for (int h = 1; h < b; h <<= 1) {
-        int half_b = b >> 1;
+    // Stages h = 1, 2, 4, 8, 16 via warp shuffles (0 SMEM bank conflicts, 1 barrier instead of 5!)
+    if (b >= 32) {
+        int lane = tid & 31;
+        for (int base = (tid & ~31); base < b; base += nthreads) {
+            float v = s[base + lane];
+            #pragma unroll
+            for (int h = 1; h < 32; h <<= 1) {
+                float other = __shfl_xor_sync(0xffffffffu, v, h);
+                v = (lane & h) ? (other - v) : (v + other);
+            }
+            s[base + lane] = v;
+        }
+        __syncthreads();
+    } else {
+        for (int stage = 0; (1 << stage) < b; ++stage) {
+            int h = 1 << stage;
+            int half_b = b >> 1;
+            for (int idx = tid; idx < half_b; idx += nthreads) {
+                int blk = idx >> stage;
+                int off = idx & (h - 1);
+                int i0 = (blk << (stage + 1)) | off;
+                int i1 = i0 | h;
+                float a = s[i0];
+                float c = s[i1];
+                s[i0] = a + c;
+                s[i1] = a - c;
+            }
+            __syncthreads();
+        }
+        return;
+    }
+    // Remaining stages h >= 32 with bit-shifts (zero integer division!)
+    int half_b = b >> 1;
+    for (int stage = 5; (1 << stage) < b; ++stage) {
+        int h = 1 << stage;
+        int mask = h - 1;
         for (int idx = tid; idx < half_b; idx += nthreads) {
-            int blk = idx / h;
-            int off = idx - blk * h;
-            int i0 = (blk * 2) * h + off;
-            int i1 = i0 + h;
+            int blk = idx >> stage;
+            int off = idx & mask;
+            int i0 = (blk << (stage + 1)) | off;
+            int i1 = i0 | h;
             float a = s[i0];
             float c = s[i1];
             s[i0] = a + c;

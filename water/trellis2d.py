@@ -1405,7 +1405,7 @@ class Trellis2DMoEExperts(nn.Module):
 
         sc = self._get_moe_scratch(B, top_k, dev)
         x_in = hidden_states if hidden_states.is_contiguous() else hidden_states.contiguous()
-        e_ids = top_k_index.reshape(-1).to(torch.int32).contiguous()
+        e_ids = top_k_index.reshape(-1) if (top_k_index.dtype == torch.int32 and top_k_index.is_contiguous()) else top_k_index.reshape(-1).to(torch.int32).contiguous()
 
         xp_gu = sc["xp_gu"][:B]
         gu_out = sc["gu_out"][:n_pairs]

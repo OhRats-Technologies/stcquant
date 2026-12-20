@@ -614,6 +614,142 @@ __global__ void qwen4_moe_accum_shared_kernel(
 // ============================================================================
 // C Entrypoints (ctypes zero-overhead launch)
 // ============================================================================
+
+// ============================================================================
+// 10. Fast GDN AB Projection: (T, 2048) @ (64, 2048)^T -> (T, 64)
+//     Grid: (T * 8) blocks, 256 threads (8 warps/block, 1 warp per output col).
+//     Each thread sums 32 bfloat162 pairs (= 64 elems * 32 lanes = 2048).
+// ============================================================================
+__global__ void qwen4_gdn_ab_proj_kernel(
+    const __nv_bfloat16* __restrict__ X,         // (T, 2048)
+    const __nv_bfloat16* __restrict__ W,         // (64, 2048)
+    __nv_bfloat16* __restrict__ OUT,             // (T, 64)
+    int T)
+{
+    const int bid = blockIdx.x;
+    const int t = bid >> 3;
+    const int g = bid & 7;
+    if (t >= T) return;
+    const int wid = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int col = (g << 3) + wid; // 0..63
+
+    const __nv_bfloat162* x2 = reinterpret_cast<const __nv_bfloat162*>(X + (size_t)t * 2048);
+    const __nv_bfloat162* w2 = reinterpret_cast<const __nv_bfloat162*>(W + (size_t)col * 2048);
+
+    float acc = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 32; ++i) {
+        int idx = lane + (i << 5); // 0..1023 half2s = 2048 bf16s
+        float2 xf = __bfloat1622float2(x2[idx]);
+        float2 wf = __bfloat1622float2(w2[idx]);
+        acc = fmaf(xf.x, wf.x, fmaf(xf.y, wf.y, acc));
+    }
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_down_sync(0xffffffffu, acc, o);
+    if (lane == 0) OUT[(size_t)t * 64 + col] = __float2bfloat16(acc);
+}
+
+// ============================================================================
+// 11. Fused Router Softmax + Order-Statistic Top-8 + Renorm -> (int32 idx, bf16 w)
+//     Grid: T blocks, 256 threads (1 thread per expert, E = 256).
+// ============================================================================
+__global__ void qwen4_router_top8_kernel(
+    const __nv_bfloat16* __restrict__ LOGITS,    // (T, 256)
+    int32_t* __restrict__ IDX_OUT,               // (T, 8) int32
+    __nv_bfloat16* __restrict__ W_OUT,           // (T, 8) bf16
+    int norm_topk, int T)
+{
+    const int t = blockIdx.x;
+    if (t >= T) return;
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int wid = tid >> 5;
+
+    __shared__ float s_prob[256];
+    __shared__ float s_red[8];
+
+    float v = __bfloat162float(LOGITS[(size_t)t * 256 + tid]);
+    float m = v;
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_down_sync(0xffffffffu, m, o));
+    if (lane == 0) s_red[wid] = m;
+    __syncthreads();
+    if (wid == 0) {
+        float w = (lane < 8) ? s_red[lane] : -INFINITY;
+        #pragma unroll
+        for (int o = 4; o > 0; o >>= 1) w = fmaxf(w, __shfl_down_sync(0xffu, w, o));
+        if (lane == 0) s_red[0] = w;
+    }
+    __syncthreads();
+    m = s_red[0];
+
+    float e = expf(v - m);
+    float s = e;
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) s += __shfl_down_sync(0xffffffffu, s, o);
+    if (lane == 0) s_red[wid] = s;
+    __syncthreads();
+    if (wid == 0) {
+        float w = (lane < 8) ? s_red[lane] : 0.0f;
+        #pragma unroll
+        for (int o = 4; o > 0; o >>= 1) w += __shfl_down_sync(0xffu, w, o);
+        if (lane == 0) s_red[0] = w;
+    }
+    __syncthreads();
+    s_prob[tid] = e / s_red[0];
+    __syncthreads();
+
+    if (wid == 0) {
+        float lp[8];
+        int li[8];
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            int idx = (lane << 3) + j;
+            lp[j] = s_prob[idx];
+            li[j] = idx;
+        }
+        unsigned used = 0u;
+        float topv[8];
+        int topi[8];
+        float sum_top = 0.0f;
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            float best = -INFINITY;
+            int bi = 0;
+            int bj = 0;
+            #pragma unroll
+            for (int j = 0; j < 8; ++j) {
+                if ((used & (1u << j)) == 0u) {
+                    if (lp[j] > best) { best = lp[j]; bi = li[j]; bj = j; }
+                }
+            }
+            float wv = best;
+            int wi = bi;
+            #pragma unroll
+            for (int o = 16; o > 0; o >>= 1) {
+                float ov = __shfl_xor_sync(0xffffffffu, wv, o);
+                int oi = __shfl_xor_sync(0xffffffffu, wi, o);
+                if (ov > wv || (ov == wv && oi < wi)) { wv = ov; wi = oi; }
+            }
+            if (bi == wi) used |= (1u << bj);
+            if (lane == 0) {
+                topv[r] = wv;
+                topi[r] = wi;
+                sum_top += wv;
+            }
+        }
+        if (lane == 0) {
+            float inv = (norm_topk && sum_top > 0.0f) ? (1.0f / sum_top) : 1.0f;
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                IDX_OUT[(size_t)t * 8 + r] = topi[r];
+                W_OUT[(size_t)t * 8 + r] = __float2bfloat16(topv[r] * inv);
+            }
+        }
+    }
+}
+
 extern "C" {
 
 void launch_qwen4_hc_norm(const void* X, const void* W_folded, void* OUT, float eps, int T, void* stream) {
@@ -706,6 +842,17 @@ void launch_qwen4_moe_accum_shared(
     qwen4_moe_accum_shared_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
         (const __nv_bfloat16*)DN, (const __nv_bfloat16*)W, (const __nv_bfloat16*)SG,
         (const __nv_bfloat16*)SH, (__nv_bfloat16*)OUT, T);
+}
+
+
+void launch_qwen4_gdn_ab_proj(const void* X, const void* W, void* OUT, int T, void* stream) {
+    qwen4_gdn_ab_proj_kernel<<<T * 8, 256, 0, (cudaStream_t)stream>>>(
+        (const __nv_bfloat16*)X, (const __nv_bfloat16*)W, (__nv_bfloat16*)OUT, T);
+}
+
+void launch_qwen4_router_top8(const void* LOGITS, void* IDX_OUT, void* W_OUT, int norm_topk, int T, void* stream) {
+    qwen4_router_top8_kernel<<<T, 256, 0, (cudaStream_t)stream>>>(
+        (const __nv_bfloat16*)LOGITS, (int32_t*)IDX_OUT, (__nv_bfloat16*)W_OUT, norm_topk, T);
 }
 
 } // extern "C"

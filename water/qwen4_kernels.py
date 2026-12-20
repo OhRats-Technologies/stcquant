@@ -66,6 +66,8 @@ def get_qwen4_lib() -> ctypes.CDLL:
         u64, u64, u64, u64, u64, u64, u64, c_i32, c_i32, vp,
     ]
     lib.launch_qwen4_moe_accum_shared.argtypes = [u64, u64, u64, u64, u64, c_i32, vp]
+    lib.launch_qwen4_gdn_ab_proj.argtypes = [u64, u64, u64, c_i32, vp]
+    lib.launch_qwen4_router_top8.argtypes = [u64, u64, u64, c_i32, c_i32, vp]
 
     _LIB = lib
     return lib
