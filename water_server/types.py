@@ -1,0 +1,147 @@
+"""AUTO-GENERATED from schemas/water.schema.json by scripts/gen_types.py. Do not edit manually."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Literal, Optional
+
+@dataclass
+class HardwareSnapshot:
+    ts: float
+    gpu_name: str
+    vram_used_gb: float
+    vram_total_gb: float
+    gpu_util_pct: float
+    gpu_temp_c: float
+    ram_used_gb: float
+    ram_total_gb: float
+    swap_used_gb: float
+    swap_total_gb: float
+    cpu_cores: int
+    cpu_used_pct: float
+    disk_free_gb: float
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class ModelEntry:
+    id: str
+    name: str
+    org: str
+    path: str
+    kind: Literal['water_quant', 'water_drafter', 'base_bf16']
+    size_gb: float
+    model_type: str
+    fits_vram: Literal['fits', 'tight', 'exceeds', 'base_only']
+    has_manifest: bool
+    mtime: float
+    arch: Optional[str] = None
+    params_b: Optional[float] = None
+    has_pack_report: Optional[bool] = None
+    rate_summary: Optional[str] = None
+    compatible_drafter: Optional[str] = None
+    n_shards: Optional[int] = None
+    is_partial: Optional[bool] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class QuantJobConfig:
+    source_path: str
+    output_name: str
+    dense_rate: float
+    moe_rate: float
+    mode: int
+    max_threads: int
+    max_ram_gb: float
+    gpu_offload: bool
+    resume: Optional[bool] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class QuantPreflight:
+    est_output_gb: float
+    est_peak_ram_gb: float
+    est_peak_vram_gb: float
+    est_duration_min: float
+    severity: Literal['ok', 'warn', 'critical']
+    warnings: list[str]
+    disk_free_gb: float
+    ram_free_gb: float
+    vram_total_gb: float
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class JobRecord:
+    id: str
+    kind: Literal['quantize', 'serve', 'eval', 'download']
+    status: Literal['queued', 'running', 'paused', 'completed', 'failed', 'cancelled']
+    title: str
+    progress: float
+    eta_s: float
+    created_at: float
+    updated_at: float
+    message: str
+    output_path: Optional[str] = None
+    checkpointable: Optional[bool] = None
+    completed_shards: Optional[int] = None
+    total_shards: Optional[int] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class LogEntry:
+    seq: int
+    ts: float
+    level: Literal['info', 'warn', 'error', 'debug']
+    source: str
+    message: str
+    job_id: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class SettingsView:
+    model_dirs: list[str]
+    output_dir: str
+    include_hf_cache: bool
+    default_threads: int
+    default_max_ram_gb: float
+    host: str
+    port: int
+    hf_token_configured: bool
+    password_configured: bool
+    api_key_configured: bool
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class EngineLease:
+    state: Literal['idle', 'serving', 'quantizing', 'evaluating']
+    label: str
+    model_id: Optional[str] = None
+    job_id: Optional[str] = None
+    vram_gb: Optional[float] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
+class AppSnapshot:
+    seq: int
+    lease: EngineLease
+    hardware: HardwareSnapshot
+    models: list[ModelEntry]
+    jobs: list[JobRecord]
+    settings: SettingsView
+
+    def to_dict(self) -> dict:
+        return asdict(self)

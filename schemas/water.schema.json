@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WaterServerSchema",
+  "definitions": {
+    "HardwareSnapshot": {
+      "type": "object",
+      "required": ["ts", "gpu_name", "vram_used_gb", "vram_total_gb", "gpu_util_pct", "gpu_temp_c", "ram_used_gb", "ram_total_gb", "swap_used_gb", "swap_total_gb", "cpu_cores", "cpu_used_pct", "disk_free_gb"],
+      "properties": {
+        "ts": { "type": "number" },
+        "gpu_name": { "type": "string" },
+        "vram_used_gb": { "type": "number" },
+        "vram_total_gb": { "type": "number" },
+        "gpu_util_pct": { "type": "number" },
+        "gpu_temp_c": { "type": "number" },
+        "ram_used_gb": { "type": "number" },
+        "ram_total_gb": { "type": "number" },
+        "swap_used_gb": { "type": "number" },
+        "swap_total_gb": { "type": "number" },
+        "cpu_cores": { "type": "integer" },
+        "cpu_used_pct": { "type": "number" },
+        "disk_free_gb": { "type": "number" }
+      }
+    },
+    "ModelEntry": {
+      "type": "object",
+      "required": ["id", "name", "org", "path", "kind", "size_gb", "model_type", "fits_vram", "has_manifest", "mtime"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "org": { "type": "string" },
+        "path": { "type": "string" },
+        "kind": { "type": "string", "enum": ["water_quant", "water_drafter", "base_bf16"] },
+        "size_gb": { "type": "number" },
+        "model_type": { "type": "string" },
+        "arch": { "type": "string" },
+        "params_b": { "type": "number" },
+        "fits_vram": { "type": "string", "enum": ["fits", "tight", "exceeds", "base_only"] },
+        "has_manifest": { "type": "boolean" },
+        "has_pack_report": { "type": "boolean" },
+        "rate_summary": { "type": "string" },
+        "compatible_drafter": { "type": "string" },
+        "mtime": { "type": "number" },
+        "n_shards": { "type": "integer" },
+        "is_partial": { "type": "boolean" }
+      }
+    },
+    "QuantJobConfig": {
+      "type": "object",
+      "required": ["source_path", "output_name", "dense_rate", "moe_rate", "mode", "max_threads", "max_ram_gb", "gpu_offload"],
+      "properties": {
+        "source_path": { "type": "string" },
+        "output_name": { "type": "string" },
+        "dense_rate": { "type": "number" },
+        "moe_rate": { "type": "number" },
+        "mode": { "type": "integer" },
+        "max_threads": { "type": "integer" },
+        "max_ram_gb": { "type": "number" },
+        "gpu_offload": { "type": "boolean" },
+        "resume": { "type": "boolean" }
+      }
+    },
+    "QuantPreflight": {
+      "type": "object",
+      "required": ["est_output_gb", "est_peak_ram_gb", "est_peak_vram_gb", "est_duration_min", "severity", "warnings", "disk_free_gb", "ram_free_gb", "vram_total_gb"],
+      "properties": {
+        "est_output_gb": { "type": "number" },
+        "est_peak_ram_gb": { "type": "number" },
+        "est_peak_vram_gb": { "type": "number" },
+        "est_duration_min": { "type": "number" },
+        "severity": { "type": "string", "enum": ["ok", "warn", "critical"] },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "disk_free_gb": { "type": "number" },
+        "ram_free_gb": { "type": "number" },
+        "vram_total_gb": { "type": "number" }
+      }
+    },
+    "JobRecord": {
+      "type": "object",
+      "required": ["id", "kind", "status", "title", "progress", "eta_s", "created_at", "updated_at", "message"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["quantize", "serve", "eval", "download"] },
+        "status": { "type": "string", "enum": ["queued", "running", "paused", "completed", "failed", "cancelled"] },
+        "title": { "type": "string" },
+        "progress": { "type": "number" },
+        "eta_s": { "type": "number" },
+        "created_at": { "type": "number" },
+        "updated_at": { "type": "number" },
+        "message": { "type": "string" },
+        "output_path": { "type": "string" },
+        "checkpointable": { "type": "boolean" },
+        "completed_shards": { "type": "integer" },
+        "total_shards": { "type": "integer" }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "required": ["seq", "ts", "level", "source", "message"],
+      "properties": {
+        "seq": { "type": "integer" },
+        "ts": { "type": "number" },
+        "level": { "type": "string", "enum": ["info", "warn", "error", "debug"] },
+        "source": { "type": "string" },
+        "message": { "type": "string" },
+        "job_id": { "type": "string" }
+      }
+    },
+    "SettingsView": {
+      "type": "object",
+      "required": ["model_dirs", "output_dir", "include_hf_cache", "default_threads", "default_max_ram_gb", "host", "port", "hf_token_configured", "password_configured", "api_key_configured"],
+      "properties": {
+        "model_dirs": { "type": "array", "items": { "type": "string" } },
+        "output_dir": { "type": "string" },
+        "include_hf_cache": { "type": "boolean" },
+        "default_threads": { "type": "integer" },
+        "default_max_ram_gb": { "type": "number" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "hf_token_configured": { "type": "boolean" },
+        "password_configured": { "type": "boolean" },
+        "api_key_configured": { "type": "boolean" }
+      }
+    },
+    "EngineLease": {
+      "type": "object",
+      "required": ["state", "label"],
+      "properties": {
+        "state": { "type": "string", "enum": ["idle", "serving", "quantizing", "evaluating"] },
+        "label": { "type": "string" },
+        "model_id": { "type": "string" },
+        "job_id": { "type": "string" },
+        "vram_gb": { "type": "number" }
+      }
+    },
+    "AppSnapshot": {
+      "type": "object",
+      "required": ["seq", "lease", "hardware", "models", "jobs", "settings"],
+      "properties": {
+        "seq": { "type": "integer" },
+        "lease": { "$ref": "#/definitions/EngineLease" },
+        "hardware": { "$ref": "#/definitions/HardwareSnapshot" },
+        "models": { "type": "array", "items": { "$ref": "#/definitions/ModelEntry" } },
+        "jobs": { "type": "array", "items": { "$ref": "#/definitions/JobRecord" } },
+        "settings": { "$ref": "#/definitions/SettingsView" }
+      }
+    }
+  }
+}
