@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from water_server.auth import AuthManager, load_dotenv, update_dotenv
 from water_server.hardware import estimate_quant_preflight, get_hardware_snapshot
 from water_server.jobs import EventBus, JobManager
+from water_server.paths import default_model_dirs, default_output_dir
 from water_server.scanner import scan_models
 from water_server.store import WaterStore
 from water_server.types import AppSnapshot, QuantJobConfig, SettingsView
@@ -36,13 +37,12 @@ class WaterAppState:
         self._start_hw_ticker()
 
     def get_model_dirs(self) -> List[str]:
-        env_dirs = [d.strip() for d in os.environ.get("WATER_MODEL_DIRS", "").split(",") if d.strip()]
-        default = env_dirs or ["/models", "/home/fer/water_qwen4_out", "/home/fer/water_muse_out"]
+        default = default_model_dirs()
         val = self.store.get_setting("model_dirs", default)
         return [str(x) for x in val] if isinstance(val, list) else default
 
     def get_output_dir(self) -> str:
-        default = os.environ.get("WATER_OUTPUT_DIR", "/home/fer/water_out")
+        default = str(default_output_dir())
         val = self.store.get_setting("output_dir", default)
         return str(val)
 

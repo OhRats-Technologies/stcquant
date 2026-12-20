@@ -9,11 +9,11 @@ import secrets
 from pathlib import Path
 from typing import Dict, Optional, Set
 
-ROOT = Path(__file__).resolve().parent.parent
-ENV_PATH = ROOT / ".env"
+from water_server.paths import env_path, env_write_path
 
 
-def load_dotenv(path: Path = ENV_PATH) -> Dict[str, str]:
+def load_dotenv(path: Path | None = None) -> Dict[str, str]:
+    path = path or env_path()
     loaded: Dict[str, str] = {}
     if not path.is_file():
         return loaded
@@ -29,7 +29,8 @@ def load_dotenv(path: Path = ENV_PATH) -> Dict[str, str]:
     return loaded
 
 
-def update_dotenv(updates: Dict[str, str], path: Path = ENV_PATH) -> None:
+def update_dotenv(updates: Dict[str, str], path: Path | None = None) -> None:
+    path = path or env_write_path()
     lines: list[str] = []
     seen: Set[str] = set()
     if path.is_file():

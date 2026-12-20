@@ -8,6 +8,7 @@ import subprocess
 import time
 from typing import Tuple
 
+from water_server.paths import default_output_dir
 from water_server.types import HardwareSnapshot, QuantJobConfig, QuantPreflight
 
 _prev_cpu: Tuple[int, int] = (0, 0)
@@ -69,10 +70,11 @@ def _read_gpu() -> Tuple[str, float, float, float, float]:
         return "Unavailable", 0.0, 0.0, 0.0, 0.0
 
 
-def get_hardware_snapshot(output_dir: str = "/home/fer/water_out") -> HardwareSnapshot:
+def get_hardware_snapshot(output_dir: str | None = None) -> HardwareSnapshot:
+    out_dir = output_dir or str(default_output_dir())
     gpu_name, vram_u, vram_t, gpu_util, gpu_temp = _read_gpu()
     ram_u, ram_t, swap_u, swap_t = _read_meminfo()
-    disk_path = output_dir if os.path.isdir(output_dir) else os.path.expanduser("~")
+    disk_path = out_dir if os.path.isdir(out_dir) else os.path.expanduser("~")
     disk_free = shutil.disk_usage(disk_path).free / (1024.0 ** 3)
     return HardwareSnapshot(
         ts=time.time(),

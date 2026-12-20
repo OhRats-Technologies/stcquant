@@ -10,13 +10,13 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from water_server.paths import db_path as default_db_path
 from water_server.types import JobRecord, LogEntry
-
-DB_PATH = Path(os.path.expanduser("~/.local/share/water/state.db"))
 
 
 class WaterStore:
-    def __init__(self, db_path: Path = DB_PATH) -> None:
+    def __init__(self, db_path: Path | None = None) -> None:
+        db_path = db_path or default_db_path()
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
