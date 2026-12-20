@@ -34,7 +34,45 @@ class WaterAppState:
         self.jobs = JobManager(self.store, self.bus)
         self._hw_lock = threading.Lock()
         self._last_hw = get_hardware_snapshot(self.get_output_dir())
+        self.server_lock = threading.Lock()
+        self.current_server: ThreadingHTTPServer | None = None
+        self.bind_host: str = os.environ.get("WATER_HOST", "127.0.0.1")
+        self.bind_port: int = int(os.environ.get("WATER_PORT", "8080"))
         self._start_hw_ticker()
+
+    def rebind(self, new_host: str, new_port: int) -> tuple[bool, str]:
+        """Test-bind a new ThreadingHTTPServer before switching; returns (ok, err_or_msg)."""
+        if new_port < 1 or new_port > 65535:
+            return False, "Port must be between 1 and 65535."
+        new_host = new_host.strip()
+        if not new_host:
+            return False, "Host cannot be empty."
+        try:
+            new_server = ThreadingHTTPServer((new_host, new_port), make_handler(self))
+        except OSError as exc:
+            return False, f"Cannot bind {new_host}:{new_port} ({exc})."
+
+        update_dotenv({"WATER_HOST": new_host, "WATER_PORT": str(new_port)})
+        with self.server_lock:
+            old_server = self.current_server
+            self.current_server = new_server
+            self.bind_host = new_host
+            self.bind_port = new_port
+
+        self.store.add_log("info", "server", f"Rebinding webserver to http://{new_host}:{new_port}")
+
+        def _swap() -> None:
+            time.sleep(0.35)
+            threading.Thread(target=new_server.serve_forever, daemon=True).start()
+            if old_server is not None:
+                try:
+                    old_server.shutdown()
+                    old_server.server_close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_swap, daemon=True).start()
+        return True, f"Rebound to http://{new_host}:{new_port}" 
 
     def get_model_dirs(self) -> List[str]:
         default = default_model_dirs()
@@ -303,9 +341,32 @@ def make_handler(app: WaterAppState):
                     env_updates["WATER_API_KEY"] = str(body["api_key"]).strip()
                 if env_updates:
                     update_dotenv(env_updates)
+
+                rebind_info: dict[str, object] = {}
+                if "host" in body or "port" in body:
+                    new_host = str(body.get("host", app.bind_host)).strip() or app.bind_host
+                    try:
+                        new_port = int(body.get("port", app.bind_port))
+                    except (TypeError, ValueError):
+                        self._send_json(400, {"error": "Invalid port number."})
+                        return
+                    if new_host != app.bind_host or new_port != app.bind_port:
+                        ok, msg = app.rebind(new_host, new_port)
+                        if not ok:
+                            self._send_json(409, {"error": msg})
+                            return
+                        rebind_info = {
+                            "rebound": True,
+                            "host": new_host,
+                            "port": new_port,
+                            "message": msg,
+                        }
+
                 snap = app.build_snapshot(force_scan=True)
                 app.bus.emit("models.changed", {"reason": "settings_updated"})
-                self._send_json(200, snap.settings.to_dict())
+                out = snap.settings.to_dict()
+                out.update(rebind_info)
+                self._send_json(200, out)
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -318,11 +379,26 @@ def run_server(host: str | None = None, port: int | None = None) -> None:
     bind_host = host or os.environ.get("WATER_HOST", "127.0.0.1")
     bind_port = port or int(os.environ.get("WATER_PORT", "8080"))
     server = ThreadingHTTPServer((bind_host, bind_port), make_handler(app))
+    with app.server_lock:
+        app.current_server = server
+        app.bind_host = bind_host
+        app.bind_port = bind_port
     app.store.add_log("info", "server", f"Water webserver listening on http://{bind_host}:{bind_port}")
     print(f"[water-server] Listening on http://{bind_host}:{bind_port}", flush=True)
     try:
-        server.serve_forever()
+        while True:
+            with app.server_lock:
+                srv = app.current_server
+            if srv is None:
+                break
+            srv.serve_forever()
+            with app.server_lock:
+                if app.current_server is srv:
+                    break
     except KeyboardInterrupt:
         print("\n[water-server] Shutting down.", flush=True)
     finally:
-        server.server_close()
+        with app.server_lock:
+            srv = app.current_server
+        if srv is not None:
+            srv.server_close()

@@ -519,7 +519,24 @@ function renderSettings(): string {
           <label>Update WATER_PASSWORD</label>
           <input id="s-pass" type="password" placeholder="leave blank to keep" />
         </div>
+        <div class="field">
+          <label>Update WATER_API_KEY</label>
+          <input id="s-apikey" type="password" placeholder="leave blank to keep" />
+        </div>
         <button class="btn" id="btn-save-secrets">Update .env Secrets</button>
+        <div style="border-top:1px solid var(--or-border-soft);margin:16px 0 12px;"></div>
+        <h3 style="margin:0 0 10px;">Server Address ${info("Saves WATER_HOST and WATER_PORT to .env, test-binds the new socket first, and seamlessly redirects your browser.")}</h3>
+        <div class="grid2">
+          <div class="field">
+            <label>Host</label>
+            <input id="s-host" value="${esc(st.host)}" placeholder="127.0.0.1" />
+          </div>
+          <div class="field">
+            <label>Port</label>
+            <input id="s-port" type="number" min="1" max="65535" value="${st.port}" />
+          </div>
+        </div>
+        <button class="btn" id="btn-save-server">Apply &amp; Rebind</button>
       </div>
     </div>
   `;
@@ -745,12 +762,40 @@ function bindEvents(): void {
     const payload: Record<string, string> = {};
     const hf = (document.getElementById("s-hftok") as HTMLInputElement).value.trim();
     const pw = (document.getElementById("s-pass") as HTMLInputElement).value.trim();
+    const ak = (document.getElementById("s-apikey") as HTMLInputElement).value.trim();
     if (hf) payload.hf_token = hf;
     if (pw) payload.password = pw;
+    if (ak) payload.api_key = ak;
     try {
       await api("/api/v1/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       state.banner = "Updated .env credentials.";
       await loadState();
+    } catch (e) {
+      state.banner = (e as Error).message;
+      render();
+    }
+  });
+  document.getElementById("btn-save-server")?.addEventListener("click", async () => {
+    const host = (document.getElementById("s-host") as HTMLInputElement).value.trim();
+    const port = parseInt((document.getElementById("s-port") as HTMLInputElement).value, 10);
+    try {
+      const res = await api<{ rebound?: boolean; host?: string; port?: number }>("/api/v1/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host, port }),
+      });
+      if (res.rebound && res.port) {
+        const navHost = !res.host || res.host === "0.0.0.0" || res.host === "::" ? window.location.hostname : res.host;
+        const target = `${window.location.protocol}//${navHost}:${res.port}/settings`;
+        state.banner = `Rebinding to ${target} ...`;
+        render();
+        setTimeout(() => {
+          window.location.href = target;
+        }, 650);
+      } else {
+        state.banner = "Server address unchanged.";
+        render();
+      }
     } catch (e) {
       state.banner = (e as Error).message;
       render();
