@@ -212,6 +212,30 @@ extern "C" void water_moe_r3_bf16(
     void* moe_args[10] = {&w_packed, &cb_u32, &row_scale, &xp_scratch, &expert_ids, &tok_ids, &y_out, &n_pairs, &N, &K};
     g_launch((CUfunction)fn_moe, grid, 1, 1, 128, 1, 1, 0, st, moe_args, nullptr);
 }
+
+extern "C" void water_moe_dn_silu_r3_bf16(
+    void* fn_silu_rht, void* fn_moe,
+    uint64_t gu_in, uint64_t s1_k, uint64_t s2_k, uint64_t xp_scratch,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_scale,
+    uint64_t expert_ids, uint64_t y_out,
+    int n_pairs, int N, int K, int b_k, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    int n_blks_k = K / b_k;
+    int nt_k = b_k / 2;
+    if (nt_k > 256) nt_k = 256;
+    if (nt_k < 32) nt_k = 32;
+    void* pre_args[7] = {&gu_in, &s1_k, &s2_k, &xp_scratch, &n_pairs, &K, &b_k};
+    g_launch((CUfunction)fn_silu_rht, (unsigned)(n_pairs * n_blks_k), 1, 1, (unsigned)nt_k, 1, 1, (unsigned)(b_k * 4), st, pre_args, nullptr);
+
+    int n_m32 = (N + 31) >> 5;
+    int n_m_blks = (n_m32 + 3) >> 2;
+    uint64_t zero_p = 0ULL;
+    unsigned grid = (unsigned)(n_pairs * n_m_blks);
+    void* moe_args[10] = {&w_packed, &cb_u32, &row_scale, &xp_scratch, &expert_ids, &zero_p, &y_out, &n_pairs, &N, &K};
+    g_launch((CUfunction)fn_moe, grid, 1, 1, 128, 1, 1, 0, st, moe_args, nullptr);
+}
 """
 
 def _get_dispatch_lib():
@@ -270,6 +294,14 @@ def _get_dispatch_lib():
         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
     ]
     lib.water_moe_r3_bf16.restype = None
+    lib.water_moe_dn_silu_r3_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+    ]
+    lib.water_moe_dn_silu_r3_bf16.restype = None
     _DISPATCH_LIB = lib
     return lib
 
@@ -339,7 +371,7 @@ def _get_cuda_fns():
         "trellis2d_r25_n8", "trellis2d_r25_n16", "trellis2d_r25_bf16_n8", "trellis2d_r25_bf16_n16",
         "trellis2d_r3_n8", "trellis2d_r3_n16", "trellis2d_r3_bf16_n8", "trellis2d_r3_bf16_n16",
         "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
-        "rht_pre_gemm_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
+        "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
     ):
@@ -1364,6 +1396,7 @@ class Trellis2DMoEExperts(nn.Module):
 
         fns = _get_cuda_fns()
         self._fn_pre_p = int(fns["rht_pre_gemm_bf16"])
+        self._fn_silu_rht_p = int(fns["silu_mul_rht_bf16"])
         self._fn_moe_p = int(fns["trellis2d_moe_r3_bf16"])
         self._dispatch = _get_dispatch_lib()
 
@@ -1419,13 +1452,12 @@ class Trellis2DMoEExperts(nn.Module):
             e_ids.data_ptr(), sc["t_ids"].data_ptr(), gu_out.data_ptr(),
             B, n_pairs, self.gu_N, self.gu_K, self.gu_bk, stream,
         )
-        act = fused_silu_mul_bf16(gu_out)
-        self._dispatch.water_moe_r3_bf16(
-            self._fn_pre_p, self._fn_moe_p,
-            act.data_ptr(), self.dn_s1.data_ptr(), self.dn_s2.data_ptr(), xp_dn.data_ptr(),
+        self._dispatch.water_moe_dn_silu_r3_bf16(
+            self._fn_silu_rht_p, self._fn_moe_p,
+            gu_out.data_ptr(), self.dn_s1.data_ptr(), self.dn_s2.data_ptr(), xp_dn.data_ptr(),
             self.dn_W.data_ptr(), self.cb_u32.data_ptr(), self.dn_rs.data_ptr(),
-            e_ids.data_ptr(), 0, dn_out.data_ptr(),
-            n_pairs, n_pairs, self.dn_N, self.dn_K, self.dn_bk, stream,
+            e_ids.data_ptr(), dn_out.data_ptr(),
+            n_pairs, self.dn_N, self.dn_K, self.dn_bk, stream,
         )
         return dn_out
 

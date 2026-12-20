@@ -99,12 +99,27 @@ class Qwen4FastRunner:
         self.ws_ab = torch.empty((B, 64), device=device, dtype=self.dtype)
         self.ws_r_idx = torch.empty((B, 8), device=device, dtype=torch.int32)
         self.ws_r_w = torch.empty((B, 8), device=device, dtype=self.dtype)
+        self.ws_hc_m = torch.empty((B, 256), device=device, dtype=self.dtype)
+        self.ws_hc_sk = 8
+        self.ws_hc_scratch = torch.empty((self.ws_hc_sk, 272, 8), device=device, dtype=torch.float32)
+        self.ws_hc_counters = torch.zeros((17,), device=device, dtype=torch.int32)
 
         # Device scalars for CUDA graphs
         self._g_past = torch.zeros(1, device=device, dtype=torch.int32)
         self._g_r_prev = torch.zeros(1, device=device, dtype=torch.int32)
         self._g_ids = torch.zeros((B,), device=device, dtype=torch.long)
         self._g_ple_embs = {li: torch.zeros((B, 2048), device=device, dtype=self.dtype) for li in self.ple_layers}
+        self._tril_B = torch.tril(torch.ones((B, B), device=device, dtype=torch.bool))
+        self._ple_meta = {}
+        for li in self.ple_layers:
+            pe = self.layers[li].ple.ple_embedding
+            self._ple_meta[li] = (
+                pe.context_len, int(pe.eos_token_id), int(pe.ngram_size), int(pe.heads_per_ngram),
+                [int(x) for x in pe.layer_multipliers.cpu().tolist()],
+                [int(x) for x in pe.ngram_heads_vocab_sizes.cpu().tolist()],
+                [int(x) for x in pe.ngram_heads_offsets.cpu().tolist()],
+                pe.ngram_embedding,
+            )
 
         # State tracking
         self.seq_len = 0
@@ -119,13 +134,23 @@ class Qwen4FastRunner:
         def fold_norm(norm_mod) -> torch.Tensor:
             return (1.0 + norm_mod.weight.data.float()).to(dev).contiguous()
 
+        def quant_row_i8(w_bf16: torch.Tensor, mult: float = 1.0) -> Tuple[torch.Tensor, torch.Tensor]:
+            wf = w_bf16.float() * mult
+            sc = (wf.abs().amax(dim=-1) / 127.0).clamp_min(1e-12)
+            q = torch.clamp(torch.round(wf / sc.unsqueeze(-1)), -127, 127).to(torch.int8).contiguous()
+            return q.to(dev), sc.to(dev, dtype=torch.float32).contiguous()
+
         self.attn_hc_norm = []
         self.attn_hc_down = []
+        self.attn_hc_down_s = []
         self.attn_hc_up = []
+        self.attn_hc_up_s = []
         self.attn_hc_inj = []
         self.mlp_hc_norm = []
         self.mlp_hc_down = []
+        self.mlp_hc_down_s = []
         self.mlp_hc_up = []
+        self.mlp_hc_up_s = []
         self.mlp_hc_inj = []
 
         self.gdn_ab_w: Dict[int, torch.Tensor] = {}
@@ -144,15 +169,23 @@ class Qwen4FastRunner:
         for li, layer in enumerate(self.layers):
             ahc = layer.attn_hyper_connection
             self.attn_hc_norm.append(fold_norm(ahc.hc_norm))
-            self.attn_hc_down.append((ahc.input_mix_weight_down.weight.data.float() * 0.25).to(self.dtype).contiguous())
-            self.attn_hc_up.append(ahc.input_mix_weight_up.weight.data.to(self.dtype).contiguous())
+            q, sc = quant_row_i8(ahc.input_mix_weight_down.weight.data, 0.25)
+            self.attn_hc_down.append(q); self.attn_hc_down_s.append(sc)
+            q, sc = quant_row_i8(ahc.input_mix_weight_up.weight.data, 1.0)
+            self.attn_hc_up.append(q); self.attn_hc_up_s.append(sc)
             self.attn_hc_inj.append(ahc.block_inject_weight.weight.data.to(self.dtype).contiguous())
+            ahc.input_mix_weight_down.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
+            ahc.input_mix_weight_up.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
 
             mhc = layer.mlp_hyper_connection
             self.mlp_hc_norm.append(fold_norm(mhc.hc_norm))
-            self.mlp_hc_down.append((mhc.input_mix_weight_down.weight.data.float() * 0.25).to(self.dtype).contiguous())
-            self.mlp_hc_up.append(mhc.input_mix_weight_up.weight.data.to(self.dtype).contiguous())
+            q, sc = quant_row_i8(mhc.input_mix_weight_down.weight.data, 0.25)
+            self.mlp_hc_down.append(q); self.mlp_hc_down_s.append(sc)
+            q, sc = quant_row_i8(mhc.input_mix_weight_up.weight.data, 1.0)
+            self.mlp_hc_up.append(q); self.mlp_hc_up_s.append(sc)
             self.mlp_hc_inj.append(mhc.block_inject_weight.weight.data.to(self.dtype).contiguous())
+            mhc.input_mix_weight_down.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
+            mhc.input_mix_weight_up.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
 
             if self.layer_types[li] == "linear_attention":
                 gdn = layer.linear_attn
@@ -197,8 +230,10 @@ class Qwen4FastRunner:
 
         mix = self.lm.hyper_connection_mixer
         self.mixer_norm = fold_norm(mix.hc_norm)
-        self.mixer_down = (mix.input_mix_weight_down.weight.data.float() * 0.25).to(self.dtype).contiguous()
-        self.mixer_up = mix.input_mix_weight_up.weight.data.to(self.dtype).contiguous()
+        self.mixer_down, self.mixer_down_s = quant_row_i8(mix.input_mix_weight_down.weight.data, 0.25)
+        self.mixer_up, self.mixer_up_s = quant_row_i8(mix.input_mix_weight_up.weight.data, 1.0)
+        mix.input_mix_weight_down.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
+        mix.input_mix_weight_up.weight = nn.Parameter(torch.empty(0, device=dev), requires_grad=False)
 
         torch.cuda.empty_cache()
         print(
@@ -221,35 +256,42 @@ class Qwen4FastRunner:
 
     @torch.no_grad()
     def _compute_ple_emb(self, li: int, tokens: List[int]) -> torch.Tensor:
-        """Exact CPU-side n-gram hash + OnDemandNgramEmbedding gather -> (T, 2048) BF16 on GPU."""
-        ple_emb = self.layers[li].ple.ple_embedding
-        ctx_len = ple_emb.context_len
-        eos = ple_emb.eos_token_id
+        """Zero-overhead pure-Python n-gram hash + OnDemandNgramEmbedding gather -> (T, 2048) BF16 on GPU."""
+        ctx_len, eos, ngram_size, hpn, mult, vsizes, voffs, ng_mod = self._ple_meta[li]
         prev = self.ple_ctx[li]
         if len(prev) < ctx_len:
             prev = [eos] * (ctx_len - len(prev)) + prev
         else:
             prev = prev[-ctx_len:]
-        hist = torch.tensor([prev + list(tokens)], dtype=torch.long)
-        shifted = [ple_emb._shift_right_ignore_eos(hist, s) for s in range(ple_emb.ngram_size)]
-        mult = ple_emb.layer_multipliers.cpu()
-        vsizes = ple_emb.ngram_heads_vocab_sizes.cpu()
-        voffs = ple_emb.ngram_heads_offsets.cpu()
-        blocks = []
-        for ng in range(2, ple_emb.ngram_size + 1):
-            s0 = (ng - 2) * ple_emb.heads_per_ngram
-            s1 = s0 + ple_emb.heads_per_ngram
-            mixed = shifted[0] * mult[0]
-            for pos in range(1, ng):
-                mixed = torch.bitwise_xor(mixed, shifted[pos] * mult[pos])
-            nids = torch.remainder(mixed.unsqueeze(-1), vsizes[s0:s1].view(1, 1, -1))
-            blocks.append(nids + voffs[s0:s1].view(1, 1, -1))
-        ngram_ids = torch.cat(blocks, dim=-1)[0, -len(tokens):]  # (T, 16)
-        ng_mod = ple_emb.ngram_embedding
+        hist = prev + list(tokens)
+        L = len(hist)
+        T = len(tokens)
+        # Segment start after each EOS (matches _shift_right_ignore_eos bit-for-bit)
+        seg_start = [0] * L
+        last_eos = -1
+        for i in range(L):
+            seg_start[i] = last_eos + 1
+            if hist[i] == eos:
+                last_eos = i
+        out_ids = []
+        m0 = mult[0]
+        for i in range(L - T, L):
+            pos_in_seg = i - seg_start[i]
+            t0 = hist[i]
+            # Signed 64-bit wrap matches torch.long arithmetic
+            base_m = t0 * m0
+            for ng in range(2, ngram_size + 1):
+                s0 = (ng - 2) * hpn
+                mixed = base_m
+                for sh in range(1, ng):
+                    tok_sh = hist[i - sh] if (pos_in_seg >= sh and i >= sh) else eos
+                    mixed ^= (tok_sh * mult[sh])
+                for h in range(hpn):
+                    out_ids.append((mixed % vsizes[s0 + h]) + voffs[s0 + h])
         if hasattr(ng_mod, "lookup_ids_cpu"):
-            rows = ng_mod.lookup_ids_cpu(ngram_ids.reshape(-1).numpy())
-            return rows.view(len(tokens), -1).to(device=self.device, dtype=self.dtype, non_blocking=True)
-        return ng_mod(ngram_ids.to(self.device)).view(len(tokens), -1).to(self.dtype)
+            rows = ng_mod.lookup_ids_cpu(out_ids)
+            return rows.view(T, -1).to(device=self.device, dtype=self.dtype, non_blocking=True)
+        return ng_mod(torch.tensor(out_ids, device=self.device, dtype=torch.long)).view(T, -1).to(self.dtype)
 
     def _advance_ple_ctx(self, tokens: List[int]) -> None:
         for li in self.ple_layers:
@@ -265,18 +307,40 @@ class Qwen4FastRunner:
     def _hc_mix(
         self,
         norm_w: torch.Tensor,
-        down_w: torch.Tensor,
-        up_w: torch.Tensor,
+        down_q: torch.Tensor,
+        down_s: torch.Tensor,
+        up_q: torch.Tensor,
+        up_s: torch.Tensor,
+        inj_w: Optional[torch.Tensor],
         streams: torch.Tensor,
         normed_buf: torch.Tensor,
         mixed_out: torch.Tensor,
+        inj_out: Optional[torch.Tensor],
         T: int,
         stream: int,
     ) -> None:
         self.lib.launch_qwen4_hc_norm(streams.data_ptr(), norm_w.data_ptr(), normed_buf.data_ptr(), self.eps, T, stream)
-        down = F.silu(F.linear(normed_buf, down_w))
-        up = F.linear(down, up_w)
-        self.lib.launch_qwen4_hc_mix(up.data_ptr(), normed_buf.data_ptr(), mixed_out.data_ptr(), T, stream)
+        if T <= 8:
+            m_buf = self.ws_hc_m[:T]
+            self.lib.launch_qwen4_hc_prep_i8tc(
+                normed_buf.data_ptr(), down_q.data_ptr(), down_s.data_ptr(),
+                inj_w.data_ptr() if inj_w is not None else 0,
+                m_buf.data_ptr(),
+                inj_out.data_ptr() if (inj_w is not None and inj_out is not None) else 0,
+                self.ws_hc_scratch.data_ptr(), self.ws_hc_counters.data_ptr(),
+                T, self.ws_hc_sk, stream,
+            )
+            self.lib.launch_qwen4_hc_up_mixed_i8tc(
+                m_buf.data_ptr(), up_q.data_ptr(), up_s.data_ptr(), normed_buf.data_ptr(), mixed_out.data_ptr(), T, stream
+            )
+        else:
+            dw = (down_q.float() * down_s.unsqueeze(-1)).to(self.dtype)
+            uw = (up_q.float() * up_s.unsqueeze(-1)).to(self.dtype)
+            down = F.silu(F.linear(normed_buf, dw))
+            up = F.linear(down, uw)
+            self.lib.launch_qwen4_hc_mix(up.data_ptr(), normed_buf.data_ptr(), mixed_out.data_ptr(), T, stream)
+            if inj_w is not None and inj_out is not None:
+                self.lib.launch_qwen4_hc_inj_proj(normed_buf.data_ptr(), inj_w.data_ptr(), inj_out.data_ptr(), T, stream)
 
     def _run_ple(
         self,
@@ -373,10 +437,9 @@ class Qwen4FastRunner:
 
             mixed = cap_out[cap_map[li], :T] if (cap_out is not None and li in cap_map) else mixed_ws
             self._hc_mix(
-                self.attn_hc_norm[li], self.attn_hc_down[li], self.attn_hc_up[li],
-                streams, normed, mixed, T, stream,
+                self.attn_hc_norm[li], self.attn_hc_down[li], self.attn_hc_down_s[li], self.attn_hc_up[li], self.attn_hc_up_s[li], self.attn_hc_inj[li],
+                streams, normed, mixed, inj_ws, T, stream,
             )
-            self.lib.launch_qwen4_hc_inj_proj(normed.data_ptr(), self.attn_hc_inj[li].data_ptr(), inj_ws.data_ptr(), T, stream)
             inj_a = inj_ws
 
             if self.layer_types[li] == "linear_attention":
@@ -455,14 +518,16 @@ class Qwen4FastRunner:
                 )
                 block_out = attn.o_proj(attn_flat)
 
-            self.lib.launch_qwen4_hc_inject(streams.data_ptr(), block_out.data_ptr(), inj_a.data_ptr(), T, stream)
+            if T <= 8:
+                self.lib.launch_qwen4_hc_inject_preact(streams.data_ptr(), block_out.data_ptr(), inj_a.data_ptr(), T, stream)
+            else:
+                self.lib.launch_qwen4_hc_inject(streams.data_ptr(), block_out.data_ptr(), inj_a.data_ptr(), T, stream)
 
             # MLP hyper-connection + MoE + shared expert
             self._hc_mix(
-                self.mlp_hc_norm[li], self.mlp_hc_down[li], self.mlp_hc_up[li],
-                streams, normed, mixed_ws, T, stream,
+                self.mlp_hc_norm[li], self.mlp_hc_down[li], self.mlp_hc_down_s[li], self.mlp_hc_up[li], self.mlp_hc_up_s[li], self.mlp_hc_inj[li],
+                streams, normed, mixed_ws, inj_ws, T, stream,
             )
-            self.lib.launch_qwen4_hc_inj_proj(normed.data_ptr(), self.mlp_hc_inj[li].data_ptr(), inj_ws.data_ptr(), T, stream)
             inj_m = inj_ws
 
             mlp = layer.mlp
@@ -491,13 +556,16 @@ class Qwen4FastRunner:
             else:
                 mlp_out = mlp.experts(mixed_ws, r_idx, r_w) + torch.sigmoid(sg) * sh_out
 
-            self.lib.launch_qwen4_hc_inject(streams.data_ptr(), mlp_out.data_ptr(), inj_m.data_ptr(), T, stream)
+            if T <= 8:
+                self.lib.launch_qwen4_hc_inject_preact(streams.data_ptr(), mlp_out.data_ptr(), inj_m.data_ptr(), T, stream)
+            else:
+                self.lib.launch_qwen4_hc_inject(streams.data_ptr(), mlp_out.data_ptr(), inj_m.data_ptr(), T, stream)
 
             if debug_layers is not None:
                 debug_layers[li] = streams.clone()
 
         # Final mixer -> (T, 2048)
-        self._hc_mix(self.mixer_norm, self.mixer_down, self.mixer_up, streams, normed, mixed_ws, T, stream)
+        self._hc_mix(self.mixer_norm, self.mixer_down, self.mixer_down_s, self.mixer_up, self.mixer_up_s, None, streams, normed, mixed_ws, None, T, stream)
         if lm_last_only:
             return self.model.lm_head(mixed_ws[-1:].contiguous()).unsqueeze(0)
         return self.model.lm_head(mixed_ws).unsqueeze(0)
@@ -628,7 +696,7 @@ class Qwen4FastRunner:
         gm.zero_()
         if past > 0:
             gm[:, :, :, :past] = True
-        gm[:, :, :, past:pos1] = torch.tril(torch.ones((B, B), device=self.device, dtype=torch.bool))
+        gm[:, :, :, past:pos1] = self._tril_B
 
         # 3. Replay active ping-pong graph and flip phase
         ph = self._phase
