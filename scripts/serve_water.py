@@ -33,11 +33,76 @@ from typing import Dict, Iterator, List, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, DynamicCache
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
 from water.trellis2d import Trellis2DLinear, fused_qkv_norm_rope_kv_bf16, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16, load_trellis2d_into_model
+
+
+class OnDemandNgramEmbedding(nn.Module):
+    """Row-wise BF16 n-gram table read on demand from the original sharded checkpoint."""
+
+    def __init__(
+        self,
+        source_dir: str,
+        weight_map: Dict[str, str],
+        key_template: str,
+        num_embeddings: int,
+        embedding_dim: int,
+        rows_per_shard: int,
+        device: torch.device,
+        dtype: torch.dtype = torch.bfloat16,
+    ):
+        super().__init__()
+        self.source_dir = source_dir
+        self.weight_map = weight_map
+        self.key_template = key_template
+        self.num_embeddings = num_embeddings
+        self.embedding_dim = embedding_dim
+        self.rows_per_shard = rows_per_shard
+        self.device = device
+        self.dtype = dtype
+        # Plain meta attribute keeps Qwen4's execution-device check from moving token ids to CPU.
+        self.weight = torch.empty((0, embedding_dim), device="meta", dtype=dtype)
+        self._handles: Dict[str, object] = {}
+        self._slices: Dict[int, object] = {}
+
+    def _get_slice(self, shard_idx: int):
+        sl = self._slices.get(shard_idx)
+        if sl is None:
+            key = self.key_template.format(shard=shard_idx)
+            path = os.path.join(self.source_dir, self.weight_map[key])
+            handle = self._handles.get(path)
+            if handle is None:
+                handle = safe_open(path, framework="pt", device="cpu")
+                self._handles[path] = handle
+            sl = handle.get_slice(key)
+            self._slices[shard_idx] = sl
+        return sl
+
+    def lookup_ids_cpu(self, ids_flat) -> torch.Tensor:
+        """Gather rows for flat global ngram ids on CPU (bf16 tensor [N, dim])."""
+        import numpy as np
+
+        ids = np.asarray(ids_flat, dtype=np.int64).reshape(-1)
+        shard_ids = ids // self.rows_per_shard
+        local_rows = ids - shard_ids * self.rows_per_shard
+        out = torch.empty((ids.shape[0], self.embedding_dim), dtype=torch.bfloat16)
+        for shard_idx in np.unique(shard_ids).tolist():
+            pos = np.nonzero(shard_ids == shard_idx)[0]
+            rows = self._get_slice(int(shard_idx))[local_rows[pos].tolist()]
+            out[torch.from_numpy(pos)] = rows.to(dtype=torch.bfloat16)
+        return out
+
+    @torch.no_grad()
+    def forward(self, ngram_ids: torch.Tensor) -> torch.Tensor:
+        shape = ngram_ids.shape
+        flat = ngram_ids.reshape(-1)
+        ids_cpu = flat.detach().to("cpu")
+        out = self.lookup_ids_cpu(ids_cpu.numpy())
+        return out.reshape(*shape, self.embedding_dim).to(device=self.device, dtype=self.dtype)
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -503,7 +568,13 @@ class WaterEngine:
         self._lock = threading.Lock()
 
         t0 = time.time()
-        self.tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+        except (ImportError, OSError):
+            compat_dir = os.path.join(model_dir, "tokenizer-compat")
+            if not os.path.isdir(compat_dir):
+                raise
+            self.tokenizer = AutoTokenizer.from_pretrained(compat_dir)
         cfg = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
         self.model_type = getattr(cfg, "model_type", "")
 
@@ -534,9 +605,92 @@ class WaterEngine:
             # Generic CausalLM (e.g., Qwen4-35B-A3B or Qwen3)
             eos = getattr(cfg, "eos_token_id", None)
             self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
+            if self.model_type == "qwen4_moe":
+                try:
+                    from water.triton_causal_conv1d import install_triton_causal_conv1d
+                    install_triton_causal_conv1d()
+                except Exception:
+                    pass
             with torch.device("meta"):
                 self.target = AutoModelForCausalLM.from_config(cfg, trust_remote_code=True)
-            info_t = load_trellis2d_into_model(self.target, model_dir, device=device, dtype=self.dtype)
+            info_t = load_trellis2d_into_model(
+                self.target,
+                model_dir,
+                device=device,
+                dtype=self.dtype,
+                key_prefix_replace=("model.language_model.", "model.") if self.model_type == "qwen4_moe" else None,
+            )
+            if self.model_type == "qwen4_moe":
+                from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
+
+                tc = cfg.text_config
+                eos_set = {int(x) for x in (tc.eos_token_id if isinstance(tc.eos_token_id, list) else [tc.eos_token_id]) if x is not None}
+                gen_cfg_path = os.path.join(model_dir, "generation_config.json")
+                if os.path.isfile(gen_cfg_path):
+                    with open(gen_cfg_path) as gf:
+                        geos = json.load(gf).get("eos_token_id")
+                    if isinstance(geos, list):
+                        eos_set.update(int(x) for x in geos)
+                    elif geos is not None:
+                        eos_set.add(int(geos))
+                tok_eos = getattr(self.tokenizer, "eos_token_id", None)
+                if tok_eos is not None:
+                    eos_set.add(int(tok_eos))
+                self.eos_ids = eos_set
+
+                self.target.model.rotary_emb = Qwen4MoeTextRotaryEmbedding(config=self.target.config).to(device)
+
+                manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
+                manifest = {}
+                if os.path.isfile(manifest_path):
+                    with open(manifest_path) as mf:
+                        manifest = json.load(mf)
+                source_dir = manifest.get("source_model") or model_dir
+                index_path = os.path.join(source_dir, "model.safetensors.index.json")
+                if not os.path.isfile(index_path):
+                    raise RuntimeError(
+                        f"Qwen4 PLE ngram table needs source_model shards; missing {index_path}"
+                    )
+                with open(index_path) as xf:
+                    weight_map = json.load(xf)["weight_map"]
+                for ple_layer_num in (tc.ple_layer_ids or []):
+                    ple_num = int(ple_layer_num)
+                    layer_idx = ple_num - 1
+                    ple_emb = self.target.model.layers[layer_idx].ple.ple_embedding
+                    old_ng = ple_emb.ngram_embedding
+                    total_rows = int(old_ng.num_embeddings)
+                    emb_dim = int(old_ng.embedding_dim)
+                    key_prefix = (
+                        f"model.language_model.layers.{layer_idx}.ple.ple_embedding.ngram_embedding.shard_"
+                    )
+                    shard_keys = [
+                        k for k in weight_map
+                        if k.startswith(key_prefix) and k.endswith(".weight")
+                    ]
+                    n_shards = len(shard_keys)
+                    if n_shards == 0 or total_rows % n_shards != 0:
+                        raise RuntimeError(
+                            f"Cannot map Qwen4 ngram table ({total_rows} rows) over {n_shards} source shards"
+                        )
+                    rows_per_shard = total_rows // n_shards
+                    key_template = (
+                        f"model.language_model.layers.{layer_idx}.ple.ple_embedding.ngram_embedding.shard_{{shard}}.weight"
+                    )
+                    ple_emb.ngram_embedding = OnDemandNgramEmbedding(
+                        source_dir=source_dir,
+                        weight_map=weight_map,
+                        key_template=key_template,
+                        num_embeddings=total_rows,
+                        embedding_dim=emb_dim,
+                        rows_per_shard=rows_per_shard,
+                        device=device,
+                        dtype=torch.bfloat16,
+                    )
+                    print(
+                        f"[engine] Qwen4 PLE layer {layer_idx}: on-demand ngram rows "
+                        f"{total_rows} x {emb_dim} over {n_shards} source shards",
+                        flush=True,
+                    )
             self.target.eval()
             self.kv = None
             self._is_muse = False
@@ -598,7 +752,17 @@ class WaterEngine:
                         def _hook(_mod, _inp, out):
                             self._captured[layer_id] = out[0] if isinstance(out, tuple) else out
                         return _hook
-                    self._hook_handles.append(lm_layers[lid].register_forward_hook(_make_hook(lid)))
+                    if self.model_type == "qwen4_moe":
+                        # Qwen4 DFlash taps the attention-read mixed stream (hidden_size, not hc_count*hidden_size).
+                        target_mod = lm_layers[lid].attn_hyper_connection
+                    else:
+                        target_mod = lm_layers[lid]
+                    self._hook_handles.append(target_mod.register_forward_hook(_make_hook(lid)))
+                tg = time.time()
+                self.drafter.capture_draft_graph(
+                    embed_fn=self._embed_fn(), lm_head_fn=self._lm_head_fn(), device=device, dtype=self.dtype
+                )
+                print(f"[engine] Captured DFlash-2 draft CUDA Graphs in {time.time()-tg:.2f}s!", flush=True)
 
     def _target_step(
         self,
@@ -611,7 +775,7 @@ class WaterEngine:
             logits = self.target.project_logits(last_h)
             cat_h = torch.cat([cap[lid] for lid in capture_ids], dim=-1) if capture_ids else None
             return logits, cat_h
-        out = self.target(input_ids=input_ids, past_key_values=cache, use_cache=True)
+        out = self.target(input_ids=input_ids, cache=cache, use_cache=True)
         cat_h = (
             torch.cat([self._captured[lid] for lid in capture_ids], dim=-1)
             if capture_ids else None
@@ -637,7 +801,7 @@ class WaterEngine:
                 self.kv.reset()
                 cache = self.kv
             else:
-                cache = DynamicCache()
+                cache = DynamicCache(config=self.target.config)
             if self.drafter is not None:
                 self.drafter.reset_cache()
 
@@ -742,6 +906,8 @@ class WaterEngine:
                     if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
                         preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
                     else:
+                        if not self._is_muse:
+                            cache.activate_past_recording(recurrent_states_to_keep=len(block_ids))
                         block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
                         block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
                         preds = block_logits[0].argmax(dim=-1).tolist()
@@ -756,7 +922,10 @@ class WaterEngine:
                     new_toks = draft_toks[:n_acc] + [bonus_tok]
 
                     n_reject = len(draft_toks) - n_acc
-                    if n_reject > 0:
+                    if not self._is_muse:
+                        # Also shrinks recorded conv/recurrent/compressed states back to their working size.
+                        cache.crop(-n_reject)
+                    elif n_reject > 0:
                         cache.crop(-n_reject)
                     if cat_h is not None:
                         self.drafter.ingest_target_features(cat_h[:, : n_acc + 1, :])

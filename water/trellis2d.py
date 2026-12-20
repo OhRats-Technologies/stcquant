@@ -1069,6 +1069,7 @@ def load_trellis2d_into_model(
     device: torch.device,
     dtype: torch.dtype = torch.bfloat16,
     key_prefix_strip: Optional[str] = None,
+    key_prefix_replace: Optional[Tuple[str, str]] = None,
 ) -> Dict[str, int]:
     """Load a packed `trellis2d_manifest.json` checkpoint directly into any nn.Module on GPU.
 
@@ -1084,6 +1085,10 @@ def load_trellis2d_into_model(
         manifest = json.load(f)
 
     def _norm_key(k: str) -> str:
+        if key_prefix_replace is not None:
+            src, dst = key_prefix_replace
+            if k.startswith(src):
+                k = dst + k[len(src):]
         if key_prefix_strip and k.startswith(key_prefix_strip):
             return k[len(key_prefix_strip):]
         return k
@@ -1176,7 +1181,7 @@ def load_trellis2d_into_model(
                 for pk, fk in pair["dn"]["keys"].items():
                     dn_p[pk] = sf.get_tensor(fk)
             moe_mod = Trellis2DMoEExperts(gu_p, dn_p, device=device, dtype=dtype)
-            _set_submodule(model, _map_key(mod_prefix), moe_mod)
+            _set_submodule(model, _norm_key(mod_prefix), moe_mod)
             n_quant += 2
 
     return {"quantized": n_quant, "passthrough": n_pass}

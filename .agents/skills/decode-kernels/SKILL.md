@@ -1,88 +1,45 @@
 ---
 name: decode-kernels
-description: Fuse, replace or speed up GPU decode kernels (Water weight decode, bit-plane KV attention). Use before writing a CUDA or Triton kernel or claiming a decode speedup.
+description: Fuse, replace, or optimize GPU prefill and decode kernels (CUDA/NVRTC, Triton, Trellis2D weight decode, MoE, attention). Use before writing any GPU kernel or claiming a speedup.
 ---
 
-# Decode kernels
+# Decode and Prefill Kernels
 
-## Choose the target
+## 1. Check Existing Assets and Roofline First
 
-1. Profile first (Nsight Systems or `torch.profiler`): GPU time and launch counts
-   per kernel. Rank by ms per token, not by count. The earlier Qwen4 runtime and
-   its profiler hook are at tag `stcquant-archive`.
-2. Classify each item before acting:
-   - Bandwidth bound: large weight reads near the roof. lm_head reaches
-     859 GB/s against 936 peak. Rescheduling such a kernel does not help;
-     only fewer bytes do.
-   - Launch or latency bound: 1 to 2 MB GEMVs, norms and elementwise glue
-     at 1 to 6 us each. Fuse launches.
-   - Arithmetic bound: rare at batch 1. Tensor-core peaks matter only when
-     a weight read serves several tokens (prefill, multi-token decode).
-3. State the expected gain and its class before writing code:
-   - large: at least 0.5 ms/token;
-   - medium: 0.2 to 0.5 ms;
-   - small: below 0.2 ms.
-   Keep small exact wins. Revert any change that measures slower, even if exact.
+1. Check `kernels/`, `water/`, `docs/DEAD_ENDS.md`, and `git ls-tree -r --name-only stcquant-archive` before writing any kernel. Many Qwen4/SSM/MoE/HC kernels already exist in `stcquant-archive` (`patches/qwen_*.cu`, `patches/gdn_verify_multi.cu`, `patches/hyper_tc_multi.cu`).
+2. Profile first (`torch.profiler` or isolated `CUDAGraph` replay with warm clocks). Separate:
+   - **CPU launch-bound** (`CPU time >> CUDA time`, e.g., HF Python loop at 212 ms CPU vs 34 ms CUDA): stop tuning individual kernels and move to a static-buffer CUDA-graphed runner (`cuda-graphs-and-serving`).
+   - **HBM bandwidth-bound** (large GEMV / B<=16 verify): RTX 3090 peak is 936 GB/s; `lm_head` hits 610-859 GB/s, `gu_proj` hits 510-530 GB/s, 3D MoE `B=8` hits 550 GB/s. Only fewer weight bytes, better SM wave fill, or eliminating extra HBM round-trips helps.
+   - **Launch/latency-bound** (norms, RoPE, QKV split, gating, KV scatter at 5-20 us each): fuse into a single CUDA C++ kernel launched via C++ `libwater_dispatch` (content-hashed `libwater_dispatch_<sha8>.so`).
+   - **Compute-bound** (prefill `B >= 32`): dequantize to FP16 scratch and call cuBLAS FP16 Tensor Cores (`allow_fp16_reduced_precision_reduction = True`). Never run decode GEMV kernels at `B >= 32`.
+3. State expected gain before editing: large (>= 0.5 ms/step), medium (0.2-0.5 ms), small (< 0.2 ms). Revert any change that measures slower, even if exact, and log the failure in `docs/DEAD_ENDS.md`.
 
-4. Write new kernels for a token count T from 1 to 5, not only T = 1. MTP
-   verify needs the same kernels with several rows; a T = 1 kernel gets
-   written twice.
-5. Norm prologues recompute per block. Folding a norm into a GEMV prologue
-   lost time twice (hc_norm, first version; the GDN gated norm, DEAD_ENDS 40)
-   because every block redid all group reductions. Compute the reductions once
-   (in one pass, or in a tiny launch) or prove each block needs only its own
-   group.
+## 2. CUDA/NVRTC vs Triton vs PyTorch
 
-## Prove, then mirror
+- **Use NVRTC CUDA C++ + C++ `ctypes` dispatch** (`kernels/trellis2d.cu` + `water/trellis2d.py`) for hot decode/verify kernels, weight unpack + `mma.sync`, warp-shuffle norms, QKV-norm-RoPE-KV scatter, and 3D MoE dispatch. Zero Python/Triton launch overhead, full control over `mma.sync`, `__ldg`, SMEM bank layout, and `bfloat162` vectorized loads.
+- **Use Triton only when** prototyping complex recurrences (e.g., chunked GDN/SSM scans or causal conv1d) where Triton's block compiler saves engineering time AND the kernel will be captured inside a CUDA Graph so Python dispatch is amortized to zero. Never leave 10+ eager Triton glue kernels in an ungraphed Python loop.
+- **Avoid slow library fallbacks** in hot paths: never leave Hugging Face eager attention/conv/norm loops, ungraphed `torch.cat` on KV caches, or approximate `fla` softplus (`ex2`/`lg2`) inside verified paths without checking precision and launch overhead.
 
-- Write the algebraic invariant a fusion relies on in Lean (bit-plane attention
-  identities are in `Water/KV/BitplaneAttention.lean`; earlier fusion invariants
-  are in `STCQuant/DecodeFusion.lean` at tag `stcquant-archive`):
-  - stacked rows are independent;
-  - the split-softmax merge holds for any shifts;
-  - the delta-rule columns separate, so state may be updated in place.
-  Floating-point bit equality is not a Lean claim; test it.
-- Mirror the reference's rounding points: where it rounds to bf16, its fp32
-  accumulation order, and its intrinsics. Check how the reference library was
-  built. causal-conv1d uses `--use_fast_math` (`__expf`, `__fdividef`). fla's
-  in-kernel softplus uses approximate `ex2`/`lg2`, so compute gates outside it.
-- In-place state updates need each program to own a disjoint tile.
-- Triton paths can be replaced by CUDA bit for bit if you mirror the PTX they
-  emit (`ex2.approx`, `div.full`, `div.approx`). Read the generated PTX
-  instead of guessing.
+## 3. Proven High-Impact Kernel Patterns
 
-## Verify
+- **Vertical weight fusion (share 1 RHT prologue):** Fuse sibling projections sharing the same input activation (`qkvg_proj`, `gu_proj`, `in_proj_qkv`+`in_proj_z`, `shared.gate_proj`+`shared.up_proj`) by locking them to the same rate and canonical `act_rms` during packing. Cuts `rht_pre_gemm_bf16` launches and HBM reads.
+- **Single-kernel QKV-split + QK-RMSNorm + scale + RoPE + KV-scatter** (`qkv_norm_rope_kv_bf16`): replaces ~25 PyTorch ops/layer with 1 CTA per `(token, head)` (128 threads), writing `Q` directly in `(1, H_q, L, D)` SDPA layout and scattering `K`/`V` directly into static KV slots (`0.018 ms/layer`, 14x faster than eager PyTorch).
+- **Direct-BF16 epilogue when `k_splits == 1`:** Write BF16 directly from Tensor Core registers with row-scale folded in; only allocate FP32 scratch + `row_scale_to_bf16` when `k_splits > 1`.
+- **Wave-aware `k_splits` (RTX 3090 = 82 SMs):** Target ~2-3.5 waves (`164-280` CTAs). Over-splitting (`ks = 8..13`) causes `atomicAdd` contention; under-splitting (`ks = 1` on `52` M-blocks) starves SMs. Example: `down_proj (6656x19968)` jumped from 391 GB/s (`ks=4`) to 453 GB/s (`ks=6`), while `o_proj`/`qkvg_proj` regressed at `ks > 4`.
+- **Zero-copy FP16 prefill handoff:** On prefill (`B >= 32`), pass cuBLAS FP16 output of `gu_proj` straight into `silu_mul_fp16_to_bf16` to eliminate `8.5 GB` of FP16->BF16 traffic across 52 layers.
+- **Write kernels for `T in 1..16`**, not only `T = 1`. Speculative verify (`B = 8` or `B = 16`) needs the same kernels.
 
-- Compare each stage bitwise in isolation, then sweep random inputs. A
-  1-in-200k bf16 boundary difference never shows on one input.
-- If end-to-end mismatches are sporadic, first run each path N times on fixed
-  inputs. This separates nondeterminism from a formula difference before you
-  hunt for races.
-- When bit equality is impossible (a changed reduction order), compare both
-  paths against an fp64 oracle. Report the distance from the reference's own
-  error floor, not just fused-versus-reference.
-- CUDA graphs: no host data in the step. Persistent buffers per module. Device
-  counters must reset themselves (the last-block pattern).
-- Lossy changes are scored on the matched protocol against a reference from the
-  same code state (`matched_kl_run`), not only the stored reference.
-- Benchmark one job at a time. Report ms/token before and after, and record a
-  decision change in `docs/README.md`.
+## 4. Known Kernel Anti-Patterns (Do Not Repeat)
 
-## Traps
+- **Do not fuse elementwise activations into `perm_k`-scattered RHT prologues** (Dead End #80): reading `A[perm[i]]` and `G[perm[i]]` doubles uncoalesced scalar loads and thrashes L1/L2. Keep coalesced `bfloat162` `silu_mul_bf16`/`sigmoid_mul_bf16` into L2 followed by single-load `rht_pre_gemm_bf16`.
+- **Do not raise `nt_k > 256` in FWHT shared-memory prologues** (Dead End #80): 1024 threads/CTA lowers occupancy and increases `__syncthreads()` barrier cost.
+- **Do not fold global/group norms into GEMV prologues** (Dead End #40): every CTA recomputes the same reduction.
+- **Do not replace Tensor Core SDPA with scalar 128-thread GQA kernels** (Dead End #76): bucketed PyTorch SDPA (`M_SEQ = 512, 2048`) is 6.8x faster (`0.051 ms/L` vs `0.348 ms/L`).
+- **Do not use sequential warp-rANS decode for speculative verify** (Dead End #73) or 2-stage residual `2.0+2.0` Trellis2D over single-stage byte-aligned `4.0 bpw` (Dead End #77).
 
-- Loader regexes must be anchored to the trunk prefix. An unanchored
-  `layers\.(\d+)\.mlp\.experts` matched `mtp.layers.0.*` and silently replaced
-  trunk layer 0's experts. Every quality number then compared one broken model
-  against itself, and chat QA still looked fine. After a loader change, check
-  that each module got exactly one source tensor, and delete derived caches
-  (`~/.cache/qwen4_abh`) built from the old mapping.
+## 5. Verification Rules
 
-- `pgrep -f name` inside a watcher loop matches the watcher's own command
-  line and never exits. Wait on a PID instead.
-- Tensor-core microbenchmarks need warm clocks and at least 8 independent MMA
-  chains per warp. Cold, few-chain runs under-read int8 by 4x.
-- CUDA-graph warmup and capture execute the step and mutate stateful caches. Snapshot
-  and restore cache tensors around capture, and check graph decode against eager
-  decode token for token, not just its speed.
-- A failed multi-step edit script may write nothing. Check the file before
-  timing, or you benchmark the old code.
+- Warm GPU clocks (0.5-1 s matmul) and benchmark inside `CUDAGraph` replay; cold runs under-read Tensor Core kernels by 2-4x.
+- Compare each kernel against an FP32/FP64 reference on random inputs and edge shapes (`T = 1, 7, 8, 16`, unaligned `N`, `past > 0`).
+- Verify `scripts/test_water.py` and keep Lean invariants in `Water/` aligned when changing mathematical formulations.

@@ -308,6 +308,7 @@ class DFlash2DraftModel(nn.Module):
         self.mask_token_id = int(df["mask_token_id"])
         self.target_layer_ids = [int(x) for x in df["target_layer_ids"]]
         self.sliding_window = int(cfg.get("sliding_window", 2048))
+        self.is_causal = bool(cfg.get("is_causal", False))
         self.num_kv_heads = int(cfg["num_key_value_heads"])
         self.head_dim = int(cfg["head_dim"])
 
@@ -424,7 +425,12 @@ class DFlash2DraftModel(nn.Module):
         self._g_pos_ids = torch.arange(0, B_sz, device=device, dtype=torch.long)
         # Mask over [k_buf (buf_cap) | block (B_sz)]
         self._g_mask = torch.zeros((1, 1, B_sz, self._buf_cap + B_sz), device=device, dtype=torch.bool)
-        self._g_mask[:, :, :, self._buf_cap :] = True
+        if self.is_causal:
+            self._g_mask[:, :, :, self._buf_cap :] = torch.tril(
+                torch.ones((B_sz, B_sz), device=device, dtype=torch.bool)
+            )
+        else:
+            self._g_mask[:, :, :, self._buf_cap :] = True
 
         def _body():
             h = embed_fn(self._g_tok_ids)
@@ -507,10 +513,19 @@ class DFlash2DraftModel(nn.Module):
         pos = torch.arange(self._ctx_len, self._ctx_len + B_sz, device=dev, dtype=torch.long)
         cos_q, sin_q = self.rotary_emb(pos, h.dtype)
         valid_ctx = min(self._ctx_len, self._buf_cap)
+        attn_mask = None
+        if self.is_causal:
+            kv_len = (valid_ctx if valid_ctx > 0 else 0) + B_sz
+            attn_mask = torch.zeros((1, 1, B_sz, kv_len), device=dev, dtype=torch.bool)
+            if valid_ctx > 0:
+                attn_mask[:, :, :, :valid_ctx] = True
+            attn_mask[:, :, :, kv_len - B_sz :] = torch.tril(
+                torch.ones((B_sz, B_sz), device=dev, dtype=torch.bool)
+            )
         for i, layer in enumerate(self.layers):
             kc = self._k_buf[i][:, :, :valid_ctx, :] if (self._k_buf and valid_ctx > 0) else None
-            vc = self._v_buf[i][:, :, :valid_ctx, :] if (self._v_buf and valid_ctx > 0) else None
-            h = layer(h, cos_q, sin_q, kc, vc)
+            vc = self._v_buf[i][:, :, :valid_ctx, :] if (self._k_buf and valid_ctx > 0) else None
+            h = layer(h, cos_q, sin_q, kc, vc, attn_mask=attn_mask)
         h_norm = self.norm(h)
         logits = lm_head_fn(h_norm)[0]
         if use_selector and self.candidate_selector is not None:

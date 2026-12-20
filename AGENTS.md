@@ -13,15 +13,16 @@ physical analogies are hypotheses, never premises or evidence.
 2. State the decision and what evidence could change it. Check the relevant
    section of [negative results](docs/DEAD_ENDS.md), existing theorems and raw
    results first. Do not repeat a sweep to recover context.
-3. For theory, use [predictive-bounds](.agents/skills/predictive-bounds/SKILL.md).
-   For implementations and comparisons, use
-   [compression-evidence](.agents/skills/compression-evidence/SKILL.md); for GPU decode
-   kernels and fusions, also [decode-kernels](.agents/skills/decode-kernels/SKILL.md); for
-   parallel subagent execution, use
-   [parallel-swarm](.agents/skills/parallel-swarm/SKILL.md);
-   before writing or updating any handoff document or switching agents, use
-   [handoff](.agents/skills/handoff/SKILL.md).
-   Read those files directly if the harness does not discover repository skills.
+3. Load the relevant repository skills before acting (read directly if the harness does not auto-discover them):
+   - Theory and bounds: [predictive-bounds](.agents/skills/predictive-bounds/SKILL.md)
+   - Benchmarks, codecs, and rate accounting: [compression-evidence](.agents/skills/compression-evidence/SKILL.md)
+   - GPU prefill/decode kernels (CUDA/NVRTC, Triton, Trellis2D, wave/roofline): [decode-kernels](.agents/skills/decode-kernels/SKILL.md)
+   - Fast runners, static buffers, CUDA Graphs, and JIT serving daemon: [cuda-graphs-and-serving](.agents/skills/cuda-graphs-and-serving/SKILL.md)
+   - Speculative decoding (DFlash-2, MTP, TREE16, tap/mask/rollback contracts): [speculative-decoding](.agents/skills/speculative-decoding/SKILL.md)
+   - Hybrid SSM/GDN, 3D MoE, Hyper-Connections, PLE, and QSA fusion: [ssm-moe-fusion](.agents/skills/ssm-moe-fusion/SKILL.md)
+   - Profiling gate and layer-by-layer parity debugging: [parity-and-profiling](.agents/skills/parity-and-profiling/SKILL.md)
+   - Parallel subagents: [parallel-swarm](.agents/skills/parallel-swarm/SKILL.md)
+   - Handoffs and agent switches: [handoff](.agents/skills/handoff/SKILL.md)
 4. Derive the invariant, obstruction or testable prediction first. Use a small
    counterexample or exact oracle before expensive runs. Reuse proofs by
    substitution. No hidden algorithm constants: prove optimality, quantify over
@@ -35,10 +36,11 @@ physical analogies are hypotheses, never premises or evidence.
 
 - Lean 4.36 + Mathlib: `export PATH="$HOME/.elan/bin:$PATH"`. Run
   `lake env lean Water/Name.lean` during development; domain modules live in
-  `Water/Allocation/`, `Water/Codec/`, `Water/Routing/` and `Water/KV/`. Export new
-  modules from `Water.lean`. Before any Lean or paper commit run `lake build Water`
-  and `./scripts/verify_lean.sh` (includes the build, proof-gap scan and
-  recursive axiom audit of `Water/**/*.lean`, currently 120 theorems). Zero
+  `Water/Allocation/`, `Water/Codec/`, `Water/Routing/`, `Water/KV/` and
+  `Water/Speculative/`. Export new modules from `Water.lean`. Before any Lean or
+  paper commit run `lake build Water` and `./scripts/verify_lean.sh` (includes
+  the build, proof-gap scan and recursive axiom audit of `Water/**/*.lean`,
+  currently 143 theorems). Zero
   proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
   Use the main tree's cache, or share `.lake/packages` in a worktree. Never
