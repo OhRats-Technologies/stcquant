@@ -256,3 +256,15 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
 **Hypothesis:** Enabling `CandidateSelector` Viterbi reranking over DFlash-2 unary logits and verifying 15-token 1D chains would maximize acceptance length $	au$.
 
 **Result:** On Muse-Glimmer-1.5-30B, `project_logits` softcaps logits to `[-20, 20]` (top-16 spread `1.12`), which is swamped by `CandidateSelector` transition scores (spread `3.62`, std `0.90`), dropping $	au$ from `3.75` (unary argmax) to `2.68` (or `3.49` with raw `lm_head` logits). Separately, per-position survival profiling showed 1D chain slots `10..15` survive less than `5%` of steps (`0.0%` at slot 15). Replacing the dead tail with the `TREE16` topology inside the same `B = 16` verification batch (proved dominant in `Water/Speculative/ThroughputWall.lean`) lifted $	au$ from `3.79` to `4.12` (`4.74` on coding tasks) at identical `ms/step`, and freeing unused `candidate_selector` codebooks saved `207 MB` VRAM.
+
+### 79. Quantizing the DFlash-2 drafter to 2.0 bpw (`0.88 GB`) vs 3.0 bpw (`1.21 GB`)
+
+**Hypothesis:** Packing the 5-layer DFlash-2 drafter at `2.0 bpw` (`0.88 GB`) instead of `3.0 bpw` (`1.21 GB`) would cut draft graph latency while preserving acceptance length.
+
+**Result:** On `muse-trellis-12g-m4` (`TREE16`, `LRUCache` coding task), `2.0 bpw` dropped mean acceptance $\tau$ from `4.64` to `4.08` (`-12%`) and live decode speed from `122.1 tok/s` to `100.9 tok/s`, while draft graph latency was unchanged (`4.99 ms` vs `4.89 ms`) because the 5-layer drafter is bound by shared `lm_head` (`1.10 ms`) and attention overhead rather than linear weight bytes. `3.0 bpw` (`dflash2-trellis3-m4`) strictly dominates.
+
+### 80. Fusing `silu*mul` and `sigmoid*mul` into `perm_k`-scattered `rht_pre_gemm_bf16` and raising `nt_k` to 1024
+
+**Hypothesis:** Fusing `silu(gate)*up` (`down_proj`) and `attn*sigmoid(gate)` (`o_proj`) directly into `rht_pre_gemm_bf16` and raising `nt_k` from `256` to `1024` would eliminate intermediate buffers and improve `b_k = 4096` FWHT parallelism.
+
+**Result:** Both regressed end-to-end speed (`Target 52L`: `29.69 ms` -> `31.48 ms`; `2048`-token prefill: `1344 ms` -> `1454 ms`). Raising `nt_k` to `1024` lowered SM occupancy and increased `__syncthreads()` barrier cost across 32 warps, and fusing `silu*mul`/`sigmoid*mul` inside the `perm_k`-permuted gather doubled uncoalesced scalar loads (`A[src]` and `G[src]`) across `39936` columns, thrashing L1/L2 cache. Keeping coalesced `bfloat162` `silu_mul_bf16`/`sigmoid_mul_bf16` writing into L2 (`624 KB`) followed by single-load `rht_pre_gemm_bf16` (`nt_k <= 256`) was strictly faster in both prefill and decode.

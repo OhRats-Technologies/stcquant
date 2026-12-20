@@ -750,8 +750,9 @@ class Trellis2DLinear(nn.Module):
         n_m_blks = (n_m32 + 3) // 4
         n_kt = self.K_pad // 128
         ks = 1
-        if n_m_blks < 164:
-            need = (164 + n_m_blks - 1) // n_m_blks
+        target_blks = 280 if n_kt >= 128 else 164
+        if n_m_blks < target_blks:
+            need = (target_blks + n_m_blks - 1) // n_m_blks
             divs = [d for d in range(1, n_kt + 1) if n_kt % d == 0]
             ks = next((d for d in divs if d >= need), divs[-1])
         self.k_splits = ks

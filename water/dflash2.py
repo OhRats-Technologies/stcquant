@@ -175,8 +175,13 @@ class DFlash2Attention(nn.Module):
         k = _apply_rope(self.k_norm(k), cos_q, sin_q)
 
         if k_ctx is not None and k_ctx.shape[2] > 0:
-            k = torch.cat((k_ctx, k), dim=2)
-            v = torch.cat((v_ctx, v), dim=2)
+            if attn_mask is not None and k_ctx.shape[2] == attn_mask.shape[-1]:
+                k_ctx[:, :, -L:, :].copy_(k)
+                v_ctx[:, :, -L:, :].copy_(v)
+                k, v = k_ctx, v_ctx
+            else:
+                k = torch.cat((k_ctx, k), dim=2)
+                v = torch.cat((v_ctx, v), dim=2)
 
         attn_out = F.scaled_dot_product_attention(
             q, k, v, attn_mask=attn_mask, is_causal=False, enable_gqa=(self.num_heads != self.num_kv_heads)
@@ -358,12 +363,13 @@ class DFlash2DraftModel(nn.Module):
 
     def _ensure_buffers(self, device: torch.device, dtype: torch.dtype):
         if not self._k_buf:
+            tot_cap = self._buf_cap + self.block_size
             self._k_buf = [
-                torch.zeros((1, self.num_kv_heads, self._buf_cap, self.head_dim), device=device, dtype=dtype)
+                torch.zeros((1, self.num_kv_heads, tot_cap, self.head_dim), device=device, dtype=dtype)
                 for _ in range(len(self.layers))
             ]
             self._v_buf = [
-                torch.zeros((1, self.num_kv_heads, self._buf_cap, self.head_dim), device=device, dtype=dtype)
+                torch.zeros((1, self.num_kv_heads, tot_cap, self.head_dim), device=device, dtype=dtype)
                 for _ in range(len(self.layers))
             ]
 

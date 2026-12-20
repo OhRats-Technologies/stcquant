@@ -266,8 +266,7 @@ class MuseTextCausalLM(nn.Module):
 
             attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
             gate_val = gate_raw if gate_raw is not None else attn.gate_proj(hn)
-            attn_out = fused_sigmoid_mul_bf16(attn_out, gate_val)
-            attn_out = attn.o_proj(attn_out)
+            attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
             h = fused_rmsnorm_bf16(
                 attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps, residual=residual
             )
@@ -366,8 +365,7 @@ class MuseTextCausalLM(nn.Module):
                     )
                     attn_out = attn_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
                     gate_val = gate_raw if gate_raw is not None else attn.gate_proj(hn)
-                    attn_out = fused_sigmoid_mul_bf16(attn_out, gate_val)
-                    attn_out = attn.o_proj(attn_out)
+                    attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
                     h = fused_rmsnorm_bf16(
                         attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps, residual=residual
                     )
