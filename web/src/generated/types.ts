@@ -76,6 +76,34 @@ export interface JobRecord {
   total_shards?: number;
 }
 
+export interface EvalRun {
+  id: string;
+  mode: "probe" | "kl" | "diff";
+  model_id: string;
+  model_name: string;
+  drafter_name?: string;
+  compare_model_name?: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  created_at: number;
+  updated_at: number;
+  message: string;
+  prompt?: string;
+  max_new_tokens?: number;
+  prefill_ms?: number;
+  tok_s?: number;
+  tau?: number;
+  step_ms?: number;
+  vram_gb?: number;
+  kl?: number;
+  ppl?: number;
+  top1?: number;
+  diff_first_idx?: number;
+  diff_agree_pct?: number;
+  output_text?: string;
+  compare_text?: string;
+  survival?: number[];
+}
+
 export interface LogEntry {
   seq: number;
   ts: number;
@@ -89,8 +117,8 @@ export interface SettingsView {
   model_dirs: string[];
   output_dir: string;
   include_hf_cache: boolean;
-  default_threads: number;
-  default_max_ram_gb: number;
+  hf_cache_path: string;
+  env_path: string;
   host: string;
   port: number;
   hf_token_configured: boolean;
@@ -102,8 +130,10 @@ export interface EngineLease {
   state: "idle" | "serving" | "quantizing" | "evaluating";
   label: string;
   model_id?: string;
+  drafter_id?: string;
   job_id?: string;
   vram_gb?: number;
+  serve_port?: number;
 }
 
 export interface AppSnapshot {
@@ -112,5 +142,6 @@ export interface AppSnapshot {
   hardware: HardwareSnapshot;
   models: ModelEntry[];
   jobs: JobRecord[];
+  eval_runs: EvalRun[];
   settings: SettingsView;
 }

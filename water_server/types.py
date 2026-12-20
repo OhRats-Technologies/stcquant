@@ -96,6 +96,37 @@ class JobRecord:
         return asdict(self)
 
 @dataclass
+class EvalRun:
+    id: str
+    mode: Literal['probe', 'kl', 'diff']
+    model_id: str
+    model_name: str
+    status: Literal['running', 'completed', 'failed', 'cancelled']
+    created_at: float
+    updated_at: float
+    message: str
+    drafter_name: Optional[str] = None
+    compare_model_name: Optional[str] = None
+    prompt: Optional[str] = None
+    max_new_tokens: Optional[int] = None
+    prefill_ms: Optional[float] = None
+    tok_s: Optional[float] = None
+    tau: Optional[float] = None
+    step_ms: Optional[float] = None
+    vram_gb: Optional[float] = None
+    kl: Optional[float] = None
+    ppl: Optional[float] = None
+    top1: Optional[float] = None
+    diff_first_idx: Optional[int] = None
+    diff_agree_pct: Optional[float] = None
+    output_text: Optional[str] = None
+    compare_text: Optional[str] = None
+    survival: Optional[list[float]] = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass
 class LogEntry:
     seq: int
     ts: float
@@ -112,8 +143,8 @@ class SettingsView:
     model_dirs: list[str]
     output_dir: str
     include_hf_cache: bool
-    default_threads: int
-    default_max_ram_gb: float
+    hf_cache_path: str
+    env_path: str
     host: str
     port: int
     hf_token_configured: bool
@@ -128,8 +159,10 @@ class EngineLease:
     state: Literal['idle', 'serving', 'quantizing', 'evaluating']
     label: str
     model_id: Optional[str] = None
+    drafter_id: Optional[str] = None
     job_id: Optional[str] = None
     vram_gb: Optional[float] = None
+    serve_port: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -141,6 +174,7 @@ class AppSnapshot:
     hardware: HardwareSnapshot
     models: list[ModelEntry]
     jobs: list[JobRecord]
+    eval_runs: list[EvalRun]
     settings: SettingsView
 
     def to_dict(self) -> dict:
