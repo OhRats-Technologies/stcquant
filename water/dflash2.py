@@ -274,27 +274,36 @@ class CandidateSelector(nn.Module):
         self.successor_codebook = nn.Parameter(torch.empty(vocab_size, rank))
 
     @torch.no_grad()
+    def select_path_tensor(
+        self,
+        unary_logits: torch.Tensor,
+        hidden_states: torch.Tensor,
+        anchor_tok_t: torch.Tensor,
+    ) -> torch.Tensor:
+        L = unary_logits.shape[0]
+        top_vals, top_ids = torch.topk(unary_logits[1:].float(), k=self.top_k, dim=-1)
+        proj_h = self.hidden_projection(hidden_states[1:]).float()
+        succ_all = F.embedding(top_ids, self.successor_codebook).float()  # (L-1, top_k, rank)
+        pred = anchor_tok_t.reshape(1)
+        out_list = []
+        for i in range(L - 1):
+            pred_vec = F.embedding(pred, self.predecessor_codebook).float()[0]  # (rank,)
+            ctx = pred_vec * proj_h[i]
+            scores = top_vals[i] + torch.mv(succ_all[i], ctx)
+            best_idx = scores.argmax(dim=0, keepdim=True)
+            pred = top_ids[i].gather(0, best_idx)
+            out_list.append(pred)
+        return torch.cat(out_list, dim=0)
+
+    @torch.no_grad()
     def select_path(
         self,
         unary_logits: torch.Tensor,
         hidden_states: torch.Tensor,
         anchor_token: int,
     ) -> List[int]:
-        L = unary_logits.shape[0]
-        top_vals, top_ids = torch.topk(unary_logits[1:].float(), k=self.top_k, dim=-1)
-        proj_h = self.hidden_projection(hidden_states[1:]).float()
-        dev = unary_logits.device
-        out_ids = torch.empty(L - 1, device=dev, dtype=torch.long)
-        pred = torch.tensor(anchor_token, device=dev, dtype=torch.long)
-        for i in range(L - 1):
-            pred_vec = self.predecessor_codebook[pred].float()
-            ctx = pred_vec * proj_h[i]
-            cands = top_ids[i]
-            succ = self.successor_codebook[cands].float()
-            scores = top_vals[i] + (succ @ ctx)
-            pred = cands[scores.argmax()]
-            out_ids[i] = pred
-        return [int(x) for x in out_ids.tolist()]
+        pred = torch.tensor(anchor_token, device=unary_logits.device, dtype=torch.long)
+        return [int(x) for x in self.select_path_tensor(unary_logits, hidden_states, pred).tolist()]
 
 
 class DFlash2DraftModel(nn.Module):
@@ -308,7 +317,7 @@ class DFlash2DraftModel(nn.Module):
         self.mask_token_id = int(df["mask_token_id"])
         self.target_layer_ids = [int(x) for x in df["target_layer_ids"]]
         self.sliding_window = int(cfg.get("sliding_window", 2048))
-        self.is_causal = bool(cfg.get("is_causal", False))
+        self.is_causal = False  # DFlash-2 block diffusion attends bidirectionally across the draft block
         self.num_kv_heads = int(cfg["num_key_value_heads"])
         self.head_dim = int(cfg["head_dim"])
 
@@ -417,6 +426,7 @@ class DFlash2DraftModel(nn.Module):
         lm_head_fn: Callable[[torch.Tensor], torch.Tensor],
         device: torch.device,
         dtype: torch.dtype = torch.bfloat16,
+        use_selector: bool = False,
     ):
         """Capture the entire 5-layer parallel draft + lm_head + argmax into ONE CUDAGraph."""
         self._ensure_buffers(device, dtype)
@@ -440,7 +450,12 @@ class DFlash2DraftModel(nn.Module):
             h_norm = self.norm(h)
             logits = lm_head_fn(h_norm)[0]
             top3 = torch.topk(logits[1:], k=3, dim=-1).indices
-            return top3
+            sel_out = (
+                self.candidate_selector.select_path_tensor(logits, h_norm[0], self._g_tok_ids[0, 0])
+                if (use_selector and self.candidate_selector is not None)
+                else top3[:, 0]
+            )
+            return top3, sel_out
 
         s = torch.cuda.Stream(device=device)
         s.wait_stream(torch.cuda.current_stream(device))
@@ -452,9 +467,10 @@ class DFlash2DraftModel(nn.Module):
 
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g):
-            self._g_top3 = _body()
+            self._g_top3, self._g_sel_out = _body()
         torch.cuda.synchronize(device)
         self._graph = g
+        self._graph_use_selector = bool(use_selector and self.candidate_selector is not None)
 
         # Capture B=8 ingest_target_features CUDA Graph (covers 95%+ of speculative steps!)
         fc_in = self.fc.K if hasattr(self.fc, "K") else self.fc.in_features
@@ -493,7 +509,7 @@ class DFlash2DraftModel(nn.Module):
         use_selector: bool = False,
     ) -> List[int]:
         B_sz = self.block_size
-        if self._graph is not None and not use_selector:
+        if self._graph is not None and (bool(use_selector) == bool(getattr(self, "_graph_use_selector", False)) or not use_selector):
             dev = self._g_tok_ids.device
             self._g_tok_ids[0, 0] = anchor_token
             self._g_pos_ids.copy_(torch.arange(self._ctx_len, self._ctx_len + B_sz, device=dev, dtype=torch.long))
@@ -504,7 +520,8 @@ class DFlash2DraftModel(nn.Module):
             else:
                 self._g_mask[:, :, :, : self._buf_cap] = True
             self._graph.replay()
-            return [int(x) for x in self._g_top3[:, 0].tolist()]
+            out_t = self._g_sel_out if use_selector else self._g_top3[:, 0]
+            return [int(x) for x in out_t.tolist()]
 
         dev = next(self.parameters()).device
         tok_ids = torch.full((1, B_sz), self.mask_token_id, device=dev, dtype=torch.long)

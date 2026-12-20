@@ -38,6 +38,7 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, Dynami
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
+from water.qwen4_runner import Qwen4FastRunner
 from water.trellis2d import Trellis2DLinear, fused_qkv_norm_rope_kv_bf16, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16, load_trellis2d_into_model
 
 
@@ -66,35 +67,44 @@ class OnDemandNgramEmbedding(nn.Module):
         self.dtype = dtype
         # Plain meta attribute keeps Qwen4's execution-device check from moving token ids to CPU.
         self.weight = torch.empty((0, embedding_dim), device="meta", dtype=dtype)
-        self._handles: Dict[str, object] = {}
-        self._slices: Dict[int, object] = {}
+        self._fds: Dict[str, int] = {}
+        self._shard_meta: Dict[int, Tuple[int, int]] = {}  # shard_idx -> (fd, data_base_offset)
+        self._row_bytes = int(embedding_dim) * 2  # BF16 = 2 bytes/elem
 
-    def _get_slice(self, shard_idx: int):
-        sl = self._slices.get(shard_idx)
-        if sl is None:
+    def _get_fd_base(self, shard_idx: int) -> Tuple[int, int]:
+        meta = self._shard_meta.get(shard_idx)
+        if meta is None:
+            import struct
             key = self.key_template.format(shard=shard_idx)
             path = os.path.join(self.source_dir, self.weight_map[key])
-            handle = self._handles.get(path)
-            if handle is None:
-                handle = safe_open(path, framework="pt", device="cpu")
-                self._handles[path] = handle
-            sl = handle.get_slice(key)
-            self._slices[shard_idx] = sl
-        return sl
+            fd = self._fds.get(path)
+            if fd is None:
+                fd = os.open(path, os.O_RDONLY)
+                self._fds[path] = fd
+            hdr_len = struct.unpack("<Q", os.pread(fd, 8, 0))[0]
+            hdr = json.loads(os.pread(fd, hdr_len, 8))
+            data_off = 8 + hdr_len + int(hdr[key]["data_offsets"][0])
+            meta = (fd, data_off)
+            self._shard_meta[shard_idx] = meta
+        return meta
 
     def lookup_ids_cpu(self, ids_flat) -> torch.Tensor:
-        """Gather rows for flat global ngram ids on CPU (bf16 tensor [N, dim])."""
+        """Gather rows for flat global ngram ids on CPU via direct os.pread (bf16 tensor [N, dim])."""
         import numpy as np
 
         ids = np.asarray(ids_flat, dtype=np.int64).reshape(-1)
-        shard_ids = ids // self.rows_per_shard
-        local_rows = ids - shard_ids * self.rows_per_shard
-        out = torch.empty((ids.shape[0], self.embedding_dim), dtype=torch.bfloat16)
-        for shard_idx in np.unique(shard_ids).tolist():
-            pos = np.nonzero(shard_ids == shard_idx)[0]
-            rows = self._get_slice(int(shard_idx))[local_rows[pos].tolist()]
-            out[torch.from_numpy(pos)] = rows.to(dtype=torch.bfloat16)
-        return out
+        n = int(ids.shape[0])
+        rb = self._row_bytes
+        buf = bytearray(n * rb)
+        mv = memoryview(buf)
+        rps = self.rows_per_shard
+        for i in range(n):
+            gid = int(ids[i])
+            sidx = gid // rps
+            lrow = gid - sidx * rps
+            fd, base = self._get_fd_base(sidx)
+            mv[i * rb : (i + 1) * rb] = os.pread(fd, rb, base + lrow * rb)
+        return torch.frombuffer(buf, dtype=torch.bfloat16).view(n, self.embedding_dim).clone()
 
     @torch.no_grad()
     def forward(self, ngram_ids: torch.Tensor) -> torch.Tensor:
@@ -601,6 +611,7 @@ class WaterEngine:
                 dtype=self.dtype,
             )
             self._is_muse = True
+            self.q4_runner = None
         else:
             # Generic CausalLM (e.g., Qwen4-35B-A3B or Qwen3)
             eos = getattr(cfg, "eos_token_id", None)
@@ -694,6 +705,7 @@ class WaterEngine:
             self.target.eval()
             self.kv = None
             self._is_muse = False
+            self.q4_runner = Qwen4FastRunner(self.target, max_seq_len=max_seq_len, block_size=8, device=device) if self.model_type == 'qwen4_moe' else None
 
         vram_t = torch.cuda.memory_allocated(device) / 1e9
         print(
@@ -717,7 +729,7 @@ class WaterEngine:
                 if dn_qkv or dn_gu:
                     torch.cuda.empty_cache()
                     print(f"[engine] Vertically fused DFlash-2: {dn_qkv} QKV/KV and {dn_gu} Gate+Up layers!", flush=True)
-                if not self.use_selector and getattr(self.drafter, "candidate_selector", None) is not None:
+                if not self.use_selector and self.model_type != "qwen4_moe" and getattr(self.drafter, "candidate_selector", None) is not None:
                     self.drafter.candidate_selector = None
                     torch.cuda.empty_cache()
                 self.drafter.eval()
@@ -759,10 +771,24 @@ class WaterEngine:
                         target_mod = lm_layers[lid]
                     self._hook_handles.append(target_mod.register_forward_hook(_make_hook(lid)))
                 tg = time.time()
+                if self.model_type == "qwen4_moe":
+                    # Qwen4 DFlash taps the mixed residual output AFTER layers [19,23,27,31,35],
+                    # which is the attn_hyper_connection mixed input of layers [20,24,28,32,36].
+                    self._q4_capture_ids = [lid + 1 for lid in self.drafter.target_layer_ids]
+                    if self.drafter.candidate_selector is not None:
+                        self.use_selector = True
+                else:
+                    self._q4_capture_ids = None
                 self.drafter.capture_draft_graph(
-                    embed_fn=self._embed_fn(), lm_head_fn=self._lm_head_fn(), device=device, dtype=self.dtype
+                    embed_fn=self._embed_fn(),
+                    lm_head_fn=self._lm_head_fn(),
+                    device=device,
+                    dtype=self.dtype,
+                    use_selector=self.use_selector,
                 )
-                print(f"[engine] Captured DFlash-2 draft CUDA Graphs in {time.time()-tg:.2f}s!", flush=True)
+                if self.q4_runner is not None:
+                    self.q4_runner.capture_verify_graphs(capture_ids=self._q4_capture_ids)
+                print(f"[engine] Captured Qwen4 + DFlash-2 CUDA Graphs in {time.time()-tg:.2f}s!", flush=True)
 
     def _target_step(
         self,
@@ -797,9 +823,13 @@ class WaterEngine:
     ) -> Iterator[Tuple[List[int], dict]]:
         with self._lock:
             dev = self.device
+            r_prev = 0
             if self._is_muse:
                 self.kv.reset()
                 cache = self.kv
+            elif self.q4_runner is not None:
+                self.q4_runner.reset()
+                cache = None
             else:
                 cache = DynamicCache(config=self.target.config)
             if self.drafter is not None:
@@ -807,8 +837,11 @@ class WaterEngine:
 
             capture_ids = self.drafter.target_layer_ids if self.drafter is not None else None
             t_prefill = time.perf_counter()
-            inp = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
-            logits, cat_h = self._target_step(inp, cache, capture_ids)
+            if self.q4_runner is not None:
+                logits, cat_h = self.q4_runner.prefill(prompt_ids, capture_ids=self._q4_capture_ids or capture_ids)
+            else:
+                inp = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
+                logits, cat_h = self._target_step(inp, cache, capture_ids)
             last_logits = logits[0, -1]
             if temperature > 0.0:
                 probs = torch.softmax(last_logits.float() / temperature, dim=-1)
@@ -905,8 +938,10 @@ class WaterEngine:
                     block_ids = [anchor] + draft_toks
                     if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
                         preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
+                    elif self.q4_runner is not None and (self.q4_runner.seq_len + len(block_ids) <= self.q4_runner.max_seq_len):
+                        preds, cat_h = self.q4_runner.verify_step_graphed(block_ids, r_prev=r_prev)
                     else:
-                        if not self._is_muse:
+                        if not self._is_muse and cache is not None:
                             cache.activate_past_recording(recurrent_states_to_keep=len(block_ids))
                         block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
                         block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
@@ -922,7 +957,10 @@ class WaterEngine:
                     new_toks = draft_toks[:n_acc] + [bonus_tok]
 
                     n_reject = len(draft_toks) - n_acc
-                    if not self._is_muse:
+                    if self.q4_runner is not None:
+                        self.q4_runner.commit_accepted(block_ids[: n_acc + 1])
+                        r_prev = n_acc + 1
+                    elif not self._is_muse:
                         # Also shrinks recorded conv/recurrent/compressed states back to their working size.
                         cache.crop(-n_reject)
                     elif n_reject > 0:

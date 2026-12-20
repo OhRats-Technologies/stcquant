@@ -1367,40 +1367,59 @@ class Trellis2DMoEExperts(nn.Module):
         self._fn_moe_p = int(fns["trellis2d_moe_r3_bf16"])
         self._dispatch = _get_dispatch_lib()
 
-    def forward(
+    def _get_moe_scratch(self, B: int, top_k: int, dev: torch.device):
+        key = (str(dev), self.gu_K, self.gu_N, self.dn_K, self.dn_N)
+        cache = getattr(Trellis2DMoEExperts, "_SCRATCH", None)
+        if cache is None:
+            cache = {}
+            Trellis2DMoEExperts._SCRATCH = cache
+        entry = cache.get(key)
+        n_pairs = B * top_k
+        if entry is None or entry["B_cap"] < B or entry["top_k"] != top_k:
+            B_cap = max(B, 16)
+            np_cap = B_cap * top_k
+            t_ids = torch.arange(B_cap, device=dev, dtype=torch.int32).unsqueeze(1).expand(B_cap, top_k).reshape(-1).contiguous()
+            entry = {
+                "B_cap": B_cap,
+                "top_k": top_k,
+                "t_ids": t_ids,
+                "xp_gu": torch.empty((B_cap, self.gu_K), device=dev, dtype=torch.float16),
+                "gu_out": torch.empty((np_cap, self.gu_N), device=dev, dtype=torch.bfloat16),
+                "xp_dn": torch.empty((np_cap, self.dn_K), device=dev, dtype=torch.float16),
+                "dn_out": torch.empty((np_cap, self.dn_N), device=dev, dtype=torch.bfloat16),
+            }
+            cache[key] = entry
+        return entry
+
+    def forward_raw(
         self,
         hidden_states: torch.Tensor,
         top_k_index: torch.Tensor,
-        top_k_weights: torch.Tensor,
     ) -> torch.Tensor:
-        # hidden_states: (B, K), top_k_index: (B, top_k), top_k_weights: (B, top_k)
-        B, K = hidden_states.shape
+        # Returns (B * top_k, dn_N) BF16 in static scratch buffer (zero allocations, CUDA-Graph-safe)
+        B = hidden_states.shape[0]
         top_k = top_k_index.shape[1]
         n_pairs = B * top_k
         dev = hidden_states.device
         stream = torch.cuda.current_stream(dev).cuda_stream
 
-        x_in = hidden_states.contiguous()
+        sc = self._get_moe_scratch(B, top_k, dev)
+        x_in = hidden_states if hidden_states.is_contiguous() else hidden_states.contiguous()
         e_ids = top_k_index.reshape(-1).to(torch.int32).contiguous()
-        t_ids = torch.arange(B, device=dev, dtype=torch.int32).unsqueeze(1).expand(B, top_k).reshape(-1).contiguous()
 
-        # 1. Batched gate_up_proj: (B, 2048) -> (n_pairs, 1024) BF16
-        xp_gu = torch.empty((B, self.gu_K), device=dev, dtype=torch.float16)
-        gu_out = torch.empty((n_pairs, self.gu_N), device=dev, dtype=torch.bfloat16)
+        xp_gu = sc["xp_gu"][:B]
+        gu_out = sc["gu_out"][:n_pairs]
+        xp_dn = sc["xp_dn"][:n_pairs]
+        dn_out = sc["dn_out"][:n_pairs]
+
         self._dispatch.water_moe_r3_bf16(
             self._fn_pre_p, self._fn_moe_p,
             x_in.data_ptr(), self.gu_s1.data_ptr(), self.gu_s2.data_ptr(), xp_gu.data_ptr(),
             self.gu_W.data_ptr(), self.cb_u32.data_ptr(), self.gu_rs.data_ptr(),
-            e_ids.data_ptr(), t_ids.data_ptr(), gu_out.data_ptr(),
+            e_ids.data_ptr(), sc["t_ids"].data_ptr(), gu_out.data_ptr(),
             B, n_pairs, self.gu_N, self.gu_K, self.gu_bk, stream,
         )
-
-        # 2. Fused silu(gate) * up: (n_pairs, 1024) -> (n_pairs, 512) BF16
         act = fused_silu_mul_bf16(gu_out)
-
-        # 3. Batched down_proj: (n_pairs, 512) -> (n_pairs, 2048) BF16 (tok_ids=nullptr -> 1-to-1)
-        xp_dn = torch.empty((n_pairs, self.dn_K), device=dev, dtype=torch.float16)
-        dn_out = torch.empty((n_pairs, self.dn_N), device=dev, dtype=torch.bfloat16)
         self._dispatch.water_moe_r3_bf16(
             self._fn_pre_p, self._fn_moe_p,
             act.data_ptr(), self.dn_s1.data_ptr(), self.dn_s2.data_ptr(), xp_dn.data_ptr(),
@@ -1408,8 +1427,17 @@ class Trellis2DMoEExperts(nn.Module):
             e_ids.data_ptr(), 0, dn_out.data_ptr(),
             n_pairs, n_pairs, self.dn_N, self.dn_K, self.dn_bk, stream,
         )
+        return dn_out
 
-        # 4. Weighted sum across top_k experts -> (B, 2048) BF16
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        B = hidden_states.shape[0]
+        top_k = top_k_index.shape[1]
+        dn_out = self.forward_raw(hidden_states, top_k_index)
         dn_3d = dn_out.view(B, top_k, self.dn_N)
         w = top_k_weights.to(torch.bfloat16).unsqueeze(-1)
         return (dn_3d * w).sum(dim=1)
