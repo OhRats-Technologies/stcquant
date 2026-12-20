@@ -38,23 +38,32 @@ def main():
     api = HfApi()
     api.create_repo(repo_id=REPO_ID, repo_type="model", exist_ok=True)
 
-    for tier in [t.strip() for t in args.tiers.split(",") if t.strip()]:
-        local_dir = os.path.join(args.out_root, tier)
-        manifest = os.path.join(local_dir, "water_manifest.json")
-        if not os.path.isfile(manifest):
-            print(f"[upload] SKIP {tier}: missing {manifest}", flush=True)
+    for spec in [t.strip() for t in args.tiers.split(",") if t.strip()]:
+        if ":" in spec:
+            local_name, remote_name = spec.split(":", 1)
+        else:
+            local_name = remote_name = spec
+        local_dir = os.path.join(args.out_root, local_name)
+        manifest = None
+        for mname in ("trellis2d_manifest.json", "water_manifest.json"):
+            cand = os.path.join(local_dir, mname)
+            if os.path.isfile(cand):
+                manifest = cand
+                break
+        if manifest is None:
+            print(f"[upload] SKIP {local_name}: missing manifest in {local_dir}", flush=True)
             continue
         mtime = f"{os.path.getmtime(manifest):.2f}"
-        marker = os.path.join(local_dir, ".uploaded_mtime")
+        marker = os.path.join(local_dir, f".uploaded_mtime_{remote_name}")
         if os.path.isfile(marker) and open(marker).read().strip() == mtime:
-            print(f"[upload] SKIP {tier}: already uploaded (mtime={mtime})", flush=True)
+            print(f"[upload] SKIP {local_name} -> {remote_name}: already uploaded (mtime={mtime})", flush=True)
             continue
         t0 = time.time()
-        print(f"[upload] pushing {tier} -> {REPO_ID}/{tier} ...", flush=True)
-        upload_with_retry(api, local_dir, tier)
+        print(f"[upload] pushing {local_name} -> {REPO_ID}/{remote_name} ...", flush=True)
+        upload_with_retry(api, local_dir, remote_name)
         with open(marker, "w") as f:
             f.write(mtime + "\n")
-        print(f"[upload] {tier} done in {time.time()-t0:.1f}s", flush=True)
+        print(f"[upload] {remote_name} done in {time.time()-t0:.1f}s", flush=True)
 
 
 if __name__ == "__main__":

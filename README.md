@@ -68,20 +68,23 @@ protocol, so tiers at 34.6 GB and above sit at that floor. Raw data:
 
 ## Serving (Water Trellis2D + DFlash-2)
 
-Pack a dense or MoE checkpoint (`2.0`, `2.5`, `3.0` bpw Fisher-allocated 2D Bitshift-Trellis LUT)
-and serve with CUDA-graphed DFlash-2 speculative decoding (supports both `Muse-Glimmer-1.5-30B`
-and `Qwen4-35B-A3B` + `RadixArk/Qwen4-35B-A3B-Dflash2`):
+Pack a dense or MoE checkpoint (`2.0`, `2.5`, `3.0`, `4.0` bpw Fisher-allocated 2D Bitshift-Trellis LUT
+with 1-sided RHT, vertical QKV+Gate / Gate+Up fusion, and direct-BF16 epilogues) and serve with
+CUDA-graphed `TREE16` DFlash-2 speculative decoding and cuBLAS FP16-accumulation prefill.
+On a single RTX 3090 (`16.16 GB` steady VRAM), `Muse-Glimmer-1.5-30B` (`trellis2d-12g`, `3.677 bpw`,
+`2x2048` WikiText-2 KL `0.04195`, Top-1 `91.69%`, Top-5 `99.76%`) reaches **`1,523.6 tok/s` prefill**
+and **`124.7 tok/s` live coding decode** (`tau = 5.05`, OpenAI-compatible HTTP API).
 
 ```bash
 PYTHONPATH=. .venv-qwen4/bin/python scripts/pack_trellis2d.py \
     --model-dir /models/Muse-Glimmer-1.5-30B \
-    --out-dir /path/to/muse-trellis-9.5g --target-gb 9.5 \
+    --out-dir /path/to/trellis2d-12g --target-gb 11.8 \
     --sensitivities /path/to/sensitivities.json --act-rms /path/to/act_rms.npz \
     --skip-regex "vision_tower|vision_adapter|vision_projection" --exclude "embed_tokens"
 
 PYTHONPATH=. .venv-qwen4/bin/python scripts/serve_water.py \
-    --model-dir /path/to/muse-trellis-9.5g \
-    --draft-dir /path/to/dflash2-trellis3 \
+    --model-dir /path/to/trellis2d-12g \
+    --draft-dir /path/to/dflash2-trellis2d-3bpw \
     --host 0.0.0.0 --port 8000
 ```
 - `benchmarks/`: runners and raw results. See [benchmarks/README.md](benchmarks/README.md).

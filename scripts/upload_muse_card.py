@@ -66,7 +66,7 @@ def main():
 
     badges = [
         ("code", "Water Quants", "#0284c7", "code.svg"),
-        ("Lean 4", "134 proofs", "#2563eb", "lean4.svg"),
+        ("Lean 4", "143 proofs", "#2563eb", "lean4.svg"),
         ("OhRats", "GitHub", "#1e3a8a", "ohrats.svg"),
         ("license", "Apache 2.0", "#16a34a", "license.svg"),
     ]
@@ -148,6 +148,24 @@ Evaluated on the matched 2,046-token held-out WikiText-2 test split (`2x2048` pr
 Subtracting the measured BF16 1-ULP floor (`{fl_kl:.6f}`) isolates quantization distortion across the full bitrate ladder:
 
 ![Muse-Glimmer-1.5-30B Water Quants Floor-Subtracted Wall](assets/muse_glimmer_water_excess_kl_wall.png)
+
+## Fast Serving Checkpoints (Water Trellis2D + DFlash-2)
+
+For real-time Tensor Core inference on a single `24 GB` GPU (e.g., RTX 3090), this repository also includes `trellis2d-12g` (1-sided RHT + per-row scaled `3.0/4.0 bpw` 2D Bitshift-Trellis LUT, `3.677 bpw` avg, `14.90 GB` on disk / `15.12 GB` VRAM) paired with `dflash2-trellis2d-3bpw` (`1.21 GB`, `3.0 bpw` DFlash-2 block-diffusion drafter).
+
+| Serving Checkpoint | Avg Rate | Mean KL (`2x2048`) | Top-1 | Top-5 | RTX 3090 Prefill (`2048` tok) | RTX 3090 Live Coding Decode (`TREE16`) | Steady VRAM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`trellis2d-12g` + `dflash2-trellis2d-3bpw`** | **`3.677 bpw`** | **`0.04195`** | **`91.69%`** | **`99.76%`** | **`1,523.6 tok/s`** | **`124.7 tok/s`** (`tau = 5.05`) | **`16.16 GB`** |
+
+```bash
+huggingface-cli download OhRats/Muse-Glimmer-1.5-30B-Water \
+    --include "trellis2d-12g/*" "dflash2-trellis2d-3bpw/*" --local-dir ./muse-water
+
+PYTHONPATH=. python scripts/serve_water.py \
+    --model-dir ./muse-water/trellis2d-12g \
+    --draft-dir ./muse-water/dflash2-trellis2d-3bpw \
+    --host 0.0.0.0 --port 8000
+```
 
 ## Method
 
