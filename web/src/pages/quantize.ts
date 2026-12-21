@@ -60,9 +60,15 @@ function computeAutoOutName(
   if (!model) return "Water-Quant";
   const leaf = model.name.includes("/") ? model.name.split("/").pop() || model.name : model.name;
   const clean = leaf.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  const bpw = pf?.avg_bpw ?? pf?.avg_dense_bpw ?? store.qDense;
   const suffix = mode === "two_sided" ? "-2s" : "";
-  return `${clean}-Water-${bpw.toFixed(1)}bpw${suffix}`;
+  const isMoe = (pf?.moe_gib ?? 0) > 0;
+  if (isMoe) {
+    const moeBpw = pf?.avg_moe_bpw ?? store.qMoe;
+    const denseBpw = pf?.avg_dense_bpw ?? store.qDense;
+    return `${clean}-Water-m${moeBpw.toFixed(1)}d${denseBpw.toFixed(1)}${suffix}`;
+  }
+  const denseBpw = pf?.avg_dense_bpw ?? pf?.avg_bpw ?? store.qDense;
+  return `${clean}-Water-${denseBpw.toFixed(1)}b${suffix}`;
 }
 
 function preflightKey(outName: string): string {
