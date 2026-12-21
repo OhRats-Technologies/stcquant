@@ -1,0 +1,20 @@
+{
+  "model": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  "source_gib": 58.98,
+  "out_dir": "/home/fer/water_cal_out/nemochonk-nano-95b-m1.5-d4.0",
+  "dense_rate": 4.0,
+  "moe_rate": 1.5,
+  "n_dense_quantized": 371,
+  "n_moe_groups": 56,
+  "dense_gib": 1.6281,
+  "moe_gib": 16.0107,
+  "passthrough_gib": 7.7241,
+  "total_gib": 25.3628,
+  "dense_avg_rel_mse": 0.0,
+  "dense_snr_db": 60.0,
+  "dense_shannon_gap_db": 0.0,
+  "moe_avg_rel_mse": 0.0,
+  "moe_snr_db": 60.0,
+  "moe_shannon_gap_db": 0.0,
+  "elapsed_sec": 653.0
+}
