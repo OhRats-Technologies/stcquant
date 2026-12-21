@@ -280,6 +280,56 @@ function renderDiskFootprintHtml(pf: QuantPreflight | null): string {
     </div>`;
 }
 
+function renderSpeedCurveSvg(pf: QuantPreflight): string {
+  const pts = pf.speed_curve;
+  if (!pts || pts.length < 2) return "";
+  const W = 480;
+  const H = 64;
+  const padL = 6;
+  const padR = 6;
+  const padT = 8;
+  const padB = 8;
+  const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
+  const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
+  const xSpan = Math.max(1e-4, xMax - xMin);
+  const bf16Tps = pf.bf16_tok_s ?? 0;
+  const yVals = pts.map((p) => p.tok_s ?? 0);
+  if (bf16Tps > 0) yVals.push(bf16Tps);
+  if (pf.est_tok_s !== undefined) yVals.push(pf.est_tok_s);
+  const yMin = Math.max(0, Math.min(...yVals) * 0.85);
+  const yMax = Math.max(yMin + 1, Math.max(...yVals) * 1.08);
+  const ySpan = yMax - yMin;
+
+  const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
+  const sy = (tps: number) => padT + (1 - (tps - yMin) / ySpan) * (H - padT - padB);
+
+  const linePts = pts
+    .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.tok_s ?? yMin).toFixed(1)}`)
+    .join(" ");
+  const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
+  const curX = sx(pf.gpu_weights_gb ?? xMin);
+  const curY = sy(pf.est_tok_s ?? yMin);
+  const bf16Y = bf16Tps > 0 ? sy(bf16Tps) : -1;
+  const hiTps = Math.max(...pts.map((p) => p.tok_s ?? 0));
+  const loTps = Math.min(...pts.map((p) => p.tok_s ?? 0));
+
+  return `
+    <div style="margin-top:6px;">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Decode speed versus GPU weights">
+        ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" />` : ""}
+        <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
+        <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+        <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" />
+        <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-accent)" stroke="var(--or-bg)" stroke-width="1.2" />
+      </svg>
+      <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
+        <span>${hiTps.toFixed(1)} tok/s (${xMin.toFixed(1)}G)</span>
+        ${bf16Tps > 0 ? `<span class="muted">BF16 ref: ${bf16Tps.toFixed(1)} tok/s</span>` : ""}
+        <span>${loTps.toFixed(1)} tok/s (${xMax.toFixed(1)}G)</span>
+      </div>
+    </div>`;
+}
+
 function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): string {
   if (!pf) return "";
   if (_calibratingGpu) {
@@ -293,20 +343,23 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
     const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
     const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
     return `
-      <div class="q-budget-line mono">
-        <span class="q-budget-k">EST. DECODE SPEED ${info("Single-user greedy decode estimate from measured HBM bandwidth and synthesized Water CUDA kernels on this GPU (cached in ~/.cache/ohrats-water/hw_bench.json). Updates live with weight budget and desired context.")}</span>
-        <span class="q-budget-v">
-          <strong class="q-accent-txt">~${pf.est_tok_s.toFixed(1)} tok/s</strong>
-          ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
-          ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
-          <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
-        </span>
-      </div>
-      ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}`;
+      <div class="q-dist-block">
+        <div class="q-budget-line mono">
+          <span class="q-budget-k">EST. DECODE SPEED ${info("Single-user greedy decode estimate from measured HBM bandwidth and synthesized Water CUDA kernels on this GPU (auto-calibrated on startup, cached in ~/.cache/ohrats-water/hw_bench.json). Updates live with weight budget and desired context.")}</span>
+          <span class="q-budget-v">
+            <strong class="q-accent-txt">~${pf.est_tok_s.toFixed(1)} tok/s</strong>
+            ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
+            ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
+            <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
+          </span>
+        </div>
+        ${renderSpeedCurveSvg(pf)}
+        ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}
+      </div>`;
   }
   return `
     <div class="q-budget-line mono">
-      <span class="q-budget-k">EST. DECODE SPEED ${info("Run a ~2s micro-benchmark of HBM and Water synthesized CUDA kernels on this GPU (no model weights loaded) to predict decode tok/s and speedup vs BF16.")}</span>
+      <span class="q-budget-k">EST. DECODE SPEED ${info("Automatically calibrates on server startup when the GPU is idle (~2s, zero model weights loaded), or click to measure now.")}</span>
       <span class="q-budget-v">
         <span class="muted">Not calibrated on ${esc(gpuName || "GPU")}</span>
         <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Calibrate GPU (~2s)</button>

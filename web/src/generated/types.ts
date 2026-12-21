@@ -73,6 +73,7 @@ export interface QuantPreflight {
   min_gpu_gb?: number;
   max_gpu_gb?: number;
   avg_dense_bpw?: number;
+  avg_moe_bpw?: number;
   avg_quant_bpw?: number;
   avg_bpw?: number;
   min_avg_bpw?: number;
@@ -104,6 +105,7 @@ export interface QuantPreflight {
   bf16_tok_s?: number;
   speedup_vs_bf16?: number;
   hbm_bw_gbs?: number;
+  speed_curve?: unknown[];
 }
 
 export interface JobRecord {

@@ -158,23 +158,27 @@ def main():
                 else:
                     passthrough_keys.add(k)
 
+    moe_rate_map = {n: float(args.moe_rate or 3.0) for n in moe_names}
     if args.uniform_rate is not None:
         rate_map = {n: float(args.uniform_rate) for n in quant_names}
     elif args.target_gib is not None:
         alloc = solve_water_allocation(
             args.model_dir,
             target_gib=float(args.target_gib),
-            moe_rate=args.moe_rate,
+            moe_rate=None,
             min_dim=args.min_dim,
             sensitivities=sens_by_tensor or None,
             fuse_groups=not args.no_fuse_groups,
         )
         raw_rm = alloc.get("rate_map", {})
+        raw_mrm = alloc.get("moe_rate_map", {})
         rate_map = {n: float(raw_rm.get(n, 3.0)) for n in quant_names}
+        moe_rate_map = {n: float(raw_mrm.get(n, args.moe_rate or 3.0)) for n in moe_names}
         print(
-            f"[plan] Everett Lagrangian target={args.target_gib:.2f} GiB -> "
+            f"[plan] Joint Everett Lagrangian target={args.target_gib:.2f} GiB -> "
             f"gpu={alloc['gpu_weights_gib']:.2f} GiB, disk={alloc['total_gib']:.2f} GiB, "
-            f"avg_dense={alloc['avg_dense_bpw']:.3f} bpw, dist={alloc['rate_counts']}",
+            f"avg_dense={alloc['avg_dense_bpw']:.3f} bpw, avg_moe={alloc['avg_moe_bpw']:.3f} bpw, "
+            f"dense={alloc['rate_counts']}, moe={alloc['moe_rate_counts']}",
             flush=True,
         )
     else:
@@ -345,7 +349,8 @@ def main():
                         print(f"  [pack] {done}/{len(quant_names)} quantized ({time.time()-t0:.1f}s)", flush=True)
                 elif k in moe_names:
                     W = f.get_tensor(k)
-                    packed = pack_moe_trellis2d(W, rate=float(args.moe_rate), dev=dev)
+                    m_rt = float(moe_rate_map.get(k, args.moe_rate or 3.0))
+                    packed = pack_moe_trellis2d(W, rate=m_rt, dev=dev)
                     del W
                     t_bytes = sum(v.numel() * v.element_size() for v in packed.values())
                     if shard_bytes > 0 and shard_bytes + t_bytes > max_shard_bytes:
@@ -356,7 +361,7 @@ def main():
                         full_k = f"{k}::{pk}"
                         shard_tensors[full_k] = pv
                         sub_keys[pk] = full_k
-                    manifest["moe_quantized"][k] = {"shard": shard_name, "rate": float(args.moe_rate), "keys": sub_keys}
+                    manifest["moe_quantized"][k] = {"shard": shard_name, "rate": m_rt, "keys": sub_keys}
                     layer_i, fam_s, comp_s = _classify_tensor_meta(k, is_moe=True)
                     m_rt = float(args.moe_rate)
                     ideal_mse = float(4.0 ** (-m_rt))

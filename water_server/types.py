@@ -87,6 +87,7 @@ class QuantPreflight:
     min_gpu_gb: Optional[float] = None
     max_gpu_gb: Optional[float] = None
     avg_dense_bpw: Optional[float] = None
+    avg_moe_bpw: Optional[float] = None
     avg_quant_bpw: Optional[float] = None
     avg_bpw: Optional[float] = None
     min_avg_bpw: Optional[float] = None
@@ -118,6 +119,7 @@ class QuantPreflight:
     bf16_tok_s: Optional[float] = None
     speedup_vs_bf16: Optional[float] = None
     hbm_bw_gbs: Optional[float] = None
+    speed_curve: Optional[list[object]] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

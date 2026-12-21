@@ -1,4 +1,4 @@
-import{t,d,e,s,a,m,h}from"/assets/chunk-crawj9n2.js";function c(){let n=e.telemetrySummary,r=e.telemetryIssues,l=e.telemetryEvents;return`
+import{t,d,e,s,a,m,h}from"/assets/chunk-qc31bach.js";function c(){let n=e.telemetrySummary,r=e.telemetryIssues,l=e.telemetryEvents;return`
     <div class="subtoolbar">
       <div class="mono" style="font-size:11.5px;display:flex;gap:14px;flex-wrap:wrap;">
         <span>Events: <strong>${n.total}</strong></span>
@@ -56,7 +56,7 @@ import{t,d,e,s,a,m,h}from"/assets/chunk-crawj9n2.js";function c(){let n=e.teleme
           </div>`}
       </section>
     </div>
-  `}function x(){let n=e.logSearch.trim().toLowerCase(),r=e.logs.filter((l)=>{if(e.logSource&&l.source!==e.logSource)return!1;if(e.logLevel&&l.level!==e.logLevel)return!1;if(n&&!`${l.source} ${l.message} ${l.job_id||""}`.toLowerCase().includes(n))return!1;return!0});return`
+  `}function M(){let n=e.logSearch.trim().toLowerCase(),r=e.logs.filter((l)=>{if(e.logSource&&l.source!==e.logSource)return!1;if(e.logLevel&&l.level!==e.logLevel)return!1;if(n&&!`${l.source} ${l.message} ${l.job_id||""}`.toLowerCase().includes(n))return!1;return!0});return`
     <div class="toolbar">
       <div class="tabs" style="border-bottom:0;">
         <button class="tab ${e.logsTab==="logs"?"active":""}" data-ltab="logs">Server Logs</button>
@@ -98,4 +98,4 @@ import{t,d,e,s,a,m,h}from"/assets/chunk-crawj9n2.js";function c(){let n=e.teleme
       </div>`}
   `}function w(n){if(e.logs.length===0)m().catch(()=>{});if(e.logsTab==="telemetry"&&e.telemetryEvents.length===0)h().catch(()=>{});let r=document.getElementById("log-stream");if(r&&e.logAutoScroll)r.scrollTop=r.scrollHeight;document.querySelectorAll("[data-ltab]").forEach((l)=>{l.addEventListener("click",()=>{if(e.logsTab=l.dataset.ltab,e.logsTab==="telemetry")h().catch(()=>{});s()},{signal:n})}),document.getElementById("l-source")?.addEventListener("change",(l)=>{e.logSource=l.currentTarget.value,m().catch(()=>{})},{signal:n}),document.getElementById("l-level")?.addEventListener("change",(l)=>{e.logLevel=l.currentTarget.value,s()},{signal:n}),document.getElementById("l-search")?.addEventListener("input",(l)=>{e.logSearch=l.currentTarget.value,s()},{signal:n}),document.getElementById("l-autoscroll")?.addEventListener("change",(l)=>{e.logAutoScroll=l.currentTarget.checked},{signal:n}),document.getElementById("btn-refresh-logs")?.addEventListener("click",()=>m().catch(()=>{}),{signal:n}),document.getElementById("btn-delete-logs")?.addEventListener("click",()=>{e.confirmModal={title:"Delete logs",body:"Delete all persisted log lines (server, engine, packer, eval)? This cannot be undone.",confirmLabel:"Delete Logs",onConfirm:async()=>{try{await a("/api/v1/logs/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}),e.logs=[]}catch{}s()}},s()},{signal:n}),document.getElementById("btn-copy-jsonl")?.addEventListener("click",()=>{let l=e.logs.map((o)=>JSON.stringify(o)).join(`
 `);navigator.clipboard?.writeText(l).catch(()=>{})},{signal:n}),document.getElementById("btn-refresh-tel")?.addEventListener("click",()=>h().catch(()=>{}),{signal:n}),document.getElementById("btn-clear-tel")?.addEventListener("click",async()=>{await a("/api/v1/telemetry/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}),await h()},{signal:n})}
-export{x,w};
+export{M,w};

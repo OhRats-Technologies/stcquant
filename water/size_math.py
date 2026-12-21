@@ -239,31 +239,30 @@ def solve_water_allocation(
     model_dir: str,
     target_gib: Optional[float] = None,
     dense_rate_override: Optional[float] = None,
-    moe_rate: Optional[float] = 3.0,
+    moe_rate: Optional[float] = None,
     min_dim: int = 128,
     has_col_scale: bool = False,
     sensitivities: Optional[Dict[str, float]] = None,
     fuse_groups: bool = True,
 ) -> Dict[str, object]:
-    """Solve Everett's one-multiplier Lagrangian allocation over Trellis2D operating points.
+    """Solve Everett's one-multiplier Lagrangian allocation jointly over Dense & 3D MoE operating points.
 
     Implements `Water/Allocation/Lagrangian.lean` (`lagrangian_choice_optimal` +
     `lagrangian_rate_antitone`) with `Water/Allocation/EnergyDensity.lean` zero-dataset
     structural energy density (`E_g = 1` per architectural sub-block -> `alpha_g = c(r) / N_g`,
-    automatically recovering `swiglu_down_vs_gateup_rate_gap = +0.5 bpw` and attention > MLP)
-    or measured Fisher sensitivities when provided.
+    automatically recovering `moe_dense_rate_gap = 0.5 * log2(E_exp / k_act)` and
+    `swiglu_down_vs_gateup_rate_gap = +0.5 bpw`) or measured Fisher sensitivities when provided.
 
-    Returns exact disk bytes, active GPU weight bytes (excluding CPU-streamed PLE tables and
-    on-demand vision weights), per-tensor rate_map, rate histogram, and achievable `[min, max]` GiB.
+    When `moe_rate` is None (default in continuous `target_gib` mode), 3D MoE tensors join the
+    same single-multiplier `mu` optimization over `SUPPORTED_MOE_RATES` (`2.0..4.0` bpw).
+    When `moe_rate` is explicitly set (e.g. uniform pack), MoE tensors are pinned to that rate.
     """
     specs = scan_model_tensor_specs(model_dir)
     if not specs:
         return {"available": False, "reason": "No readable safetensors headers found"}
 
     dense_tensors: List[Tuple[str, int, int, int]] = []  # (name, N, K, numel)
-    moe_bytes = 0
-    moe_params = 0
-    n_moe = 0
+    moe_tensors: List[Tuple[str, int, int, int, int]] = []  # (name, E, N, K, numel)
     embed_bytes = 0
     embed_params = 0
     cpu_table_bytes = 0
@@ -281,11 +280,9 @@ def solve_water_allocation(
         src_b = numel * dt_b
         source_bytes += src_b
 
-        role = classify_tensor_role(name, shape, min_dim=min_dim, allow_moe=(moe_rate is not None))
+        role = classify_tensor_role(name, shape, min_dim=min_dim, allow_moe=True)
         if role == "moe_3d":
-            moe_bytes += exact_moe_3d_tensor_bytes(shape[0], shape[1], shape[2], rate=float(moe_rate or 3.0))
-            moe_params += numel
-            n_moe += 1
+            moe_tensors.append((name, shape[0], shape[1], shape[2], numel))
         elif role == "dense_linear":
             dense_tensors.append((name, shape[0], shape[1], numel))
         elif role == "embedding":
@@ -307,10 +304,10 @@ def solve_water_allocation(
             norm_params += numel
             n_pass += 1
 
-    # Active GPU fixed bytes: embeddings + routers + norms + 3D MoE
+    # Active GPU fixed bytes (non-quantized): embeddings + routers + norms
     # Disk fixed bytes additionally include on-demand vision weights and CPU-streamed PLE tables
-    gpu_fixed_bytes = moe_bytes + embed_bytes + router_bytes + norm_bytes
-    disk_fixed_bytes = gpu_fixed_bytes + vision_bytes + cpu_table_bytes
+    fixed_nonquant_gpu = embed_bytes + router_bytes + norm_bytes
+    fixed_nonquant_disk = fixed_nonquant_gpu + vision_bytes + cpu_table_bytes
 
     # Group dense tensors into atomic fusion units so vertical CUDA fusion is never broken
     groups_map: Dict[str, List[Tuple[str, int, int, int]]] = defaultdict(list)
@@ -318,14 +315,14 @@ def solve_water_allocation(
         gk = _fusion_group_key(item[0]) if fuse_groups else item[0]
         groups_map[gk].append(item)
 
-    # Precompute exact (bytes, distortion) operating points per fusion group
-    # Zero-dataset EnergyDensity prior: E_g = 1.0 per architectural sub-block
-    # (when measured Fisher sensitivities are supplied, E_g = sum_u w_u * N_u)
+    # Build unified Everett optimization units: (kind, key, items, numel, energy, rates, b_by_r)
+    # kind in {"dense", "moe"}
     sens = sensitivities or {}
-    groups: List[Tuple[str, List[Tuple[str, int, int, int]], int, float, Dict[float, int]]] = []
-    min_dense_bytes = 0
-    max_dense_bytes = 0
+    units: List[Tuple[str, str, object, int, float, Tuple[float, ...], Dict[float, int]]] = []
+    min_opt_bytes = 0
+    max_opt_bytes = 0
     total_dense_params = 0
+    total_moe_params = 0
 
     for gk, items in groups_map.items():
         g_numel = sum(x[3] for x in items)
@@ -333,76 +330,87 @@ def solve_water_allocation(
         if sens:
             g_energy = sum(max(1e-12, float(sens.get(x[0], 1.0))) * x[3] for x in items)
         else:
-            # Exact EnergyDensity.lean structural prior: equal block output energy E_g = 1.0
-            # (with slight upstream depth weight via layer index? No, pure zero-heuristic E_g = 1.0!)
             g_energy = 1.0
         b_by_r = {
             r: sum(exact_2d_tensor_bytes(x[1], x[2], r, has_col_scale=has_col_scale) for x in items)
             for r in SUPPORTED_DENSE_RATES
         }
-        min_dense_bytes += b_by_r[SUPPORTED_DENSE_RATES[0]]
-        max_dense_bytes += b_by_r[SUPPORTED_DENSE_RATES[-1]]
-        groups.append((gk, items, g_numel, g_energy, b_by_r))
+        min_opt_bytes += b_by_r[SUPPORTED_DENSE_RATES[0]]
+        max_opt_bytes += b_by_r[SUPPORTED_DENSE_RATES[-1]]
+        units.append(("dense", gk, items, g_numel, g_energy, SUPPORTED_DENSE_RATES, b_by_r))
 
-    min_gpu_bytes = gpu_fixed_bytes + min_dense_bytes
-    max_gpu_bytes = gpu_fixed_bytes + max_dense_bytes
-    min_disk_bytes = disk_fixed_bytes + min_dense_bytes
-    max_disk_bytes = disk_fixed_bytes + max_dense_bytes
+    pinned_moe_rate = (
+        min(SUPPORTED_MOE_RATES, key=lambda r: abs(r - float(moe_rate)))
+        if moe_rate is not None
+        else None
+    )
+    for name, e_dim, n_rows, k_cols, numel in moe_tensors:
+        total_moe_params += numel
+        g_energy = max(1e-12, float(sens.get(name, 1.0))) * numel if sens else 1.0
+        m_rates = (pinned_moe_rate,) if pinned_moe_rate is not None else SUPPORTED_MOE_RATES
+        b_by_r = {r: exact_moe_3d_tensor_bytes(e_dim, n_rows, k_cols, rate=r) for r in m_rates}
+        min_opt_bytes += b_by_r[m_rates[0]]
+        max_opt_bytes += b_by_r[m_rates[-1]]
+        units.append(("moe", name, (name, e_dim, n_rows, k_cols, numel), numel, g_energy, m_rates, b_by_r))
 
-    # Choose operating point per group
-    chosen_group_rate: Dict[str, float] = {}
+    min_gpu_bytes = fixed_nonquant_gpu + min_opt_bytes
+    max_gpu_bytes = fixed_nonquant_gpu + max_opt_bytes
+    min_disk_bytes = fixed_nonquant_disk + min_opt_bytes
+    max_disk_bytes = fixed_nonquant_disk + max_opt_bytes
+
+    # Choose operating point per unit
+    chosen_unit_rate: Dict[str, float] = {}
     if dense_rate_override is not None:
         r_fixed = min(SUPPORTED_DENSE_RATES, key=lambda r: abs(r - float(dense_rate_override)))
-        for gk, _items, _gn, _ge, _br in groups:
-            chosen_group_rate[gk] = r_fixed
+        r_moe_fixed = pinned_moe_rate if pinned_moe_rate is not None else min(SUPPORTED_MOE_RATES, key=lambda r: abs(r - 3.0))
+        for kind, key, _items, _gn, _ge, _rs, _br in units:
+            chosen_unit_rate[key] = r_fixed if kind == "dense" else r_moe_fixed
     else:
-        # Target applies to active GPU packed weights (the quantity that must fit in GPU VRAM!)
         if target_gib is None:
-            # Default: KKT-recommended balanced point (~3.5 bpw dense)
-            target_dense_bytes = int(min_dense_bytes + 0.75 * (max_dense_bytes - min_dense_bytes))
+            # Default balanced point: 3.0 bpw MoE + ~3.5-4.0 bpw dense (~45% of full range)
+            target_opt_bytes = int(min_opt_bytes + 0.45 * (max_opt_bytes - min_opt_bytes))
         else:
             target_gpu_bytes = int(round(float(target_gib) * _GIB))
-            target_dense_bytes = max(min_dense_bytes, min(max_dense_bytes, target_gpu_bytes - gpu_fixed_bytes))
+            target_opt_bytes = max(min_opt_bytes, min(max_opt_bytes, target_gpu_bytes - fixed_nonquant_gpu))
 
-        if target_dense_bytes <= min_dense_bytes:
-            for gk, _items, _gn, _ge, _br in groups:
-                chosen_group_rate[gk] = SUPPORTED_DENSE_RATES[0]
-        elif target_dense_bytes >= max_dense_bytes:
-            for gk, _items, _gn, _ge, _br in groups:
-                chosen_group_rate[gk] = SUPPORTED_DENSE_RATES[-1]
+        if target_opt_bytes <= min_opt_bytes:
+            for _kind, key, _items, _gn, _ge, rs, _br in units:
+                chosen_unit_rate[key] = rs[0]
+        elif target_opt_bytes >= max_opt_bytes:
+            for _kind, key, _items, _gn, _ge, rs, _br in units:
+                chosen_unit_rate[key] = rs[-1]
         else:
-            # Bisection on log(mu) justified by Water/Allocation/Lagrangian.lean::lagrangian_rate_antitone
+            # Joint bisection on log(mu) across Dense + MoE (Water/Allocation/Lagrangian.lean)
             def _eval_mu(mu: float) -> Tuple[int, Dict[str, float]]:
                 tot_b = 0
                 picks: Dict[str, float] = {}
-                for gk, _items, _gn, g_energy, b_by_r in groups:
-                    best_r = SUPPORTED_DENSE_RATES[0]
+                for _kind, key, _items, _gn, g_energy, rs, b_by_r in units:
+                    best_r = rs[0]
                     best_obj = g_energy * RATE_MSE[best_r] + mu * b_by_r[best_r]
-                    for r in SUPPORTED_DENSE_RATES[1:]:
+                    for r in rs[1:]:
                         obj = g_energy * RATE_MSE[r] + mu * b_by_r[r]
                         if obj < best_obj:
                             best_obj = obj
                             best_r = r
-                    picks[gk] = best_r
+                    picks[key] = best_r
                     tot_b += b_by_r[best_r]
                 return tot_b, picks
 
-            # Find bracket [lo, hi] where _eval_mu(lo) >= target >= _eval_mu(hi)
             lo = 1e-18
             hi = 1e-18
-            while _eval_mu(hi)[0] > target_dense_bytes and hi < 1e6:
+            while _eval_mu(hi)[0] > target_opt_bytes and hi < 1e6:
                 hi *= 10.0
-            while _eval_mu(lo)[0] < target_dense_bytes and lo > 1e-30:
+            while _eval_mu(lo)[0] < target_opt_bytes and lo > 1e-30:
                 lo *= 0.1
 
             best_picks: Dict[str, float] = {}
-            best_b = min_dense_bytes
+            best_b = min_opt_bytes
             log_lo = math.log(lo)
             log_hi = math.log(hi)
             for _ in range(56):
                 mid = math.exp(0.5 * (log_lo + log_hi))
                 b_mid, picks_mid = _eval_mu(mid)
-                if b_mid <= target_dense_bytes:
+                if b_mid <= target_opt_bytes:
                     best_b = b_mid
                     best_picks = picks_mid
                     log_hi = math.log(mid)
@@ -412,61 +420,80 @@ def solve_water_allocation(
             if not best_picks:
                 best_b, best_picks = _eval_mu(math.exp(log_hi))
 
-            # Greedy marginal fill for any residual bytes left on the discrete convex hull boundary
+            # Greedy marginal fill for any residual bytes on the discrete convex hull boundary
             cur_b = best_b
-            chosen_group_rate = dict(best_picks)
+            chosen_unit_rate = dict(best_picks)
             upgrades: List[Tuple[float, str, float, float, int]] = []
-            for gk, _items, _gn, g_energy, b_by_r in groups:
-                r_cur = chosen_group_rate[gk]
-                idx = SUPPORTED_DENSE_RATES.index(r_cur)
-                if idx + 1 < len(SUPPORTED_DENSE_RATES):
-                    r_nxt = SUPPORTED_DENSE_RATES[idx + 1]
+            for _kind, key, _items, _gn, g_energy, rs, b_by_r in units:
+                r_cur = chosen_unit_rate[key]
+                idx = rs.index(r_cur)
+                if idx + 1 < len(rs):
+                    r_nxt = rs[idx + 1]
                     db = b_by_r[r_nxt] - b_by_r[r_cur]
                     dd = g_energy * (RATE_MSE[r_cur] - RATE_MSE[r_nxt])
                     if db > 0:
-                        upgrades.append((dd / db, gk, r_cur, r_nxt, db))
+                        upgrades.append((dd / db, key, r_cur, r_nxt, db))
             upgrades.sort(key=lambda x: -x[0])
-            for _slope, gk, r_cur, r_nxt, db in upgrades:
-                if cur_b + db <= target_dense_bytes and chosen_group_rate[gk] == r_cur:
-                    chosen_group_rate[gk] = r_nxt
+            for _slope, key, r_cur, r_nxt, db in upgrades:
+                if cur_b + db <= target_opt_bytes and chosen_unit_rate[key] == r_cur:
+                    chosen_unit_rate[key] = r_nxt
                     cur_b += db
 
-    # Assemble per-tensor rate_map, histogram, exact bytes, and distortion comparison vs uniform
+    # Assemble per-tensor maps, histograms, exact bytes
     rate_map: Dict[str, float] = {}
+    moe_rate_map: Dict[str, float] = {}
     rate_counts: Dict[float, int] = {r: 0 for r in SUPPORTED_DENSE_RATES}
     rate_bytes: Dict[float, int] = {r: 0 for r in SUPPORTED_DENSE_RATES}
     rate_params: Dict[float, int] = {r: 0 for r in SUPPORTED_DENSE_RATES}
+    moe_rate_counts: Dict[float, int] = {r: 0 for r in SUPPORTED_MOE_RATES}
+    moe_rate_bytes: Dict[float, int] = {r: 0 for r in SUPPORTED_MOE_RATES}
+    moe_rate_params: Dict[float, int] = {r: 0 for r in SUPPORTED_MOE_RATES}
     dense_bytes = 0
+    moe_bytes = 0
     total_dist = 0.0
 
-    for gk, items, g_numel, g_energy, b_by_r in groups:
-        r = chosen_group_rate[gk]
-        dense_bytes += b_by_r[r]
+    for kind, key, items, g_numel, g_energy, _rs, b_by_r in units:
+        r = chosen_unit_rate[key]
         total_dist += g_energy * RATE_MSE[r]
-        rate_bytes[r] += b_by_r[r]
-        rate_params[r] += g_numel
-        for name, _nr, _kc, _nu in items:
-            rate_map[name] = r
-            rate_counts[r] += 1
+        if kind == "dense":
+            dense_bytes += b_by_r[r]
+            rate_bytes[r] += b_by_r[r]
+            rate_params[r] += g_numel
+            for name, _nr, _kc, _nu in items:  # type: ignore[union-attr]
+                rate_map[name] = r
+                rate_counts[r] += 1
+        else:
+            moe_bytes += b_by_r[r]
+            moe_rate_bytes[r] += b_by_r[r]
+            moe_rate_params[r] += g_numel
+            moe_rate_map[key] = r
+            moe_rate_counts[r] += 1
 
     avg_dense_bpw = (
         sum(r * rate_params[r] for r in SUPPORTED_DENSE_RATES) / total_dense_params
         if total_dense_params > 0
         else 0.0
     )
-    total_quant_params = total_dense_params + moe_params
+    avg_moe_bpw = (
+        sum(r * moe_rate_params[r] for r in SUPPORTED_MOE_RATES) / total_moe_params
+        if total_moe_params > 0
+        else 0.0
+    )
+    total_quant_params = total_dense_params + total_moe_params
     avg_quant_bpw = (
-        (sum(r * rate_params[r] for r in SUPPORTED_DENSE_RATES) + float(moe_rate or 3.0) * moe_params)
+        (
+            sum(r * rate_params[r] for r in SUPPORTED_DENSE_RATES)
+            + sum(r * moe_rate_params[r] for r in SUPPORTED_MOE_RATES)
+        )
         / total_quant_params
         if total_quant_params > 0
         else 0.0
     )
 
-    gpu_weights_bytes = gpu_fixed_bytes + dense_bytes
-    disk_total_bytes = disk_fixed_bytes + dense_bytes
+    gpu_weights_bytes = fixed_nonquant_gpu + dense_bytes + moe_bytes
+    disk_total_bytes = fixed_nonquant_disk + dense_bytes + moe_bytes
     other_gpu_bytes = router_bytes + norm_bytes
-    gpu_total_params = total_dense_params + moe_params + embed_params + router_params + norm_params
-    # Exact effective GPU-resident bits per parameter (accounts for BF16 embeddings, routers, norms, scales, padding)
+    gpu_total_params = total_dense_params + total_moe_params + embed_params + router_params + norm_params
     eff_gpu_bpw = (gpu_weights_bytes * 8.0 / gpu_total_params) if gpu_total_params > 0 else avg_quant_bpw
     min_eff_bpw = (min_gpu_bytes * 8.0 / gpu_total_params) if gpu_total_params > 0 else 0.0
     max_eff_bpw = (max_gpu_bytes * 8.0 / gpu_total_params) if gpu_total_params > 0 else 0.0
@@ -474,9 +501,13 @@ def solve_water_allocation(
     return {
         "available": True,
         "rate_map": rate_map,
+        "moe_rate_map": moe_rate_map,
         "rate_counts": {f"{r:.1f}": rate_counts[r] for r in SUPPORTED_DENSE_RATES},
         "rate_gib": {f"{r:.1f}": round(rate_bytes[r] / _GIB, 4) for r in SUPPORTED_DENSE_RATES},
+        "moe_rate_counts": {f"{r:.1f}": moe_rate_counts[r] for r in SUPPORTED_MOE_RATES},
+        "moe_rate_gib": {f"{r:.1f}": round(moe_rate_bytes[r] / _GIB, 4) for r in SUPPORTED_MOE_RATES},
         "avg_dense_bpw": round(avg_dense_bpw, 3),
+        "avg_moe_bpw": round(avg_moe_bpw, 3),
         "avg_quant_bpw": round(avg_quant_bpw, 3),
         "avg_bpw": round(eff_gpu_bpw, 3),
         "min_avg_bpw": round(min_eff_bpw, 3),
@@ -508,10 +539,10 @@ def solve_water_allocation(
         "min_disk_gib": round(min_disk_bytes / _GIB, 4),
         "max_disk_gib": round(max_disk_bytes / _GIB, 4),
         "dense_params": total_dense_params,
-        "moe_params": moe_params,
+        "moe_params": total_moe_params,
         "gpu_total_params": gpu_total_params,
         "n_dense": len(dense_tensors),
-        "n_moe": n_moe,
+        "n_moe": len(moe_tensors),
         "n_passthrough": n_pass,
         "supported_dense_rates": list(SUPPORTED_DENSE_RATES),
         "supported_moe_rates": list(SUPPORTED_MOE_RATES),

@@ -119,14 +119,14 @@ def estimate_quant_preflight(
     source_size_gb: float,
     hw: HardwareSnapshot,
 ) -> QuantPreflight:
-    moe_rate = _snap_supported_rate(float(cfg.moe_rate), SUPPORTED_MOE_RATES)
     use_lagrangian = cfg.target_gib is not None and float(cfg.target_gib) > 0.0
+    moe_rate_req = None if use_lagrangian else _snap_supported_rate(float(cfg.moe_rate), SUPPORTED_MOE_RATES)
     dense_rate = _snap_supported_rate(float(cfg.dense_rate), SUPPORTED_DENSE_RATES)
     alloc = solve_water_allocation(
         cfg.source_path,
         target_gib=float(cfg.target_gib) if use_lagrangian else None,
         dense_rate_override=None if use_lagrangian else dense_rate,
-        moe_rate=moe_rate,
+        moe_rate=moe_rate_req,
         has_col_scale=(cfg.mode == "two_sided"),
     )
 
@@ -138,6 +138,8 @@ def estimate_quant_preflight(
         min_gpu_gb = round(float(alloc["min_gpu_gib"]), 4)
         max_gpu_gb = round(float(alloc["max_gpu_gib"]), 4)
         avg_dense_bpw = float(alloc["avg_dense_bpw"])
+        avg_moe_bpw = float(alloc.get("avg_moe_bpw", 0.0))
+        moe_rate = avg_moe_bpw if avg_moe_bpw > 0.0 else float(moe_rate_req or 3.0)
         avg_quant_bpw = float(alloc["avg_quant_bpw"])
         avg_bpw = float(alloc["avg_bpw"])
         min_avg_bpw = float(alloc["min_avg_bpw"])
@@ -165,6 +167,8 @@ def estimate_quant_preflight(
         min_gpu_gb = est_output_gb
         max_gpu_gb = est_output_gb
         avg_dense_bpw = dense_rate
+        avg_moe_bpw = float(moe_rate_req or 3.0)
+        moe_rate = avg_moe_bpw
         avg_quant_bpw = dense_rate
         avg_bpw = dense_rate
         min_avg_bpw = dense_rate
@@ -259,40 +263,70 @@ def estimate_quant_preflight(
 
     runtime_vram_gb = round(base_runtime_vram_gb + desired_kv_gb, 4)
 
-    # Hardware-calibrated decode throughput estimate (only when hw_bench.json exists for this GPU)
+    # Hardware-calibrated decode throughput estimate + speed curve across [min_gpu_gb, max_gpu_gb]
     hw_calibrated = False
     est_tok_s = None
     bf16_tok_s = None
     speedup_vs_bf16 = None
     hbm_bw_gbs = None
+    speed_curve: list[dict[str, float]] = []
     bench = load_hw_bench(hw.gpu_name)
     if bench is not None and alloc.get("available"):
         try:
             e_exp, k_act = read_moe_config(cfg.source_path)
             num_layers = int(spec["num_layers"]) if "spec" in locals() else 32
-            rate_bytes_map = {
-                r_k: int(round(float(r_g) * float(1024 ** 3)))
-                for r_k, r_g in rate_gib.items()
-            }
-            spd = estimate_decode_speed(
-                bench=bench,
-                rate_bytes=rate_bytes_map,
-                dense_params=int(alloc.get("dense_params", 0)),
-                moe_bytes=int(alloc.get("moe_bytes", 0)),
-                moe_params=int(alloc.get("moe_params", 0)),
-                num_experts=e_exp,
-                num_experts_per_tok=k_act,
-                moe_rate=moe_rate,
-                desired_kv_bytes=int(round(desired_kv_gb * float(1024 ** 3))),
-                num_layers=num_layers,
-                mode=cfg.mode,
-            )
+            desired_kv_b = int(round(desired_kv_gb * float(1024 ** 3)))
+
+            def _eval_alloc_speed(al: dict) -> dict:
+                rb_map = {
+                    r_k: int(round(float(r_g) * float(1024 ** 3)))
+                    for r_k, r_g in dict(al.get("rate_gib", {})).items()
+                }
+                m_rt = float(al.get("avg_moe_bpw") or moe_rate or 3.0)
+                return estimate_decode_speed(
+                    bench=bench,
+                    rate_bytes=rb_map,
+                    dense_params=int(al.get("dense_params", 0)),
+                    moe_bytes=int(al.get("moe_bytes", 0)),
+                    moe_params=int(al.get("moe_params", 0)),
+                    num_experts=e_exp,
+                    num_experts_per_tok=k_act,
+                    moe_rate=m_rt,
+                    desired_kv_bytes=desired_kv_b,
+                    num_layers=num_layers,
+                    mode=cfg.mode,
+                )
+
+            spd = _eval_alloc_speed(alloc)
             if spd.get("available"):
                 hw_calibrated = True
                 est_tok_s = float(spd["est_tok_s"])
                 bf16_tok_s = float(spd["bf16_tok_s"])
                 speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
                 hbm_bw_gbs = float(spd["hbm_bw_gbs"])
+
+                # Build 11-point decode speed curve across achievable [min_gpu_gb, max_gpu_gb]
+                if max_gpu_gb > min_gpu_gb + 1e-4:
+                    n_pts = 11
+                    for idx in range(n_pts):
+                        tg = min_gpu_gb + (idx / float(n_pts - 1)) * (max_gpu_gb - min_gpu_gb)
+                        al_pt = solve_water_allocation(
+                            cfg.source_path,
+                            target_gib=tg,
+                            dense_rate_override=None,
+                            moe_rate=None,
+                            has_col_scale=(cfg.mode == "two_sided"),
+                        )
+                        if al_pt.get("available"):
+                            s_pt = _eval_alloc_speed(al_pt)
+                            if s_pt.get("available"):
+                                speed_curve.append(
+                                    {
+                                        "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
+                                        "bpw": round(float(al_pt["avg_bpw"]), 2),
+                                        "tok_s": float(s_pt["est_tok_s"]),
+                                    }
+                                )
         except Exception:
             hw_calibrated = False
 
@@ -352,6 +386,7 @@ def estimate_quant_preflight(
         min_gpu_gb=min_gpu_gb,
         max_gpu_gb=max_gpu_gb,
         avg_dense_bpw=avg_dense_bpw,
+        avg_moe_bpw=avg_moe_bpw,
         avg_quant_bpw=avg_quant_bpw,
         avg_bpw=avg_bpw,
         min_avg_bpw=min_avg_bpw,
@@ -383,4 +418,5 @@ def estimate_quant_preflight(
         bf16_tok_s=bf16_tok_s,
         speedup_vs_bf16=speedup_vs_bf16,
         hbm_bw_gbs=hbm_bw_gbs,
+        speed_curve=speed_curve if speed_curve else None,
     )

@@ -178,7 +178,34 @@ class WaterAppState:
                     self._last_hw = hw
                 self.bus.emit("hw.tick", hw.to_dict())
 
+        def _auto_calibrate() -> None:
+            time.sleep(1.5)
+            try:
+                from water.hw_bench import load_hw_bench
+                from water_server.jobs import _find_python
+                import subprocess
+
+                hw = self.get_hw()
+                if hw.vram_total_gb <= 0.0 or self.jobs.lease.state != "idle":
+                    return
+                if load_hw_bench(hw.gpu_name) is not None:
+                    return
+                env = os.environ.copy()
+                env["PYTHONPATH"] = str(ROOT)
+                subprocess.run(
+                    [_find_python(), "-m", "water.hw_bench"],
+                    cwd=str(ROOT),
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=60.0,
+                    check=False,
+                )
+            except Exception:
+                pass
+
         threading.Thread(target=_loop, daemon=True).start()
+        threading.Thread(target=_auto_calibrate, daemon=True).start()
 
     def scan(self, force: bool = False):
         hw = self.get_hw()

@@ -147,7 +147,7 @@ def run_gpu_benchmark() -> Dict[str, Any]:
     import ctypes
     import torch
     from cuda.bindings import driver
-    from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES, get_synthesized_fn
+    from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES, choose_k_splits, get_synthesized_fn
 
     if not torch.cuda.is_available():
         raise RuntimeError("No CUDA GPU available for hardware calibration.")
@@ -156,6 +156,7 @@ def run_gpu_benchmark() -> Dict[str, Any]:
     props = torch.cuda.get_device_properties(dev)
     gpu_name = props.name
     sm_arch = f"sm_{props.major}{props.minor}"
+    sm_count = int(props.multi_processor_count)
     stream = torch.cuda.current_stream(dev).cuda_stream
 
     # 0. Wake GPU from idle P8/P5 power state into steady-state P0/P2 boost clocks (~400 ms)
@@ -190,7 +191,7 @@ def run_gpu_benchmark() -> Dict[str, Any]:
     row_sc = torch.ones(M, device=dev, dtype=torch.float32)
     n_m32 = M // 32
     n_k128 = K // 128
-    k_splits = 1
+    k_splits = choose_k_splits(M, K, sm_count)
     grid_x = ((n_m32 + 3) // 4) * k_splits
 
     for r in PACKABLE_DENSE_RATES:
@@ -307,6 +308,95 @@ def run_gpu_benchmark() -> Dict[str, Any]:
     return result
 
 
+def run_diagnostics() -> Dict[str, Any]:
+    """Auto-diagnostic parity + bandwidth gate for all synthesized dense & MoE kernels."""
+    import ctypes
+    import torch
+    from cuda.bindings import driver
+    from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES, get_synthesized_fn, pack_symbols_u32
+    from water.trellis2d import _get_mma_lane_indices
+
+    dev = torch.device("cuda:0")
+    stream = torch.cuda.current_stream(dev).cuda_stream
+    r_idx, c_idx = _get_mma_lane_indices(dev)
+    M, K = 256, 256
+    n_m32, n_k128 = M // 32, K // 128
+    x_f16 = torch.randn((1, K), device=dev, dtype=torch.float16)
+    row_sc = torch.ones(M, device=dev, dtype=torch.float32)
+
+    parity: Dict[str, float] = {}
+    for r in PACKABLE_DENSE_RATES:
+        spec = CODEC_SPECS[r]
+        if spec.codec != "trellis2d":
+            continue
+        B = spec.bits_per_pair
+        n_s, n_br = spec.n_states, spec.n_branches
+        cb = torch.randn((n_s, n_br, 2), device=dev, dtype=torch.float16)
+        cb_u32 = cb.view(torch.uint32).reshape(-1).contiguous()
+        branches = torch.randint(0, n_br, (n_m32, n_k128, 2, 32, 32), device=dev, dtype=torch.int64)
+        w_packed = pack_symbols_u32(branches, B)
+
+        # Reference FP32 reconstruction matching trellis transition state = prev & (n_s - 1)
+        prev = torch.zeros((n_m32, n_k128, 2, 32), device=dev, dtype=torch.int64)
+        w_lanes = torch.empty((n_m32, n_k128, 2, 32, 32, 2), device=dev, dtype=torch.float32)
+        cb_f32 = cb.float()
+        for step in range(32):
+            br = branches[..., step]
+            w_lanes[..., step, :] = cb_f32[prev & (n_s - 1), br]
+            prev = br
+        w_tile = torch.empty((n_m32, n_k128, 2, 16, 64, 2), device=dev, dtype=torch.float32)
+        w_tile[:, :, :, r_idx, c_idx, :] = w_lanes
+        w_ref = w_tile.permute(0, 2, 3, 1, 4, 5).reshape(M, K)
+        y_ref = (x_f16.float() @ w_ref.T).squeeze(0)
+
+        # Synthesized dense kernel
+        y_f32 = torch.zeros((1, M), device=dev, dtype=torch.float32)
+        y_bf16 = torch.empty((1, M), device=dev, dtype=torch.bfloat16)
+        fn = get_synthesized_fn(r, f"water_dense_{spec.tag}_bf16_n8", device=dev)
+        p_w, p_cb, p_x = ctypes.c_uint64(w_packed.data_ptr()), ctypes.c_uint64(cb_u32.data_ptr()), ctypes.c_uint64(x_f16.data_ptr())
+        p_yf, p_yb, p_rs = ctypes.c_uint64(y_f32.data_ptr()), ctypes.c_uint64(y_bf16.data_ptr()), ctypes.c_uint64(row_sc.data_ptr())
+        c_m, c_k, c_na, c_ks = ctypes.c_int(M), ctypes.c_int(K), ctypes.c_int(1), ctypes.c_int(1)
+        args = (ctypes.c_void_p * 10)(
+            ctypes.addressof(p_w), ctypes.addressof(p_cb), ctypes.addressof(p_x),
+            ctypes.addressof(p_yf), ctypes.addressof(p_yb), ctypes.addressof(p_rs),
+            ctypes.addressof(c_m), ctypes.addressof(c_k), ctypes.addressof(c_na), ctypes.addressof(c_ks),
+        )
+        (err,) = driver.cuLaunchKernel(fn, (n_m32 + 3) // 4, 1, 1, 128, 1, 1, 0, stream, ctypes.addressof(args), 0)
+        assert err == driver.CUresult.CUDA_SUCCESS
+        torch.cuda.synchronize()
+        max_err = float((y_bf16.squeeze(0).float() - y_ref).abs().max().item())
+        parity[f"dense_{r:.1f}"] = round(max_err, 5)
+        assert max_err < 0.25, f"Dense parity failed for rate={r}: max_err={max_err}"
+
+        # Synthesized MoE kernel (E=1, n_pairs=1)
+        if r in PACKABLE_MOE_RATES:
+            e_ids = torch.zeros(1, device=dev, dtype=torch.int32)
+            t_ids = torch.zeros(1, device=dev, dtype=torch.int32)
+            y_moe = torch.empty((1, M), device=dev, dtype=torch.bfloat16)
+            fn_m = get_synthesized_fn(r, f"water_moe_{spec.tag}_bf16", device=dev)
+            p_eid, p_tid, p_ym = ctypes.c_uint64(e_ids.data_ptr()), ctypes.c_uint64(t_ids.data_ptr()), ctypes.c_uint64(y_moe.data_ptr())
+            c_np = ctypes.c_int(1)
+            args_m = (ctypes.c_void_p * 10)(
+                ctypes.addressof(p_w), ctypes.addressof(p_cb), ctypes.addressof(p_rs),
+                ctypes.addressof(p_x), ctypes.addressof(p_eid), ctypes.addressof(p_tid),
+                ctypes.addressof(p_ym), ctypes.addressof(c_np), ctypes.addressof(c_m), ctypes.addressof(c_k),
+            )
+            (err,) = driver.cuLaunchKernel(fn_m, (n_m32 + 3) // 4, 1, 1, 128, 1, 1, 0, stream, ctypes.addressof(args_m), 0)
+            assert err == driver.CUresult.CUDA_SUCCESS
+            torch.cuda.synchronize()
+            m_err = float((y_moe.squeeze(0).float() - y_ref).abs().max().item())
+            parity[f"moe_{r:.1f}"] = round(m_err, 5)
+            assert m_err < 0.25, f"MoE parity failed for rate={r}: max_err={m_err}"
+
+    bench = run_gpu_benchmark()
+    return {"parity_max_abs_err": parity, "bench": bench}
+
+
 if __name__ == "__main__":
-    res = run_gpu_benchmark()
+    import sys
+
+    if "--check" in sys.argv:
+        res = run_diagnostics()
+    else:
+        res = run_gpu_benchmark()
     print(json.dumps(res, indent=2))

@@ -73,7 +73,20 @@ ALL_MOE_RATES: Tuple[float, ...] = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0)
 
 # Rates currently wired end-to-end in water/trellis2d.py + scripts/pack_trellis2d.py
 PACKABLE_DENSE_RATES: Tuple[float, ...] = (2.0, 2.5, 3.0, 3.5, 4.0, 16.0)
-PACKABLE_MOE_RATES: Tuple[float, ...] = (3.0,)
+PACKABLE_MOE_RATES: Tuple[float, ...] = (2.0, 2.5, 3.0, 3.5, 4.0)
+
+
+def choose_k_splits(M: int, K: int, sm_count: int) -> int:
+    """Wave-aware Split-K selector targeting ~2.5-3.5 waves of `sm_count` CTAs."""
+    n_m32 = (M + 31) // 32
+    m_blks = max(1, (n_m32 + 3) // 4)
+    n_k128 = max(1, K // 128)
+    target_ctas = max(1, int(round(sm_count * 3.0)))
+    if m_blks >= target_ctas or n_k128 < 8:
+        return 1
+    ks = max(1, (target_ctas + m_blks - 1) // m_blks)
+    # Keep at least 4 k128 tiles per split to avoid atomicAdd contention
+    return max(1, min(ks, n_k128 // 4, 8))
 
 # Optimal clip range c_b (in units of sigma) for b-bit symmetric signed RHT quantization on N(0,1)
 SCALAR_CLIP_SIGMA: Dict[int, float] = {
@@ -536,7 +549,7 @@ extern "C" __global__ void water_moe_{tag}_bf16(
     int n_pairs, int N, int K
 ) {{
 {smem_lut_decl}
-    __shared__ uint32_t s_X[64];
+    __shared__ uint32_t s_X[2][64];
 
     int n_m32 = (N + 31) >> 5;
     int n_m_blks = (n_m32 + 3) >> 2;
@@ -553,7 +566,10 @@ extern "C" __global__ void water_moe_{tag}_bf16(
     const uint32_t* x_row = X_h2 + (size_t)tok * (size_t)K_h2;
 
 {smem_lut_load}
-    __syncthreads();
+    if (n_k128 > 0 && tid < 16) {{
+        cp_async_cg_16(&s_X[0][tid << 2], x_row + (tid << 2));
+    }}
+    cp_async_commit();
 
     int wid = tid >> 5;
     int lane = tid & 31;
@@ -571,15 +587,26 @@ extern "C" __global__ void water_moe_{tag}_bf16(
     float acc0_0 = 0.0f, acc1_0 = 0.0f;
     float acc0_1 = 0.0f, acc1_1 = 0.0f;
 
+    int buf = 0;
     for (int kt = 0; kt < n_k128; ++kt) {{
-        if (tid < 64) s_X[tid] = x_row[(kt << 6) + tid];
+        int next_buf = buf ^ 1;
+        if (kt + 1 < n_k128) {{
+            if (tid < 16) {{
+                cp_async_cg_16(&s_X[next_buf][tid << 2], x_row + ((kt + 1) << 6) + (tid << 2));
+            }}
+            cp_async_commit();
+            cp_async_wait_1();
+        }} else {{
+            cp_async_wait_0();
+        }}
         __syncthreads();
         if (valid_warp) {{
-            const uint32_t* sx_tile = s_X;
+            const uint32_t* sx_tile = s_X[buf];
             const uint32_t* w_ptr = w_base + (size_t)kt * {tile_stride}u;
 {moe_body_code}
         }}
         __syncthreads();
+        buf = next_buf;
     }}
     if (!valid_warp) return;
 

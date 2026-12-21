@@ -1742,8 +1742,8 @@ def pack_moe_trellis2d(
     seed_offset: int = 300007,
     chunk_experts: int = 32,
 ) -> Dict[str, torch.Tensor]:
-    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + 3.0 bpw 2D Bitshift-Trellis."""
-    assert rate == 3.0, f"pack_moe_trellis2d currently supports rate=3.0 (got {rate})"
+    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate 2D Bitshift-Trellis (2.0..4.0 bpw)."""
+    assert rate in RATE_SPECS, f"pack_moe_trellis2d supports {sorted(RATE_SPECS.keys())} (got {rate})"
     assert W_3d.ndim == 3
     E, N, K = W_3d.shape
     assert K % 128 == 0 and N % 32 == 0, f"Expected N%32==0, K%128==0, got {(E, N, K)}"
@@ -1752,6 +1752,7 @@ def pack_moe_trellis2d(
 
     spec = RATE_SPECS[rate]
     n_s, n_br = spec["n_states"], spec["n_branches"]
+    u32_per_lane = spec["u32_per_lane"]
     cb = get_universal_codebooks(dev)[rate].float()  # (n_s, n_br, 2) float32
     lane_r, lane_c = _get_mma_lane_indices(dev)
     n_m32 = N // 32
@@ -1774,12 +1775,12 @@ def pack_moe_trellis2d(
         W_lanes = W_t[:, :, :, lane_r, lane_c, :]  # (ec*n_m32, n_k128, 2, 32, 32, 2)
         branches, _ = viterbi_encode_2d(W_lanes.reshape(-1, 32, 2), cb, n_s, n_br)
         branches = branches.view(ec * n_m32, n_k128, 2, 32, 32)
-        packed = _pack_branches_to_u32(branches, rate)  # (ec*n_m32, n_k128, 2, 6, 32) uint32
-        packed = packed.view(ec, n_m32, n_k128, 2, 6, 32)
+        packed = _pack_branches_to_u32(branches, rate)  # (ec*n_m32, n_k128, 2, B, 32) uint32
+        packed = packed.view(ec, n_m32, n_k128, 2, u32_per_lane, 32)
         W_packed_chunks.append(packed.cpu())
         row_inv_chunks.append(row_rms.cpu())
 
-    W_packed = torch.cat(W_packed_chunks, dim=0)  # (E, n_m32, n_k128, 2, 6, 32) uint32
+    W_packed = torch.cat(W_packed_chunks, dim=0)  # (E, n_m32, n_k128, 2, B, 32) uint32
     row_inv = torch.cat(row_inv_chunks, dim=0)    # (E, N) float32
     meta = torch.tensor([E, N, K, b_k, int(round(rate * 10)), 4], dtype=torch.int64)
     return {
@@ -1792,7 +1793,7 @@ def pack_moe_trellis2d(
 
 
 class Trellis2DMoEExperts(nn.Module):
-    """Drop-in replacement for Qwen4MoeTextExperts using fused 3D 3.0 bpw Trellis2D CUDA kernels."""
+    """Drop-in replacement for 3D MoE experts using multi-rate (2.0..4.0 bpw) synthesized Trellis2D CUDA kernels."""
 
     def __init__(
         self,
@@ -1809,6 +1810,8 @@ class Trellis2DMoEExperts(nn.Module):
         dn_meta = dn_packed["meta"].tolist()
         self.num_experts, self.gu_N, self.gu_K, self.gu_bk = int(gu_meta[0]), int(gu_meta[1]), int(gu_meta[2]), int(gu_meta[3])
         self.dn_N, self.dn_K, self.dn_bk = int(dn_meta[1]), int(dn_meta[2]), int(dn_meta[3])
+        self.gu_rate = round(float(gu_meta[4]) / 10.0, 1) if len(gu_meta) > 4 else 3.0
+        self.dn_rate = round(float(dn_meta[4]) / 10.0, 1) if len(dn_meta) > 4 else 3.0
 
         self.register_buffer("gu_W", gu_packed["W_packed"].to(device, non_blocking=True).contiguous())
         self.register_buffer("gu_rs", gu_packed["row_inv"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
@@ -1820,13 +1823,27 @@ class Trellis2DMoEExperts(nn.Module):
         self.register_buffer("dn_s1", dn_packed["s1_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
         self.register_buffer("dn_s2", dn_packed["s2_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
 
-        cb_h = get_universal_codebooks(device)[3.0].to(torch.float16).contiguous()
-        self.register_buffer("cb_u32", cb_h.view(torch.uint32).reshape(-1), persistent=False)
+        cbs = get_universal_codebooks(device)
+        gu_cb_h = cbs[self.gu_rate].to(torch.float16).contiguous()
+        dn_cb_h = cbs[self.dn_rate].to(torch.float16).contiguous()
+        self.register_buffer("gu_cb_u32", gu_cb_h.view(torch.uint32).reshape(-1), persistent=False)
+        self.register_buffer("dn_cb_u32", dn_cb_h.view(torch.uint32).reshape(-1), persistent=False)
 
         fns = _get_cuda_fns()
         self._fn_pre_p = int(fns["rht_pre_gemm_bf16"])
         self._fn_silu_rht_p = int(fns["silu_mul_rht_bf16"])
-        self._fn_moe_p = int(fns["trellis2d_moe_r3_bf16"])
+        from water.codegen import CODEC_SPECS, get_synthesized_fn
+
+        self._fn_gu_moe_p = int(
+            fns["trellis2d_moe_r3_bf16"]
+            if self.gu_rate == 3.0 and "trellis2d_moe_r3_bf16" in fns
+            else get_synthesized_fn(self.gu_rate, f"water_moe_{CODEC_SPECS[self.gu_rate].tag}_bf16", device=device)
+        )
+        self._fn_dn_moe_p = int(
+            fns["trellis2d_moe_r3_bf16"]
+            if self.dn_rate == 3.0 and "trellis2d_moe_r3_bf16" in fns
+            else get_synthesized_fn(self.dn_rate, f"water_moe_{CODEC_SPECS[self.dn_rate].tag}_bf16", device=device)
+        )
         self._dispatch = _get_dispatch_lib()
 
     def _get_moe_scratch(self, B: int, top_k: int, dev: torch.device):
@@ -1875,16 +1892,16 @@ class Trellis2DMoEExperts(nn.Module):
         dn_out = sc["dn_out"][:n_pairs]
 
         self._dispatch.water_moe_r3_bf16(
-            self._fn_pre_p, self._fn_moe_p,
+            self._fn_pre_p, self._fn_gu_moe_p,
             x_in.data_ptr(), self.gu_s1.data_ptr(), self.gu_s2.data_ptr(), xp_gu.data_ptr(),
-            self.gu_W.data_ptr(), self.cb_u32.data_ptr(), self.gu_rs.data_ptr(),
+            self.gu_W.data_ptr(), self.gu_cb_u32.data_ptr(), self.gu_rs.data_ptr(),
             e_ids.data_ptr(), sc["t_ids"].data_ptr(), gu_out.data_ptr(),
             B, n_pairs, self.gu_N, self.gu_K, self.gu_bk, stream,
         )
         self._dispatch.water_moe_dn_silu_r3_bf16(
-            self._fn_silu_rht_p, self._fn_moe_p,
+            self._fn_silu_rht_p, self._fn_dn_moe_p,
             gu_out.data_ptr(), self.dn_s1.data_ptr(), self.dn_s2.data_ptr(), xp_dn.data_ptr(),
-            self.dn_W.data_ptr(), self.cb_u32.data_ptr(), self.dn_rs.data_ptr(),
+            self.dn_W.data_ptr(), self.dn_cb_u32.data_ptr(), self.dn_rs.data_ptr(),
             e_ids.data_ptr(), dn_out.data_ptr(),
             n_pairs, self.dn_N, self.dn_K, self.dn_bk, stream,
         )

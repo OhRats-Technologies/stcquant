@@ -277,6 +277,9 @@
         "avg_dense_bpw": {
           "type": "number"
         },
+        "avg_moe_bpw": {
+          "type": "number"
+        },
         "avg_quant_bpw": {
           "type": "number"
         },
@@ -378,6 +381,15 @@
         },
         "hbm_bw_gbs": {
           "type": "number"
+        },
+        "speed_curve": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
         }
       }
     },
