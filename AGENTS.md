@@ -94,6 +94,14 @@ Distilled from session reviews; these prevent repeated failure modes.
   bundles) so browser reloads and server restarts preserve the current page.
 - Never force a slower path (such as quantized KV disabling CUDA Graphs)
   as a global default when the fast path (BF16 + CUDA Graphs) fits VRAM.
+- Canonical Water quant naming: use `<Model>-Water/<bpw>b` for dense models
+  (e.g. `Qwen3-4B-Water/4.0b`) and `<Model>-Water/m<moe>d<dense>` for MoE
+  models (e.g. `NemoChonk-Nano-95B-Water/m1.5d4.0`). Never use `everett-low`,
+  `everett-mid`, `everett-high`, `u3.0`, or GiB suffixes. On Hugging Face,
+  publish **one repo per model family** (`OhRats/<Model>-Water`) with clean
+  subfolders (`3.0b/`, `4.0b/`, `5.0b/`, `6.0b/`, `8.0b/`), and only display
+  the published high-quality quants (never older/internal ablations) on public
+  model cards and Pareto charts.
 
 ## Manuscripts
 
