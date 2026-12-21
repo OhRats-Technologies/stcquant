@@ -337,18 +337,24 @@ class GenericWaterRunner:
             cap = kc.shape[2]
             is_ring = layer_types[li] == "sliding_attention" and sw > 0 and cap < self.max_seq_len
 
-            r = _rms_norm(h, layer.input_layernorm.weight, eps)
             if hasattr(attn, "qkv_proj"):
-                q, k, v = attn.qkv_proj(r).split(attn.qkv_splits, dim=-1)
+                if isinstance(attn.qkv_proj, Trellis2DLinear):
+                    qkv_out = attn.qkv_proj.forward_from_rmsnorm(h, layer.input_layernorm.weight, eps)
+                else:
+                    r = _rms_norm(h, layer.input_layernorm.weight, eps)
+                    qkv_out = attn.qkv_proj(r)
+                q, k, v = qkv_out.split(attn.qkv_splits, dim=-1)
                 q = q.view(1, 1, n_h, hd)
                 k = k.view(1, 1, n_kv, hd)
                 v = v.view(1, 1, n_kv, hd)
             elif hasattr(attn, "kv_proj"):
+                r = _rms_norm(h, layer.input_layernorm.weight, eps)
                 q = attn.q_proj(r).view(1, 1, n_h, hd)
                 k, v = attn.kv_proj(r).split(attn.kv_splits, dim=-1)
                 k = k.view(1, 1, n_kv, hd)
                 v = v.view(1, 1, n_kv, hd)
             else:
+                r = _rms_norm(h, layer.input_layernorm.weight, eps)
                 q = attn.q_proj(r).view(1, 1, n_h, hd)
                 k = attn.k_proj(r).view(1, 1, n_kv, hd)
                 v = attn.v_proj(r).view(1, 1, n_kv, hd)
@@ -374,17 +380,27 @@ class GenericWaterRunner:
                 is_ring=is_ring,
                 num_splits=8,
             )
-            h = h + attn.o_proj(attn_out.transpose(1, 2).reshape(1, 1, n_h * hd))
-            r2 = _rms_norm(h, layer.post_attention_layernorm.weight, eps)
+            o_in = attn_out.transpose(1, 2).reshape(1, 1, n_h * hd)
+            if isinstance(attn.o_proj, Trellis2DLinear):
+                h = attn.o_proj(o_in, residual=h)
+            else:
+                h = h + attn.o_proj(o_in)
             if hasattr(mlp, "gu_proj"):
-                gu = mlp.gu_proj(r2)
+                if isinstance(mlp.gu_proj, Trellis2DLinear):
+                    gu = mlp.gu_proj.forward_from_rmsnorm(h, layer.post_attention_layernorm.weight, eps)
+                else:
+                    r2 = _rms_norm(h, layer.post_attention_layernorm.weight, eps)
+                    gu = mlp.gu_proj(r2)
                 if fc["is_silu"] and hasattr(mlp.down_proj, "forward_silu_mul_fused"):
-                    h = h + mlp.down_proj.forward_silu_mul_fused(gu)
+                    h = mlp.down_proj.forward_silu_mul_fused(gu, residual=h)
                 else:
                     g_out, u_out = gu.split(mlp.gu_splits, dim=-1)
-                    h = h + mlp.down_proj(act_fn(g_out) * u_out)
+                    d_in = act_fn(g_out) * u_out
+                    h = mlp.down_proj(d_in, residual=h) if isinstance(mlp.down_proj, Trellis2DLinear) else (h + mlp.down_proj(d_in))
             else:
-                h = h + mlp.down_proj(act_fn(mlp.gate_proj(r2)) * mlp.up_proj(r2))
+                r2 = _rms_norm(h, layer.post_attention_layernorm.weight, eps)
+                d_in = act_fn(mlp.gate_proj(r2)) * mlp.up_proj(r2)
+                h = mlp.down_proj(d_in, residual=h) if isinstance(mlp.down_proj, Trellis2DLinear) else (h + mlp.down_proj(d_in))
 
         return fc["lm_head"](_rms_norm(h, bb.norm.weight, eps))
 

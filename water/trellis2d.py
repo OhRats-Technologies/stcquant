@@ -244,39 +244,54 @@ extern "C" void water_moe_dn_silu_r3_bf16(
 }
 
 static inline void _launch_mode4_gemm_and_post(
-    void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    void* fn_gemm8, void* fn_gemm16, void* fn_gemm8_res, void* fn_gemm16_res,
+    void* fn_post, void* fn_post_add,
     uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
-    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t res_ptr, uint64_t y_out,
     int B, int N, int K, int blocks, int k_splits, CUstream st
 ) {
     if (k_splits > 1) {
         g_memset32(yf_scratch, 0u, (size_t)B * (size_t)N, st);
     }
+    int fused_res_gemm = (k_splits == 1 && res_ptr != 0ULL && fn_gemm8_res != nullptr);
     int off = 0;
     while (off < B) {
         int rem = B - off;
         int n_act = (rem <= 8) ? rem : (rem < 16 ? rem : 16);
-        void* fn_g = (rem <= 8) ? fn_gemm8 : fn_gemm16;
         uint64_t x_ptr = xp_scratch + (uint64_t)off * (uint64_t)K * 2ULL;
         uint64_t yf_ptr = yf_scratch + (uint64_t)off * (uint64_t)N * 4ULL;
         uint64_t yb_ptr = y_out + (uint64_t)off * (uint64_t)N * 2ULL;
-        void* g_args[10] = {&w_packed, &cb_u32, &x_ptr, &yf_ptr, &yb_ptr, &row_inv, &N, &K, &n_act, &k_splits};
-        g_launch((CUfunction)fn_g, (unsigned)blocks, 1, 1, 128, 1, 1, 0, st, g_args, nullptr);
+        if (fused_res_gemm) {
+            void* fn_g = (rem <= 8) ? fn_gemm8_res : fn_gemm16_res;
+            uint64_t r_ptr = res_ptr + (uint64_t)off * (uint64_t)N * 2ULL;
+            void* g_args[11] = {&w_packed, &cb_u32, &x_ptr, &yf_ptr, &yb_ptr, &row_inv, &N, &K, &n_act, &k_splits, &r_ptr};
+            g_launch((CUfunction)fn_g, (unsigned)blocks, 1, 1, 128, 1, 1, 0, st, g_args, nullptr);
+        } else {
+            void* fn_g = (rem <= 8) ? fn_gemm8 : fn_gemm16;
+            void* g_args[10] = {&w_packed, &cb_u32, &x_ptr, &yf_ptr, &yb_ptr, &row_inv, &N, &K, &n_act, &k_splits};
+            g_launch((CUfunction)fn_g, (unsigned)blocks, 1, 1, 128, 1, 1, 0, st, g_args, nullptr);
+        }
         off += n_act;
     }
     if (k_splits > 1) {
         size_t tot = (size_t)B * (size_t)N;
         unsigned grid = (unsigned)((tot + 255) / 256);
-        void* post_args[6] = {&yf_scratch, &row_inv, &bias, &y_out, &B, &N};
-        g_launch((CUfunction)fn_post, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
+        if (res_ptr != 0ULL && fn_post_add != nullptr) {
+            void* post_args[7] = {&yf_scratch, &row_inv, &bias, &res_ptr, &y_out, &B, &N};
+            g_launch((CUfunction)fn_post_add, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
+        } else {
+            void* post_args[6] = {&yf_scratch, &row_inv, &bias, &y_out, &B, &N};
+            g_launch((CUfunction)fn_post, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
+        }
     }
 }
 
 extern "C" void trellis2d_fused_fast_bf16(
-    void* fn_pre_fast, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    void* fn_pre_fast, void* fn_gemm8, void* fn_gemm16, void* fn_gemm8_res, void* fn_gemm16_res,
+    void* fn_post, void* fn_post_add,
     uint64_t x_in, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
     uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
-    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t res_ptr, uint64_t y_out,
     int B, int N, int K, int b_k, int blocks, int k_splits, void* stream
 ) {
     ensure_cuda_syms();
@@ -286,32 +301,66 @@ extern "C" void trellis2d_fused_fast_bf16(
         unsigned n_warps = (unsigned)(B * (K >> 9));
         unsigned grid = (n_warps + 3u) >> 2;
         g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    } else if (b_k == 2048) {
+        unsigned grid = (unsigned)(B * (K >> 11));
+        g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
     } else {
         unsigned grid = (unsigned)(B * (K >> 12));
         g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 256, 1, 1, 0, st, pre_args, nullptr);
     }
     _launch_mode4_gemm_and_post(
-        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
-        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+        fn_gemm8, fn_gemm16, fn_gemm8_res, fn_gemm16_res, fn_post, fn_post_add,
+        w_packed, cb_u32, row_inv, bias, xp_scratch, yf_scratch, res_ptr, y_out,
+        B, N, K, blocks, k_splits, st
+    );
+}
+
+extern "C" void trellis2d_rmsnorm_fused_fast_bf16(
+    void* fn_rmsnorm_pre, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    uint64_t h_in, uint64_t norm_w, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    int B, int N, int K, int b_k, float eps, int zero_centered,
+    int blocks, int k_splits, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    void* pre_args[11] = {
+        &h_in, &norm_w, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch,
+        &B, &K, &b_k, &eps, &zero_centered
+    };
+    unsigned nt = (b_k == 2048) ? 128u : 256u;
+    g_launch((CUfunction)fn_rmsnorm_pre, (unsigned)B, 1, 1, nt, 1, 1, 0, st, pre_args, nullptr);
+    _launch_mode4_gemm_and_post(
+        fn_gemm8, fn_gemm16, nullptr, nullptr, fn_post, nullptr,
+        w_packed, cb_u32, row_inv, bias, xp_scratch, yf_scratch, 0ULL, y_out,
+        B, N, K, blocks, k_splits, st
     );
 }
 
 extern "C" void trellis2d_silu_mul_fused_bf16(
-    void* fn_silu_rht, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    void* fn_silu_rht, void* fn_gemm8, void* fn_gemm16, void* fn_gemm8_res, void* fn_gemm16_res,
+    void* fn_post, void* fn_post_add,
     uint64_t gu_in, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
     uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
-    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
-    int B, int N, int K, int blocks, int k_splits, void* stream
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t res_ptr, uint64_t y_out,
+    int B, int N, int K, int b_k, int blocks, int k_splits, void* stream
 ) {
     ensure_cuda_syms();
     CUstream st = (CUstream)stream;
-    unsigned n_warps = (unsigned)(B * (K >> 9));
-    unsigned grid = (n_warps + 3u) >> 2;
     void* pre_args[7] = {&gu_in, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &K};
-    g_launch((CUfunction)fn_silu_rht, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    if (b_k == 2048) {
+        unsigned grid = (unsigned)(B * (K >> 11));
+        g_launch((CUfunction)fn_silu_rht, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    } else {
+        unsigned n_warps = (unsigned)(B * (K >> 9));
+        unsigned grid = (n_warps + 3u) >> 2;
+        g_launch((CUfunction)fn_silu_rht, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    }
     _launch_mode4_gemm_and_post(
-        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
-        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+        fn_gemm8, fn_gemm16, fn_gemm8_res, fn_gemm16_res, fn_post, fn_post_add,
+        w_packed, cb_u32, row_inv, bias, xp_scratch, yf_scratch, res_ptr, y_out,
+        B, N, K, blocks, k_splits, st
     );
 }
 
@@ -327,8 +376,9 @@ extern "C" void trellis2d_sigmoid_mul_trans_fused_bf16(
     void* pre_args[8] = {&a_hld, &g_base, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &g_stride};
     g_launch((CUfunction)fn_sig_rht, (unsigned)B, 1, 1, 256, 1, 1, 0, st, pre_args, nullptr);
     _launch_mode4_gemm_and_post(
-        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
-        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+        fn_gemm8, fn_gemm16, nullptr, nullptr, fn_post, nullptr,
+        w_packed, cb_u32, row_inv, bias, xp_scratch, yf_scratch, 0ULL, y_out,
+        B, N, K, blocks, k_splits, st
     );
 }
 
@@ -406,20 +456,33 @@ def _get_dispatch_lib():
     ]
     lib.water_moe_dn_silu_r3_bf16.restype = None
     lib.trellis2d_fused_fast_bf16.argtypes = [
-        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p,
         ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
         ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
-        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
         ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
         ctypes.c_void_p,
     ]
     lib.trellis2d_fused_fast_bf16.restype = None
-    lib.trellis2d_silu_mul_fused_bf16.argtypes = [
+    lib.trellis2d_rmsnorm_fused_fast_bf16.argtypes = [
         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
         ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
         ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
-        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_float, ctypes.c_int32,
+        ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    lib.trellis2d_rmsnorm_fused_fast_bf16.restype = None
+    lib.trellis2d_silu_mul_fused_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
         ctypes.c_void_p,
     ]
     lib.trellis2d_silu_mul_fused_bf16.restype = None
@@ -502,14 +565,22 @@ def _get_cuda_fns():
 
     for name in (
         "trellis2d_r2_n8", "trellis2d_r2_n16", "trellis2d_r2_bf16_n8", "trellis2d_r2_bf16_n16",
+        "trellis2d_r2_bf16_n8_res", "trellis2d_r2_bf16_n16_res",
         "trellis2d_r25_n8", "trellis2d_r25_n16", "trellis2d_r25_bf16_n8", "trellis2d_r25_bf16_n16",
+        "trellis2d_r25_bf16_n8_res", "trellis2d_r25_bf16_n16_res",
         "trellis2d_r3_n8", "trellis2d_r3_n16", "trellis2d_r3_bf16_n8", "trellis2d_r3_bf16_n16",
+        "trellis2d_r3_bf16_n8_res", "trellis2d_r3_bf16_n16_res",
         "trellis2d_r35_n8", "trellis2d_r35_n16", "trellis2d_r35_bf16_n8", "trellis2d_r35_bf16_n16",
+        "trellis2d_r35_bf16_n8_res", "trellis2d_r35_bf16_n16_res",
         "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
-        "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16", "row_scale_to_bf16",
+        "trellis2d_r4_bf16_n8_res", "trellis2d_r4_bf16_n16_res",
+        "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16",
+        "row_scale_to_bf16", "row_scale_add_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r35_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
-        "rht_pre_fast_512", "rht_pre_fast_4096", "silu_mul_rht_fast_512", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
+        "rht_pre_fast_512", "rht_pre_fast_2048", "rht_pre_fast_4096",
+        "rmsnorm_rht_pre_fast_bf16", "rmsnorm_rht_pre_fast_512", "rmsnorm_rht_pre_fast_2048", "rmsnorm_rht_pre_fast_4096",
+        "silu_mul_rht_fast_512", "silu_mul_rht_fast_2048", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
         "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r35_i8", "trellis2d_dequant_r4_i8",
         "fp16_to_i8_row_quant", "i32_dequant_to_bf16", "i32_dequant_silu_mul_bf16",
         "grouped_dynamic_conv_bf16", "qkv_norm2_rope_kv_bf16",
@@ -1005,11 +1076,17 @@ class Trellis2DLinear(nn.Module):
             if self.mode == 4:
                 self._fn8 = fns[f"trellis2d_{key_r}_bf16_n8"]
                 self._fn16 = fns[f"trellis2d_{key_r}_bf16_n16"]
+                self._fn8_res = fns[f"trellis2d_{key_r}_bf16_n8_res"]
+                self._fn16_res = fns[f"trellis2d_{key_r}_bf16_n16_res"]
                 self._fn_post_mod = fns["row_scale_to_bf16"]
+                self._fn_post_add_mod = fns["row_scale_add_bf16"]
             else:
                 self._fn8 = fns[f"trellis2d_{key_r}_n8"]
                 self._fn16 = fns[f"trellis2d_{key_r}_n16"]
+                self._fn8_res = None
+                self._fn16_res = None
                 self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"]
+                self._fn_post_add_mod = None
             self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
             self._fn_deq_i8 = fns[f"trellis2d_dequant_{key_r}_i8"]
         else:
@@ -1017,7 +1094,16 @@ class Trellis2DLinear(nn.Module):
             tag = CODEC_SPECS[self.rate].tag
             self._fn8 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n8", device=device)
             self._fn16 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n16", device=device)
-            self._fn_post_mod = fns["row_scale_to_bf16"] if self.mode == 4 else fns["rht_post_gemm_mode3_bf16"]
+            if self.mode == 4:
+                self._fn8_res = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n8_res", device=device)
+                self._fn16_res = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n16_res", device=device)
+                self._fn_post_mod = fns["row_scale_to_bf16"]
+                self._fn_post_add_mod = fns["row_scale_add_bf16"]
+            else:
+                self._fn8_res = None
+                self._fn16_res = None
+                self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"]
+                self._fn_post_add_mod = None
             self._fn_deq = get_synthesized_fn(self.rate, f"water_dequant_{tag}_fp16", device=device)
             self._fn_deq_i8 = None
         self._fn_pre = fns["rht_pre_gemm_bf16"]
@@ -1056,7 +1142,10 @@ class Trellis2DLinear(nn.Module):
         self._fn_pre_p = int(self._fn_pre)
         self._fn8_p = int(self._fn8)
         self._fn16_p = int(self._fn16)
+        self._fn8_res_p = int(self._fn8_res) if self._fn8_res is not None else 0
+        self._fn16_res_p = int(self._fn16_res) if self._fn16_res is not None else 0
         self._fn_post_p = int(self._fn_post_mod)
+        self._fn_post_add_p = int(self._fn_post_add_mod) if self._fn_post_add_mod is not None else 0
         self._col_inv_p = self.col_inv.data_ptr() if self.col_inv is not None else 0
         self._perm_k_p = self.perm_k.data_ptr() if self.perm_k is not None else 0
         self._s1_k_p = self.s1_k.data_ptr()
@@ -1073,7 +1162,7 @@ class Trellis2DLinear(nn.Module):
             self._use_fused_rht
             and self.mode == 4
             and self.K == self.K_pad
-            and self.b_k in (512, 4096)
+            and self.b_k in (512, 2048, 4096)
         )
         if self._use_fast_rht:
             n_rep = self.K // self.b_k
@@ -1094,13 +1183,33 @@ class Trellis2DLinear(nn.Module):
                 self._perm_k32_p = 0
             self._pre_scale_p = self._pre_scale.data_ptr()
             self._s2_scaled_p = self._s2_scaled.data_ptr()
-            self._fn_pre_fast = fns["rht_pre_fast_512"] if self.b_k == 512 else fns["rht_pre_fast_4096"]
+            self._fn_pre_fast = (
+                fns["rht_pre_fast_512"]
+                if self.b_k == 512
+                else (fns["rht_pre_fast_2048"] if self.b_k == 2048 else fns["rht_pre_fast_4096"])
+            )
             self._fn_pre_fast_p = int(self._fn_pre_fast)
-            self._fn_silu_rht_fast = fns["silu_mul_rht_fast_512"]
+            if self.b_k == 512 and self.K <= 4096:
+                self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_512"]
+            elif self.b_k == 2048 and self.K == 2048:
+                self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_2048"]
+            elif self.b_k == 4096 and self.K == 4096:
+                self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_4096"]
+            else:
+                self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_bf16"]
+            self._fn_rmsnorm_rht_fast_p = int(self._fn_rmsnorm_rht_fast)
+            self._can_rmsnorm_rht_fast = (
+                self.K <= 8192 and (self.b_k != 4096 or self.K == 4096) and self.bias is None
+            )
+            self._fn_silu_rht_fast = (
+                fns["silu_mul_rht_fast_2048"] if self.b_k == 2048 else fns["silu_mul_rht_fast_512"]
+            )
             self._fn_silu_rht_fast_p = int(self._fn_silu_rht_fast)
             self._fn_silu_fp16_rht_fast = fns["silu_mul_fp16_rht_fast_512"]
             self._fn_sig_trans_rht_fast = fns["sigmoid_mul_trans_rht_fast_4096"]
             self._fn_sig_trans_rht_fast_p = int(self._fn_sig_trans_rht_fast)
+        else:
+            self._can_rmsnorm_rht_fast = False
 
     def _run_gemm(self, x_f16: torch.Tensor) -> torch.Tensor:
         """Run Tensor Core Trellis2D GEMM on x_f16: (B, K_pad) -> (B, N) float32."""
@@ -1220,7 +1329,11 @@ class Trellis2DLinear(nn.Module):
         return out.view(*orig_shape[:-1], self.N)
 
     def forward(
-        self, x: torch.Tensor, return_fp16_prefill: bool = False, return_silu_mul_prefill: bool = False
+        self,
+        x: torch.Tensor,
+        return_fp16_prefill: bool = False,
+        return_silu_mul_prefill: bool = False,
+        residual: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         orig_shape = x.shape
         x2 = x.reshape(-1, self.K)
@@ -1228,6 +1341,8 @@ class Trellis2DLinear(nn.Module):
             y = torch.zeros((x2.shape[0], self.N), device=self.dev, dtype=self.dtype)
             if self.bias is not None:
                 y = y + self.bias
+            if residual is not None:
+                y = y + residual.reshape(x2.shape[0], self.N).to(y.dtype)
             return y.reshape(*orig_shape[:-1], self.N)
 
         if self._use_fused_rht and x2.dtype == torch.bfloat16:
@@ -1256,6 +1371,8 @@ class Trellis2DLinear(nn.Module):
                     ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
                     if self.b_k == 512:
                         grid_pre, nt_pre = (B * (self.K >> 9) + 3) >> 2, 128
+                    elif self.b_k == 2048:
+                        grid_pre, nt_pre = B * (self.K >> 11), 128
                     else:
                         grid_pre, nt_pre = B * (self.K >> 12), 256
                     driver.cuLaunchKernel(self._fn_pre_fast, grid_pre, 1, 1, nt_pre, 1, 1, 0, stream, ptrs_pre, 0)
@@ -1278,7 +1395,10 @@ class Trellis2DLinear(nn.Module):
                     driver.cuLaunchKernel(self._fn_pre, B * n_blks_k, 1, 1, nt_k, 1, 1, self.b_k * 4, stream, ptrs_pre, 0)
 
                 if self._can_int8_prefill and (not return_fp16_prefill or return_silu_mul_prefill):
-                    return self._prefill_int8_mm(xp_buf, B, orig_shape, return_silu_mul=return_silu_mul_prefill)
+                    y_p = self._prefill_int8_mm(xp_buf, B, orig_shape, return_silu_mul=return_silu_mul_prefill)
+                    if residual is not None:
+                        y_p = y_p + residual.to(y_p.dtype)
+                    return y_p
 
                 need_w = self.N * self.K_pad
                 key = str(self.dev)
@@ -1301,19 +1421,39 @@ class Trellis2DLinear(nn.Module):
 
                 y = torch.nn.functional.linear(xp_buf, w_fp16)
                 if return_silu_mul_prefill:
-                    return fused_silu_mul_bf16(y).view(*orig_shape[:-1], self.N >> 1)
+                    y_s = fused_silu_mul_bf16(y).view(*orig_shape[:-1], self.N >> 1)
+                    if residual is not None:
+                        y_s = y_s + residual.to(y_s.dtype)
+                    return y_s
                 if not return_fp16_prefill:
                     y = y.to(self.dtype)
+                if residual is not None:
+                    y = y + residual.reshape(B, self.N).to(y.dtype)
                 return y.view(*orig_shape[:-1], self.N)
             xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
+            res_p = 0
+            res_fallback = False
+            if residual is not None:
+                res_2d = residual.reshape(B, self.N)
+                if (
+                    self.mode == 4
+                    and res_2d.dtype == torch.bfloat16
+                    and res_2d.is_contiguous()
+                    and self._use_fast_rht
+                    and ((self.k_splits > 1 and self._fn_post_add_p != 0) or (self.k_splits == 1 and self._fn8_res_p != 0))
+                ):
+                    res_p = res_2d.data_ptr()
+                else:
+                    res_fallback = True
             if self._use_fast_rht:
                 self._dispatch.trellis2d_fused_fast_bf16(
-                    self._fn_pre_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+                    self._fn_pre_fast_p, self._fn8_p, self._fn16_p, self._fn8_res_p, self._fn16_res_p,
+                    self._fn_post_p, self._fn_post_add_p,
                     x2c.data_ptr(), self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
                     self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
-                    xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+                    xp_buf.data_ptr(), yf_buf.data_ptr(), res_p, y.data_ptr(),
                     B, self.N, self.K, self.b_k, self.blocks, self.k_splits,
                     stream,
                 )
@@ -1328,6 +1468,8 @@ class Trellis2DLinear(nn.Module):
                     self.mode, self.blocks, self.k_splits, self.scale,
                     stream,
                 )
+            if res_fallback:
+                y = y + residual.reshape(B, self.N).to(y.dtype)
             return y.reshape(*orig_shape[:-1], self.N)
 
         xf = x2.to(torch.float32)
@@ -1358,32 +1500,100 @@ class Trellis2DLinear(nn.Module):
         y = yf.to(self.dtype)
         if self.bias is not None:
             y = y + self.bias
+        if residual is not None:
+            y = y + residual.reshape(x2.shape[0], self.N).to(y.dtype)
         return y.reshape(*orig_shape[:-1], self.N)
 
+    @torch.no_grad()
+    def forward_from_rmsnorm(
+        self,
+        h: torch.Tensor,
+        norm_weight: Optional[torch.Tensor],
+        eps: float = 1e-6,
+        zero_centered: bool = False,
+    ) -> torch.Tensor:
+        """Fused RMSNorm (standard w or zero-centered 1+w) + RHT_pre + Trellis2D GEMM."""
+        orig_shape = h.shape
+        h2 = h.reshape(-1, self.K)
+        B = h2.shape[0]
+        nw_ok = (norm_weight is None) or (norm_weight.dtype == torch.bfloat16)
+        if (
+            self._can_rmsnorm_rht_fast
+            and h2.dtype == torch.bfloat16
+            and nw_ok
+            and B < 32
+        ):
+            h2c = h2 if h2.is_contiguous() else h2.contiguous()
+            nw_p = 0
+            if norm_weight is not None:
+                nwc = norm_weight if norm_weight.is_contiguous() else norm_weight.contiguous()
+                nw_p = nwc.data_ptr()
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+            y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
+            stream = torch.cuda.current_stream(self.dev).cuda_stream
+            self._dispatch.trellis2d_rmsnorm_fused_fast_bf16(
+                self._fn_rmsnorm_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+                h2c.data_ptr(), nw_p, self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
+                self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
+                xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+                B, self.N, self.K, self.b_k, float(eps), 1 if zero_centered else 0,
+                self.blocks, self.k_splits, stream,
+            )
+            return y.reshape(*orig_shape[:-1], self.N)
 
+        if zero_centered:
+            hf = h.float()
+            r = hf * torch.rsqrt(hf.pow(2).mean(dim=-1, keepdim=True) + eps)
+            if norm_weight is not None:
+                r = r * (1.0 + norm_weight.float())
+            return self.forward(r.to(h.dtype))
+        if h.dtype == torch.bfloat16 and (norm_weight is None or norm_weight.dtype == torch.bfloat16):
+            return self.forward(fused_rmsnorm_bf16(h, norm_weight, eps))
+        hf = h.float()
+        r = hf * torch.rsqrt(hf.pow(2).mean(dim=-1, keepdim=True) + eps)
+        if norm_weight is not None:
+            r = r * norm_weight.float()
+        return self.forward(r.to(h.dtype))
 
     @torch.no_grad()
-    def forward_silu_mul_fused(self, gu: torch.Tensor) -> torch.Tensor:
-        """Fused SiLU(gate)*up + RHT + Trellis2D GEMM (supports both BF16 decode and FP16/BF16 prefill)."""
+    def forward_silu_mul_fused(
+        self, gu: torch.Tensor, residual: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
+        """Fused SiLU(gate)*up + RHT + Trellis2D GEMM (+ optional fused residual add)."""
         orig_shape = gu.shape
         guc = gu if gu.is_contiguous() else gu.contiguous()
         gu2 = guc.reshape(-1, 2 * self.K)
         B = gu2.shape[0]
-        if not (self._use_fast_rht and self.b_k == 512 and self.bias is None):
-            return self.forward(fused_silu_mul_bf16(guc))
+        if not (self._use_fast_rht and self.b_k in (512, 2048) and self.bias is None):
+            return self.forward(fused_silu_mul_bf16(guc), residual=residual)
         stream = torch.cuda.current_stream(self.dev).cuda_stream
         if B >= 32:
-            return self.forward(fused_silu_mul_bf16(guc))
+            return self.forward(fused_silu_mul_bf16(guc), residual=residual)
 
         xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
         y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
+        res_p = 0
+        res_fallback = False
+        if residual is not None:
+            res_2d = residual.reshape(B, self.N)
+            if (
+                res_2d.dtype == torch.bfloat16
+                and res_2d.is_contiguous()
+                and ((self.k_splits > 1 and self._fn_post_add_p != 0) or (self.k_splits == 1 and self._fn8_res_p != 0))
+            ):
+                res_p = res_2d.data_ptr()
+            else:
+                res_fallback = True
         self._dispatch.trellis2d_silu_mul_fused_bf16(
-            self._fn_silu_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+            self._fn_silu_rht_fast_p, self._fn8_p, self._fn16_p, self._fn8_res_p, self._fn16_res_p,
+            self._fn_post_p, self._fn_post_add_p,
             gu2.data_ptr(), self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
             self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
-            xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
-            B, self.N, self.K, self.blocks, self.k_splits, stream,
+            xp_buf.data_ptr(), yf_buf.data_ptr(), res_p, y.data_ptr(),
+            B, self.N, self.K, self.b_k, self.blocks, self.k_splits, stream,
         )
+        if res_fallback:
+            y = y + residual.reshape(B, self.N).to(y.dtype)
         return y.reshape(*orig_shape[:-1], self.N)
 
     @torch.no_grad()

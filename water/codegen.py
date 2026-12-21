@@ -206,7 +206,17 @@ static __device__ __forceinline__ void load_x_tile(
     cp_async_commit();
 }
 
-template<int N_TOK>
+template<bool HAS_RES>
+static __device__ __forceinline__ void write_bf16_opt_res(
+    __nv_bfloat16* __restrict__ Y_bf16,
+    const __nv_bfloat16* __restrict__ residual,
+    size_t off, float v
+) {
+    if (HAS_RES) v += __bfloat162float(residual[off]);
+    Y_bf16[off] = __float2bfloat16(v);
+}
+
+template<int N_TOK, bool HAS_RES = false>
 static __device__ __forceinline__ void store_accum_bf16(
     __nv_bfloat16* __restrict__ Y_bf16, float* __restrict__ Y_f32,
     const float* __restrict__ row_scale, int M, int n_act, int k_splits,
@@ -214,7 +224,8 @@ static __device__ __forceinline__ void store_accum_bf16(
     float f0_0, float f0_1, float f0_2, float f0_3,
     float f1_0, float f1_1, float f1_2, float f1_3,
     float g0_0, float g0_1, float g0_2, float g0_3,
-    float g1_0, float g1_1, float g1_2, float g1_3
+    float g1_0, float g1_1, float g1_2, float g1_3,
+    const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     int m0 = m32 << 5;
     int r0 = m0 + group_id, r1 = r0 + 8;
@@ -227,30 +238,30 @@ static __device__ __forceinline__ void store_accum_bf16(
         float s2 = (r2 < M) ? row_scale[r2] : 0.f;
         float s3 = (r3 < M) ? row_scale[r3] : 0.f;
         if (t0 < n_act) {
-            if (r0 < M) Y_bf16[(size_t)t0 * M + r0] = __float2bfloat16(f0_0 * s0);
-            if (r1 < M) Y_bf16[(size_t)t0 * M + r1] = __float2bfloat16(f0_2 * s1);
-            if (r2 < M) Y_bf16[(size_t)t0 * M + r2] = __float2bfloat16(f1_0 * s2);
-            if (r3 < M) Y_bf16[(size_t)t0 * M + r3] = __float2bfloat16(f1_2 * s3);
+            if (r0 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t0 * M + r0, f0_0 * s0);
+            if (r1 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t0 * M + r1, f0_2 * s1);
+            if (r2 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t0 * M + r2, f1_0 * s2);
+            if (r3 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t0 * M + r3, f1_2 * s3);
         }
         if (t1 < n_act) {
-            if (r0 < M) Y_bf16[(size_t)t1 * M + r0] = __float2bfloat16(f0_1 * s0);
-            if (r1 < M) Y_bf16[(size_t)t1 * M + r1] = __float2bfloat16(f0_3 * s1);
-            if (r2 < M) Y_bf16[(size_t)t1 * M + r2] = __float2bfloat16(f1_1 * s2);
-            if (r3 < M) Y_bf16[(size_t)t1 * M + r3] = __float2bfloat16(f1_3 * s3);
+            if (r0 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t1 * M + r0, f0_1 * s0);
+            if (r1 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t1 * M + r1, f0_3 * s1);
+            if (r2 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t1 * M + r2, f1_1 * s2);
+            if (r3 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t1 * M + r3, f1_3 * s3);
         }
         if (N_TOK == 16) {
             int t2 = t0 + 8, t3 = t1 + 8;
             if (t2 < n_act) {
-                if (r0 < M) Y_bf16[(size_t)t2 * M + r0] = __float2bfloat16(g0_0 * s0);
-                if (r1 < M) Y_bf16[(size_t)t2 * M + r1] = __float2bfloat16(g0_2 * s1);
-                if (r2 < M) Y_bf16[(size_t)t2 * M + r2] = __float2bfloat16(g1_0 * s2);
-                if (r3 < M) Y_bf16[(size_t)t2 * M + r3] = __float2bfloat16(g1_2 * s3);
+                if (r0 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t2 * M + r0, g0_0 * s0);
+                if (r1 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t2 * M + r1, g0_2 * s1);
+                if (r2 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t2 * M + r2, g1_0 * s2);
+                if (r3 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t2 * M + r3, g1_2 * s3);
             }
             if (t3 < n_act) {
-                if (r0 < M) Y_bf16[(size_t)t3 * M + r0] = __float2bfloat16(g0_1 * s0);
-                if (r1 < M) Y_bf16[(size_t)t3 * M + r1] = __float2bfloat16(g0_3 * s1);
-                if (r2 < M) Y_bf16[(size_t)t3 * M + r2] = __float2bfloat16(g1_1 * s2);
-                if (r3 < M) Y_bf16[(size_t)t3 * M + r3] = __float2bfloat16(g1_3 * s3);
+                if (r0 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t3 * M + r0, g0_1 * s0);
+                if (r1 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t3 * M + r1, g0_3 * s1);
+                if (r2 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t3 * M + r2, g1_1 * s2);
+                if (r3 < M) write_bf16_opt_res<HAS_RES>(Y_bf16, residual, (size_t)t3 * M + r3, g1_3 * s3);
             }
         }
     } else {
@@ -488,7 +499,7 @@ def synthesize_rate_cuda(rate: float) -> str:
     deq_body_code = "\n".join(deq_blocks)
 
     return _CUDA_PREAMBLE + f"""
-template<int N_TOK>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void water_dense_{tag}_impl(
     const uint32_t* __restrict__ W_packed,
     const uint32_t* __restrict__ cb_u32,
@@ -496,7 +507,8 @@ __device__ __forceinline__ void water_dense_{tag}_impl(
     float* __restrict__ Y_f32,
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits
+    int M, int K, int n_act, int k_splits,
+    const __nv_bfloat16* __restrict__ residual = nullptr
 ) {{
     __shared__ half s_X[2][N_TOK][136];
 {smem_lut_decl}
@@ -569,9 +581,9 @@ __device__ __forceinline__ void water_dense_{tag}_impl(
     }}
 
     if (valid_warp) {{
-        store_accum_bf16<N_TOK>(Y_bf16, Y_f32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_bf16<N_TOK, HAS_RES>(Y_bf16, Y_f32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }}
 }}
 
@@ -579,14 +591,28 @@ extern "C" __global__ void water_dense_{tag}_bf16_n8(
     const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
     const float* rs, int M, int K, int n_act, int ks
 ) {{
-    water_dense_{tag}_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
+    water_dense_{tag}_impl<8, false>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, nullptr);
 }}
 
 extern "C" __global__ void water_dense_{tag}_bf16_n16(
     const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
     const float* rs, int M, int K, int n_act, int ks
 ) {{
-    water_dense_{tag}_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
+    water_dense_{tag}_impl<16, false>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, nullptr);
+}}
+
+extern "C" __global__ void water_dense_{tag}_bf16_n8_res(
+    const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
+    const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res
+) {{
+    water_dense_{tag}_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
+}}
+
+extern "C" __global__ void water_dense_{tag}_bf16_n16_res(
+    const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
+    const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res
+) {{
+    water_dense_{tag}_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }}
 
 extern "C" __global__ void water_dequant_{tag}_fp16(
