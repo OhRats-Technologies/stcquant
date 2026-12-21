@@ -149,7 +149,7 @@ def pack_scalar_rht_pairs(W_lanes: torch.Tensor, bits_per_weight: int) -> Tuple[
     q0 = q[..., 0] & mask_b
     q1 = q[..., 1] & mask_b
     pairs = q0 | (q1 << b)  # (..., 32, 32), each 2*b bits
-    return pack_symbols_u32(pairs, 2 * b), step
+    return pack_symbols_u32(pairs, 2 * b), step * float(1 << (b - 1))
 
 
 # ---------------------------------------------------------------------------
@@ -291,9 +291,10 @@ static __device__ __forceinline__ uint32_t funnel_extract(uint32_t lo, uint32_t 
 template<int B_WEIGHT>
 static __device__ __forceinline__ uint32_t unpack_scalar_pair_h2(uint32_t pair) {
     constexpr int SHIFT = 32 - B_WEIGHT;
+    constexpr float INV_SCALE = 1.0f / (float)(1 << (B_WEIGHT - 1));
     int q0 = (int)(pair << SHIFT) >> SHIFT;
     int q1 = (int)((pair >> B_WEIGHT) << SHIFT) >> SHIFT;
-    __half2 h2 = __halves2half2(__int2half_rn(q0), __int2half_rn(q1));
+    __half2 h2 = __hmul2(__halves2half2(__int2half_rn(q0), __int2half_rn(q1)), __float2half2_rn(INV_SCALE));
     return *reinterpret_cast<const uint32_t*>(&h2);
 }
 """

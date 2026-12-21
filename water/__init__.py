@@ -8,6 +8,8 @@ from water.rd_math import (
     interp_operating_point_mse,
     kkt_moe_dense_rate_gap,
     mse_to_snr_db,
+    pinsker_top1_lower_bound,
+    predict_decode_tok_s,
     shannon_gap_db,
     weighted_shannon_gap_db,
 )
@@ -20,6 +22,8 @@ __all__ = [
     "interp_operating_point_mse",
     "kkt_moe_dense_rate_gap",
     "mse_to_snr_db",
+    "pinsker_top1_lower_bound",
+    "predict_decode_tok_s",
     "shannon_gap_db",
     "weighted_shannon_gap_db",
 ]

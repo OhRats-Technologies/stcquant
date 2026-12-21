@@ -999,18 +999,28 @@ class Trellis2DLinear(nn.Module):
         self.blocks = n_m_blks * ks
 
         fns = _get_cuda_fns()
-        key_r = {2.0: "r2", 2.5: "r25", 3.0: "r3", 3.5: "r35", 4.0: "r4"}[self.rate]
-        if self.mode == 4:
-            self._fn8 = fns[f"trellis2d_{key_r}_bf16_n8"]
-            self._fn16 = fns[f"trellis2d_{key_r}_bf16_n16"]
-            self._fn_post_mod = fns["row_scale_to_bf16"]
+        legacy_map = {2.0: "r2", 2.5: "r25", 3.0: "r3", 3.5: "r35", 4.0: "r4"}
+        if self.rate in legacy_map:
+            key_r = legacy_map[self.rate]
+            if self.mode == 4:
+                self._fn8 = fns[f"trellis2d_{key_r}_bf16_n8"]
+                self._fn16 = fns[f"trellis2d_{key_r}_bf16_n16"]
+                self._fn_post_mod = fns["row_scale_to_bf16"]
+            else:
+                self._fn8 = fns[f"trellis2d_{key_r}_n8"]
+                self._fn16 = fns[f"trellis2d_{key_r}_n16"]
+                self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"]
+            self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
+            self._fn_deq_i8 = fns[f"trellis2d_dequant_{key_r}_i8"]
         else:
-            self._fn8 = fns[f"trellis2d_{key_r}_n8"]
-            self._fn16 = fns[f"trellis2d_{key_r}_n16"]
-            self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"]
+            from water.codegen import CODEC_SPECS, get_synthesized_fn
+            tag = CODEC_SPECS[self.rate].tag
+            self._fn8 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n8", device=device)
+            self._fn16 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n16", device=device)
+            self._fn_post_mod = fns["row_scale_to_bf16"] if self.mode == 4 else fns["rht_post_gemm_mode3_bf16"]
+            self._fn_deq = None
+            self._fn_deq_i8 = None
         self._fn_pre = fns["rht_pre_gemm_bf16"]
-        self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
-        self._fn_deq_i8 = fns[f"trellis2d_dequant_{key_r}_i8"]
         self._fn_x_i8 = fns["fp16_to_i8_row_quant"]
         self._fn_i32_bf16 = fns["i32_dequant_to_bf16"]
         self._fn_i32_silu = fns["i32_dequant_silu_mul_bf16"]
@@ -1222,7 +1232,7 @@ class Trellis2DLinear(nn.Module):
         if self._use_fused_rht and x2.dtype == torch.bfloat16:
             x2c = x2 if x2.is_contiguous() else x2.contiguous()
             B = x2c.shape[0]
-            if self.mode == 4 and B >= 32 and self.bias is None:
+            if self.mode == 4 and B >= 32 and self.bias is None and self._fn_deq is not None:
                 # High-throughput prefill path: 1-pass RHT_pre + 1-pass dequant to FP16 + cuBLAS Tensor Core GEMM
                 need_xp = B * self.K_pad
                 key = str(self.dev)

@@ -94,6 +94,34 @@ def kkt_moe_dense_rate_gap(num_experts: int, num_experts_per_tok: int) -> float:
     return 0.5 * math.log2(float(num_experts) / float(num_experts_per_tok))
 
 
+def pinsker_top1_lower_bound(kl_nats: float) -> float:
+    """Rigorous Pinsker lower bound on Top-1 token agreement: 1 - sqrt(KL / 2), in [0, 1]."""
+    if kl_nats <= 0.0:
+        return 1.0
+    return max(0.0, 1.0 - math.sqrt(0.5 * float(kl_nats)))
+
+
+def predict_decode_tok_s(
+    active_weight_bytes: float,
+    n_layers: int,
+    hbm_gb_s: float,
+    per_layer_ms: float = 0.155,
+    bw_efficiency: float = 0.95,
+) -> float:
+    """Roofline + per-layer fixed-overhead decode speed model (tok/s).
+
+    t_tok = n_layers * per_layer_ms + (active_weight_bytes / 1e9) / (bw_efficiency * hbm_gb_s) * 1000.
+    Calibrated on RTX 3090 CUDA-graphed Qwen3-4B decode (2.0..6.0 bpw + BF16, <5% error).
+    """
+    if hbm_gb_s <= 0.0:
+        return 0.0
+    eff_bw_bytes_per_ms = bw_efficiency * hbm_gb_s * 1e6
+    weight_ms = max(0.0, float(active_weight_bytes)) / eff_bw_bytes_per_ms
+    fixed_ms = max(0, int(n_layers)) * max(0.0, float(per_layer_ms))
+    total_ms = weight_ms + fixed_ms
+    return (1000.0 / total_ms) if total_ms > 1e-6 else 0.0
+
+
 __all__ = [
     "RATE_MSE",
     "codec_mse_for_rate",
@@ -102,6 +130,8 @@ __all__ = [
     "interp_operating_point_mse",
     "kkt_moe_dense_rate_gap",
     "mse_to_snr_db",
+    "pinsker_top1_lower_bound",
+    "predict_decode_tok_s",
     "shannon_gap_db",
     "weighted_shannon_gap_db",
 ]

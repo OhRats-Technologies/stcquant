@@ -401,7 +401,11 @@ def main():
     for meta in ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "encoding_qwen4.py", "processing_qwen4.py", "processor_config.json", "preprocessor_config.json"):
         src = os.path.join(args.model_dir, meta)
         if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(args.out_dir, meta))
+            dst = os.path.join(args.out_dir, meta)
+            if os.path.exists(dst):
+                os.chmod(dst, 0o644)
+                os.remove(dst)
+            shutil.copy2(src, dst)
 
     manifest["total_bytes"] = total_written_bytes
     _atomic_json_dump(manifest, os.path.join(args.out_dir, "trellis2d_manifest.json"))
