@@ -154,6 +154,29 @@ class WaterEngine:
         self._img_cache_max_bytes: int = 256 * 1024 * 1024
 
         t0 = time.time()
+        manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
+        if os.path.isfile(manifest_path) and os.path.isfile(os.path.join(model_dir, "params.json")):
+            import json as _json
+            with open(manifest_path, "r", encoding="utf-8") as _mf:
+                _mfmt = _json.load(_mf).get("format", "")
+            if _mfmt == "water_trellis2d_mistral_mxfp4":
+                from water.nemochonk_runner import NemoChonkRunner
+                nc = NemoChonkRunner(model_dir, max_seq_len=min(max_seq_len, 2048), device=device, cpu_embed=True)
+                self.tokenizer = nc.tokenizer
+                self.model_type = "nemochonk"
+                self.eos_ids = {nc.tokenizer.eos_token_id}
+                self.generic_runner = nc
+                self.target = None
+                self._is_muse = False
+                self.q4_runner = None
+                self.drafter = None
+                self.kv = None
+                nc.capture_decode_graph()
+                print(
+                    f"[engine] NemoChonkRunner ready (backend={nc.decode_backend}) in {time.time() - t0:.2f}s",
+                    flush=True,
+                )
+                return
         try:
             self.tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
         except (ImportError, OSError):
@@ -760,6 +783,8 @@ class WaterEngine:
             if cancel_event is not None and cancel_event.is_set():
                 return
             if self.generic_runner is not None:
+                if hasattr(self.generic_runner, "reset_state"):
+                    self.generic_runner.reset_state()
                 t_start = time.perf_counter()
                 gen_tokens: List[int] = []
                 # Prefill prompt via generic_runner.decode_step so static KV cache is populated
