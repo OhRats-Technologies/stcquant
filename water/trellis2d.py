@@ -1990,7 +1990,7 @@ def pack_moe_trellis2d(
     chunk_experts: int = 32,
 ) -> Dict[str, torch.Tensor]:
     """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate Trellis2D / Scalar RHT (1.5..8.0 bpw)."""
-    from water.codegen import CODEC_SPECS, pack_scalar_rht_pairs
+    from water.codegen import CODEC_SPECS, pack_scalar_rht_pairs, pack_symbols_u32
 
     assert rate in CODEC_SPECS and CODEC_SPECS[rate].codec in ("trellis2d", "scalar_rht"), f"Unsupported MoE rate {rate}"
     assert W_3d.ndim == 3
@@ -2029,7 +2029,7 @@ def pack_moe_trellis2d(
         else:
             branches, _ = viterbi_encode_2d(W_lanes.reshape(-1, 32, 2), cb, n_s, n_br)
             branches = branches.view(ec * n_m32, n_k128, 2, 32, 32)
-            packed = _pack_branches_to_u32(branches, rate)
+            packed = pack_symbols_u32(branches, u32_per_lane)
         packed = packed.view(ec, n_m32, n_k128, 2, u32_per_lane, 32)
         W_packed_chunks.append(packed.cpu())
         row_inv_chunks.append(row_rms.cpu())

@@ -699,7 +699,7 @@ def main():
                     "draft_dir": muse_df if os.path.isdir(muse_df) else None,
                     "max_seq_len": max_seq_len,
                 }
-            q4_dir = "/home/fer/water_qwen4_out/qwen4-trellis-14g-m4"
+            q4_dir = "/models/Qwen4-35B-A3B-Water-m3.0d4.0"
             q4_df = "/home/fer/water_qwen4_out/dflash2-qwen4-trellis3-m4"
             if os.path.isdir(q4_dir):
                 registry["qwen4-35b-a3b"] = {

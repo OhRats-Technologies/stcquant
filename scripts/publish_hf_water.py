@@ -223,6 +223,40 @@ UNIFIED_REPOS: List[Dict[str, Any]] = [
             },
         ],
     },
+    {
+        "repo_id": "OhRats/Qwen4-35B-A3B-Water",
+        "base_model": "Qwen/Qwen4-35B-A3B",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/qwen4_35b_a3b_calibration.json"),
+        "default_quant": "m3.0d4.0",
+        "description": (
+            "Water Trellis2D quantizations of `Qwen/Qwen4-35B-A3B` (65.3 GiB BF16 text trunk; "
+            "sparse PLE n-gram table loaded on demand from the base model) with 4.0 bpw dense "
+            "projections and 1.5 to 4.0 bpw routed MoE experts (mode 4 fast decode). Quality and "
+            "decode throughput are measured on an RTX 3090 across {n_tok:,} held-out WikiText-2 tokens."
+        ),
+        "variants": [
+            {
+                "quant": "m1.5d4.0",
+                "local_dir": "/home/fer/water_cal_out/qwen4_35b_a3b/m1.5d4.0",
+                "pack_name": "m1.5d4.0",
+            },
+            {
+                "quant": "m2.0d4.0",
+                "local_dir": "/home/fer/water_cal_out/qwen4_35b_a3b/m2.0d4.0",
+                "pack_name": "m2.0d4.0",
+            },
+            {
+                "quant": "m3.0d4.0",
+                "local_dir": "/models/Qwen4-35B-A3B-Water-m3.0d4.0",
+                "pack_name": "m3.0d4.0",
+            },
+            {
+                "quant": "m4.0d4.0",
+                "local_dir": "/home/fer/water_cal_out/qwen4_35b_a3b/m4.0d4.0",
+                "pack_name": "m4.0d4.0",
+            },
+        ],
+    },
 ]
 
 # OhRats dark palette
@@ -405,6 +439,11 @@ def build_model_card(repo_cfg: Dict[str, Any]) -> str:
     table = "\n".join(rows)
 
     bf16_clause = f" from {float(source_gib):.1f} GiB BF16" if source_gib is not None else ""
+    intro = repo_cfg["description"].format(n_tok=n_tok) if repo_cfg.get("description") else (
+        f"Fisher-calibrated Water Trellis2D quantizations of `{base_model}`{bf16_clause}, "
+        f"allocated with a single Lagrangian multiplier per checkpoint. Quality and decode "
+        f"throughput are measured on an RTX 3090 across {n_tok:,} held-out WikiText-2 tokens."
+    )
     dflash_line = ""
     if dflash_notes:
         dflash_line = f"\nWith DFlash-2 speculative decoding on RTX 3090: {', '.join(dflash_notes)}.\n"
@@ -420,7 +459,7 @@ library_name: water
 
 # {repo_id}
 
-Fisher-calibrated Water Trellis2D quantizations of `{base_model}`{bf16_clause}, allocated with a single Lagrangian multiplier per checkpoint. Quality and decode throughput are measured on an RTX 3090 across {n_tok:,} held-out WikiText-2 tokens.
+{intro}
 
 ![Pareto Frontier](pareto.png)
 
@@ -515,7 +554,9 @@ def main() -> None:
             raise SystemExit(1)
         for repo_cfg in UNIFIED_REPOS:
             for var in repo_cfg["variants"]:
-                old_repo = var["old_repo"]
+                old_repo = var.get("old_repo")
+                if not old_repo:
+                    continue
                 if args.dry_run:
                     print(f"[dry-run] Would delete legacy repo {old_repo}")
                 else:
