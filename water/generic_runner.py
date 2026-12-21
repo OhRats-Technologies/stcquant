@@ -155,6 +155,7 @@ class GenericWaterRunner:
         self._flat_cfg: Optional[Dict[str, Any]] = None
         self._flat_fused: bool = False
         self._q35_decoder: Any = None
+        self._lfm3_decoder: Any = None
         self._k_caches: List[torch.Tensor] = []
         self._v_caches: List[torch.Tensor] = []
         self._cos_table: Optional[torch.Tensor] = None
@@ -313,6 +314,8 @@ class GenericWaterRunner:
             vc.zero_()
         if self._q35_decoder is not None:
             self._q35_decoder.reset_cache()
+        if self._lfm3_decoder is not None:
+            self._lfm3_decoder.reset_cache()
         if self._static_cache is not None:
             self._static_cache.reset()
 
@@ -500,6 +503,8 @@ class GenericWaterRunner:
         ids = input_ids.to(self.device)
         if self._q35_decoder is not None and ids.shape[1] <= self.max_seq_len:
             return self._q35_decoder.forward_logits(ids)
+        if self._lfm3_decoder is not None and ids.shape[1] <= self.max_seq_len:
+            return self._lfm3_decoder.forward_logits(ids)
         if self._flat_fused and self._flat_cfg is not None and ids.shape[1] <= self.max_seq_len:
             return self._flat_prefill_logits(ids)
         out = self.model(input_ids=ids, use_cache=False)
@@ -574,6 +579,28 @@ class GenericWaterRunner:
                 self._q35_decoder = None
                 self._graph = None
 
+            try:
+                from water.lfm3_runner import Lfm3FastDecoder, can_use_lfm3_fast
+                if can_use_lfm3_fast(self.model, self.text_cfg):
+                    dec = Lfm3FastDecoder(
+                        self.model,
+                        self.text_cfg,
+                        max_seq_len=self.max_seq_len,
+                        device=self.device,
+                        dtype=self.dtype,
+                    )
+                    self._lfm3_decoder = dec
+                    if self._try_capture_graph(lambda: dec.step(self._tok_buf, self._pos0_i32, self._q_pos_i32)):
+                        dec.drop_originals()
+                        self.decode_backend = "lfm3_fused_flash_decode_graph"
+                        return self.decode_backend
+            except Exception as exc:
+                print(f"[generic_runner] lfm3_fast fallback to static_cache_graph: {exc}", flush=True)
+                if self._lfm3_decoder is not None:
+                    self._lfm3_decoder.clear_fused()
+                self._lfm3_decoder = None
+                self._graph = None
+
         try:
             if self._try_capture_graph(self._static_cache_step):
                 self.decode_backend = "static_cache_graph"
@@ -609,7 +636,7 @@ class GenericWaterRunner:
         self._pos_buf.fill_(pos)
         self._pos_buf_2d.fill_(pos)
         self._pos0_i32.fill_(pos)
-        self._q_pos_i32.fill_(0)
+        self._q_pos_i32.fill_(pos if self._lfm3_decoder is not None else 0)
         if self._graph is not None:
             self._graph.replay()
             return self._logits_buf  # type: ignore[return-value]
@@ -636,6 +663,8 @@ class GenericWaterRunner:
             self._pos_buf.fill_(i)
             self._pos_buf_2d.fill_(i)
             self._pos0_i32.fill_(i)
+            if self._lfm3_decoder is not None:
+                self._q_pos_i32.fill_(i)
             if self._graph is not None:
                 self._graph.replay()
             elif self._compiled_step is not None:

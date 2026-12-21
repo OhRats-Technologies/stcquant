@@ -274,6 +274,7 @@ python -m water.serving.http_api --model-dir /path/to/{target['repo_id'].split('
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--readme-only", action="store_true", help="Upload only README.md to existing HF repos")
     ap.add_argument("--only", nargs="*", default=None)
     args = ap.parse_args()
 
@@ -293,7 +294,20 @@ def main() -> None:
         readme_path.write_text(readme, encoding="utf-8")
 
         if args.dry_run:
-            print(f"[dry-run] Would upload {local_dir} -> https://huggingface.co/{target['repo_id']}")
+            mode = "README.md" if args.readme_only else "folder"
+            print(f"[dry-run] Would upload ({mode}) {local_dir} -> https://huggingface.co/{target['repo_id']}")
+            continue
+
+        if args.readme_only:
+            print(f"[upload-readme] Updating README.md on https://huggingface.co/{target['repo_id']}...")
+            api.upload_file(
+                path_or_fileobj=str(readme_path),
+                path_in_repo="README.md",
+                repo_id=target["repo_id"],
+                repo_type="model",
+                commit_message=f"Update model card decode speed ({target['pack_name']})",
+            )
+            print(f"[done] https://huggingface.co/{target['repo_id']}")
             continue
 
         print(f"[upload] Creating/updating https://huggingface.co/{target['repo_id']} from {local_dir}...")
