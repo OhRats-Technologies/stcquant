@@ -141,7 +141,7 @@ class NemoChonkRunner:
     def __init__(
         self,
         model_dir: str,
-        max_seq_len: int = 2048,
+        max_seq_len: int = 0,
         device: str | torch.device = "cuda",
         cpu_embed: bool = True,
         verbose: bool = True,
@@ -149,13 +149,20 @@ class NemoChonkRunner:
         t0 = time.time()
         self.model_dir = model_dir
         self.dev = torch.device(device)
-        self.max_seq_len = int(max_seq_len)
         self.cpu_embed = bool(cpu_embed)
-        if self.max_seq_len > 2048:
-            raise ValueError("NemoChonkRunner currently supports exact DSA up to max_seq_len=2048.")
 
         self.cfg = NemoChonkConfig.from_params(os.path.join(model_dir, "params.json"))
         self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
+        native_max = int(self.cfg.max_position_embeddings)
+        if max_seq_len and int(max_seq_len) > 0:
+            self.max_seq_len = min(int(max_seq_len), native_max)
+        else:
+            # Derive exact KV capacity from params.json (8 DSA layers * n_kv_heads * head_dim * 2 * 2B)
+            # leaving headroom on live GPU after 19.22 GiB resident weights.
+            _free_b, total_b = torch.cuda.mem_get_info(self.dev)
+            kv_budget_b = max(16 * 1024 * 1024, int(total_b) - int(20.8 * (1024 ** 3)))
+            bytes_per_tok = max(1, 8 * self.cfg.n_kv_heads * self.cfg.head_dim * 2 * 2)
+            self.max_seq_len = min(native_max, max(2048, (kv_budget_b // bytes_per_tok // 1024) * 1024))
         with open(os.path.join(model_dir, "trellis2d_manifest.json"), "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
