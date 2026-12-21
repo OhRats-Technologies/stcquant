@@ -186,7 +186,7 @@ html[data-sidebar="closed"] .site-shell {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 46px 0 18px;
+  padding: 0 58px 0 18px;
   overflow: hidden;
   color: var(--or-text);
   background: var(--or-bg);
@@ -203,10 +203,10 @@ html[data-sidebar="closed"] .site-shell {
 }
 .site-brand strong {
   font-family: var(--or-font-mono);
-  font-size: 22px;
+  font-size: 28px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -475,10 +475,10 @@ html[data-sidebar="closed"] .site-shell {
 .sidebar-toggle {
   position: absolute;
   z-index: 12;
-  top: 9px;
-  left: 240px;
-  width: 30px;
-  height: 30px;
+  top: 6px;
+  left: 228px;
+  width: 42px;
+  height: 42px;
   display: grid;
   place-items: center;
   border: 0;
@@ -492,15 +492,15 @@ html[data-sidebar="closed"] .site-shell {
   &:hover {
     color: var(--or-accent);
     background:
-      linear-gradient(var(--or-accent), var(--or-accent)) 0 0 / 7px 1px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 0 0 / 1px 7px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 100% 0 / 7px 1px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 100% 0 / 1px 7px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 0 100% / 7px 1px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 0 100% / 1px 7px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 100% 100% / 7px 1px no-repeat,
-      linear-gradient(var(--or-accent), var(--or-accent)) 100% 100% / 1px 7px no-repeat,
-      color-mix(in srgb, var(--or-accent) 4%, transparent);
+      linear-gradient(var(--or-accent), var(--or-accent)) 0 0 / 10px 1.5px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 0 0 / 1.5px 10px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 100% 0 / 10px 1.5px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 100% 0 / 1.5px 10px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 0 100% / 10px 1.5px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 0 100% / 1.5px 10px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 100% 100% / 10px 1.5px no-repeat,
+      linear-gradient(var(--or-accent), var(--or-accent)) 100% 100% / 1.5px 10px no-repeat,
+      color-mix(in srgb, var(--or-accent) 5%, transparent);
   }
   &:focus-visible {
     outline: none;
@@ -508,13 +508,13 @@ html[data-sidebar="closed"] .site-shell {
   }
 }
 .sidebar-chevron {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   display: block;
   transition: transform var(--sidebar-ease);
 }
 html[data-sidebar="closed"] .sidebar-toggle {
-  left: calc((var(--nav-h) + 36px - 30px) / 2);
+  left: calc((var(--nav-h) + 36px - 42px) / 2);
   cursor: e-resize;
 }
 html[data-sidebar="closed"] .sidebar-chevron {
