@@ -7,6 +7,13 @@ description: End-to-end checklist for onboarding any new LLM or multimodal archi
 
 Use this procedure whenever adding a new model family (including unseen architectures) so that byte accounting, KLD/Top-1 predictions, fused decode speed, server VRAM estimates, and Hugging Face releases are all accurate and provably calibrated.
 
+## Architecture & Code Quality Principles
+
+Keep the codebase decoupled, composable, and fast:
+- **Pure functional math core:** All rate-distortion, SNR, Shannon gap, Everett gain, KKT gap, Pinsker bound, decode roofline, and KV sizing formulas live as stateless, side-effect-free functions in `water/rd_math.py`, `water/kv_math.py`, and `water/size_math.py` (re-exported cleanly from `water/__init__.py`). Never duplicate or inline formulas in runners, servers, or scripts.
+- **Composition over copy-paste runners:** Compose new model runtimes from shared CUDA-Graph-safe primitives in `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`, `precompute_rope_tables`, `allocate_kv_caches`, `verify_decode_parity`), `water/model_loader.py`, and `Trellis2DLinear` (`forward_from_rmsnorm`, `residual=`, `forward_silu_mul_fused`).
+- **Thin, modular files:** Keep each model adapter and kernel module focused and under ~500 lines; isolate architecture-specific kernels (e.g., GDN, GDP, short-conv) from generic graph capture, loading, and HTTP serving.
+
 ## Stage 1: Structural Scout & Preflight Audit (Zero GPU)
 
 1. **Inspect config and headers:**
