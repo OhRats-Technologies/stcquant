@@ -3,12 +3,12 @@
   "bf16_dir": "/home/fer/models/LFM3-Omni-2B",
   "runner": "generic",
   "decode_mode": "static_cache_graph",
-  "source_gib": 3.267,
+  "source_gib": 2.7319,
   "n_eval_tokens": 4088,
   "bf16": {
     "ppl": 51.2343,
-    "tok_s": 140.36,
-    "ms_per_tok": 7.125
+    "tok_s": 139.25,
+    "ms_per_tok": 7.181
   },
   "packs": [
     {
@@ -136,6 +136,78 @@
       "meas_tok_s": 163.0,
       "speedup_vs_bf16": 1.16,
       "ms_per_tok": 6.133,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "lfm3-omni-2b-everett-5.0b",
+      "avg_dense_bpw": 4.997,
+      "disk_gib": 2.1609,
+      "rate_counts": {
+        "3.0": 2,
+        "3.5": 11,
+        "4.0": 35,
+        "5.0": 17,
+        "6.0": 48,
+        "8.0": 29
+      },
+      "pred_kl_nats": 0.0477,
+      "meas_kl_nats": 0.04392,
+      "kl_ratio_meas_over_pred": 0.921,
+      "ppl": 54.6951,
+      "top1_pct": 90.17,
+      "top5_pct": 99.78,
+      "pinsker_top1_lb_pct": 85.18,
+      "pred_tok_s": 170.0,
+      "meas_tok_s": 155.1,
+      "speedup_vs_bf16": 1.11,
+      "ms_per_tok": 6.447,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "lfm3-omni-2b-everett-6.0b",
+      "avg_dense_bpw": 6.0,
+      "disk_gib": 2.332,
+      "rate_counts": {
+        "4.0": 19,
+        "5.0": 10,
+        "6.0": 58,
+        "8.0": 55
+      },
+      "pred_kl_nats": 0.01703,
+      "meas_kl_nats": 0.01607,
+      "kl_ratio_meas_over_pred": 0.943,
+      "ppl": 52.0345,
+      "top1_pct": 94.06,
+      "top5_pct": 100.0,
+      "pinsker_top1_lb_pct": 91.04,
+      "pred_tok_s": 163.7,
+      "meas_tok_s": 149.6,
+      "speedup_vs_bf16": 1.07,
+      "ms_per_tok": 6.683,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "lfm3-omni-2b-everett-8.0b",
+      "avg_dense_bpw": 7.997,
+      "disk_gib": 2.6727,
+      "rate_counts": {
+        "6.0": 16,
+        "8.0": 108
+      },
+      "pred_kl_nats": 0.00247,
+      "meas_kl_nats": 0.0034,
+      "kl_ratio_meas_over_pred": 1.374,
+      "ppl": 51.4773,
+      "top1_pct": 96.7,
+      "top5_pct": 100.0,
+      "pinsker_top1_lb_pct": 95.88,
+      "pred_tok_s": 152.6,
+      "meas_tok_s": 146.2,
+      "speedup_vs_bf16": 1.05,
+      "ms_per_tok": 6.842,
       "decode_backend": "static_cache_graph",
       "has_nan_or_inf": false
     }
