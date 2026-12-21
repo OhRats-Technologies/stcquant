@@ -234,7 +234,13 @@ def get_bp1_kernel(s_init: int = BP1_S_INIT):
 
 
 @torch.no_grad()
-def _encode_single_stage(Wr: torch.Tensor, stage_bits: int, D_c: int, balanced: bool = True):
+def _encode_single_stage(
+    Wr: torch.Tensor,
+    stage_bits: int,
+    D_c: int,
+    balanced: bool = True,
+    return_code: bool = False,
+):
     """Run one one- or two-bit zero-carry chunked stage on rotated rows Wr (N, K)."""
     import triton
 
@@ -265,7 +271,179 @@ def _encode_single_stage(Wr: torch.Tensor, stage_bits: int, D_c: int, balanced: 
     k[(triton.cdiv(Nc, bn),)](ZT, y0t, lvt, code, yo, bp, zu, uu, Nc, NS, D_c, BLOCK_N=bn, num_warps=2)
     U = lvt[yo[:, :Nc].t().long()].reshape(N, K)
     sc = (Wr * U).sum(dim=1) / U.pow(2).sum(dim=1).clamp_min(1e-12)
-    return sc.to(torch.float16).float(), U
+    sc16 = sc.to(torch.float16).float()
+    if return_code:
+        codes = code[:, :Nc].t().reshape(N, C_chunks, D_c).to(torch.uint8)
+        return sc16, U, codes
+    return sc16, U
+
+
+def pack_stage_codes(codes: torch.Tensor, stage_bits: int) -> torch.Tensor:
+    """Pack (N, C, D_c) uint8 code values (LSB-first) into row-major uint8 bytes."""
+    N, C, D_c = codes.shape
+    flat = codes.reshape(N, C * D_c)
+    if stage_bits == 2:
+        assert flat.shape[1] % 4 == 0
+        g = flat.reshape(N, -1, 4).to(torch.int32)
+        out = (g[:, :, 0] | (g[:, :, 1] << 2) | (g[:, :, 2] << 4) | (g[:, :, 3] << 6)).to(torch.uint8)
+        return out.contiguous()
+    if stage_bits == 1:
+        assert flat.shape[1] % 8 == 0
+        g = flat.reshape(N, -1, 8).to(torch.int32)
+        out = g[:, :, 0].clone()
+        for i in range(1, 8):
+            out = out | (g[:, :, i] << i)
+        return out.to(torch.uint8).contiguous()
+    raise ValueError(f"Unsupported stage_bits={stage_bits}")
+
+
+def unpack_stage_codes(packed: torch.Tensor, stage_bits: int, T: int) -> torch.Tensor:
+    """Inverse of pack_stage_codes: return (N, T) uint8 codes."""
+    N, BYTES = packed.shape
+    t = torch.arange(T, device=packed.device)
+    if stage_bits == 2:
+        b = packed[:, t // 4].to(torch.int32)
+        return ((b >> ((t % 4) * 2).to(torch.int32)[None, :]) & 3).to(torch.uint8)
+    if stage_bits == 1:
+        b = packed[:, t // 8].to(torch.int32)
+        return ((b >> (t % 8).to(torch.int32)[None, :]) & 1).to(torch.uint8)
+    raise ValueError(f"Unsupported stage_bits={stage_bits}")
+
+
+_DECODE_KERN_CACHE: Dict[Tuple[int, int], Tuple] = {}
+
+
+def get_decode_kernel(stage_bits: int, s_init: int):
+    key = ("dec", stage_bits, s_init)
+    if key in _DECODE_KERN_CACHE:
+        return _DECODE_KERN_CACHE[key]
+    nu = 6
+    if stage_bits == 2:
+        _, _, y0t, lvt = get_bp2_kernel(s_init)
+        shift_base, byte_span, mask = 2, 4, 3
+    elif stage_bits == 1:
+        _, _, y0t, lvt = get_bp1_kernel(s_init)
+        shift_base, byte_span, mask = 1, 8, 1
+    else:
+        raise ValueError(f"Unsupported stage_bits={stage_bits}")
+    ln = [
+        "import triton",
+        "import triton.language as tl",
+        "",
+        "@triton.jit",
+        f"def bp{stage_bits}_decode_kernel(PACKED, Y0T, LVT, OUT, N, BYTES, T, BLOCK_N: tl.constexpr):",
+        "    row = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)",
+        "    rm = row < N",
+        f"    st = tl.full([BLOCK_N], {int(s_init)}, tl.int32)",
+        "    for t in range(0, T):",
+        f"        byte = tl.load(PACKED + row * BYTES + (t // {byte_span}), mask=rm, other=0)",
+        f"        c = (byte.to(tl.int32) >> ((t % {byte_span}) * {shift_base})) & {mask}",
+        "        b = c & 1",
+        "        ti = (st << 1) | b",
+        "        y0 = tl.load(Y0T + ti).to(tl.int32)",
+    ]
+    if stage_bits == 2:
+        ln.append("        y = y0 ^ ((c >> 1) & 1)")
+    else:
+        ln.append("        y = y0")
+    ln += [
+        "        lv = tl.load(LVT + y)",
+        "        tl.store(OUT + t * N + row, lv, mask=rm)",
+        "        st = ((st & 31) << 1) | b",
+    ]
+    tag = f"bp{stage_bits}_decode_si{s_init}"
+    mod = _load_generated_triton_module(tag, f"{tag}.py", "\n".join(ln) + "\n")
+    res = (mod.__dict__[f"bp{stage_bits}_decode_kernel"], y0t, lvt)
+    _DECODE_KERN_CACHE[key] = res
+    return res
+
+
+@torch.no_grad()
+def decode_stage_codes(packed: torch.Tensor, stage_bits: int, T: int) -> torch.Tensor:
+    s_init = BP2_S_INIT if stage_bits == 2 else BP1_S_INIT
+    kern, y0t, lvt = get_decode_kernel(stage_bits, s_init)
+    import triton
+    N, BYTES = packed.shape
+    out_t = torch.empty((T, N), dtype=torch.float32, device=packed.device)
+    bn = 64
+    kern[(triton.cdiv(N, bn),)](packed, y0t, lvt, out_t, N, BYTES, T, BLOCK_N=bn, num_warps=2)
+    return out_t.t().contiguous()
+
+
+@torch.no_grad()
+def encode_packed_bitplane(
+    W: torch.Tensor,
+    rate_bits: int,
+    b_rht: int = 128,
+    D_c: int = 128,
+    balanced: bool = True,
+    alt_row_sign: bool = True,
+    rht_fwd_fn=None,
+    rht_inv_fn=None,
+) -> Tuple[List[torch.Tensor], List[torch.Tensor]]:
+    """Encode rows with the fresh-RHT bit-plane trellis and return packed stage bytes + FP16 scales per row."""
+    fwd = rht_fwd_fn or rht_fwd
+    inv = rht_inv_fn or rht_inv
+    N, K = W.shape
+    assert K == D_c, "packed codec currently requires D_c == K"
+    plan = stage_plan_for_rate(rate_bits)
+    wf = W.float()
+    row_sign = None
+    if alt_row_sign and N >= 2:
+        row_sign = torch.where((torch.arange(N, device=wf.device) & 1) == 0, 1.0, -1.0)[:, None]
+        wf = wf * row_sign
+    if not plan:
+        return [], []
+    S = len(plan)
+    packed_list: List[torch.Tensor] = []
+    V_list: List[torch.Tensor] = []
+    sc_list: List[torch.Tensor] = []
+    res = wf
+    for s_idx, st_bits in enumerate(plan, start=1):
+        seed_offset = 100003 * s_idx
+        Wr = fwd(res, b_rht, seed_offset)
+        sc, U, codes = _encode_single_stage(Wr, st_bits, D_c, balanced=balanced, return_code=True)
+        packed_list.append(pack_stage_codes(codes, st_bits))
+        v = inv(U, b_rht, seed_offset)
+        V_list.append(v)
+        sc_list.append(sc)
+        res = res - sc[:, None] * v
+    if S == 1:
+        alphas = [sc_list[0].to(torch.float16)]
+    else:
+        V_stack = torch.stack(V_list, dim=1)
+        G = torch.bmm(V_stack, V_stack.transpose(1, 2))
+        G = G + 1e-12 * torch.eye(S, device=wf.device, dtype=torch.float32)[None, :, :]
+        rhs = torch.bmm(V_stack, wf[:, :, None])
+        alpha = torch.linalg.solve(G, rhs).squeeze(-1).to(torch.float16)
+        alphas = [alpha[:, j].contiguous() for j in range(S)]
+    return packed_list, alphas
+
+
+@torch.no_grad()
+def decode_packed_bitplane(
+    packed_list: List[torch.Tensor],
+    alphas: List[torch.Tensor],
+    rate_bits: int,
+    b_rht: int = 128,
+    alt_row_sign: bool = True,
+    dtype: torch.dtype = torch.float32,
+    rht_inv_fn=None,
+) -> torch.Tensor:
+    plan = stage_plan_for_rate(rate_bits)
+    N = packed_list[0].shape[0] if packed_list else 0
+    if not plan or N == 0:
+        return torch.zeros((0, b_rht), dtype=dtype, device=packed_list[0].device if packed_list else "cpu")
+    rec = torch.zeros((N, b_rht), dtype=torch.float32, device=packed_list[0].device)
+    inv = rht_inv_fn or rht_inv
+    for j, st_bits in enumerate(plan):
+        U = decode_stage_codes(packed_list[j], st_bits, b_rht)
+        v = inv(U, b_rht, 100003 * (j + 1))
+        rec = rec + alphas[j].float()[:, None] * v
+    if alt_row_sign and N >= 2:
+        row_sign = torch.where((torch.arange(N, device=rec.device) & 1) == 0, 1.0, -1.0)[:, None]
+        rec = rec * row_sign
+    return rec.to(dtype)
 
 
 def stage_plan_for_rate(rate_bits: int) -> List[int]:

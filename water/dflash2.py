@@ -16,7 +16,13 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors import safe_open
-from water.trellis2d import fused_rmsnorm_bf16, fused_silu_mul_bf16
+from water.trellis2d import (
+    fused_grouped_dynamic_conv_bf16,
+    fused_qkv_norm2_rope_kv_bf16,
+    fused_rmsnorm_bf16,
+    fused_silu_mul_bf16,
+    fused_top3_bf16,
+)
 
 
 
@@ -52,11 +58,11 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if x.is_cuda and x.dtype == torch.bfloat16 and self.weight.dtype == torch.bfloat16:
+        if x.is_cuda and x.dtype == torch.bfloat16 and x.shape[-1] >= 128 and (x.shape[-1] & 1) == 0:
             return fused_rmsnorm_bf16(x, self.weight, self.eps)
+        orig_dtype = x.dtype
         xf = x.float()
-        var = xf.pow(2).mean(dim=-1, keepdim=True)
-        return (xf * torch.rsqrt(var + self.eps)).to(x.dtype) * self.weight
+        return (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + self.eps)).to(orig_dtype) * self.weight
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -112,10 +118,13 @@ class GroupedDynamicCausalConv(nn.Module):
 
     def prepare(self, h: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         proj = self.kernel_projection(h).view(*h.shape[:-1], 2, self.kernel_size, self.num_groups)
-        return _grouped_dynamic_conv(h, proj[..., 0, :, :], self.base_kernel[0], self.group_size), proj[..., 1, :, :]
+        return (
+            fused_grouped_dynamic_conv_bf16(h, proj[..., 0, :, :], self.base_kernel[0], self.group_size),
+            proj[..., 1, :, :],
+        )
 
     def finish(self, h: torch.Tensor, post_dk: torch.Tensor) -> torch.Tensor:
-        return _grouped_dynamic_conv(h, post_dk, self.base_kernel[1], self.group_size)
+        return fused_grouped_dynamic_conv_bf16(h, post_dk, self.base_kernel[1], self.group_size)
 
 
 class DFlash2Attention(nn.Module):
@@ -158,34 +167,74 @@ class DFlash2Attention(nn.Module):
         k_ctx: Optional[torch.Tensor],
         v_ctx: Optional[torch.Tensor],
         attn_mask: Optional[torch.Tensor] = None,
+        flash_args: Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]] = None,
     ) -> torch.Tensor:
         B, L, _ = h.shape
-        if hasattr(self, "qkv_proj"):
+        if (
+            flash_args is not None
+            and k_ctx is not None
+            and hasattr(self, "qkv_proj")
+            and B == 1
+            and self.head_dim == 128
+            and h.dtype == torch.bfloat16
+        ):
+            from water.serving.flash_decode import flash_decode_bf16
+            pos0_t, q_pos_t, tmask_u8, blk_base = flash_args
             qkv = self.qkv_proj(h)
-            q_r, k_r, v_r = qkv.split(self.qkv_splits, dim=-1)
-            q = q_r.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-            k = k_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-            v = v_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            q = fused_qkv_norm2_rope_kv_bf16(
+                qkv, self.q_norm.weight, self.k_norm.weight,
+                cos_q, sin_q, k_ctx, v_ctx,
+                self.num_heads, self.num_kv_heads, blk_base, eps=self.q_norm.eps,
+            )
+            attn_out = flash_decode_bf16(
+                q, k_ctx, v_ctx, pos0_t, q_pos_t, tmask_u8,
+                scale=self.head_dim ** -0.5,
+                sliding_window=0,
+                is_ring=False,
+                num_splits=8,
+                blk_base=blk_base,
+            )
         else:
-            q = self.q_proj(h).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-            k = self.k_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-            v = self.v_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
-
-        q = _apply_rope(self.q_norm(q), cos_q, sin_q)
-        k = _apply_rope(self.k_norm(k), cos_q, sin_q)
-
-        if k_ctx is not None and k_ctx.shape[2] > 0:
-            if attn_mask is not None and k_ctx.shape[2] == attn_mask.shape[-1]:
-                k_ctx[:, :, -L:, :].copy_(k)
-                v_ctx[:, :, -L:, :].copy_(v)
-                k, v = k_ctx, v_ctx
+            if hasattr(self, "qkv_proj"):
+                qkv = self.qkv_proj(h)
+                q_r, k_r, v_r = qkv.split(self.qkv_splits, dim=-1)
+                q = q_r.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                k = k_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                v = v_r.view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
             else:
-                k = torch.cat((k_ctx, k), dim=2)
-                v = torch.cat((v_ctx, v), dim=2)
+                q = self.q_proj(h).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+                k = self.k_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
+                v = self.v_proj(h).view(B, L, self.num_kv_heads, self.head_dim).transpose(1, 2)
 
-        attn_out = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=attn_mask, is_causal=False, enable_gqa=(self.num_heads != self.num_kv_heads)
-        )
+            q = _apply_rope(self.q_norm(q), cos_q, sin_q)
+            k = _apply_rope(self.k_norm(k), cos_q, sin_q)
+
+            if flash_args is not None and k_ctx is not None:
+                from water.serving.flash_decode import flash_decode_bf16
+                pos0_t, q_pos_t, tmask_u8, blk_base = flash_args
+                k_ctx[:, :, blk_base : blk_base + L, :].copy_(k)
+                v_ctx[:, :, blk_base : blk_base + L, :].copy_(v)
+                attn_out = flash_decode_bf16(
+                    q, k_ctx, v_ctx, pos0_t, q_pos_t, tmask_u8,
+                    scale=self.head_dim ** -0.5,
+                    sliding_window=0,
+                    is_ring=False,
+                    num_splits=8,
+                    blk_base=blk_base,
+                )
+            else:
+                if k_ctx is not None and k_ctx.shape[2] > 0:
+                    if attn_mask is not None and k_ctx.shape[2] == attn_mask.shape[-1]:
+                        k_ctx[:, :, -L:, :].copy_(k)
+                        v_ctx[:, :, -L:, :].copy_(v)
+                        k, v = k_ctx, v_ctx
+                    else:
+                        k = torch.cat((k_ctx, k), dim=2)
+                        v = torch.cat((v_ctx, v), dim=2)
+
+                attn_out = F.scaled_dot_product_attention(
+                    q, k, v, attn_mask=attn_mask, is_causal=False, enable_gqa=(self.num_heads != self.num_kv_heads)
+                )
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
         return self.o_proj(attn_out)
 
@@ -202,6 +251,8 @@ class DFlash2MLP(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if hasattr(self, "gu_proj"):
             gu = self.gu_proj(x)
+            if hasattr(self.down_proj, "forward_silu_mul_fused"):
+                return self.down_proj.forward_silu_mul_fused(gu)
             return self.down_proj(fused_silu_mul_bf16(gu))
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
@@ -240,15 +291,16 @@ class DFlash2DecoderLayer(nn.Module):
         k_ctx: Optional[torch.Tensor],
         v_ctx: Optional[torch.Tensor],
         attn_mask: Optional[torch.Tensor] = None,
+        flash_args: Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]] = None,
     ) -> torch.Tensor:
         residual = h
         hn = self.input_layernorm(h)
         if self.attention_conv is not None:
             hn, post_attn_dk = self.attention_conv.prepare(hn)
-            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask)
+            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask, flash_args=flash_args)
             attn_out = self.attention_conv.finish(attn_out, post_attn_dk)
         else:
-            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask)
+            attn_out = self.self_attn(hn, cos_q, sin_q, k_ctx, v_ctx, attn_mask=attn_mask, flash_args=flash_args)
         h = residual + attn_out
 
         residual = h
@@ -433,28 +485,44 @@ class DFlash2DraftModel(nn.Module):
         B_sz = self.block_size
         self._g_tok_ids = torch.full((1, B_sz), self.mask_token_id, device=device, dtype=torch.long)
         self._g_pos_ids = torch.arange(0, B_sz, device=device, dtype=torch.long)
-        # Mask over [k_buf (buf_cap) | block (B_sz)]
-        self._g_mask = torch.zeros((1, 1, B_sz, self._buf_cap + B_sz), device=device, dtype=torch.bool)
-        if self.is_causal:
-            self._g_mask[:, :, :, self._buf_cap :] = torch.tril(
-                torch.ones((B_sz, B_sz), device=device, dtype=torch.bool)
-            )
+        self._g_arange_B = torch.arange(0, B_sz, device=device, dtype=torch.long)
+        self._g_valid_ctx_i32 = torch.zeros((1,), device=device, dtype=torch.int32)
+        self._g_q_pos_i32 = torch.arange(0, B_sz, device=device, dtype=torch.int32)
+        self._g_blk_mask_u8 = (
+            torch.tril(torch.ones((B_sz, B_sz), device=device, dtype=torch.uint8))
+            if self.is_causal
+            else torch.ones((B_sz, B_sz), device=device, dtype=torch.uint8)
+        )
+        use_flash_draft = (self.head_dim == 128 and dtype == torch.bfloat16)
+        self._g_use_flash = use_flash_draft
+        if not use_flash_draft:
+            self._g_mask = torch.zeros((1, 1, B_sz, self._buf_cap + B_sz), device=device, dtype=torch.bool)
+            self._g_mask[:, :, :, self._buf_cap :] = self._g_blk_mask_u8.bool()
         else:
-            self._g_mask[:, :, :, self._buf_cap :] = True
+            self._g_mask = None
+
+        tree_only = (B_sz == 16 and not (use_selector and self.candidate_selector is not None))
+        self._g_tree_only = tree_only
 
         def _body():
             h = embed_fn(self._g_tok_ids)
             cos_q, sin_q = self.rotary_emb(self._g_pos_ids, h.dtype)
+            fargs = (self._g_valid_ctx_i32, self._g_q_pos_i32, self._g_blk_mask_u8, self._buf_cap) if use_flash_draft else None
             for i, layer in enumerate(self.layers):
-                h = layer(h, cos_q, sin_q, self._k_buf[i], self._v_buf[i], attn_mask=self._g_mask)
+                h = layer(h, cos_q, sin_q, self._k_buf[i], self._v_buf[i], attn_mask=self._g_mask, flash_args=fargs)
             h_norm = self.norm(h)
-            logits = lm_head_fn(h_norm)[0]
-            top3 = torch.topk(logits[1:], k=3, dim=-1).indices
-            sel_out = (
-                self.candidate_selector.select_path_tensor(logits, h_norm[0], self._g_tok_ids[0, 0])
-                if (use_selector and self.candidate_selector is not None)
-                else top3[:, 0]
-            )
+            if tree_only:
+                logits_9 = lm_head_fn(h_norm[:, 1:10, :].contiguous())[0]
+                top3 = fused_top3_bf16(logits_9)
+                sel_out = top3[:, 0]
+            else:
+                logits = lm_head_fn(h_norm)[0]
+                top3 = fused_top3_bf16(logits[1:]) if logits.dtype == torch.bfloat16 else torch.topk(logits[1:], k=3, dim=-1).indices
+                sel_out = (
+                    self.candidate_selector.select_path_tensor(logits, h_norm[0], self._g_tok_ids[0, 0])
+                    if (use_selector and self.candidate_selector is not None)
+                    else top3[:, 0]
+                )
             return top3, sel_out
 
         s = torch.cuda.Stream(device=device)
@@ -509,12 +577,17 @@ class DFlash2DraftModel(nn.Module):
         use_selector: bool = False,
     ) -> List[int]:
         B_sz = self.block_size
-        if self._graph is not None and (bool(use_selector) == bool(getattr(self, "_graph_use_selector", False)) or not use_selector):
-            dev = self._g_tok_ids.device
+        if (
+            self._graph is not None
+            and not getattr(self, "_g_tree_only", False)
+            and (bool(use_selector) == bool(getattr(self, "_graph_use_selector", False)) or not use_selector)
+        ):
             self._g_tok_ids[0, 0] = anchor_token
-            self._g_pos_ids.copy_(torch.arange(self._ctx_len, self._ctx_len + B_sz, device=dev, dtype=torch.long))
+            torch.add(self._g_arange_B, self._ctx_len, out=self._g_pos_ids)
             valid_ctx = min(self._ctx_len, self._buf_cap)
-            if valid_ctx < self._buf_cap:
+            if self._g_use_flash:
+                self._g_valid_ctx_i32.fill_(valid_ctx)
+            elif valid_ctx < self._buf_cap:
                 self._g_mask[:, :, :, :valid_ctx] = True
                 self._g_mask[:, :, :, valid_ctx : self._buf_cap] = False
             else:
@@ -560,11 +633,12 @@ class DFlash2DraftModel(nn.Module):
         """Return 16 token IDs matching TREE16_PARENTS / TREE16_DEPTHS from one parallel draft."""
         assert self.block_size == 16
         if self._graph is not None:
-            dev = self._g_tok_ids.device
             self._g_tok_ids[0, 0] = anchor_token
-            self._g_pos_ids.copy_(torch.arange(self._ctx_len, self._ctx_len + 16, device=dev, dtype=torch.long))
+            torch.add(self._g_arange_B, self._ctx_len, out=self._g_pos_ids)
             valid_ctx = min(self._ctx_len, self._buf_cap)
-            if valid_ctx < self._buf_cap:
+            if self._g_use_flash:
+                self._g_valid_ctx_i32.fill_(valid_ctx)
+            elif valid_ctx < self._buf_cap:
                 self._g_mask[:, :, :, :valid_ctx] = True
                 self._g_mask[:, :, :, valid_ctx : self._buf_cap] = False
             else:

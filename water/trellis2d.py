@@ -42,6 +42,9 @@ _SCRATCH_XP: Dict[str, torch.Tensor] = {}
 _SCRATCH_YF: Dict[str, torch.Tensor] = {}
 _SCRATCH_W_DEQ: Dict[str, torch.Tensor] = {}
 _SCRATCH_XP_PREFILL: Dict[str, torch.Tensor] = {}
+_SCRATCH_W_I8: Dict[str, torch.Tensor] = {}
+_SCRATCH_X_I8: Dict[str, torch.Tensor] = {}
+_SCRATCH_X_SC: Dict[str, torch.Tensor] = {}
 
 _DISPATCH_CPP = r"""
 #include <stdint.h>
@@ -236,6 +239,103 @@ extern "C" void water_moe_dn_silu_r3_bf16(
     void* moe_args[10] = {&w_packed, &cb_u32, &row_scale, &xp_scratch, &expert_ids, &zero_p, &y_out, &n_pairs, &N, &K};
     g_launch((CUfunction)fn_moe, grid, 1, 1, 128, 1, 1, 0, st, moe_args, nullptr);
 }
+
+static inline void _launch_mode4_gemm_and_post(
+    void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    int B, int N, int K, int blocks, int k_splits, CUstream st
+) {
+    if (k_splits > 1) {
+        g_memset32(yf_scratch, 0u, (size_t)B * (size_t)N, st);
+    }
+    int off = 0;
+    while (off < B) {
+        int rem = B - off;
+        int n_act = (rem <= 8) ? rem : (rem < 16 ? rem : 16);
+        void* fn_g = (rem <= 8) ? fn_gemm8 : fn_gemm16;
+        uint64_t x_ptr = xp_scratch + (uint64_t)off * (uint64_t)K * 2ULL;
+        uint64_t yf_ptr = yf_scratch + (uint64_t)off * (uint64_t)N * 4ULL;
+        uint64_t yb_ptr = y_out + (uint64_t)off * (uint64_t)N * 2ULL;
+        void* g_args[10] = {&w_packed, &cb_u32, &x_ptr, &yf_ptr, &yb_ptr, &row_inv, &N, &K, &n_act, &k_splits};
+        g_launch((CUfunction)fn_g, (unsigned)blocks, 1, 1, 128, 1, 1, 0, st, g_args, nullptr);
+        off += n_act;
+    }
+    if (k_splits > 1) {
+        size_t tot = (size_t)B * (size_t)N;
+        unsigned grid = (unsigned)((tot + 255) / 256);
+        void* post_args[6] = {&yf_scratch, &row_inv, &bias, &y_out, &B, &N};
+        g_launch((CUfunction)fn_post, grid, 1, 1, 256, 1, 1, 0, st, post_args, nullptr);
+    }
+}
+
+extern "C" void trellis2d_fused_fast_bf16(
+    void* fn_pre_fast, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    uint64_t x_in, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    int B, int N, int K, int b_k, int blocks, int k_splits, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    void* pre_args[7] = {&x_in, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &K};
+    if (b_k == 512) {
+        unsigned n_warps = (unsigned)(B * (K >> 9));
+        unsigned grid = (n_warps + 3u) >> 2;
+        g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    } else {
+        unsigned grid = (unsigned)(B * (K >> 12));
+        g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 256, 1, 1, 0, st, pre_args, nullptr);
+    }
+    _launch_mode4_gemm_and_post(
+        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
+        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+    );
+}
+
+extern "C" void trellis2d_silu_mul_fused_bf16(
+    void* fn_silu_rht, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    uint64_t gu_in, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    int B, int N, int K, int blocks, int k_splits, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    unsigned n_warps = (unsigned)(B * (K >> 9));
+    unsigned grid = (n_warps + 3u) >> 2;
+    void* pre_args[7] = {&gu_in, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &K};
+    g_launch((CUfunction)fn_silu_rht, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
+    _launch_mode4_gemm_and_post(
+        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
+        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+    );
+}
+
+extern "C" void trellis2d_sigmoid_mul_trans_fused_bf16(
+    void* fn_sig_rht, void* fn_gemm8, void* fn_gemm16, void* fn_post,
+    uint64_t a_hld, uint64_t g_base, uint64_t pre_scale, uint64_t perm_k32, uint64_t s2_scaled,
+    uint64_t w_packed, uint64_t cb_u32, uint64_t row_inv, uint64_t bias,
+    uint64_t xp_scratch, uint64_t yf_scratch, uint64_t y_out,
+    int B, int g_stride, int N, int K, int blocks, int k_splits, void* stream
+) {
+    ensure_cuda_syms();
+    CUstream st = (CUstream)stream;
+    void* pre_args[8] = {&a_hld, &g_base, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &g_stride};
+    g_launch((CUfunction)fn_sig_rht, (unsigned)B, 1, 1, 256, 1, 1, 0, st, pre_args, nullptr);
+    _launch_mode4_gemm_and_post(
+        fn_gemm8, fn_gemm16, fn_post, w_packed, cb_u32, row_inv, bias,
+        xp_scratch, yf_scratch, y_out, B, N, K, blocks, k_splits, st
+    );
+}
+
+extern "C" void water_top3_bf16(
+    void* fn, uint64_t logits, uint64_t out_idx, int B, int V, void* stream
+) {
+    ensure_cuda_syms();
+    void* args[4] = {&logits, &out_idx, &B, &V};
+    g_launch((CUfunction)fn, (unsigned)B, 1, 1, 256, 1, 1, 0, (CUstream)stream, args, nullptr);
+}
 """
 
 def _get_dispatch_lib():
@@ -302,6 +402,37 @@ def _get_dispatch_lib():
         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
     ]
     lib.water_moe_dn_silu_r3_bf16.restype = None
+    lib.trellis2d_fused_fast_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    lib.trellis2d_fused_fast_bf16.restype = None
+    lib.trellis2d_silu_mul_fused_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    lib.trellis2d_silu_mul_fused_bf16.restype = None
+    lib.trellis2d_sigmoid_mul_trans_fused_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    lib.trellis2d_sigmoid_mul_trans_fused_bf16.restype = None
+    lib.water_top3_bf16.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+    ]
+    lib.water_top3_bf16.restype = None
     _DISPATCH_LIB = lib
     return lib
 
@@ -374,6 +505,10 @@ def _get_cuda_fns():
         "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
+        "rht_pre_fast_512", "rht_pre_fast_4096", "silu_mul_rht_fast_512", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
+        "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r4_i8",
+        "fp16_to_i8_row_quant", "i32_dequant_to_bf16", "i32_dequant_silu_mul_bf16",
+        "grouped_dynamic_conv_bf16", "qkv_norm2_rope_kv_bf16",
     ):
         e, fn = driver.cuModuleGetFunction(mod, name.encode())
         assert e == driver.CUresult.CUDA_SUCCESS, name
@@ -809,12 +944,17 @@ class Trellis2DLinear(nn.Module):
             rs = torch.where((torch.arange(self.N, device=device) & 1) == 0, 1.0, -1.0)
             self.register_buffer("row_sign", rs, persistent=False)
 
-        # Precompute optimal k_splits for 82 SMs (saturate >= 164 blocks)
+        # Precompute wave-aware k_splits from live GPU SM count (scales across 24..170+ SM GPUs)
+        sm_count = (
+            int(torch.cuda.get_device_properties(device).multi_processor_count)
+            if device.type == "cuda"
+            else 82
+        )
         n_m32 = self.N_pad // 32
         n_m_blks = (n_m32 + 3) // 4
         n_kt = self.K_pad // 128
         ks = 1
-        target_blks = 280 if n_kt >= 128 else 164
+        target_blks = int(round(sm_count * 3.415)) if n_kt >= 128 else (sm_count * 2)
         if n_m_blks < target_blks:
             need = (target_blks + n_m_blks - 1) // n_m_blks
             divs = [d for d in range(1, n_kt + 1) if n_kt % d == 0]
@@ -834,7 +974,32 @@ class Trellis2DLinear(nn.Module):
             self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"] if self.mode == 3 else fns["rht_post_gemm_mode2_bf16"]
         self._fn_pre = fns["rht_pre_gemm_bf16"]
         self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
+        self._fn_deq_i8 = fns[f"trellis2d_dequant_{key_r}_i8"]
+        self._fn_x_i8 = fns["fp16_to_i8_row_quant"]
+        self._fn_i32_bf16 = fns["i32_dequant_to_bf16"]
+        self._fn_i32_silu = fns["i32_dequant_silu_mul_bf16"]
         self._deq_blocks = ((n_m32 * n_kt) + 3) // 4
+
+        # Precompute INT8 codebook (2 KB) and per-row dequant scale for W8A8 Tensor Core prefill
+        cb_f32 = self.cb_u32.view(torch.float16).reshape(-1, 2).float()
+        cb_max = max(float(cb_f32.abs().max().item()), 1e-8)
+        cb_sc = cb_max / 127.0
+        cb_i8 = torch.clamp(torch.round(cb_f32 / cb_sc), -127, 127).to(torch.int8).contiguous()
+        self.register_buffer("_cb_i8_u16", cb_i8.view(torch.uint16).reshape(-1).contiguous(), persistent=False)
+        if self.row_inv is not None:
+            w_i8_sc = (self.row_inv.float() * cb_sc).contiguous()
+        else:
+            w_i8_sc = torch.full((self.N,), cb_sc, device=device, dtype=torch.float32)
+        self.register_buffer("_w_i8_scale", w_i8_sc, persistent=False)
+        self._cb_i8_p = self._cb_i8_u16.data_ptr()
+        self._w_i8_sc_p = self._w_i8_scale.data_ptr()
+        self._can_int8_prefill = (
+            self.mode == 4
+            and self.dtype == torch.bfloat16
+            and (self.K_pad % 8 == 0)
+            and (self.N % 8 == 0)
+            and os.environ.get("WATER_INT8_PREFILL", "1") != "0"
+        )
         self._use_fused_rht = (
             self.dtype == torch.bfloat16
             and self.b_k <= 4096
@@ -856,6 +1021,39 @@ class Trellis2DLinear(nn.Module):
         self._perm_n_p = self.perm_n.data_ptr() if self.perm_n is not None else 0
         self._row_inv_p = self.row_inv.data_ptr() if self.row_inv is not None else 0
         self._bias_p = self.bias.data_ptr() if self.bias is not None else 0
+
+        self._use_fast_rht = (
+            self._use_fused_rht
+            and self.mode == 4
+            and self.K == self.K_pad
+            and self.b_k in (512, 4096)
+        )
+        if self._use_fast_rht:
+            n_rep = self.K // self.b_k
+            s1_rep = self.s1_k.repeat(n_rep)
+            if self.col_inv is not None:
+                c_src = self.col_inv[self.perm_k] if self.perm_k is not None else self.col_inv
+                pre_sc = (c_src * s1_rep).contiguous()
+            else:
+                pre_sc = s1_rep.contiguous()
+            s2_sc = (self.s2_k * (self.b_k ** -0.5)).contiguous()
+            self.register_buffer("_pre_scale", pre_sc, persistent=False)
+            self.register_buffer("_s2_scaled", s2_sc, persistent=False)
+            if self.perm_k is not None:
+                self.register_buffer("_perm_k32", self.perm_k.to(torch.int32).contiguous(), persistent=False)
+                self._perm_k32_p = self._perm_k32.data_ptr()
+            else:
+                self._perm_k32 = None
+                self._perm_k32_p = 0
+            self._pre_scale_p = self._pre_scale.data_ptr()
+            self._s2_scaled_p = self._s2_scaled.data_ptr()
+            self._fn_pre_fast = fns["rht_pre_fast_512"] if self.b_k == 512 else fns["rht_pre_fast_4096"]
+            self._fn_pre_fast_p = int(self._fn_pre_fast)
+            self._fn_silu_rht_fast = fns["silu_mul_rht_fast_512"]
+            self._fn_silu_rht_fast_p = int(self._fn_silu_rht_fast)
+            self._fn_silu_fp16_rht_fast = fns["silu_mul_fp16_rht_fast_512"]
+            self._fn_sig_trans_rht_fast = fns["sigmoid_mul_trans_rht_fast_4096"]
+            self._fn_sig_trans_rht_fast_p = int(self._fn_sig_trans_rht_fast)
 
     def _run_gemm(self, x_f16: torch.Tensor) -> torch.Tensor:
         """Run Tensor Core Trellis2D GEMM on x_f16: (B, K_pad) -> (B, N) float32."""
@@ -895,7 +1093,88 @@ class Trellis2DLinear(nn.Module):
             off += n_act
         return y_all
 
-    def forward(self, x: torch.Tensor, return_fp16_prefill: bool = False) -> torch.Tensor:
+    def _prefill_int8_mm(
+        self, xp_buf: torch.Tensor, B: int, orig_shape: Tuple[int, ...], return_silu_mul: bool = False
+    ) -> torch.Tensor:
+        from cuda.bindings import driver
+        stream = torch.cuda.current_stream(self.dev).cuda_stream
+        key = str(self.dev)
+
+        need_x = B * self.K_pad
+        x_buf = _SCRATCH_X_I8.get(key)
+        if x_buf is None or x_buf.numel() < need_x:
+            x_buf = torch.empty(need_x, device=self.dev, dtype=torch.int8)
+            _SCRATCH_X_I8[key] = x_buf
+        x_i8 = x_buf[:need_x].view(B, self.K_pad)
+
+        sc_buf = _SCRATCH_X_SC.get(key)
+        if sc_buf is None or sc_buf.numel() < B:
+            sc_buf = torch.empty(max(B, 2048), device=self.dev, dtype=torch.float32)
+            _SCRATCH_X_SC[key] = sc_buf
+        x_sc = sc_buf[:B]
+
+        args_x = [
+            ctypes.c_uint64(xp_buf.data_ptr()),
+            ctypes.c_uint64(x_i8.data_ptr()),
+            ctypes.c_uint64(x_sc.data_ptr()),
+            ctypes.c_int32(B),
+            ctypes.c_int32(self.K_pad),
+        ]
+        ptrs_x = (ctypes.c_void_p * len(args_x))(*[ctypes.addressof(a) for a in args_x])
+        driver.cuLaunchKernel(self._fn_x_i8, B, 1, 1, 256, 1, 1, 0, stream, ptrs_x, 0)
+
+        need_w = self.N * self.K_pad
+        w_buf = _SCRATCH_W_I8.get(key)
+        if w_buf is None or w_buf.numel() < need_w:
+            w_buf = torch.empty(need_w, device=self.dev, dtype=torch.int8)
+            _SCRATCH_W_I8[key] = w_buf
+        w_i8 = w_buf[:need_w].view(self.N, self.K_pad)
+
+        args_w = [
+            ctypes.c_uint64(self._w_p),
+            ctypes.c_uint64(self._cb_i8_p),
+            ctypes.c_uint64(w_i8.data_ptr()),
+            ctypes.c_int32(self.N),
+            ctypes.c_int32(self.K_pad),
+        ]
+        ptrs_w = (ctypes.c_void_p * len(args_w))(*[ctypes.addressof(a) for a in args_w])
+        driver.cuLaunchKernel(self._fn_deq_i8, self._deq_blocks, 1, 1, 128, 1, 1, 0, stream, ptrs_w, 0)
+
+        y_i32 = torch._int_mm(x_i8, w_i8.t())
+        if return_silu_mul and self.bias is None and (self.N % 4 == 0):
+            K_half = self.N >> 1
+            out = torch.empty((B, K_half), device=self.dev, dtype=torch.bfloat16)
+            args_e = [
+                ctypes.c_uint64(y_i32.data_ptr()),
+                ctypes.c_uint64(x_sc.data_ptr()),
+                ctypes.c_uint64(self._w_i8_sc_p),
+                ctypes.c_uint64(out.data_ptr()),
+                ctypes.c_int32(B),
+                ctypes.c_int32(K_half),
+            ]
+            ptrs_e = (ctypes.c_void_p * len(args_e))(*[ctypes.addressof(a) for a in args_e])
+            grid_e = (((B * K_half) >> 1) + 255) >> 8
+            driver.cuLaunchKernel(self._fn_i32_silu, grid_e, 1, 1, 256, 1, 1, 0, stream, ptrs_e, 0)
+            return out.view(*orig_shape[:-1], K_half)
+
+        out = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
+        args_e = [
+            ctypes.c_uint64(y_i32.data_ptr()),
+            ctypes.c_uint64(x_sc.data_ptr()),
+            ctypes.c_uint64(self._w_i8_sc_p),
+            ctypes.c_uint64(self._bias_p),
+            ctypes.c_uint64(out.data_ptr()),
+            ctypes.c_int32(B),
+            ctypes.c_int32(self.N),
+        ]
+        ptrs_e = (ctypes.c_void_p * len(args_e))(*[ctypes.addressof(a) for a in args_e])
+        grid_e = (((B * self.N) >> 2) + 255) >> 8
+        driver.cuLaunchKernel(self._fn_i32_bf16, grid_e, 1, 1, 256, 1, 1, 0, stream, ptrs_e, 0)
+        return out.view(*orig_shape[:-1], self.N)
+
+    def forward(
+        self, x: torch.Tensor, return_fp16_prefill: bool = False, return_silu_mul_prefill: bool = False
+    ) -> torch.Tensor:
         orig_shape = x.shape
         x2 = x.reshape(-1, self.K)
         if self.mode == 0:
@@ -917,22 +1196,42 @@ class Trellis2DLinear(nn.Module):
                     _SCRATCH_XP_PREFILL[key] = xp_all
                 xp_buf = xp_all[:need_xp].view(B, self.K_pad)
                 stream = torch.cuda.current_stream(self.dev).cuda_stream
-                n_blks_k = self.K // self.b_k
-                nt_k = max(32, min(256, self.b_k // 2))
-                args_pre = [
-                    ctypes.c_uint64(x2c.data_ptr()),
-                    ctypes.c_uint64(self._col_inv_p),
-                    ctypes.c_uint64(self._perm_k_p),
-                    ctypes.c_uint64(self._s1_k_p),
-                    ctypes.c_uint64(self._s2_k_p),
-                    ctypes.c_uint64(xp_buf.data_ptr()),
-                    ctypes.c_int32(B),
-                    ctypes.c_int32(self.K),
-                    ctypes.c_int32(self.K_pad),
-                    ctypes.c_int32(self.b_k),
-                ]
-                ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
-                driver.cuLaunchKernel(self._fn_pre, B * n_blks_k, 1, 1, nt_k, 1, 1, self.b_k * 4, stream, ptrs_pre, 0)
+                if self._use_fast_rht:
+                    args_pre = [
+                        ctypes.c_uint64(x2c.data_ptr()),
+                        ctypes.c_uint64(self._pre_scale_p),
+                        ctypes.c_uint64(self._perm_k32_p),
+                        ctypes.c_uint64(self._s2_scaled_p),
+                        ctypes.c_uint64(xp_buf.data_ptr()),
+                        ctypes.c_int32(B),
+                        ctypes.c_int32(self.K),
+                    ]
+                    ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
+                    if self.b_k == 512:
+                        grid_pre, nt_pre = (B * (self.K >> 9) + 3) >> 2, 128
+                    else:
+                        grid_pre, nt_pre = B * (self.K >> 12), 256
+                    driver.cuLaunchKernel(self._fn_pre_fast, grid_pre, 1, 1, nt_pre, 1, 1, 0, stream, ptrs_pre, 0)
+                else:
+                    n_blks_k = self.K // self.b_k
+                    nt_k = max(32, min(256, self.b_k // 2))
+                    args_pre = [
+                        ctypes.c_uint64(x2c.data_ptr()),
+                        ctypes.c_uint64(self._col_inv_p),
+                        ctypes.c_uint64(self._perm_k_p),
+                        ctypes.c_uint64(self._s1_k_p),
+                        ctypes.c_uint64(self._s2_k_p),
+                        ctypes.c_uint64(xp_buf.data_ptr()),
+                        ctypes.c_int32(B),
+                        ctypes.c_int32(self.K),
+                        ctypes.c_int32(self.K_pad),
+                        ctypes.c_int32(self.b_k),
+                    ]
+                    ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
+                    driver.cuLaunchKernel(self._fn_pre, B * n_blks_k, 1, 1, nt_k, 1, 1, self.b_k * 4, stream, ptrs_pre, 0)
+
+                if self._can_int8_prefill and (not return_fp16_prefill or return_silu_mul_prefill):
+                    return self._prefill_int8_mm(xp_buf, B, orig_shape, return_silu_mul=return_silu_mul_prefill)
 
                 need_w = self.N * self.K_pad
                 key = str(self.dev)
@@ -954,22 +1253,34 @@ class Trellis2DLinear(nn.Module):
                 driver.cuLaunchKernel(self._fn_deq, self._deq_blocks, 1, 1, 128, 1, 1, 0, stream, ptrs_deq, 0)
 
                 y = torch.nn.functional.linear(xp_buf, w_fp16)
+                if return_silu_mul_prefill:
+                    return fused_silu_mul_bf16(y).view(*orig_shape[:-1], self.N >> 1)
                 if not return_fp16_prefill:
                     y = y.to(self.dtype)
                 return y.view(*orig_shape[:-1], self.N)
             xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
-            self._dispatch.trellis2d_fused_bf16(
-                self._fn_pre_p, self._fn8_p, self._fn16_p, self._fn_post_p,
-                x2c.data_ptr(), self._col_inv_p, self._perm_k_p, self._s1_k_p, self._s2_k_p,
-                self._w_p, self._cb_p,
-                self._s1_n_p, self._s2_n_p, self._perm_n_p, self._row_inv_p, self._bias_p,
-                xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
-                B, self.N, self.K, self.K_pad, self.b_k, self.b_n,
-                self.mode, self.blocks, self.k_splits, self.scale,
-                stream,
-            )
+            if self._use_fast_rht:
+                self._dispatch.trellis2d_fused_fast_bf16(
+                    self._fn_pre_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+                    x2c.data_ptr(), self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
+                    self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
+                    xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+                    B, self.N, self.K, self.b_k, self.blocks, self.k_splits,
+                    stream,
+                )
+            else:
+                self._dispatch.trellis2d_fused_bf16(
+                    self._fn_pre_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+                    x2c.data_ptr(), self._col_inv_p, self._perm_k_p, self._s1_k_p, self._s2_k_p,
+                    self._w_p, self._cb_p,
+                    self._s1_n_p, self._s2_n_p, self._perm_n_p, self._row_inv_p, self._bias_p,
+                    xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+                    B, self.N, self.K, self.K_pad, self.b_k, self.b_n,
+                    self.mode, self.blocks, self.k_splits, self.scale,
+                    stream,
+                )
             return y.reshape(*orig_shape[:-1], self.N)
 
         xf = x2.to(torch.float32)
@@ -1003,6 +1314,94 @@ class Trellis2DLinear(nn.Module):
         return y.reshape(*orig_shape[:-1], self.N)
 
 
+
+    @torch.no_grad()
+    def forward_silu_mul_fused(self, gu: torch.Tensor) -> torch.Tensor:
+        """Fused SiLU(gate)*up + RHT + Trellis2D GEMM (supports both BF16 decode and FP16/BF16 prefill)."""
+        orig_shape = gu.shape
+        guc = gu if gu.is_contiguous() else gu.contiguous()
+        gu2 = guc.reshape(-1, 2 * self.K)
+        B = gu2.shape[0]
+        if not (self._use_fast_rht and self.b_k == 512 and self.bias is None):
+            return self.forward(fused_silu_mul_bf16(guc))
+        stream = torch.cuda.current_stream(self.dev).cuda_stream
+        if B >= 32:
+            return self.forward(fused_silu_mul_bf16(guc))
+
+        xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+        y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
+        self._dispatch.trellis2d_silu_mul_fused_bf16(
+            self._fn_silu_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+            gu2.data_ptr(), self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
+            self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
+            xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+            B, self.N, self.K, self.blocks, self.k_splits, stream,
+        )
+        return y.reshape(*orig_shape[:-1], self.N)
+
+    @torch.no_grad()
+    def forward_sigmoid_mul_trans_fused(
+        self, attn_hld: torch.Tensor, gate_base: torch.Tensor, g_stride: int
+    ) -> torch.Tensor:
+        """Fused transpose(H, L, 128) + sigmoid(strided gate) * attn + 4096-pt RHT + Trellis2D GEMM."""
+        # attn_hld: (1, H_q, L, 128) contiguous; gate_base: view pointing to gate start in qkvg
+        L = attn_hld.shape[2]
+        if not (self._use_fast_rht and self.K == 4096 and self.b_k == 4096 and self.bias is None and attn_hld.is_contiguous()):
+            a_flat = attn_hld.transpose(1, 2).contiguous().view(1, L, self.K)
+            return self.forward(fused_sigmoid_mul_bf16(a_flat, gate_base))
+        stream = torch.cuda.current_stream(self.dev).cuda_stream
+        if L >= 32:
+            need_xp = L * self.K
+            key = str(self.dev)
+            xp_all = _SCRATCH_XP_PREFILL.get(key)
+            if xp_all is None or xp_all.numel() < need_xp:
+                xp_all = torch.empty(need_xp, device=self.dev, dtype=torch.float16)
+                _SCRATCH_XP_PREFILL[key] = xp_all
+            xp_buf = xp_all[:need_xp].view(L, self.K)
+            args_pre = [
+                ctypes.c_uint64(attn_hld.data_ptr()),
+                ctypes.c_uint64(gate_base.data_ptr()),
+                ctypes.c_uint64(self._pre_scale_p),
+                ctypes.c_uint64(self._perm_k32_p),
+                ctypes.c_uint64(self._s2_scaled_p),
+                ctypes.c_uint64(xp_buf.data_ptr()),
+                ctypes.c_int32(L),
+                ctypes.c_int32(g_stride),
+            ]
+            ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
+            driver.cuLaunchKernel(self._fn_sig_trans_rht_fast, L, 1, 1, 256, 1, 1, 0, stream, ptrs_pre, 0)
+
+            if self._can_int8_prefill:
+                return self._prefill_int8_mm(xp_buf, L, (1, L, self.K), return_silu_mul=False)
+            need_w = self.N * self.K
+            w_buf = _SCRATCH_W_DEQ.get(key)
+            if w_buf is None or w_buf.numel() < need_w:
+                w_buf = torch.empty(need_w, device=self.dev, dtype=torch.float16)
+                _SCRATCH_W_DEQ[key] = w_buf
+            w_fp16 = w_buf[:need_w].view(self.N, self.K)
+            args_deq = [
+                ctypes.c_uint64(self._w_p),
+                ctypes.c_uint64(self._cb_p),
+                ctypes.c_uint64(self._row_inv_p),
+                ctypes.c_uint64(w_fp16.data_ptr()),
+                ctypes.c_int32(self.N),
+                ctypes.c_int32(self.K),
+            ]
+            ptrs_deq = (ctypes.c_void_p * len(args_deq))(*[ctypes.addressof(a) for a in args_deq])
+            driver.cuLaunchKernel(self._fn_deq, self._deq_blocks, 1, 1, 128, 1, 1, 0, stream, ptrs_deq, 0)
+            y = torch.nn.functional.linear(xp_buf, w_fp16).to(self.dtype)
+            return y.view(1, L, self.N)
+
+        xp_buf, yf_buf = _get_scratch(self.dev, L * self.K, L * self.N)
+        y = torch.empty((L, self.N), device=self.dev, dtype=torch.bfloat16)
+        self._dispatch.trellis2d_sigmoid_mul_trans_fused_bf16(
+            self._fn_sig_trans_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,
+            attn_hld.data_ptr(), gate_base.data_ptr(), self._pre_scale_p, self._perm_k32_p, self._s2_scaled_p,
+            self._w_p, self._cb_p, self._row_inv_p, self._bias_p,
+            xp_buf.data_ptr(), yf_buf.data_ptr(), y.data_ptr(),
+            L, g_stride, self.N, self.K, self.blocks, self.k_splits, stream,
+        )
+        return y.view(1, L, self.N)
 
     @classmethod
     def can_fuse_vertical(cls, mods: List["Trellis2DLinear"]) -> bool:
@@ -1306,6 +1705,20 @@ def fused_sigmoid_mul_bf16(a: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
+
+def fused_top3_bf16(logits: torch.Tensor) -> torch.Tensor:
+    """1-pass vectorized BF16 Top-3 indices over (B, V) -> (B, 3) int64."""
+    lc = logits if logits.is_contiguous() else logits.contiguous()
+    B, V = lc.shape
+    out = torch.empty((B, 3), device=lc.device, dtype=torch.long)
+    fns = _get_cuda_fns()
+    lib = _get_dispatch_lib()
+    lib.water_top3_bf16(
+        int(fns["top3_bf16"]), lc.data_ptr(), out.data_ptr(),
+        B, V, torch.cuda.current_stream(lc.device).cuda_stream,
+    )
+    return out
+
 def pack_moe_trellis2d(
     W_3d: torch.Tensor,
     rate: float = 3.0,
@@ -1473,3 +1886,96 @@ class Trellis2DMoEExperts(nn.Module):
         dn_3d = dn_out.view(B, top_k, self.dn_N)
         w = top_k_weights.to(torch.bfloat16).unsqueeze(-1)
         return (dn_3d * w).sum(dim=1)
+
+
+@torch.no_grad()
+def fused_grouped_dynamic_conv_bf16(
+    x: torch.Tensor,
+    delta_kernel: torch.Tensor,
+    base_kernel: torch.Tensor,
+    group_size: int,
+) -> torch.Tensor:
+    """Single-kernel grouped dynamic causal conv for DFlash-2 (B=1, BF16)."""
+    if x.dtype != torch.bfloat16 or not x.is_cuda or x.shape[0] != 1:
+        B, L, D = x.shape
+        K = base_kernel.shape[0]
+        G = D // group_size
+        xg = x.view(B, L, G, group_size)
+        bk = base_kernel.view(1, 1, K, G, group_size)
+        w = bk + delta_kernel.unsqueeze(-1)
+        out = xg * w[:, :, 0]
+        for tap in range(1, K):
+            if tap < L:
+                shifted = F.pad(xg[:, :-tap], (0, 0, 0, 0, tap, 0))
+                out = out + shifted * w[:, :, tap]
+        return out.reshape(B, L, D)
+    from cuda.bindings import driver
+    xc = x if x.is_contiguous() else x.contiguous()
+    bkc = base_kernel if base_kernel.is_contiguous() else base_kernel.contiguous()
+    L, D = xc.shape[1], xc.shape[2]
+    K = bkc.shape[0]
+    G = D // group_size
+    # delta_kernel may be a non-contiguous slice (1, L, K, G) from (1, L, 2, K, G)
+    if delta_kernel.stride(-1) == 1 and delta_kernel.stride(-2) == G:
+        dkc = delta_kernel
+        dk_stride_l = int(delta_kernel.stride(1))
+    else:
+        dkc = delta_kernel.contiguous()
+        dk_stride_l = K * G
+    out = torch.empty_like(xc)
+    fn = _get_cuda_fns()["grouped_dynamic_conv_bf16"]
+    stream = torch.cuda.current_stream(xc.device).cuda_stream
+    args = [
+        ctypes.c_uint64(xc.data_ptr()),
+        ctypes.c_uint64(dkc.data_ptr()),
+        ctypes.c_uint64(bkc.data_ptr()),
+        ctypes.c_uint64(out.data_ptr()),
+        ctypes.c_int32(L), ctypes.c_int32(D), ctypes.c_int32(K),
+        ctypes.c_int32(G), ctypes.c_int32(group_size), ctypes.c_int32(dk_stride_l),
+    ]
+    ptrs = (ctypes.c_void_p * len(args))(*[ctypes.addressof(a) for a in args])
+    driver.cuLaunchKernel(fn, (L * D + 255) >> 8, 1, 1, 256, 1, 1, 0, stream, ptrs, 0)
+    return out
+
+
+@torch.no_grad()
+def fused_qkv_norm2_rope_kv_bf16(
+    qkv: torch.Tensor,
+    q_w: torch.Tensor,
+    k_w: torch.Tensor,
+    cos: torch.Tensor,
+    sin: torch.Tensor,
+    k_cache: torch.Tensor,
+    v_cache: torch.Tensor,
+    H_q: int,
+    H_kv: int,
+    pos0: int,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """Single-kernel QKV-split + dual Q/K RMSNorm + RoPE + KV-cache write -> Q (1, H_q, L, 128)."""
+    from cuda.bindings import driver
+    qkv_c = qkv if qkv.is_contiguous() else qkv.contiguous()
+    L = qkv_c.shape[1]
+    qkv_stride = qkv_c.shape[2]
+    M_SEQ = k_cache.shape[2]
+    q_out = torch.empty((1, H_q, L, 128), device=qkv_c.device, dtype=torch.bfloat16)
+    cos_c = cos.reshape(L, 128).contiguous()
+    sin_c = sin.reshape(L, 128).contiguous()
+    fn = _get_cuda_fns()["qkv_norm2_rope_kv_bf16"]
+    stream = torch.cuda.current_stream(qkv_c.device).cuda_stream
+    args = [
+        ctypes.c_uint64(qkv_c.data_ptr()),
+        ctypes.c_uint64(q_w.data_ptr()),
+        ctypes.c_uint64(k_w.data_ptr()),
+        ctypes.c_uint64(cos_c.data_ptr()),
+        ctypes.c_uint64(sin_c.data_ptr()),
+        ctypes.c_uint64(q_out.data_ptr()),
+        ctypes.c_uint64(k_cache.data_ptr()),
+        ctypes.c_uint64(v_cache.data_ptr()),
+        ctypes.c_int32(L), ctypes.c_int32(H_q), ctypes.c_int32(H_kv),
+        ctypes.c_int32(qkv_stride), ctypes.c_int32(M_SEQ), ctypes.c_int32(pos0),
+        ctypes.c_float(eps),
+    ]
+    ptrs = (ctypes.c_void_p * len(args))(*[ctypes.addressof(a) for a in args])
+    driver.cuLaunchKernel(fn, L * (H_q + H_kv), 1, 1, 128, 1, 1, 0, stream, ptrs, 0)
+    return q_out

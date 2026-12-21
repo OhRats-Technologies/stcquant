@@ -1,0 +1,84 @@
+"""On-demand model loaders for large embedding tables."""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+from typing import Dict, Tuple
+
+import torch
+import torch.nn as nn
+
+
+class OnDemandNgramEmbedding(nn.Module):
+    """Row-wise BF16 n-gram table read on demand from the original sharded checkpoint."""
+
+    def __init__(
+        self,
+        source_dir: str,
+        weight_map: Dict[str, str],
+        key_template: str,
+        num_embeddings: int,
+        embedding_dim: int,
+        rows_per_shard: int,
+        device: torch.device,
+        dtype: torch.dtype = torch.bfloat16,
+    ):
+        super().__init__()
+        self.source_dir = source_dir
+        self.weight_map = weight_map
+        self.key_template = key_template
+        self.num_embeddings = num_embeddings
+        self.embedding_dim = embedding_dim
+        self.rows_per_shard = rows_per_shard
+        self.device = device
+        self.dtype = dtype
+        # Plain meta attribute keeps Qwen4's execution-device check from moving token ids to CPU.
+        self.weight = torch.empty((0, embedding_dim), device="meta", dtype=dtype)
+        self._fds: Dict[str, int] = {}
+        self._shard_meta: Dict[int, Tuple[int, int]] = {}  # shard_idx -> (fd, data_base_offset)
+        self._row_bytes = int(embedding_dim) * 2  # BF16 = 2 bytes/elem
+
+    def _get_fd_base(self, shard_idx: int) -> Tuple[int, int]:
+        meta = self._shard_meta.get(shard_idx)
+        if meta is None:
+            import struct
+            key = self.key_template.format(shard=shard_idx)
+            path = os.path.join(self.source_dir, self.weight_map[key])
+            fd = self._fds.get(path)
+            if fd is None:
+                fd = os.open(path, os.O_RDONLY)
+                self._fds[path] = fd
+            hdr_len = struct.unpack("<Q", os.pread(fd, 8, 0))[0]
+            hdr = json.loads(os.pread(fd, hdr_len, 8))
+            data_off = 8 + hdr_len + int(hdr[key]["data_offsets"][0])
+            meta = (fd, data_off)
+            self._shard_meta[shard_idx] = meta
+        return meta
+
+    def lookup_ids_cpu(self, ids_flat) -> torch.Tensor:
+        """Gather rows for flat global ngram ids on CPU via direct os.pread (bf16 tensor [N, dim])."""
+        import numpy as np
+
+        ids = np.asarray(ids_flat, dtype=np.int64).reshape(-1)
+        n = int(ids.shape[0])
+        rb = self._row_bytes
+        buf = bytearray(n * rb)
+        mv = memoryview(buf)
+        rps = self.rows_per_shard
+        for i in range(n):
+            gid = int(ids[i])
+            sidx = gid // rps
+            lrow = gid - sidx * rps
+            fd, base = self._get_fd_base(sidx)
+            mv[i * rb : (i + 1) * rb] = os.pread(fd, rb, base + lrow * rb)
+        return torch.frombuffer(buf, dtype=torch.bfloat16).view(n, self.embedding_dim).clone()
+
+    @torch.no_grad()
+    def forward(self, ngram_ids: torch.Tensor) -> torch.Tensor:
+        shape = ngram_ids.shape
+        flat = ngram_ids.reshape(-1)
+        ids_cpu = flat.detach().to("cpu")
+        out = self.lookup_ids_cpu(ids_cpu.numpy())
+        return out.reshape(*shape, self.embedding_dim).to(device=self.device, dtype=self.dtype)
