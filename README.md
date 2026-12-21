@@ -21,6 +21,8 @@ and formally verified theorems, see the [preprint](paper/main.pdf) and [`Water/`
 
 <p align="center">
   <img src="docs/assets/fig_kv.png" alt="KV cache bit-plane vs scalar INT quantization (17.8x lower KL at 2.41 bpw)" width="72%" />
+  <br />
+  <sub><b>KV cache compression (Qwen3-4B, 4 x 4,096 WikiText-2 tokens):</b> Water bit-plane vs matched scalar INT under the same 128-token sink + 256-token window frame (17.8x lower KL at 2.41 stored bits/value).</sub>
 </p>
 
 | Model Family | Published Quants | RTX 3090 Decode |
