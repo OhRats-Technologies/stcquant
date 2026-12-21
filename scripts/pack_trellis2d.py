@@ -6,17 +6,17 @@ Usage:
   # Pack DFlash-2 drafter (~1.0 GB, uniform 3.0 bpw on all 2D linears):
   python scripts/pack_trellis2d.py \
       --model-dir /models/Muse-Glimmer-1.5-30B-assistant \
-      --out-dir /home/fer/water_muse_out/dflash2-trellis3 \
+      --out-dir ~/water_muse_out/dflash2-trellis3 \
       --uniform-rate 3.0 \
       --exclude "codebook|base_kernel|norm"
 
   # Pack Muse-Glimmer-1.5-30B text model (~9.5 GB linear weights, Fisher 2.0/2.5/3.0 bpw):
   python scripts/pack_trellis2d.py \
       --model-dir /models/Muse-Glimmer-1.5-30B \
-      --out-dir /home/fer/water_muse_out/muse-trellis-9.5g \
+      --out-dir ~/water_muse_out/muse-trellis-9.5g \
       --target-gb 9.5 \
-      --sensitivities /home/fer/water_muse_out/sensitivities.json \
-      --act-rms /home/fer/water_muse_out/act_rms.npz \
+      --sensitivities ~/water_muse_out/sensitivities.json \
+      --act-rms ~/water_muse_out/act_rms.npz \
       --exclude "vision_tower|multi_modal_projector|embed_tokens"
 """
 from __future__ import annotations

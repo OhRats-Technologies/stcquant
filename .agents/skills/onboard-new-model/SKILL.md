@@ -30,7 +30,7 @@ Keep the codebase decoupled, composable, and fast:
    ```bash
    PYTHONPATH=. .venv-qwen4/bin/python scripts/calibrate_fisher.py \
      --model-dir /path/to/model \
-     --out-json /home/fer/water_cal_out/<family>/<family>_fisher.json \
+     --out-json ~/water_cal_out/<family>/<family>_fisher.json \
      --n-seqs 16 --seq-len 256 --mc-draws 2
    ```
 2. Verify:

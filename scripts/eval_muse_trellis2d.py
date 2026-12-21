@@ -86,8 +86,8 @@ def _forward_second_half_logprobs(model, ids: torch.Tensor, dev: torch.device) -
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bf16-dir", default="/models/Muse-Glimmer-1.5-30B")
-    ap.add_argument("--ids", default="/home/fer/.cache/muse_wikitext_2x2048_ids.pt")
-    ap.add_argument("--fisher-json", default="/home/fer/water_muse_out/sensitivities.json")
+    ap.add_argument("--ids", default=os.path.expanduser("~/.cache/muse_wikitext_2x2048_ids.pt"))
+    ap.add_argument("--fisher-json", default=os.path.expanduser("~/water_muse_out/sensitivities.json"))
     ap.add_argument("--packed-dirs", nargs="+", required=True)
     ap.add_argument("--out-json", default="benchmarks/results/muse_glimmer_1_5_calibration.json")
     ap.add_argument("--decode-steps", type=int, default=64)

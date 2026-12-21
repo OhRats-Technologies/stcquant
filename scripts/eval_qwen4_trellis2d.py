@@ -37,11 +37,11 @@ from water.qwen4_runner import Qwen4FastRunner
 from water.serving.engine import OnDemandNgramEmbedding
 from water.trellis2d import load_trellis2d_into_model
 
-DEFAULT_PARQUET = (
-    "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
+DEFAULT_PARQUET = os.path.expanduser(
+    "~/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
     "b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/test-00000-of-00001.parquet"
 )
-DEFAULT_REF_CACHE = "/home/fer/.cache/qwen4_wikitext2_2x2048_bf16_ref.pt"
+DEFAULT_REF_CACHE = os.path.expanduser("~/.cache/qwen4_wikitext2_2x2048_bf16_ref.pt")
 
 
 def _load_tokenizer(model_dir: str):

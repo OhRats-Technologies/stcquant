@@ -36,8 +36,8 @@ _EXCL_DEFAULT_RE = re.compile(
     re.I,
 )
 
-DEFAULT_PARQUET = (
-    "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
+DEFAULT_PARQUET = os.path.expanduser(
+    "~/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
     "b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/test-00000-of-00001.parquet"
 )
 

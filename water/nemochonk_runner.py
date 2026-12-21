@@ -1,6 +1,6 @@
 """First-party Water Trellis2D inference runner for NemoChonk-Nano-95B-A7B-Preview.
 
-Runs /home/fer/water_cal_out/nemochonk-nano-95b-m1.5-d4.0 on a single 24 GB GPU:
+Runs Water-packed NemoChonk-Nano-95B (`NemoChonk-Nano-95B-Water-m1.5d4.0`) on a single 24 GB GPU:
 - Text+MoE weights on GPU (~19.26 GiB with tok_embeddings pinned on CPU).
 - Vision encoder and MTP draft head excluded from GPU memory.
 - Vertical fusion of dense mode-4 Trellis2DLinear layers (wq/wk/wv/wo_gate, gate/down).
