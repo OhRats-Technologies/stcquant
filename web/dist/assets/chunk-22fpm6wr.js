@@ -1,4 +1,4 @@
-import{t,r,d,e,s,a,n}from"/assets/chunk-jmkjhf4c.js";var m={math:"Solve step by step: Find the number of positive integers n <= 1000 that are divisible by 3 or 5 but not by 15.",dijkstra:"Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints.",lru:"Write a Python LRUCache class with O(1) get and put using a doubly linked list, plus unit tests."};function y(){let p=e.snap;if(!p)return'<div class="muted mono">Loading...</div>';let v=p.models.filter((l)=>l.kind==="water_quant"&&l.has_manifest),o=p.models.filter((l)=>l.kind==="water_drafter"&&l.has_manifest),c=p.eval_runs||[],i=c.find((l)=>l.id===e.evalActiveId)||c[0]||null;return`
+import{t,o,d,e,s,a,n}from"/assets/chunk-vp0edpjn.js";var m={math:"Solve step by step: Find the number of positive integers n <= 1000 that are divisible by 3 or 5 but not by 15.",dijkstra:"Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints.",lru:"Write a Python LRUCache class with O(1) get and put using a doubly linked list, plus unit tests."};function y(){let p=e.snap;if(!p)return'<div class="muted mono">Loading...</div>';let v=p.models.filter((l)=>l.kind==="water_quant"&&l.has_manifest),i=p.models.filter((l)=>l.kind==="water_drafter"&&l.has_manifest),c=p.eval_runs||[],r=c.find((l)=>l.id===e.evalActiveId)||c[0]||null;return`
     <div class="quant-split">
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div class="tabs">
@@ -17,7 +17,7 @@ import{t,r,d,e,s,a,n}from"/assets/chunk-jmkjhf4c.js";var m={math:"Solve step by 
             <label for="e-drafter">DFlash-2 Drafter</label>
             <select id="e-drafter">
               <option value="">None (target only)</option>
-              ${o.map((l)=>`<option value="${t(l.id)}" ${l.id===e.evalDrafterId?"selected":""}>${t(l.name)}</option>`).join("")}
+              ${i.map((l)=>`<option value="${t(l.id)}" ${l.id===e.evalDrafterId?"selected":""}>${t(l.name)}</option>`).join("")}
             </select>
           </div>
           <div class="field">
@@ -57,32 +57,32 @@ import{t,r,d,e,s,a,n}from"/assets/chunk-jmkjhf4c.js";var m={math:"Solve step by 
       <div class="quant-right">
         <div class="section-head" style="padding-bottom:10px;border-bottom:1px solid var(--or-border-soft);">
           <span>Active / Latest Run</span>
-          ${r("Deterministic greedy runs (T=0) with live streaming throughput, mean acceptance tau, and token divergence metrics.")}
+          ${o("Deterministic greedy runs (T=0) with live streaming throughput, mean acceptance tau, and token divergence metrics.")}
         </div>
 
-        ${!i?'<div style="padding:18px 0;" class="muted mono">No evaluation runs recorded yet.</div>':`
+        ${!r?'<div style="padding:18px 0;" class="muted mono">No evaluation runs recorded yet.</div>':`
           <div style="padding:12px 0;display:flex;flex-direction:column;gap:12px;">
             <div class="mono" style="font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-              <strong>${t(i.model_name)} · ${t(i.mode)}</strong>
-              <span class="muted">${t(i.status)} · ${t(i.message)}</span>
+              <strong>${t(r.model_name)} · ${t(r.mode)}</strong>
+              <span class="muted">${t(r.status)} · ${t(r.message)}</span>
             </div>
             <div class="metric-strip">
-              <div class="metric-cell"><span>Throughput</span><strong>${i.tok_s!=null?`${i.tok_s.toFixed(1)} t/s`:"—"}</strong></div>
-              <div class="metric-cell"><span>Mean tau</span><strong>${i.tau!=null?i.tau.toFixed(2):"—"}</strong></div>
-              <div class="metric-cell"><span>Step</span><strong>${i.step_ms!=null?`${i.step_ms.toFixed(1)} ms`:"—"}</strong></div>
-              <div class="metric-cell"><span>KL / Agree</span><strong>${i.kl!=null?i.kl.toFixed(4):i.diff_agree_pct!=null?`${i.diff_agree_pct}%`:"—"}</strong></div>
+              <div class="metric-cell"><span>Throughput</span><strong>${r.tok_s!=null?`${r.tok_s.toFixed(1)} t/s`:"—"}</strong></div>
+              <div class="metric-cell"><span>Mean tau</span><strong>${r.tau!=null?r.tau.toFixed(2):"—"}</strong></div>
+              <div class="metric-cell"><span>Step</span><strong>${r.step_ms!=null?`${r.step_ms.toFixed(1)} ms`:"—"}</strong></div>
+              <div class="metric-cell"><span>KL / Agree</span><strong>${r.kl!=null?r.kl.toFixed(4):r.diff_agree_pct!=null?`${r.diff_agree_pct}%`:"—"}</strong></div>
             </div>
-            ${i.mode==="diff"?`
+            ${r.mode==="diff"?`
               <div class="grid2">
                 <div>
-                  <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model A · first div @ ${i.diff_first_idx??"—"}</div>
-                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(i.output_text||"")}</pre>
+                  <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model A · first div @ ${r.diff_first_idx??"—"}</div>
+                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(r.output_text||"")}</pre>
                 </div>
                 <div>
                   <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model B</div>
-                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(i.compare_text||"")}</pre>
+                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(r.compare_text||"")}</pre>
                 </div>
-              </div>`:`<pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:280px;">${t(i.output_text||"")}</pre>`}
+              </div>`:`<pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:280px;">${t(r.output_text||"")}</pre>`}
           </div>`}
 
         <div class="section-head" style="margin-top:20px;padding-bottom:8px;border-bottom:1px solid var(--or-border-soft);">
@@ -96,5 +96,5 @@ import{t,r,d,e,s,a,n}from"/assets/chunk-jmkjhf4c.js";var m={math:"Solve step by 
         </table>
       </div>
     </div>
-  `}function M(p){document.querySelectorAll("[data-etab]").forEach((o)=>{o.addEventListener("click",()=>{e.evalTab=o.dataset.etab,s()},{signal:p})}),document.getElementById("e-model")?.addEventListener("change",(o)=>{e.evalModelId=o.currentTarget.value},{signal:p}),document.getElementById("e-drafter")?.addEventListener("change",(o)=>{e.evalDrafterId=o.currentTarget.value},{signal:p}),document.getElementById("e-compare")?.addEventListener("change",(o)=>{e.evalCompareId=o.currentTarget.value},{signal:p}),document.getElementById("e-preset")?.addEventListener("change",(o)=>{let c=o.currentTarget.value;if(e.evalPromptPreset=c,m[c])e.evalPrompt=m[c];s()},{signal:p}),document.getElementById("e-prompt")?.addEventListener("input",(o)=>{e.evalPrompt=o.currentTarget.value},{signal:p}),document.getElementById("e-maxtok")?.addEventListener("input",(o)=>{e.evalMaxTokens=parseInt(o.currentTarget.value,10)||256},{signal:p}),document.querySelectorAll("[data-erid]").forEach((o)=>{o.addEventListener("click",()=>{e.evalActiveId=o.dataset.erid||null,s()},{signal:p})});let v=async(o=!1)=>{try{let c=await a("/api/v1/eval/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:e.evalTab,model_id:e.evalModelId,drafter_id:e.evalDrafterId||void 0,compare_model_id:e.evalCompareId||void 0,prompt:e.evalPrompt,max_new_tokens:e.evalMaxTokens,force_unload:o})});e.evalActiveId=c.id,e.evalErr="",await n()}catch(c){if(c.busy&&c.lease?.state==="serving"&&!o)e.confirmModal={title:"Unload serving model",body:`Unload ${c.lease.label} from GPU to run evaluation?`,confirmLabel:"Unload & Evaluate",onConfirm:async()=>{await v(!0)}},s();else e.evalErr=c.message,s()}};document.getElementById("btn-run-eval")?.addEventListener("click",()=>v(!1),{signal:p})}
+  `}function M(p){document.querySelectorAll("[data-etab]").forEach((i)=>{i.addEventListener("click",()=>{e.evalTab=i.dataset.etab,s()},{signal:p})}),document.getElementById("e-model")?.addEventListener("change",(i)=>{e.evalModelId=i.currentTarget.value},{signal:p}),document.getElementById("e-drafter")?.addEventListener("change",(i)=>{e.evalDrafterId=i.currentTarget.value},{signal:p}),document.getElementById("e-compare")?.addEventListener("change",(i)=>{e.evalCompareId=i.currentTarget.value},{signal:p}),document.getElementById("e-preset")?.addEventListener("change",(i)=>{let c=i.currentTarget.value;if(e.evalPromptPreset=c,m[c])e.evalPrompt=m[c];s()},{signal:p}),document.getElementById("e-prompt")?.addEventListener("input",(i)=>{e.evalPrompt=i.currentTarget.value},{signal:p}),document.getElementById("e-maxtok")?.addEventListener("input",(i)=>{e.evalMaxTokens=parseInt(i.currentTarget.value,10)||256},{signal:p}),document.querySelectorAll("[data-erid]").forEach((i)=>{i.addEventListener("click",()=>{e.evalActiveId=i.dataset.erid||null,s()},{signal:p})});let v=async(i=!1)=>{try{let c=await a("/api/v1/eval/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:e.evalTab,model_id:e.evalModelId,drafter_id:e.evalDrafterId||void 0,compare_model_id:e.evalCompareId||void 0,prompt:e.evalPrompt,max_new_tokens:e.evalMaxTokens,force_unload:i})});e.evalActiveId=c.id,e.evalErr="",await n()}catch(c){if(c.busy&&c.lease?.state==="serving"&&!i)e.confirmModal={title:"Unload serving model",body:`Unload ${c.lease.label} from GPU to run evaluation?`,confirmLabel:"Unload & Evaluate",onConfirm:async()=>{await v(!0)}},s();else e.evalErr=c.message,s()}};document.getElementById("btn-run-eval")?.addEventListener("click",()=>v(!1),{signal:p})}
 export{y,M};

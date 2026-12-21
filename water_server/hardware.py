@@ -93,6 +93,7 @@ def get_hardware_snapshot(output_dir: str | None = None) -> HardwareSnapshot:
     )
 
 
+from water.hw_bench import estimate_decode_speed, load_hw_bench
 from water.kv_math import (
     HEADROOM_GB,
     RUNTIME_OVERHEAD_GB,
@@ -104,6 +105,7 @@ from water.kv_math import (
 from water.size_math import (
     SUPPORTED_DENSE_RATES,
     SUPPORTED_MOE_RATES,
+    read_moe_config,
     solve_water_allocation,
 )
 
@@ -257,6 +259,43 @@ def estimate_quant_preflight(
 
     runtime_vram_gb = round(base_runtime_vram_gb + desired_kv_gb, 4)
 
+    # Hardware-calibrated decode throughput estimate (only when hw_bench.json exists for this GPU)
+    hw_calibrated = False
+    est_tok_s = None
+    bf16_tok_s = None
+    speedup_vs_bf16 = None
+    hbm_bw_gbs = None
+    bench = load_hw_bench(hw.gpu_name)
+    if bench is not None and alloc.get("available"):
+        try:
+            e_exp, k_act = read_moe_config(cfg.source_path)
+            num_layers = int(spec["num_layers"]) if "spec" in locals() else 32
+            rate_bytes_map = {
+                r_k: int(round(float(r_g) * float(1024 ** 3)))
+                for r_k, r_g in rate_gib.items()
+            }
+            spd = estimate_decode_speed(
+                bench=bench,
+                rate_bytes=rate_bytes_map,
+                dense_params=int(alloc.get("dense_params", 0)),
+                moe_bytes=int(alloc.get("moe_bytes", 0)),
+                moe_params=int(alloc.get("moe_params", 0)),
+                num_experts=e_exp,
+                num_experts_per_tok=k_act,
+                moe_rate=moe_rate,
+                desired_kv_bytes=int(round(desired_kv_gb * float(1024 ** 3))),
+                num_layers=num_layers,
+                mode=cfg.mode,
+            )
+            if spd.get("available"):
+                hw_calibrated = True
+                est_tok_s = float(spd["est_tok_s"])
+                bf16_tok_s = float(spd["bf16_tok_s"])
+                speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
+                hbm_bw_gbs = float(spd["hbm_bw_gbs"])
+        except Exception:
+            hw_calibrated = False
+
     est_peak_ram_gb = round(min(max(6.0, source_size_gb * 0.22 + 4.5), cfg.max_ram_gb or hw.ram_total_gb), 2)
     est_peak_vram_gb = round(min(hw.vram_total_gb, 8.0 if cfg.gpu_offload else 0.0), 2)
     gb_per_min = 3.2 if cfg.gpu_offload and hw.vram_total_gb >= 12.0 else 0.7
@@ -339,4 +378,9 @@ def estimate_quant_preflight(
         desired_kv_gb=desired_kv_gb,
         desired_kv_mode=desired_kv_mode,
         desired_kv_label=desired_kv_label,
+        hw_calibrated=hw_calibrated,
+        est_tok_s=est_tok_s,
+        bf16_tok_s=bf16_tok_s,
+        speedup_vs_bf16=speedup_vs_bf16,
+        hbm_bw_gbs=hbm_bw_gbs,
     )

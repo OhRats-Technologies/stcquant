@@ -605,7 +605,17 @@ extern "C" __global__ void water_moe_{tag}_bf16(
 
 
 def _find_cuda_include() -> str:
-    for cand in ("/opt/cuda/include", "/usr/local/cuda/include", "/usr/include"):
+    import glob
+    import sys
+
+    cands: List[str] = []
+    for sp in sys.path:
+        if not sp or not os.path.isdir(sp):
+            continue
+        cands.extend(sorted(glob.glob(os.path.join(sp, "nvidia", "*", "include")), reverse=True))
+        cands.append(os.path.join(sp, "triton", "backends", "nvidia", "include"))
+    cands.extend(("/opt/cuda/include", "/usr/local/cuda/include", "/usr/include"))
+    for cand in cands:
         if os.path.isfile(os.path.join(cand, "cuda_fp16.h")):
             return cand
     return "/opt/cuda/include"

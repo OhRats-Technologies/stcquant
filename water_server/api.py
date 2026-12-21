@@ -655,6 +655,39 @@ def make_handler(app: WaterAppState):
                 self._send_json(200, job.to_dict())  # type: ignore[union-attr]
                 return
 
+            if path == "/api/v1/hardware/calibrate":
+                if app.jobs.lease.state != "idle":
+                    self._send_json(
+                        409,
+                        {
+                            "error": f"GPU is busy ({app.jobs.lease.state}: {app.jobs.lease.label}). Stop or wait before calibrating.",
+                            "busy": True,
+                            "lease": app.jobs.lease.to_dict(),
+                        },
+                    )
+                    return
+                import subprocess
+                from water_server.jobs import _find_python
+
+                env = os.environ.copy()
+                env["PYTHONPATH"] = str(ROOT)
+                try:
+                    out = subprocess.check_output(
+                        [_find_python(), "-m", "water.hw_bench"],
+                        cwd=str(ROOT),
+                        env=env,
+                        stderr=subprocess.STDOUT,
+                        timeout=60.0,
+                        text=True,
+                    )
+                    data = json.loads(out[out.find("{") :])
+                    self._send_json(200, data)
+                except subprocess.CalledProcessError as exc:
+                    self._send_json(500, {"error": f"GPU calibration failed: {(exc.output or str(exc))[-400:]}"})
+                except Exception as exc:
+                    self._send_json(500, {"error": f"GPU calibration failed: {exc}"})
+                return
+
             if path == "/api/v1/quantize/preflight":
                 cfg = QuantJobConfig(
                     source_path=str(body.get("source_path", "")),

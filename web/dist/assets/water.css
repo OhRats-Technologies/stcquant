@@ -2055,6 +2055,31 @@ dialog.or-dialog.settings-dialog {
 .seg-headroom { background: #524d47; }
 .seg-free { background: var(--or-border-soft); border: 1px solid var(--or-border); }
 
+.q-ctx-track {
+  height: 8px;
+}
+.q-ctx-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.72;
+  transition: width 0.16s ease, left 0.16s ease;
+}
+.q-ctx-fill {
+  top: 50%;
+  bottom: auto;
+  height: 3px;
+  transform: translateY(-50%);
+}
+.q-ctx-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 10px;
+}
+.q-ctx-fit-tag { margin-left: auto; }
+.q-ctx-native-tag { margin-left: 0; }
 .seg-ctx-bf16 { background: #5a829e; }
 .seg-ctx-k4v2 { background: var(--or-positive); }
 

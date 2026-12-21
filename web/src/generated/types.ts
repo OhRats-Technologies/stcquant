@@ -99,6 +99,11 @@ export interface QuantPreflight {
   desired_kv_gb?: number;
   desired_kv_mode?: string;
   desired_kv_label?: string;
+  hw_calibrated?: boolean;
+  est_tok_s?: number;
+  bf16_tok_s?: number;
+  speedup_vs_bf16?: number;
+  hbm_bw_gbs?: number;
 }
 
 export interface JobRecord {

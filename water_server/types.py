@@ -113,6 +113,11 @@ class QuantPreflight:
     desired_kv_gb: Optional[float] = None
     desired_kv_mode: Optional[str] = None
     desired_kv_label: Optional[str] = None
+    hw_calibrated: Optional[bool] = None
+    est_tok_s: Optional[float] = None
+    bf16_tok_s: Optional[float] = None
+    speedup_vs_bf16: Optional[float] = None
+    hbm_bw_gbs: Optional[float] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

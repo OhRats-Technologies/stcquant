@@ -363,6 +363,21 @@
         },
         "desired_kv_label": {
           "type": "string"
+        },
+        "hw_calibrated": {
+          "type": "boolean"
+        },
+        "est_tok_s": {
+          "type": "number"
+        },
+        "bf16_tok_s": {
+          "type": "number"
+        },
+        "speedup_vs_bf16": {
+          "type": "number"
+        },
+        "hbm_bw_gbs": {
+          "type": "number"
         }
       }
     },

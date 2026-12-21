@@ -20,6 +20,8 @@ function getRateKeys(pf: QuantPreflight | null): string[] {
 let _customOutEnabled = false;
 let _manualPackAlloc = false;
 let _lastPreflightKey = "";
+let _calibratingGpu = false;
+let _calibrateErr = "";
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -145,12 +147,24 @@ function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number):
   const nativeMax = pf?.native_max_context || 0;
   if (!pf || nativeMax <= 0) return "";
   const maxFit = pf.max_context || 0;
+  const bf16Ctx = pf.bf16_max_context || 0;
+  const bf16Kv = pf.bf16_kv_gb || 0;
+  const k4v2Ctx = pf.k4v2_max_context || 0;
+  const k4v2Kv = pf.k4v2_kv_gb || 0;
+  const hasK4v2 = Boolean(pf.supports_quant_kv);
+  const bf16Pct = clamp((bf16Ctx / nativeMax) * 100, 0, 100);
+  const k4v2ExtraPct =
+    hasK4v2 && k4v2Ctx > bf16Ctx
+      ? clamp(((k4v2Ctx - bf16Ctx) / nativeMax) * 100, 0, 100 - bf16Pct)
+      : 0;
+
   const step = nativeMax >= 262144 ? 4096 : 1024;
   const curCtx = clamp(store.qDesiredCtx, 0, nativeMax);
   const pct = (curCtx / nativeMax) * 100;
   const fitPct = clamp((maxFit / nativeMax) * 100, 0, 100);
   const exceedsFit = curCtx > maxFit && maxFit > 0;
   const kvGb = pf.desired_kv_gb ?? 0;
+  const fitPctRound = Math.round(fitPct);
   const readout =
     curCtx > 0
       ? `${fmtCtx(curCtx)} tok (+${kvGb.toFixed(2)} GiB KV)`
@@ -159,21 +173,27 @@ function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number):
   return `
     <div class="q-rail-block">
       <div class="q-rail-head">
-        <label for="q-desired-ctx">Desired Context Window ${info("Preview how your target context length adds static KV cache VRAM on top of model weights and CUDA overhead. The marker shows the maximum context that fits in remaining GPU VRAM.")}</label>
+        <label for="q-desired-ctx">Context Window ${info("Preview how your target context length adds static KV cache VRAM on top of model weights and CUDA overhead. Shaded segments show the maximum context that fits in remaining GPU VRAM with BF16 KV and Water K4V2, scaled to the model's native context ceiling.")}</label>
         <span class="mono q-rail-readout ${exceedsFit ? "warn" : ""}" id="q-desired-ctx-val">${esc(readout)}</span>
       </div>
       <div class="q-rail-wrap">
-        <div class="q-rail-track" aria-hidden="true">
-          ${maxFit > 0 ? `<div class="q-rail-safe" style="width:${fitPct.toFixed(2)}%;"></div>` : ""}
-          <div class="q-rail-fill ${exceedsFit ? "warn" : ""}" id="q-desired-ctx-fill" style="width:${pct.toFixed(2)}%;"></div>
+        <div class="q-rail-track q-ctx-track" aria-hidden="true">
+          ${bf16Pct > 0 ? `<div class="q-ctx-seg seg-ctx-bf16" style="left:0;width:${bf16Pct.toFixed(2)}%;"></div>` : ""}
+          ${k4v2ExtraPct > 0 ? `<div class="q-ctx-seg seg-ctx-k4v2" style="left:${bf16Pct.toFixed(2)}%;width:${k4v2ExtraPct.toFixed(2)}%;"></div>` : ""}
+          <div class="q-rail-fill q-ctx-fill ${exceedsFit ? "warn" : ""}" id="q-desired-ctx-fill" style="width:${pct.toFixed(2)}%;"></div>
           ${maxFit > 0 ? `<span class="q-rail-stop" style="left:${fitPct.toFixed(2)}%;" title="Max fittable on ${vramTotal.toFixed(0)} GiB GPU: ${maxFit.toLocaleString()} tok"></span>` : ""}
         </div>
         <input id="q-desired-ctx" class="q-range" type="range" min="0" max="${nativeMax}" step="${step}" value="${curCtx}" />
       </div>
-      <div class="q-rail-labels mono" aria-hidden="true">
-        <span>0</span>
-        ${maxFit > 0 ? `<span class="q-safe-tag">fits ${fmtCtx(maxFit)} on ${vramTotal.toFixed(0)}G</span>` : ""}
-        <span>${fmtCtx(nativeMax)} native</span>
+      <div class="q-dist-legend q-ctx-legend mono">
+        <span class="q-dist-item"><span class="q-dist-swatch seg-ctx-bf16"></span>BF16 KV: <strong>${fmtCtx(bf16Ctx)}</strong> <span class="muted">(${bf16Kv.toFixed(2)}G)</span></span>
+        ${
+          hasK4v2
+            ? `<span class="q-dist-item"><span class="q-dist-swatch seg-ctx-k4v2"></span>Water K4V2: <strong>${fmtCtx(k4v2Ctx)}</strong> <span class="muted">(${k4v2Kv.toFixed(2)}G)</span></span>`
+            : `<span class="q-dist-item muted">Hybrid GDN (BF16 KV)</span>`
+        }
+        ${maxFit > 0 ? `<span class="q-safe-tag q-ctx-fit-tag">fits ${fmtCtx(maxFit)} on ${vramTotal.toFixed(0)}G (${fitPctRound}%)</span>` : ""}
+        <span class="q-dist-item muted q-ctx-native-tag">Native: <strong>${fmtCtx(nativeMax)}</strong></span>
       </div>
     </div>`;
 }
@@ -218,49 +238,9 @@ function renderRateDistHtml(pf: QuantPreflight | null): string {
     </div>`;
 }
 
-function renderContextAndDiskHtml(pf: QuantPreflight | null): string {
+function renderDiskFootprintHtml(pf: QuantPreflight | null): string {
   if (!pf) return "";
 
-  // 1. Context Fit Bar (scaled against model native max context)
-  const nativeMax = pf.native_max_context || 0;
-  const bf16Ctx = pf.bf16_max_context || 0;
-  const bf16Kv = pf.bf16_kv_gb || 0;
-  const k4v2Ctx = pf.k4v2_max_context || 0;
-  const k4v2Kv = pf.k4v2_kv_gb || 0;
-  const hasK4v2 = Boolean(pf.supports_quant_kv);
-  const bestCtx = pf.max_context || 0;
-  const bf16Pct = nativeMax > 0 ? clamp((bf16Ctx / nativeMax) * 100, 0, 100) : 0;
-  const k4v2ExtraPct =
-    hasK4v2 && nativeMax > 0 && k4v2Ctx > bf16Ctx
-      ? clamp(((k4v2Ctx - bf16Ctx) / nativeMax) * 100, 0, 100 - bf16Pct)
-      : 0;
-  const bestPct = nativeMax > 0 ? Math.round((bestCtx / nativeMax) * 100) : 0;
-
-  const ctxBar =
-    nativeMax > 0
-      ? `
-      <div class="q-dist-block">
-        <div class="q-dist-head mono">
-          <span>CONTEXT FIT ${info("Maximum sequence length that fits in remaining GPU VRAM after weights and CUDA overhead, compared against the model's native context ceiling.")}</span>
-          <span><strong>${bestCtx.toLocaleString()}</strong> / ${nativeMax.toLocaleString()} tok (${bestPct}%)</span>
-        </div>
-        <div class="q-stack-bar" aria-label="Context fit against native max">
-          ${bf16Pct > 0 ? `<div class="q-stack-seg seg-ctx-bf16" style="width:${bf16Pct.toFixed(2)}%;" title="BF16 KV: ${bf16Ctx.toLocaleString()} tok (${bf16Kv.toFixed(2)} GiB)"></div>` : ""}
-          ${k4v2ExtraPct > 0 ? `<div class="q-stack-seg seg-ctx-k4v2" style="width:${k4v2ExtraPct.toFixed(2)}%;" title="Water K4V2 Packed: ${k4v2Ctx.toLocaleString()} tok (${k4v2Kv.toFixed(2)} GiB)"></div>` : ""}
-        </div>
-        <div class="q-dist-legend mono">
-          <span class="q-dist-item"><span class="q-dist-swatch seg-ctx-bf16"></span>BF16 KV: <strong>${fmtCtx(bf16Ctx)}</strong> <span class="muted">(${bf16Kv.toFixed(2)}G)</span></span>
-          ${
-            hasK4v2
-              ? `<span class="q-dist-item"><span class="q-dist-swatch seg-ctx-k4v2"></span>Water K4V2: <strong>${fmtCtx(k4v2Ctx)}</strong> <span class="muted">(${k4v2Kv.toFixed(2)}G)</span></span>`
-              : `<span class="q-dist-item muted">Hybrid GDN (BF16 KV)</span>`
-          }
-          <span class="q-dist-item muted">Native Max: <strong>${fmtCtx(nativeMax)}</strong></span>
-        </div>
-      </div>`
-      : "";
-
-  // 2. Disk Footprint Bar (GPU Weights vs Vision on-demand vs CPU PLE Table)
   const diskTotal = pf.est_output_gb || 0;
   const gpuW = pf.gpu_weights_gb ?? diskTotal;
   const visGb = pf.vision_gb || 0;
@@ -275,7 +255,7 @@ function renderContextAndDiskHtml(pf: QuantPreflight | null): string {
     { label: "PLE Table (CPU RAM)", val: cpuGb, cls: "seg-cpu" },
   ].filter((x) => x.val > 0.005);
 
-  const diskBar = `
+  return `
     <div class="q-dist-block">
       <div class="q-dist-head mono">
         <span>DISK FOOTPRINT</span>
@@ -298,8 +278,41 @@ function renderContextAndDiskHtml(pf: QuantPreflight | null): string {
           .join("")}
       </div>
     </div>`;
+}
 
-  return ctxBar + diskBar;
+function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): string {
+  if (!pf) return "";
+  if (_calibratingGpu) {
+    return `
+      <div class="q-budget-line mono">
+        <span class="q-budget-k">EST. DECODE SPEED</span>
+        <span class="q-budget-v muted">Measuring HBM &amp; Water kernels on ${esc(gpuName || "GPU")}...</span>
+      </div>`;
+  }
+  if (pf.hw_calibrated && pf.est_tok_s !== undefined) {
+    const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
+    const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
+    return `
+      <div class="q-budget-line mono">
+        <span class="q-budget-k">EST. DECODE SPEED ${info("Single-user greedy decode estimate from measured HBM bandwidth and synthesized Water CUDA kernels on this GPU (cached in ~/.cache/ohrats-water/hw_bench.json). Updates live with weight budget and desired context.")}</span>
+        <span class="q-budget-v">
+          <strong class="q-accent-txt">~${pf.est_tok_s.toFixed(1)} tok/s</strong>
+          ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
+          ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
+          <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
+        </span>
+      </div>
+      ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}`;
+  }
+  return `
+    <div class="q-budget-line mono">
+      <span class="q-budget-k">EST. DECODE SPEED ${info("Run a ~2s micro-benchmark of HBM and Water synthesized CUDA kernels on this GPU (no model weights loaded) to predict decode tok/s and speedup vs BF16.")}</span>
+      <span class="q-budget-v">
+        <span class="muted">Not calibrated on ${esc(gpuName || "GPU")}</span>
+        <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Calibrate GPU (~2s)</button>
+      </span>
+    </div>
+    ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}`;
 }
 
 function renderPreflightHtml(): string {
@@ -469,9 +482,10 @@ export function renderQuantize(): string {
           </div>
 
           <div id="q-desired-ctx-slot">${renderDesiredCtxRailHtml(pf, vramTotal)}</div>
+          <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
 
           <div id="q-dist-slot">${renderRateDistHtml(pf)}</div>
-          <div id="q-ctx-disk-slot">${renderContextAndDiskHtml(pf)}</div>
+          <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
 
           <div class="q-mode-row">
             <div class="q-mode-label">
@@ -653,6 +667,35 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     }, { signal });
   };
 
+  const bindCalibrateBtn = () => {
+    const btn = document.getElementById("btn-calibrate-gpu");
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      if (_calibratingGpu) return;
+      _calibratingGpu = true;
+      _calibrateErr = "";
+      const speedSlot = document.getElementById("q-speed-slot");
+      if (speedSlot) speedSlot.innerHTML = renderSpeedEstimateHtml(store.preflight, s?.hardware.gpu_name || "");
+      try {
+        await api("/api/v1/hardware/calibrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        _calibratingGpu = false;
+        schedulePreflight();
+      } catch (err: any) {
+        _calibratingGpu = false;
+        _calibrateErr = err.message || "GPU calibration failed.";
+        if (speedSlot) {
+          speedSlot.innerHTML = renderSpeedEstimateHtml(store.preflight, s?.hardware.gpu_name || "");
+          bindCalibrateBtn();
+        }
+      }
+    }, { signal });
+  };
+
+  bindCalibrateBtn();
   bindDesiredCtxInput();
 
   const refreshPreflightTargets = () => {
@@ -662,6 +705,11 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     if (slot) slot.innerHTML = renderPreflightHtml();
     const vramBarSlot = document.getElementById("q-vram-bar-slot");
     if (vramBarSlot) vramBarSlot.innerHTML = renderVramBarHtml(pf, vramTotal);
+    const speedSlot = document.getElementById("q-speed-slot");
+    if (speedSlot) {
+      speedSlot.innerHTML = renderSpeedEstimateHtml(pf, s?.hardware.gpu_name || "");
+      bindCalibrateBtn();
+    }
     const desiredCtxSlot = document.getElementById("q-desired-ctx-slot");
     const activeCtxEl = document.getElementById("q-desired-ctx");
     if (desiredCtxSlot && document.activeElement !== activeCtxEl) {
@@ -678,7 +726,7 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     const distSlot = document.getElementById("q-dist-slot");
     if (distSlot) distSlot.innerHTML = renderRateDistHtml(pf);
     const ctxDiskSlot = document.getElementById("q-ctx-disk-slot");
-    if (ctxDiskSlot) ctxDiskSlot.innerHTML = renderContextAndDiskHtml(pf);
+    if (ctxDiskSlot) ctxDiskSlot.innerHTML = renderDiskFootprintHtml(pf);
     if (!pf || !s) return;
 
     const minGpu = pf.min_gpu_gb ?? 8.0;
