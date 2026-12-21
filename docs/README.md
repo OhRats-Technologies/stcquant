@@ -80,6 +80,10 @@ KV (Qwen3-4B, WikiText-2, SealKV causal frame, `benchmarks/results/qwen3_4b_kv_b
 4. **SealKV comparison.** Run the KV codec under SealKV's protocol (Qwen3-8B and GPT-OSS
    models, their task suites, vLLM decode throughput at 64K) and build the fused XOR plus
    popcount decode-attention kernel.
+5. **Async pinned-host DMA staging ring for >VRAM models.** Extend our `--cpu-embed`
+   offload path with a 4-slot asynchronous pinned-host DMA ring (inspired by Pulsar/MT12)
+   to stage spilled cold projections or routed experts on 12-16 GB GPUs without stalling
+   the decode stream.
 
 ## Checks
 
