@@ -503,9 +503,18 @@ class DFlash2DraftModel(nn.Module):
 
         tree_only = (B_sz == 16 and not (use_selector and self.candidate_selector is not None))
         self._g_tree_only = tree_only
+        self._g_cpu_embed = bool(getattr(embed_fn, "_is_cpu_embed", False))
+        self._g_embed_fn = embed_fn if self._g_cpu_embed else None
+        if self._g_cpu_embed:
+            emb_dim = int(getattr(embed_fn, "_emb_dim", self.hidden_size))
+            self._g_tok_ids_cpu = torch.full((1, B_sz), self.mask_token_id, dtype=torch.long)
+            self._g_emb_buf = torch.empty((1, B_sz, emb_dim), device=device, dtype=dtype)
+        else:
+            self._g_tok_ids_cpu = None
+            self._g_emb_buf = None
 
         def _body():
-            h = embed_fn(self._g_tok_ids)
+            h = self._g_emb_buf if self._g_cpu_embed else embed_fn(self._g_tok_ids)
             cos_q, sin_q = self.rotary_emb(self._g_pos_ids, h.dtype)
             fargs = (self._g_valid_ctx_i32, self._g_q_pos_i32, self._g_blk_mask_u8, self._buf_cap) if use_flash_draft else None
             for i, layer in enumerate(self.layers):
@@ -583,6 +592,9 @@ class DFlash2DraftModel(nn.Module):
             and (bool(use_selector) == bool(getattr(self, "_graph_use_selector", False)) or not use_selector)
         ):
             self._g_tok_ids[0, 0] = anchor_token
+            if self._g_cpu_embed:
+                self._g_tok_ids_cpu[0, 0] = anchor_token
+                self._g_emb_buf.copy_(self._g_embed_fn(self._g_tok_ids_cpu), non_blocking=True)
             torch.add(self._g_arange_B, self._ctx_len, out=self._g_pos_ids)
             valid_ctx = min(self._ctx_len, self._buf_cap)
             if self._g_use_flash:
@@ -634,6 +646,9 @@ class DFlash2DraftModel(nn.Module):
         assert self.block_size == 16
         if self._graph is not None:
             self._g_tok_ids[0, 0] = anchor_token
+            if self._g_cpu_embed:
+                self._g_tok_ids_cpu[0, 0] = anchor_token
+                self._g_emb_buf.copy_(self._g_embed_fn(self._g_tok_ids_cpu), non_blocking=True)
             torch.add(self._g_arange_B, self._ctx_len, out=self._g_pos_ids)
             valid_ctx = min(self._ctx_len, self._buf_cap)
             if self._g_use_flash:

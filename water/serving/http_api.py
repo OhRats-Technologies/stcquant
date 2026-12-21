@@ -168,6 +168,7 @@ class WaterModelManager:
         kv_bits_k: int = -1,
         kv_bits_v: int = -1,
         enable_prefix_cache: bool = True,
+        cpu_embed: bool = False,
     ):
         self.registry = registry
         self.device = device
@@ -175,6 +176,7 @@ class WaterModelManager:
         self.kv_bits_k = kv_bits_k
         self.kv_bits_v = kv_bits_v
         self.enable_prefix_cache = bool(enable_prefix_cache)
+        self.cpu_embed = bool(cpu_embed)
         self.active_id: Optional[str] = None
         self.active_engine: Optional[WaterEngine] = None
         self.active_scheduler: Optional[WaterContinuousScheduler] = None
@@ -211,6 +213,7 @@ class WaterModelManager:
                 kv_quant_bits_k=int(spec.get("kv_bits_k", self.kv_bits_k)),
                 kv_quant_bits_v=int(spec.get("kv_bits_v", self.kv_bits_v)),
                 enable_prefix_cache=bool(spec.get("enable_prefix_cache", self.enable_prefix_cache)),
+                cpu_embed=bool(spec.get("cpu_embed", self.cpu_embed)),
             )
             self.active_id = model_id
             self.active_engine = eng
@@ -658,6 +661,7 @@ def main():
         help="Seconds a queued request waits for the GPU before returning HTTP 503",
     )
     ap.add_argument("--no-prefix-cache", action="store_true", help="Disable prefix KV reuse for reproducible runs")
+    ap.add_argument("--cpu-embed", action="store_true", help="Pin embed_tokens weights in CPU RAM to save GPU VRAM")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--max-new-tokens", type=int, default=128)
     ap.add_argument("--use-selector", action="store_true")
@@ -679,6 +683,7 @@ def main():
     kv_bits_k = int(_resolve_arg(args.kv_bits_k, cfg, "kv_bits_k", -1))
     kv_bits_v = int(_resolve_arg(args.kv_bits_v, cfg, "kv_bits_v", -1))
     enable_prefix_cache = False if args.no_prefix_cache else bool(cfg.get("prefix_cache", True))
+    cpu_embed = True if args.cpu_embed else bool(cfg.get("cpu_embed", False))
 
     dev = torch.device("cuda")
     if args.daemon or registry_path:
@@ -715,6 +720,7 @@ def main():
             kv_bits_k=kv_bits_k,
             kv_bits_v=kv_bits_v,
             enable_prefix_cache=enable_prefix_cache,
+            cpu_embed=cpu_embed,
         )
         start_daemon(mgr, host, port, default_max_tokens=default_max_tokens, queue_timeout_s=queue_timeout_s)
         return
@@ -731,6 +737,7 @@ def main():
         kv_quant_bits_k=kv_bits_k,
         kv_quant_bits_v=kv_bits_v,
         enable_prefix_cache=enable_prefix_cache,
+        cpu_embed=cpu_embed,
     )
     if args.bench:
         run_benchmark(engine, max_new_tokens=args.max_new_tokens)

@@ -35,6 +35,10 @@ class ModelEntry:
     fits_vram: Literal['fits', 'tight', 'exceeds', 'base_only']
     has_manifest: bool
     mtime: float
+    gpu_weights_gb: Optional[float] = None
+    cpu_offload_gb: Optional[float] = None
+    embed_gb: Optional[float] = None
+    cpu_embed_forced: Optional[bool] = None
     arch: Optional[str] = None
     params_b: Optional[float] = None
     has_pack_report: Optional[bool] = None
@@ -222,6 +226,7 @@ class EngineLease:
     max_seq_len: Optional[int] = None
     kv_mode: Optional[str] = None
     kv_label: Optional[str] = None
+    cpu_embed: Optional[bool] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

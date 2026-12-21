@@ -23,6 +23,10 @@ export interface ModelEntry {
   path: string;
   kind: "water_quant" | "water_drafter" | "base_bf16";
   size_gb: number;
+  gpu_weights_gb?: number;
+  cpu_offload_gb?: number;
+  embed_gb?: number;
+  cpu_embed_forced?: boolean;
   model_type: string;
   arch?: string;
   params_b?: number;
@@ -193,6 +197,7 @@ export interface EngineLease {
   max_seq_len?: number;
   kv_mode?: string;
   kv_label?: string;
+  cpu_embed?: boolean;
 }
 
 export interface AppSnapshot {

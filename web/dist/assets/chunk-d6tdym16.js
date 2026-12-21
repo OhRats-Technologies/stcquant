@@ -1,4 +1,4 @@
-import{t,i,d,e,s,a,n}from"/assets/chunk-ft1gq345.js";var m={math:"Solve step by step: Find the number of positive integers n <= 1000 that are divisible by 3 or 5 but not by 15.",dijkstra:"Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints.",lru:"Write a Python LRUCache class with O(1) get and put using a doubly linked list, plus unit tests."};function x(){let p=e.snap;if(!p)return'<div class="muted mono">Loading...</div>';let v=p.models.filter((l)=>l.kind==="water_quant"&&l.has_manifest),o=p.models.filter((l)=>l.kind==="water_drafter"&&l.has_manifest),c=p.eval_runs||[],r=c.find((l)=>l.id===e.evalActiveId)||c[0]||null;return`
+import{t,r,d,e,s,a,n}from"/assets/chunk-372wbkn4.js";var m={math:"Solve step by step: Find the number of positive integers n <= 1000 that are divisible by 3 or 5 but not by 15.",dijkstra:"Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints.",lru:"Write a Python LRUCache class with O(1) get and put using a doubly linked list, plus unit tests."};function x(){let p=e.snap;if(!p)return'<div class="muted mono">Loading...</div>';let v=p.models.filter((l)=>l.kind==="water_quant"&&l.has_manifest),o=p.models.filter((l)=>l.kind==="water_drafter"&&l.has_manifest),c=p.eval_runs||[],i=c.find((l)=>l.id===e.evalActiveId)||c[0]||null;return`
     <div class="quant-split">
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div class="tabs">
@@ -57,32 +57,32 @@ import{t,i,d,e,s,a,n}from"/assets/chunk-ft1gq345.js";var m={math:"Solve step by 
       <div class="quant-right">
         <div class="section-head" style="padding-bottom:10px;border-bottom:1px solid var(--or-border-soft);">
           <span>Active / Latest Run</span>
-          ${i("Deterministic greedy runs (T=0) with live streaming throughput, mean acceptance tau, and token divergence metrics.")}
+          ${r("Deterministic greedy runs (T=0) with live streaming throughput, mean acceptance tau, and token divergence metrics.")}
         </div>
 
-        ${!r?'<div style="padding:18px 0;" class="muted mono">No evaluation runs recorded yet.</div>':`
+        ${!i?'<div style="padding:18px 0;" class="muted mono">No evaluation runs recorded yet.</div>':`
           <div style="padding:12px 0;display:flex;flex-direction:column;gap:12px;">
             <div class="mono" style="font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-              <strong>${t(r.model_name)} · ${t(r.mode)}</strong>
-              <span class="muted">${t(r.status)} · ${t(r.message)}</span>
+              <strong>${t(i.model_name)} · ${t(i.mode)}</strong>
+              <span class="muted">${t(i.status)} · ${t(i.message)}</span>
             </div>
             <div class="metric-strip">
-              <div class="metric-cell"><span>Throughput</span><strong>${r.tok_s!=null?`${r.tok_s.toFixed(1)} t/s`:"—"}</strong></div>
-              <div class="metric-cell"><span>Mean tau</span><strong>${r.tau!=null?r.tau.toFixed(2):"—"}</strong></div>
-              <div class="metric-cell"><span>Step</span><strong>${r.step_ms!=null?`${r.step_ms.toFixed(1)} ms`:"—"}</strong></div>
-              <div class="metric-cell"><span>KL / Agree</span><strong>${r.kl!=null?r.kl.toFixed(4):r.diff_agree_pct!=null?`${r.diff_agree_pct}%`:"—"}</strong></div>
+              <div class="metric-cell"><span>Throughput</span><strong>${i.tok_s!=null?`${i.tok_s.toFixed(1)} t/s`:"—"}</strong></div>
+              <div class="metric-cell"><span>Mean tau</span><strong>${i.tau!=null?i.tau.toFixed(2):"—"}</strong></div>
+              <div class="metric-cell"><span>Step</span><strong>${i.step_ms!=null?`${i.step_ms.toFixed(1)} ms`:"—"}</strong></div>
+              <div class="metric-cell"><span>KL / Agree</span><strong>${i.kl!=null?i.kl.toFixed(4):i.diff_agree_pct!=null?`${i.diff_agree_pct}%`:"—"}</strong></div>
             </div>
-            ${r.mode==="diff"?`
+            ${i.mode==="diff"?`
               <div class="grid2">
                 <div>
-                  <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model A · first div @ ${r.diff_first_idx??"—"}</div>
-                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(r.output_text||"")}</pre>
+                  <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model A · first div @ ${i.diff_first_idx??"—"}</div>
+                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(i.output_text||"")}</pre>
                 </div>
                 <div>
                   <div class="mono muted" style="font-size:11px;margin-bottom:4px;">Model B</div>
-                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(r.compare_text||"")}</pre>
+                  <pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:240px;">${t(i.compare_text||"")}</pre>
                 </div>
-              </div>`:`<pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:280px;">${t(r.output_text||"")}</pre>`}
+              </div>`:`<pre class="log-stream" style="padding:10px;border:1px solid var(--or-border-soft);max-height:280px;">${t(i.output_text||"")}</pre>`}
           </div>`}
 
         <div class="section-head" style="margin-top:20px;padding-bottom:8px;border-bottom:1px solid var(--or-border-soft);">

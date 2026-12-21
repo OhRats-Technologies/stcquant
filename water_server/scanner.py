@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from water.kv_math import compute_gpu_weight_bytes
 from water_server.types import ModelEntry
 
 _QUANT_SKIP_MARKERS = ("gguf", "ggml", "f2bp", "nvfp4", "fp4", "awq", "gptq", "exl2", "bnb", "int4", "int8")
@@ -83,11 +84,16 @@ def _classify_dir(path: Path, vram_total_gb: float) -> Optional[ModelEntry]:
             rate_summary = f"{float(avg_bpw):.2f} bpw · Trellis2D"
         else:
             rate_summary = "Trellis2D"
+        wt = compute_gpu_weight_bytes(str(path), cpu_embed=False)
+        gpu_weights_gb = round(wt["gpu_bytes"] / (1024.0 ** 3), 2)
+        cpu_offload_gb = round(wt["always_cpu_bytes"] / (1024.0 ** 3), 2)
+        embed_gb = round(wt["embed_bytes"] / (1024.0 ** 3), 2)
+        cpu_embed_forced = bool(wt["cpu_embed_forced"])
         if vram_total_gb <= 0:
             fits = "tight"
-        elif size_gb + 1.5 <= vram_total_gb:
+        elif gpu_weights_gb + 1.5 <= vram_total_gb:
             fits = "fits"
-        elif size_gb <= vram_total_gb:
+        elif gpu_weights_gb <= vram_total_gb:
             fits = "tight"
         else:
             fits = "exceeds"
@@ -102,6 +108,10 @@ def _classify_dir(path: Path, vram_total_gb: float) -> Optional[ModelEntry]:
             path=str(path),
             kind=kind,  # type: ignore[arg-type]
             size_gb=size_gb,
+            gpu_weights_gb=gpu_weights_gb,
+            cpu_offload_gb=cpu_offload_gb,
+            embed_gb=embed_gb,
+            cpu_embed_forced=cpu_embed_forced,
             model_type=model_type,
             arch=arch,
             params_b=0.39 if is_drafter else _estimate_params_b(cfg, size_gb, kind),

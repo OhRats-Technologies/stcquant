@@ -99,6 +99,18 @@
         "size_gb": {
           "type": "number"
         },
+        "gpu_weights_gb": {
+          "type": "number"
+        },
+        "cpu_offload_gb": {
+          "type": "number"
+        },
+        "embed_gb": {
+          "type": "number"
+        },
+        "cpu_embed_forced": {
+          "type": "boolean"
+        },
         "model_type": {
           "type": "string"
         },
@@ -718,6 +730,9 @@
         },
         "kv_label": {
           "type": "string"
+        },
+        "cpu_embed": {
+          "type": "boolean"
         }
       }
     },

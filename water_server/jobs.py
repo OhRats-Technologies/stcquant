@@ -132,6 +132,7 @@ class JobManager:
         max_seq_len: int = 0,
         kv_mode: Optional[str] = None,
         kv_label: Optional[str] = None,
+        cpu_embed: bool = False,
         force_unload: bool = False,
     ) -> Tuple[bool, str]:
         with self._lock:
@@ -161,6 +162,8 @@ class JobManager:
             cmd.extend(["--draft-dir", drafter_path])
         if max_seq_len and max_seq_len > 0:
             cmd.extend(["--max-seq-len", str(int(max_seq_len))])
+        if cpu_embed:
+            cmd.append("--cpu-embed")
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(ROOT)
@@ -189,6 +192,7 @@ class JobManager:
                 max_seq_len=max_seq_len if max_seq_len > 0 else None,
                 kv_mode=kv_mode,
                 kv_label=kv_label,
+                cpu_embed=bool(cpu_embed),
             )
         )
         self._log("info", "engine", f"Starting serving daemon for {model_name} on 127.0.0.1:{SERVE_INTERNAL_PORT}")

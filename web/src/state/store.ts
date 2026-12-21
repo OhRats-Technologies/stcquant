@@ -118,6 +118,7 @@ export const store = {
   loadDrafterChoice: "auto",
   loadContextMode: "auto" as "auto" | "custom",
   loadContextLen: 0,
+  loadCpuEmbed: false,
   loadEstimate: null as any,
   loadEstimateLoading: false,
   loadEstimateError: "",
@@ -574,7 +575,12 @@ export function scheduleLoadEstimate(): void {
       const est: any = await api("/api/v1/serve/estimate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model_id: selId, drafter_id: did || undefined, max_seq_len: reqCtx }),
+        body: JSON.stringify({
+          model_id: selId,
+          drafter_id: did || undefined,
+          max_seq_len: reqCtx,
+          cpu_embed: store.loadCpuEmbed,
+        }),
       });
       store.loadEstimate = est;
       if (!store.loadContextLen && est?.chosen_context) {

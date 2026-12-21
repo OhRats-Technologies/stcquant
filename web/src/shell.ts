@@ -119,6 +119,32 @@ function renderLoadModal(): string {
   const sliderMin = nativeMax > 0 ? Math.min(2048, nativeMax) : 2048;
   const sliderStep = 1;
   const curCtx = store.loadContextLen || est?.chosen_context || 0;
+  const selEmbedGb = sel?.embed_gb || 0;
+  const selCpuOffloadGb = sel?.cpu_offload_gb || 0;
+  const selCpuForced = Boolean(sel?.cpu_embed_forced);
+  const cpuEmbedChecked = selCpuForced || store.loadCpuEmbed;
+  const offloadParts: string[] = [];
+  if (est?.offload_breakdown && typeof est.offload_breakdown === "object") {
+    for (const [k, v] of Object.entries(est.offload_breakdown)) {
+      if (typeof v === "number" && v > 0) {
+        offloadParts.push(`${k.replace("_gb", "")} ${v.toFixed(2)} GiB`);
+      }
+    }
+  }
+  const showCpuOffloadControl = Boolean(sel && (selEmbedGb > 0 || selCpuForced || selCpuOffloadGb > 0));
+  const cpuOffloadHelp = selCpuForced
+    ? `Always enabled for this architecture (embed_tokens ${selEmbedGb.toFixed(2)} GiB pinned in CPU RAM).`
+    : selEmbedGb > 0
+      ? `Pin embed_tokens in CPU RAM to save ${selEmbedGb.toFixed(2)} GiB VRAM for larger checkpoints.`
+      : "Keep embedding weights in CPU RAM to save GPU VRAM.";
+
+  const fmtModelOption = (m: typeof quants[number]) => {
+    const gpuGb = m.gpu_weights_gb;
+    if (gpuGb != null && gpuGb < m.size_gb - 0.05) {
+      return `${esc(m.name)} (${gpuGb.toFixed(2)} GiB GPU / ${m.size_gb.toFixed(2)} GiB disk)`;
+    }
+    return `${esc(m.name)} (${m.size_gb.toFixed(2)} GiB)`;
+  };
 
   return `
     <dialog class="or-dialog" id="load-dialog" open>
@@ -143,7 +169,7 @@ function renderLoadModal(): string {
           <div class="field">
             <label for="lm-model">Water Quant</label>
             <select id="lm-model">
-              ${quants.map((m) => `<option value="${esc(m.id)}" ${m.id === selId ? "selected" : ""}>${esc(m.name)} (${m.size_gb.toFixed(2)} GiB)</option>`).join("")}
+              ${quants.map((m) => `<option value="${esc(m.id)}" ${m.id === selId ? "selected" : ""}>${fmtModelOption(m)}</option>`).join("")}
             </select>
           </div>
           <div class="field">
@@ -178,14 +204,31 @@ function renderLoadModal(): string {
             }
           </div>
           ${
+            showCpuOffloadControl
+              ? `
+          <div class="field">
+            <label for="lm-cpu-embed" style="display:flex;align-items:center;gap:8px;cursor:${selCpuForced ? "default" : "pointer"};margin:0;">
+              <input id="lm-cpu-embed" type="checkbox" ${cpuEmbedChecked ? "checked" : ""} ${selCpuForced ? "disabled" : ""} />
+              <span>CPU-RAM Offload (embed_tokens on CPU RAM)</span>
+            </label>
+            <div class="mono muted" style="font-size:11px;">${esc(cpuOffloadHelp)}</div>
+          </div>`
+              : ""
+          }
+          ${
             est
               ? `
             <div class="metric-strip" style="grid-template-columns:repeat(3,minmax(0,1fr));">
-              <div class="metric-cell"><span>Weights</span><strong>${est.weights_gb.toFixed(2)} GiB</strong></div>
+              <div class="metric-cell"><span>Weights (GPU)</span><strong>${est.weights_gb.toFixed(2)} GiB</strong></div>
               <div class="metric-cell"><span>KV Cache</span><strong>${est.kv_gb.toFixed(2)} GiB</strong></div>
               <div class="metric-cell"><span>Est. Total</span><strong>${est.total_gb.toFixed(2)} GiB</strong></div>
             </div>
             <div class="mono ${est.fits === "exceeds" ? "inline-msg err" : "muted"}" style="font-size:11px;line-height:1.45;">
+              ${
+                est.cpu_offload_gb > 0
+                  ? `<div><strong>CPU RAM offload:</strong> ${est.cpu_offload_gb.toFixed(2)} GiB (${esc(offloadParts.join(", ") || "non-GPU tensors")}) | disk ${est.disk_weights_gb.toFixed(2)} GiB</div>`
+                  : ""
+              }
               <div><strong>Runtime plan:</strong> ${esc(est.kv_label)}</div>
               <div>${esc(est.reason)}</div>
             </div>`
@@ -706,9 +749,15 @@ export function mountPage(
       store.loadDrafterChoice = "auto";
       store.loadContextMode = "auto";
       store.loadContextLen = 0;
+      store.loadCpuEmbed = false;
       store.loadEstimate = null;
       scheduleLoadEstimate();
       render();
+    }, { signal });
+    document.getElementById("lm-cpu-embed")?.addEventListener("change", (e) => {
+      store.loadCpuEmbed = (e.currentTarget as HTMLInputElement).checked;
+      if (store.loadContextMode === "auto") store.loadContextLen = 0;
+      scheduleLoadEstimate();
     }, { signal });
     document.getElementById("lm-drafter")?.addEventListener("change", (e) => {
       store.loadDrafterChoice = (e.currentTarget as HTMLSelectElement).value;
@@ -754,11 +803,18 @@ export function mountPage(
       const autoD = s.models.find((d) => d.kind === "water_drafter" && d.has_manifest && d.name === sel?.compatible_drafter);
       const did = choice === "auto" ? autoD?.id || "" : choice === "none" ? "" : choice;
       const reqCtx = store.loadContextMode === "custom" ? store.loadContextLen : 0;
+      const cpuEmbed = Boolean(sel?.cpu_embed_forced || store.loadCpuEmbed);
       const startReq = async (force: boolean) => {
         await api("/api/v1/serve/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model_id: mid, drafter_id: did || undefined, max_seq_len: reqCtx, force_unload: force }),
+          body: JSON.stringify({
+            model_id: mid,
+            drafter_id: did || undefined,
+            max_seq_len: reqCtx,
+            cpu_embed: cpuEmbed,
+            force_unload: force,
+          }),
         });
         store.showLoadModal = false;
         store.serverErr = "";

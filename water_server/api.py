@@ -602,6 +602,7 @@ def make_handler(app: WaterAppState):
                 mid = str(body.get("model_id", ""))
                 did = str(body.get("drafter_id", "")).strip() or None
                 req_ctx = int(body.get("max_seq_len", 0) or 0)
+                cpu_embed = bool(body.get("cpu_embed", False))
                 models = app.scan()
                 m = next((x for x in models if x.id == mid and x.kind == "water_quant"), None)
                 if m is None:
@@ -618,6 +619,7 @@ def make_handler(app: WaterAppState):
                     vram_used_gb=hw.vram_used_gb,
                     requested_ctx=req_ctx,
                     ignore_current_used=ignore_used,
+                    cpu_embed=cpu_embed,
                 )
                 self._send_json(200, est)
                 return
@@ -626,6 +628,7 @@ def make_handler(app: WaterAppState):
                 mid = str(body.get("model_id", ""))
                 did = str(body.get("drafter_id", "")).strip() or None
                 req_ctx = int(body.get("max_seq_len", 0) or 0)
+                cpu_embed = bool(body.get("cpu_embed", False))
                 force = bool(body.get("force_unload", False))
                 models = app.scan()
                 m = next((x for x in models if x.id == mid and x.kind == "water_quant"), None)
@@ -641,6 +644,7 @@ def make_handler(app: WaterAppState):
                     vram_used_gb=hw.vram_used_gb,
                     requested_ctx=req_ctx,
                     ignore_current_used=(force or app.jobs.lease.state == "serving"),
+                    cpu_embed=cpu_embed,
                 )
                 ok, msg = app.jobs.start_serve(
                     model_id=m.id,
@@ -651,6 +655,7 @@ def make_handler(app: WaterAppState):
                     max_seq_len=req_ctx if req_ctx > 0 else int(est["chosen_context"]),
                     kv_mode=str(est["kv_mode"]),
                     kv_label=str(est["kv_label"]),
+                    cpu_embed=bool(est.get("cpu_embed", cpu_embed)),
                     force_unload=force,
                 )
                 if not ok:

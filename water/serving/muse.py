@@ -64,6 +64,14 @@ def _choose_flash_splits(device: torch.device, h_kv: int, l_q: int, q_cta_k4v2: 
     return bf16_sw, bf16_full, k4v2_total
 
 
+def _embed_ids(lm, input_ids: torch.Tensor) -> torch.Tensor:
+    emb = lm.embed_tokens
+    if emb.weight.device.type == "cpu":
+        ids_cpu = input_ids if input_ids.device.type == "cpu" else input_ids.detach().cpu()
+        return F.embedding(ids_cpu, emb.weight).to(device=input_ids.device, non_blocking=False)
+    return emb(input_ids)
+
+
 class MuseTextCausalLM(nn.Module):
     """Text-only Muse-Glimmer wrapper with a lean zero-overhead static-KV forward path."""
 
@@ -239,7 +247,7 @@ class MuseTextCausalLM(nn.Module):
         dev = input_ids.device
         tree_mode = tree_mask is not None
 
-        h = inputs_embeds if inputs_embeds is not None else lm.embed_tokens(input_ids)
+        h = inputs_embeds if inputs_embeds is not None else _embed_ids(lm, input_ids)
         if pos_override is not None:
             pos_ids = pos_override.to(device=dev, dtype=torch.long).view(1, L)
         else:
@@ -569,6 +577,15 @@ class MuseTextCausalLM(nn.Module):
         self._g_arange_L = torch.arange(0, L, device=device, dtype=torch.long)
         self._g_arange_L_i32 = torch.arange(0, L, device=device, dtype=torch.int32)
         self._g_host_ids = torch.empty((L,), dtype=torch.long, pin_memory=True)
+        self._g_cpu_embed = (lm.embed_tokens.weight.device.type == "cpu")
+        if self._g_cpu_embed:
+            self._g_embed_buf = torch.empty(
+                (1, L, int(lm.embed_tokens.weight.shape[1])),
+                device=device,
+                dtype=lm.embed_tokens.weight.dtype,
+            )
+        else:
+            self._g_embed_buf = None
 
         def _body():
             wf = self._g_write_idx_full
@@ -577,7 +594,7 @@ class MuseTextCausalLM(nn.Module):
             q_pos_t = self._g_q_pos_i32
             tmask = self._g_active_mask_u8
 
-            h = lm.embed_tokens(self._g_input_ids)
+            h = self._g_embed_buf if self._g_cpu_embed else lm.embed_tokens(self._g_input_ids)
             cos, sin = lm.rotary_emb(h, self._g_pos_ids)
             cos = cos.unsqueeze(1)
             sin = sin.unsqueeze(1)
@@ -706,7 +723,11 @@ class MuseTextCausalLM(nn.Module):
         L = self._g_L
         pos0 = kv.seq_len
         self._g_host_ids.copy_(torch.tensor(block_ids, dtype=torch.long))
-        self._g_input_ids[0].copy_(self._g_host_ids, non_blocking=True)
+        if self._g_cpu_embed:
+            emb_w = self.model.language_model.embed_tokens.weight
+            self._g_embed_buf.copy_(F.embedding(self._g_host_ids.unsqueeze(0), emb_w), non_blocking=True)
+        else:
+            self._g_input_ids[0].copy_(self._g_host_ids, non_blocking=True)
         self._g_pos0_i32.fill_(pos0)
         torch.add(self._g_arange_L, pos0, out=self._g_pos_ids[0])
         torch.add(self._g_arange_L_i32, pos0, out=self._g_q_pos_i32)
@@ -737,7 +758,11 @@ class MuseTextCausalLM(nn.Module):
         assert L == 16 and len(tree_ids) == 16
         pos0 = kv.seq_len
         self._g_host_ids.copy_(torch.tensor(tree_ids, dtype=torch.long))
-        self._g_input_ids[0].copy_(self._g_host_ids, non_blocking=True)
+        if self._g_cpu_embed:
+            emb_w = self.model.language_model.embed_tokens.weight
+            self._g_embed_buf.copy_(F.embedding(self._g_host_ids.unsqueeze(0), emb_w), non_blocking=True)
+        else:
+            self._g_input_ids[0].copy_(self._g_host_ids, non_blocking=True)
         self._g_pos0_i32.fill_(pos0)
         torch.add(self._g_tree_depths, pos0, out=self._g_pos_ids[0])
         torch.add(self._g_tree_depths_i32, pos0, out=self._g_q_pos_i32)
@@ -772,7 +797,7 @@ class MuseTextCausalLM(nn.Module):
         pos1 = pos0 + L
         dev = input_ids.device
 
-        h = lm.embed_tokens(input_ids)
+        h = _embed_ids(lm, input_ids)
         pos_ids = torch.arange(pos0, pos1, device=dev, dtype=torch.long).unsqueeze(0)
         cos, sin = lm.rotary_emb(h, pos_ids)
         cos = cos.unsqueeze(1)
@@ -882,7 +907,7 @@ class MuseTextCausalLM(nn.Module):
         assert B_in == 1 and sum(slot_lens) == R
         dev = input_ids.device
 
-        h = lm.embed_tokens(input_ids)
+        h = _embed_ids(lm, input_ids)
         cos, sin = lm.rotary_emb(h, pos_ids)
         cos = cos.unsqueeze(1)
         sin = sin.unsqueeze(1)

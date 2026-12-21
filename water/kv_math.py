@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -373,17 +374,195 @@ def choose_optimal_kv_plan(
     }
 
 
-def _dir_weights_gb(path: Optional[str]) -> float:
-    if not path or not os.path.isdir(path):
-        return 0.0
-    total = 0
+def _is_vision_key(low: str) -> bool:
+    return any(
+        m in low
+        for m in (
+            "vision",
+            "patch_merger",
+            "pre_mm",
+            "audio",
+            "multimodal",
+            "multi_modal",
+            "mm_projector",
+        )
+    )
+
+
+def _is_mtp_key(low: str) -> bool:
+    return low.startswith("mtp") or ".mtp" in low or "_mtp" in low
+
+
+def _is_ple_key(low: str) -> bool:
+    return any(m in low for m in ("ple_embedding", "per_layer_embed", "ngram_embedding"))
+
+
+def _is_embed_key(low: str) -> bool:
+    return any(m in low for m in ("embed_tokens", "tok_embeddings", "word_embeddings"))
+
+
+def _read_safetensors_key_sizes(path: str) -> Tuple[int, Dict[str, int]]:
+    """Read total safetensors file bytes and per-tensor data byte sizes from headers only."""
+    disk_bytes = 0
+    key_sizes: Dict[str, int] = {}
     try:
-        for entry in Path(path).iterdir():
-            if entry.is_file() and entry.suffix == ".safetensors":
-                total += entry.stat().st_size
-    except OSError:
+        for entry in sorted(Path(path).iterdir()):
+            if not (entry.is_file() and entry.suffix == ".safetensors"):
+                continue
+            disk_bytes += entry.stat().st_size
+            with open(entry, "rb") as fp:
+                hdr_len_raw = fp.read(8)
+                if len(hdr_len_raw) < 8:
+                    continue
+                hdr_len = struct.unpack("<Q", hdr_len_raw)[0]
+                hdr = json.loads(fp.read(hdr_len).decode("utf-8"))
+            for k, v in hdr.items():
+                if k == "__metadata__" or not isinstance(v, dict):
+                    continue
+                offs = v.get("data_offsets")
+                if isinstance(offs, list) and len(offs) == 2:
+                    key_sizes[k] = int(offs[1]) - int(offs[0])
+    except Exception:
         pass
-    return total / (1024.0 ** 3)
+    return disk_bytes, key_sizes
+
+
+def compute_gpu_weight_bytes(model_dir: Optional[str], cpu_embed: bool = False) -> Dict[str, Any]:
+    """Compute exact GPU-resident vs CPU-RAM weight bytes from manifest and safetensors headers.
+
+    Handles:
+    - ``water_trellis2d_mistral_mxfp4`` (NemoChonk): sums quantized + moe_quantized +
+      non-vision/non-MTP/non-tok_embeddings/non-qscale passthrough tensors. ``tok_embeddings``
+      is always pinned on CPU RAM by ``NemoChonkRunner``.
+    - Standard ``water_trellis2d`` / safetensors checkpoints: excludes vision/audio, MTP head,
+      and PLE/ngram tables kept off GPU, and optionally excludes ``embed_tokens`` when
+      ``cpu_embed=True``.
+    """
+    if not model_dir or not os.path.isdir(model_dir):
+        return {
+            "disk_bytes": 0,
+            "gpu_bytes": 0,
+            "cpu_offload_bytes": 0,
+            "embed_bytes": 0,
+            "always_cpu_bytes": 0,
+            "disk_gb": 0.0,
+            "gpu_gb": 0.0,
+            "cpu_offload_gb": 0.0,
+            "embed_gb": 0.0,
+            "always_cpu_gb": 0.0,
+            "cpu_embed_effective": bool(cpu_embed),
+            "cpu_embed_forced": False,
+            "format": "",
+            "breakdown": {},
+        }
+
+    disk_bytes, key_sizes = _read_safetensors_key_sizes(model_dir)
+    manifest_p = Path(model_dir) / "trellis2d_manifest.json"
+    manifest: Dict[str, Any] = {}
+    if manifest_p.is_file():
+        try:
+            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
+
+    fmt = str(manifest.get("format") or "")
+    vision_b = 0
+    mtp_b = 0
+    ple_b = 0
+    qscale_b = 0
+    embed_b = 0
+    gpu_bytes = 0
+    cpu_embed_forced = False
+
+    if fmt == "water_trellis2d_mistral_mxfp4":
+        cpu_embed_forced = True
+        q_bytes = 0
+        for ent in manifest.get("quantized", {}).values():
+            if isinstance(ent, dict) and ent.get("bytes"):
+                q_bytes += int(ent["bytes"])
+            elif isinstance(ent, dict):
+                q_bytes += sum(key_sizes.get(fk, 0) for fk in ent.get("keys", {}).values())
+        moe_bytes = 0
+        for ent in manifest.get("moe_quantized", {}).values():
+            if isinstance(ent, dict) and ent.get("bytes"):
+                moe_bytes += int(ent["bytes"])
+            elif isinstance(ent, dict):
+                moe_bytes += sum(key_sizes.get(fk, 0) for fk in ent.get("keys", {}).values())
+        pass_gpu_b = 0
+        for name in manifest.get("passthrough", {}).keys():
+            sz = key_sizes.get(name, 0)
+            low = name.lower()
+            if _is_vision_key(low):
+                vision_b += sz
+            elif _is_mtp_key(low):
+                mtp_b += sz
+            elif "tok_embeddings" in low:
+                embed_b += sz
+            elif "qscale" in low:
+                qscale_b += sz
+            else:
+                pass_gpu_b += sz
+        gpu_bytes = q_bytes + moe_bytes + pass_gpu_b
+        always_cpu_bytes = vision_b + mtp_b + qscale_b + embed_b
+        cpu_embed_effective = True
+        cpu_offload_bytes = always_cpu_bytes
+    elif key_sizes:
+        gpu_other_b = 0
+        for name, sz in key_sizes.items():
+            low = name.lower()
+            if _is_ple_key(low):
+                ple_b += sz
+            elif _is_vision_key(low):
+                vision_b += sz
+            elif _is_mtp_key(low):
+                mtp_b += sz
+            elif _is_embed_key(low):
+                embed_b += sz
+            else:
+                gpu_other_b += sz
+        always_cpu_bytes = ple_b + vision_b + mtp_b
+        cpu_embed_effective = bool(cpu_embed)
+        gpu_bytes = gpu_other_b + (0 if cpu_embed_effective else embed_b)
+        cpu_offload_bytes = always_cpu_bytes + (embed_b if cpu_embed_effective else 0)
+    else:
+        gpu_bytes = disk_bytes
+        always_cpu_bytes = 0
+        cpu_embed_effective = bool(cpu_embed)
+        cpu_offload_bytes = 0
+
+    gib = 1024.0 ** 3
+    breakdown: Dict[str, float] = {}
+    if vision_b > 0:
+        breakdown["vision_gb"] = round(vision_b / gib, 2)
+    if mtp_b > 0:
+        breakdown["mtp_gb"] = round(mtp_b / gib, 2)
+    if ple_b > 0:
+        breakdown["ple_gb"] = round(ple_b / gib, 2)
+    if qscale_b > 0:
+        breakdown["qscale_gb"] = round(qscale_b / gib, 2)
+    if embed_b > 0 and cpu_embed_effective:
+        breakdown["embed_gb"] = round(embed_b / gib, 2)
+
+    return {
+        "disk_bytes": disk_bytes,
+        "gpu_bytes": gpu_bytes,
+        "cpu_offload_bytes": cpu_offload_bytes,
+        "embed_bytes": embed_b,
+        "always_cpu_bytes": always_cpu_bytes,
+        "disk_gb": round(disk_bytes / gib, 2),
+        "gpu_gb": round(gpu_bytes / gib, 2),
+        "cpu_offload_gb": round(cpu_offload_bytes / gib, 2),
+        "embed_gb": round(embed_b / gib, 2),
+        "always_cpu_gb": round(always_cpu_bytes / gib, 2),
+        "cpu_embed_effective": cpu_embed_effective,
+        "cpu_embed_forced": cpu_embed_forced,
+        "format": fmt,
+        "breakdown": breakdown,
+    }
+
+
+def _dir_weights_gb(path: Optional[str]) -> float:
+    return compute_gpu_weight_bytes(path, cpu_embed=False)["gpu_bytes"] / (1024.0 ** 3)
 
 
 def estimate_model_load(
@@ -393,10 +572,12 @@ def estimate_model_load(
     vram_used_gb: float,
     requested_ctx: int = 0,
     ignore_current_used: bool = False,
+    cpu_embed: bool = False,
 ) -> Dict[str, Any]:
     """Pre-load VRAM & optimal KV plan estimator for the web UI."""
     spec = read_model_kv_spec(model_dir)
-    model_gb = _dir_weights_gb(model_dir)
+    wt = compute_gpu_weight_bytes(model_dir, cpu_embed=cpu_embed)
+    model_gb = wt["gpu_bytes"] / (1024.0 ** 3)
     drafter_gb = _dir_weights_gb(drafter_dir)
     # Runtime overhead: CUDA context + PyTorch caching allocator + fused buffers (~1.2 GiB)
     runtime_overhead_gb = RUNTIME_OVERHEAD_GB
@@ -447,6 +628,12 @@ def estimate_model_load(
     return {
         "model_type": spec["model_type"],
         "weights_gb": round(model_gb + drafter_gb, 2),
+        "disk_weights_gb": wt["disk_gb"],
+        "cpu_offload_gb": wt["cpu_offload_gb"],
+        "embed_gb": wt["embed_gb"],
+        "cpu_embed": bool(wt["cpu_embed_effective"]),
+        "cpu_embed_forced": bool(wt["cpu_embed_forced"]),
+        "offload_breakdown": wt["breakdown"],
         "runtime_gb": round(runtime_overhead_gb, 2),
         "kv_gb": round(kv_gb, 2),
         "total_gb": round(total_gb, 2),

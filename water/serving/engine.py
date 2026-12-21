@@ -122,6 +122,7 @@ class WaterEngine:
         kv_quant_bits_k: int = -1,
         kv_quant_bits_v: int = -1,
         enable_prefix_cache: bool = True,
+        cpu_embed: bool = False,
     ):
         self.device = device
         self.dtype = torch.bfloat16
@@ -130,6 +131,7 @@ class WaterEngine:
         self._requested_max_seq_len = int(max_seq_len)
         self.max_seq_len = int(max_seq_len)
         self.enable_prefix_cache = bool(enable_prefix_cache)
+        self.cpu_embed = bool(cpu_embed)
         torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = True
         if hasattr(torch.backends.cuda.matmul, 'allow_fp16_accumulation'):
             torch.backends.cuda.matmul.allow_fp16_accumulation = True
@@ -231,7 +233,23 @@ class WaterEngine:
             self.eos_ids = set(eos if isinstance(eos, list) else [eos, 200001, 200008])
             with torch.device("meta"):
                 self.target = MuseTextCausalLM(cfg)
-            info_t = load_trellis2d_into_model(self.target, model_dir, device=device, dtype=self.dtype)
+            cpu_rx = r"(embed_tokens|tok_embeddings|word_embeddings)" if self.cpu_embed else None
+            info_t = load_trellis2d_into_model(
+                self.target, model_dir, device=device, dtype=self.dtype, cpu_passthrough_regex=cpu_rx
+            )
+            if self.cpu_embed:
+                emb_w = self.target.model.language_model.embed_tokens.weight
+                try:
+                    self.target.model.language_model.embed_tokens.weight = nn.Parameter(
+                        emb_w.contiguous().pin_memory(), requires_grad=False
+                    )
+                except Exception:
+                    pass
+                print(
+                    f"[engine] CPU-RAM offload enabled: embed_tokens pinned on CPU "
+                    f"({emb_w.numel() * emb_w.element_size() / (1024 ** 3):.2f} GiB saved)",
+                    flush=True,
+                )
             self.target.model.language_model.rotary_emb = MuseGlimmerTextRotaryEmbedding(config=tc).to(device)
             n_qkvg, n_gu = self.target.fuse_layers()
             if n_qkvg or n_gu:
@@ -253,12 +271,14 @@ class WaterEngine:
                     pass
             with torch.device("meta"):
                 self.target = AutoModelForCausalLM.from_config(cfg, trust_remote_code=True)
+            cpu_rx = r"(embed_tokens|tok_embeddings|word_embeddings)" if self.cpu_embed else None
             info_t = load_trellis2d_into_model(
                 self.target,
                 model_dir,
                 device=device,
                 dtype=self.dtype,
                 key_prefix_replace=("model.language_model.", "model.") if self.model_type == "qwen4_moe" else None,
+                cpu_passthrough_regex=cpu_rx,
             )
             if self.model_type == "qwen4_moe":
                 from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
@@ -542,7 +562,15 @@ class WaterEngine:
         return out.logits, cat_h
 
     def _embed_fn(self):
-        return self.target.model.language_model.embed_tokens if self._is_muse else self.target.get_input_embeddings()
+        emb = self.target.model.language_model.embed_tokens if self._is_muse else self.target.get_input_embeddings()
+        if self.cpu_embed and hasattr(emb, "weight") and emb.weight.device.type == "cpu":
+            def _cpu_emb(ids: torch.Tensor) -> torch.Tensor:
+                ids_cpu = ids if ids.device.type == "cpu" else ids.detach().cpu()
+                return F.embedding(ids_cpu, emb.weight).to(device=self.device, dtype=self.dtype, non_blocking=False)
+            _cpu_emb._is_cpu_embed = True  # type: ignore[attr-defined]
+            _cpu_emb._emb_dim = int(emb.weight.shape[1])  # type: ignore[attr-defined]
+            return _cpu_emb
+        return emb
 
     def _lm_head_fn(self):
         return self.target.project_logits if self._is_muse else self.target.lm_head
@@ -948,7 +976,7 @@ class WaterEngine:
                                 safe_ids = safe_ids.masked_fill(img_mask_c, 0)
                             if any_vid:
                                 safe_ids = safe_ids.masked_fill(vid_mask_c, 0)
-                            emb_c = self.target.model.language_model.embed_tokens(safe_ids)
+                            emb_c = self._embed_fn()(safe_ids)
                             if any_img:
                                 n_img_c = int(img_mask_c.sum().item())
                                 if img_cursor + n_img_c > image_embeds.shape[0]:

@@ -63,11 +63,15 @@ export function renderServer(): string {
           <div class="srv-loaded-name">${esc(loadedName)}</div>
           <div class="srv-loaded-sub mono muted">${
             loaded
-              ? `${esc(loaded.rate_summary || loaded.arch || loaded.model_type)} · ${loaded.size_gb.toFixed(2)} GiB`
+              ? `${esc(loaded.rate_summary || loaded.arch || loaded.model_type)} | ${
+                  loaded.gpu_weights_gb != null && loaded.gpu_weights_gb < loaded.size_gb - 0.05
+                    ? `${loaded.gpu_weights_gb.toFixed(2)} GiB GPU`
+                    : `${loaded.size_gb.toFixed(2)} GiB`
+                }`
               : "actively serving"
           }${loadedDrafter ? ` · drafter ${esc(loadedDrafter.name)}` : " · target only"}${
             lease.max_seq_len ? ` · ${lease.max_seq_len.toLocaleString()} ctx` : ""
-          }${lease.kv_label ? ` · ${esc(lease.kv_label)}` : ""}</div>
+          }${lease.cpu_embed ? " | CPU embed" : ""}${lease.kv_label ? ` | ${esc(lease.kv_label)}` : ""}</div>
         </div>
         <span class="srv-badge loaded">LOADED</span>
         <button class="or-button secondary sm" data-srv-unload>Unload</button>
@@ -88,9 +92,13 @@ export function renderServer(): string {
       : quants
           .map((m) => {
             const isLoaded = serving && lease.model_id === m.id;
+            const sizeLabel =
+              m.gpu_weights_gb != null && m.gpu_weights_gb < m.size_gb - 0.05
+                ? `${m.gpu_weights_gb.toFixed(2)} GiB GPU`
+                : `${m.size_gb.toFixed(1)} GiB`;
             const sub = isLoaded && loadedDrafter
               ? `drafter ${loadedDrafter.name}`
-              : `${m.rate_summary || m.arch || m.model_type} · ${m.size_gb.toFixed(1)} GiB`;
+              : `${m.rate_summary || m.arch || m.model_type} | ${sizeLabel}`;
             return `
               <div class="srv-model-row ${isLoaded ? "active" : ""}">
                 ${modelMark(m, "sm")}
@@ -217,6 +225,7 @@ export function bindServerEvents(signal: AbortSignal): void {
     store.loadDrafterChoice = "auto";
     store.loadContextMode = "auto";
     store.loadContextLen = 0;
+    store.loadCpuEmbed = false;
     store.loadEstimateError = "";
     store.loadEstimate = null;
     store.showLoadModal = true;
