@@ -13,24 +13,24 @@ Bitshift-Trellis LUT Tensor Core kernels (`1.0` to `8.0` bpw dense & 3D MoE, plu
 `16.0` bpw BF16 passthrough) and bit-plane KV compression. For the mathematical formulation
 and formally verified theorems, see the [preprint](paper/main.pdf) and [`Water/`](Water/).
 
-## Pareto Frontier & RTX 3090 Throughput
-
-<p align="center">
-  <img src="docs/assets/fig_pareto.png" alt="Multi-model Water Pareto frontier (Size vs KL and Top-1)" width="100%" />
-</p>
+## Results
 
 <p align="center">
   <img src="docs/assets/fig_wall.png" alt="Fisher KL prediction accuracy and RTX 3090 fused decode throughput" width="100%" />
 </p>
 
-| Model Family (Hugging Face) | Published Quants | Highlight (Size / Top-1 / KL) | RTX 3090 Fused Decode |
-|---|---|---|---|
-| [OhRats/d1-Omni-2B-Water](https://huggingface.co/OhRats/d1-Omni-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `2.0 GiB` / `82.2%` / `0.064` (`4.0b`) to `96.5%` (`8.0b`) | **334.2 tok/s** (`2.99 ms/tok`) |
-| [OhRats/LFM3-Omni-2B-Water](https://huggingface.co/OhRats/LFM3-Omni-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `2.0 GiB` / `84.1%` / `0.117` (`4.0b`) to `96.7%` (`8.0b`) | **332.8 tok/s** (`3.00 ms/tok`) |
-| [OhRats/MiniCPM5-2B-Water](https://huggingface.co/OhRats/MiniCPM5-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `1.9 GiB` / `83.5%` / `0.117` (`4.0b`) to `97.6%` (`8.0b`) | **209.2 tok/s** (`3.0b`) / `118.4` (`4.0b`) |
-| [OhRats/Qwen3.5-9B-Water](https://huggingface.co/OhRats/Qwen3.5-9B-Water) | `3.0b`, `4.0b`, `5.0b`, `6.0b`, `8.0b` | `8.3 GiB` / `89.6%` / `0.054` (`4.0b`) to `98.2%` (`8.0b`) | **100.1 - 112.8 tok/s** (`2.5x` BF16) |
-| [OhRats/Muse-Glimmer-1.5-30B-Water](https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water) | `3.0b`, `3.9b`, `5.0b`, `6.0b` | `14.5 GiB` / `92.8%` / `0.037` (`3.9b`) to `97.1%` (`6.0b`) | **51.6 tok/s** (`100.2 tok/s` w/ DFlash-2) |
-| `NemoChonk-Nano-95B` (512-expert MoE) | `m1.5d4.0` | `19.2 GiB` GPU-resident (`25.4 GiB` disk) | **105.6 tok/s** (`9.47 ms/tok`) |
+<p align="center">
+  <img src="docs/assets/fig_kv.png" alt="KV cache bit-plane vs scalar INT quantization (17.8x lower KL at 2.41 bpw)" width="72%" />
+</p>
+
+| Model Family | Published Quants | RTX 3090 Decode |
+|---|---|---:|
+| [OhRats/d1-Omni-2B-Water](https://huggingface.co/OhRats/d1-Omni-2B-Water) | `4.0b` - `8.0b` | **334 tok/s** |
+| [OhRats/LFM3-Omni-2B-Water](https://huggingface.co/OhRats/LFM3-Omni-2B-Water) | `4.0b` - `8.0b` | **333 tok/s** |
+| [OhRats/MiniCPM5-2B-Water](https://huggingface.co/OhRats/MiniCPM5-2B-Water) | `4.0b` - `8.0b` | **209 tok/s** |
+| [OhRats/Qwen3.5-9B-Water](https://huggingface.co/OhRats/Qwen3.5-9B-Water) | `3.0b` - `8.0b` | **113 tok/s** |
+| [OhRats/Muse-Glimmer-1.5-30B-Water](https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water) | `3.0b` - `6.0b` | **100 tok/s** (w/ DFlash-2) |
+| `NemoChonk-Nano-95B` (512-expert MoE) | `m1.5d4.0` (`19.2 GiB` VRAM) | **106 tok/s** |
 
 ## Method
 
