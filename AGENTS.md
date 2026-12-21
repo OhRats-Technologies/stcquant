@@ -25,6 +25,7 @@ physical analogies are hypotheses, never premises or evidence.
    - Parallel subagents: [parallel-swarm](.agents/skills/parallel-swarm/SKILL.md)
    - Serving speed hill-climbing, ceilings, harness, and A/B methodology: [inference-optimisation](.agents/skills/inference-optimisation/SKILL.md)
    - Webserver, MPA UI, schema codegen, and OhRats design: [web-and-ui-craft](.agents/skills/web-and-ui-craft/SKILL.md)
+   - Onboarding any new model family (scout, Fisher, pack, fuse, eval, HF publish): [onboard-new-model](.agents/skills/onboard-new-model/SKILL.md)
    - Handoffs and agent switches: [handoff](.agents/skills/handoff/SKILL.md)
 4. Derive the invariant, obstruction or testable prediction first. Use a small
    counterexample or exact oracle before expensive runs. Reuse proofs by
