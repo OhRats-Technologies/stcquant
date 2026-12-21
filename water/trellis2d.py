@@ -1547,6 +1547,7 @@ def load_trellis2d_into_model(
     dtype: torch.dtype = torch.bfloat16,
     key_prefix_strip: Optional[str] = None,
     key_prefix_replace: Optional[Tuple[str, str]] = None,
+    cpu_passthrough_regex: Optional[str] = None,
 ) -> Dict[str, int]:
     """Load a packed `trellis2d_manifest.json` checkpoint directly into any nn.Module on GPU.
 
@@ -1555,7 +1556,10 @@ def load_trellis2d_into_model(
     to `device` without ever materializing full BF16 weights.
     """
     import json
+    import re
     from safetensors import safe_open
+
+    cpu_rx = re.compile(cpu_passthrough_regex) if cpu_passthrough_regex else None
 
     manifest_path = os.path.join(packed_dir, "trellis2d_manifest.json")
     with open(manifest_path) as f:
@@ -1604,13 +1608,15 @@ def load_trellis2d_into_model(
                     p_parent_name, p_attr = (nk.rsplit(".", 1) if "." in nk else ("", nk))
                     parent = _get_submodule_or_none(model, p_parent_name) if p_parent_name else model
                     if parent is not None:
-                        setattr(parent, p_attr, nn.Parameter(t.to(device=device, dtype=dtype), requires_grad=False))
+                        tgt_dev = torch.device("cpu") if (cpu_rx and cpu_rx.search(orig_k)) else device
+                        setattr(parent, p_attr, nn.Parameter(t.to(device=tgt_dev, dtype=dtype), requires_grad=False))
                         n_pass += 1
                 elif nk in buf_map:
                     b_parent_name, b_attr = (nk.rsplit(".", 1) if "." in nk else ("", nk))
                     parent = _get_submodule_or_none(model, b_parent_name) if b_parent_name else model
                     if parent is not None:
-                        parent.register_buffer(b_attr, t.to(device=device, dtype=t.dtype), persistent=False)
+                        tgt_dev = torch.device("cpu") if (cpu_rx and cpu_rx.search(orig_k)) else device
+                        parent.register_buffer(b_attr, t.to(device=tgt_dev, dtype=t.dtype), persistent=False)
                         n_pass += 1
 
     # Now instantiate Trellis2DLinear modules shard by shard
@@ -1632,7 +1638,7 @@ def load_trellis2d_into_model(
 
     # Ensure any remaining uninitialized buffers (like rotary inv_freq) are on device
     for name, buf in list(model.named_buffers()):
-        if buf.device != device and not buf.is_meta:
+        if buf.device != device and not buf.is_meta and not (cpu_rx and cpu_rx.search(name)):
             b_parent_name, b_attr = (name.rsplit(".", 1) if "." in name else ("", name))
             parent = _get_submodule_or_none(model, b_parent_name) if b_parent_name else model
             if parent is not None:

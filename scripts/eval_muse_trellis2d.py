@@ -29,6 +29,39 @@ from water_server.hardware import estimate_quant_preflight, get_hardware_snapsho
 from water_server.types import QuantJobConfig
 
 
+def _wrap_cpu_embed(model, cuda_dev: torch.device) -> None:
+    """Route `embed_tokens` lookup through CPU and return hidden states on `cuda_dev`."""
+    emb = None
+    if hasattr(model, "model") and hasattr(model.model, "language_model") and hasattr(model.model.language_model, "embed_tokens"):
+        emb = model.model.language_model.embed_tokens
+    elif hasattr(model, "model") and hasattr(model.model, "embed_tokens"):
+        emb = model.model.embed_tokens
+    if emb is None:
+        raise RuntimeError("Could not locate embed_tokens module for CPU embedding offload")
+    orig_fwd = emb.forward
+
+    def _cpu_fwd(input_ids, *args, **kwargs):
+        return orig_fwd(input_ids.to("cpu"), *args, **kwargs).to(cuda_dev)
+
+    emb.forward = _cpu_fwd
+
+
+def _run_muse_pack(pdir: str, ids: torch.Tensor, args):
+    cpu_embed = bool(args.cpu_embed)
+    rx = "vision_tower|multi_modal_projector|embed_tokens" if cpu_embed else "vision_tower|multi_modal_projector"
+    if cpu_embed:
+        print(f"[muse-eval] {os.path.basename(pdir)}: loading with vision+embed_tokens on CPU (all quantized layers on CUDA)", flush=True)
+    runner = GenericWaterRunner(
+        pdir,
+        max_seq_len=2048,
+        cpu_passthrough_regex=rx,
+    )
+    if cpu_embed:
+        _wrap_cpu_embed(runner.model, torch.device("cuda"))
+    q_lp, q_nll, _ = _forward_second_half_logprobs(runner.model, ids, torch.device("cuda"))
+    return runner, q_lp, q_nll, cpu_embed
+
+
 @torch.no_grad()
 def _forward_second_half_logprobs(model, ids: torch.Tensor, dev: torch.device) -> tuple[torch.Tensor, float, int]:
     n_chunk, n_ctx = ids.shape
@@ -59,6 +92,7 @@ def main() -> None:
     ap.add_argument("--out-json", default="benchmarks/results/muse_glimmer_1_5_calibration.json")
     ap.add_argument("--decode-steps", type=int, default=64)
     ap.add_argument("--append-existing", action="store_true", help="Preserve prior packs and update matching names")
+    ap.add_argument("--cpu-embed", action="store_true", help="Keep embed_tokens on CPU so >20 GiB text-only packs fit on 24 GB VRAM")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -147,8 +181,7 @@ def main() -> None:
             f"pred_kl={pred_kl:.4f} [{n_matched}/{len(q_entries)} sens], pred_tok_s={pf.est_tok_s:.1f})...",
             flush=True,
         )
-        runner = GenericWaterRunner(pdir, max_seq_len=2048)
-        q_lp, q_nll, _ = _forward_second_half_logprobs(runner.model, ids, torch.device("cuda"))
+        runner, q_lp, q_nll, cpu_embed = _run_muse_pack(pdir, ids, args)
         has_nan = bool(torch.isnan(q_lp).any().item() or torch.isinf(q_lp).any().item())
 
         kl_tok = (ref_p * (ref_lp - q_lp)).sum(dim=-1)
@@ -161,11 +194,36 @@ def main() -> None:
 
         tok_s, ms_tok = 0.0, 0.0
         decode_backend = "skipped"
-        try:
-            tok_s, ms_tok = runner.benchmark_decode(n_steps=args.decode_steps, warmup=8)
-            decode_backend = runner.decode_backend
-        except Exception as exc:
-            print(f"[muse-eval] decode benchmark failed for {name}: {exc}", flush=True)
+        if cpu_embed:
+            try:
+                tok_in = torch.tensor([[1]], device="cuda", dtype=torch.long)
+                out = runner.model(input_ids=tok_in, use_cache=True)
+                past = out.past_key_values
+                tok = out.logits[:, -1:, :].argmax(dim=-1)
+                for _ in range(4):
+                    out = runner.model(input_ids=tok, past_key_values=past, use_cache=True)
+                    past = out.past_key_values
+                    tok = out.logits[:, -1:, :].argmax(dim=-1)
+                torch.cuda.synchronize()
+                t_dec = time.perf_counter()
+                n_dec = min(args.decode_steps, 32)
+                for _ in range(n_dec):
+                    out = runner.model(input_ids=tok, past_key_values=past, use_cache=True)
+                    past = out.past_key_values
+                    tok = out.logits[:, -1:, :].argmax(dim=-1)
+                torch.cuda.synchronize()
+                dt_dec = time.perf_counter() - t_dec
+                tok_s = n_dec / dt_dec
+                ms_tok = (dt_dec / n_dec) * 1000.0
+                decode_backend = "cpu_embed_eager_kv"
+            except Exception as exc:
+                print(f"[muse-eval] cpu_embed decode benchmark failed for {name}: {exc}", flush=True)
+        else:
+            try:
+                tok_s, ms_tok = runner.benchmark_decode(n_steps=args.decode_steps, warmup=8)
+                decode_backend = runner.decode_backend
+            except Exception as exc:
+                print(f"[muse-eval] decode benchmark failed for {name}: {exc}", flush=True)
 
         row = {
             "name": name,
@@ -187,6 +245,10 @@ def main() -> None:
             "has_nan_or_inf": has_nan,
         }
         existing_packs[name] = row
+        results["packs"] = sorted(existing_packs.values(), key=lambda r: (r["disk_gib"], r["name"]))
+        os.makedirs(os.path.dirname(os.path.abspath(args.out_json)), exist_ok=True)
+        with open(args.out_json, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=2)
         print(
             f"[muse-eval] {name}: KL meas={kl_meas:.4f} vs pred={pred_kl:.4f} (ratio={row['kl_ratio_meas_over_pred']:.2f}x) | "
             f"Top1={top1_pct:.2f}% (Pinsker>={pinsker_lb:.2f}%) | PPL={ppl_meas:.3f} | "

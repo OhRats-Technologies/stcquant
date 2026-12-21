@@ -170,11 +170,32 @@ PUBLISH_TARGETS: List[Dict[str, str]] = [
         "pack_name": "qwen3.5-9b-everett-8.0b",
     },
     {
+        "repo_id": "OhRats/Muse-Glimmer-1.5-30B-Water-3bpw",
+        "base_model": "meta-models/Muse-Glimmer-1.5-30B",
+        "local_dir": "/models/water_cal_out/muse_glimmer/muse-1.5-everett-mid",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/muse_glimmer_1_5_calibration.json"),
+        "pack_name": "muse-1.5-everett-mid",
+    },
+    {
         "repo_id": "OhRats/Muse-Glimmer-1.5-30B-Water-3.9bpw",
         "base_model": "meta-models/Muse-Glimmer-1.5-30B",
         "local_dir": "/models/water_cal_out/muse_glimmer/muse-1.5-everett-14.5g",
         "cal_json": str(REPO_ROOT / "benchmarks/results/muse_glimmer_1_5_calibration.json"),
         "pack_name": "muse-1.5-everett-14.5g",
+    },
+    {
+        "repo_id": "OhRats/Muse-Glimmer-1.5-30B-Water-5bpw",
+        "base_model": "meta-models/Muse-Glimmer-1.5-30B",
+        "local_dir": "/home/fer/water_cal_out/muse_glimmer/muse-1.5-everett-18.0g",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/muse_glimmer_1_5_calibration.json"),
+        "pack_name": "muse-1.5-everett-18.0g",
+    },
+    {
+        "repo_id": "OhRats/Muse-Glimmer-1.5-30B-Water-6bpw",
+        "base_model": "meta-models/Muse-Glimmer-1.5-30B",
+        "local_dir": "/home/fer/water_cal_out/muse_glimmer/muse-1.5-everett-21.0g",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/muse_glimmer_1_5_calibration.json"),
+        "pack_name": "muse-1.5-everett-21.0g",
     },
 ]
 

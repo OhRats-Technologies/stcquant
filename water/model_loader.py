@@ -265,6 +265,7 @@ def load_water_model(
     model_dir: str,
     device: torch.device,
     dtype: torch.dtype = torch.bfloat16,
+    cpu_passthrough_regex: Optional[str] = None,
 ) -> Tuple[nn.Module, Any, Any, bool, Dict[str, Any]]:
     """Load either a packed Water Trellis2D checkpoint or a native BF16 HF checkpoint."""
     raw_cfg = read_config_json(model_dir)
@@ -286,6 +287,7 @@ def load_water_model(
             device,
             dtype=dtype,
             key_prefix_replace=prefix_rep,
+            cpu_passthrough_regex=cpu_passthrough_regex,
         )
         tied = tie_embeddings_if_needed(model, cfg, text_cfg)
         n_mat = materialize_meta_buffers(model, text_cfg, device)

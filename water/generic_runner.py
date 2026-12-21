@@ -114,6 +114,7 @@ class GenericWaterRunner:
         dtype: torch.dtype = torch.bfloat16,
         max_seq_len: int = 2048,
         prefer_flat_flash: bool = True,
+        cpu_passthrough_regex: Optional[str] = None,
     ) -> None:
         self.model_dir = model_dir
         self.device = torch.device(device)
@@ -125,7 +126,7 @@ class GenericWaterRunner:
         self.active_weight_bytes = self._estimate_active_weight_bytes()
 
         self.model, self.cfg, self.text_cfg, self.is_water, self.load_stats = load_water_model(
-            model_dir, self.device, dtype=dtype
+            model_dir, self.device, dtype=dtype, cpu_passthrough_regex=cpu_passthrough_regex
         )
 
         self.decode_backend = "uninitialized"
