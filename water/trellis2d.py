@@ -1018,7 +1018,7 @@ class Trellis2DLinear(nn.Module):
             self._fn8 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n8", device=device)
             self._fn16 = get_synthesized_fn(self.rate, f"water_dense_{tag}_bf16_n16", device=device)
             self._fn_post_mod = fns["row_scale_to_bf16"] if self.mode == 4 else fns["rht_post_gemm_mode3_bf16"]
-            self._fn_deq = None
+            self._fn_deq = get_synthesized_fn(self.rate, f"water_dequant_{tag}_fp16", device=device)
             self._fn_deq_i8 = None
         self._fn_pre = fns["rht_pre_gemm_bf16"]
         self._fn_x_i8 = fns["fp16_to_i8_row_quant"]
@@ -1042,6 +1042,7 @@ class Trellis2DLinear(nn.Module):
         self._can_int8_prefill = (
             self.mode == 4
             and self.dtype == torch.bfloat16
+            and self._fn_deq_i8 is not None
             and (self.K_pad % 8 == 0)
             and (self.N % 8 == 0)
             and os.environ.get("WATER_INT8_PREFILL", "1") != "0"

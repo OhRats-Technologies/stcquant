@@ -34,6 +34,7 @@ from water.model_loader import load_water_model
 from water.rd_math import predict_decode_tok_s
 from water.serving.flash_decode import flash_decode_bf16
 from water.size_math import is_speculative_drafter, read_moe_config, scan_model_tensor_specs
+from water.trellis2d import Trellis2DLinear
 
 _ACT_FNS: Dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "silu": F.silu,
@@ -152,6 +153,7 @@ class GenericWaterRunner:
         )
 
         self._flat_cfg: Optional[Dict[str, Any]] = None
+        self._flat_fused: bool = False
         self._k_caches: List[torch.Tensor] = []
         self._v_caches: List[torch.Tensor] = []
         self._cos_table: Optional[torch.Tensor] = None
@@ -181,7 +183,8 @@ class GenericWaterRunner:
         if any(t not in ("full_attention", "sliding_attention") for t in self.kv_spec["layer_types"]):
             return None
 
-        act_fn = _ACT_FNS.get(str(getattr(self.text_cfg, "hidden_act", "silu")).lower())
+        act_name = str(getattr(self.text_cfg, "hidden_act", "silu")).lower()
+        act_fn = _ACT_FNS.get(act_name)
         n_heads = int(getattr(self.text_cfg, "num_attention_heads", 0))
         n_kv_heads = int(self.kv_spec["num_kv_heads"])
         head_dim = int(self.kv_spec["head_dim"])
@@ -219,10 +222,66 @@ class GenericWaterRunner:
             "rms_eps": float(getattr(self.text_cfg, "rms_norm_eps", 1e-6)),
             "attn_scale": float(getattr(attn0, "scaling", 1.0 / math.sqrt(head_dim))),
             "act_fn": act_fn,
+            "is_silu": act_name in ("silu", "swish"),
             "has_qk_norm": hasattr(attn0, "q_norm") and hasattr(attn0, "k_norm"),
             "sliding_window": int(self.kv_spec["sliding_window"]),
             "layer_types": list(self.kv_spec["layer_types"]),
         }
+
+    def _fuse_flat_layers(self, fc: Dict[str, Any], delete_originals: bool = False) -> Tuple[int, int, int]:
+        """Vertically fuse sibling q/k/v (or k/v) and gate/up projections on the flat decoder."""
+        bb = fc["backbone"]
+        n_qkv = n_kv = n_gu = 0
+        for layer in bb.layers:
+            attn, mlp = layer.self_attn, layer.mlp
+            if not hasattr(attn, "qkv_proj") and all(hasattr(attn, a) for a in ("q_proj", "k_proj", "v_proj")):
+                qkv_mods = [attn.q_proj, attn.k_proj, attn.v_proj]
+                if Trellis2DLinear.can_fuse_vertical(qkv_mods):
+                    attn.qkv_proj = Trellis2DLinear.fuse_vertical(qkv_mods)
+                    attn.qkv_splits = [m.N for m in qkv_mods]
+                    n_qkv += 1
+                    if delete_originals:
+                        del attn.q_proj, attn.k_proj, attn.v_proj
+                elif not hasattr(attn, "kv_proj") and Trellis2DLinear.can_fuse_vertical([attn.k_proj, attn.v_proj]):
+                    attn.kv_proj = Trellis2DLinear.fuse_vertical([attn.k_proj, attn.v_proj])
+                    attn.kv_splits = [attn.k_proj.N, attn.v_proj.N]
+                    n_kv += 1
+                    if delete_originals:
+                        del attn.k_proj, attn.v_proj
+            if not hasattr(mlp, "gu_proj") and all(hasattr(mlp, a) for a in ("gate_proj", "up_proj")):
+                gu_mods = [mlp.gate_proj, mlp.up_proj]
+                if Trellis2DLinear.can_fuse_vertical(gu_mods):
+                    mlp.gu_proj = Trellis2DLinear.fuse_vertical(gu_mods)
+                    mlp.gu_splits = [m.N for m in gu_mods]
+                    n_gu += 1
+                    if delete_originals:
+                        del mlp.gate_proj, mlp.up_proj
+        return n_qkv, n_kv, n_gu
+
+    def _drop_fused_originals(self, fc: Dict[str, Any]) -> bool:
+        dropped = False
+        for layer in fc["backbone"].layers:
+            attn, mlp = layer.self_attn, layer.mlp
+            if hasattr(attn, "qkv_proj") and hasattr(attn, "q_proj"):
+                del attn.q_proj, attn.k_proj, attn.v_proj
+                dropped = True
+            elif hasattr(attn, "kv_proj") and hasattr(attn, "k_proj"):
+                del attn.k_proj, attn.v_proj
+                dropped = True
+            if hasattr(mlp, "gu_proj") and hasattr(mlp, "gate_proj"):
+                del mlp.gate_proj, mlp.up_proj
+                dropped = True
+        return dropped
+
+    def _clear_fused_projections(self, fc: Dict[str, Any]) -> None:
+        for layer in fc["backbone"].layers:
+            attn, mlp = layer.self_attn, layer.mlp
+            for attr in ("qkv_proj", "qkv_splits", "kv_proj", "kv_splits"):
+                if hasattr(attn, attr):
+                    delattr(attn, attr)
+            for attr in ("gu_proj", "gu_splits"):
+                if hasattr(mlp, attr):
+                    delattr(mlp, attr)
 
     def _init_flat_state(self, fc: Dict[str, Any]) -> None:
         if self._cos_table is not None:
@@ -244,6 +303,7 @@ class GenericWaterRunner:
             kc = torch.zeros((1, n_kv, cap, hd), device=self.device, dtype=self.dtype)
             self._k_caches.append(kc)
             self._v_caches.append(torch.zeros_like(kc))
+        self._fuse_flat_layers(fc, delete_originals=False)
         self._flat_cfg = fc
 
     def _reset_cache(self) -> None:
@@ -275,9 +335,20 @@ class GenericWaterRunner:
             is_ring = layer_types[li] == "sliding_attention" and sw > 0 and cap < self.max_seq_len
 
             r = _rms_norm(h, layer.input_layernorm.weight, eps)
-            q = attn.q_proj(r).view(1, 1, n_h, hd)
-            k = attn.k_proj(r).view(1, 1, n_kv, hd)
-            v = attn.v_proj(r).view(1, 1, n_kv, hd)
+            if hasattr(attn, "qkv_proj"):
+                q, k, v = attn.qkv_proj(r).split(attn.qkv_splits, dim=-1)
+                q = q.view(1, 1, n_h, hd)
+                k = k.view(1, 1, n_kv, hd)
+                v = v.view(1, 1, n_kv, hd)
+            elif hasattr(attn, "kv_proj"):
+                q = attn.q_proj(r).view(1, 1, n_h, hd)
+                k, v = attn.kv_proj(r).split(attn.kv_splits, dim=-1)
+                k = k.view(1, 1, n_kv, hd)
+                v = v.view(1, 1, n_kv, hd)
+            else:
+                q = attn.q_proj(r).view(1, 1, n_h, hd)
+                k = attn.k_proj(r).view(1, 1, n_kv, hd)
+                v = attn.v_proj(r).view(1, 1, n_kv, hd)
             if has_qk_norm:
                 q = _rms_norm(q, attn.q_norm.weight, eps)
                 k = _rms_norm(k, attn.k_norm.weight, eps)
@@ -302,7 +373,15 @@ class GenericWaterRunner:
             )
             h = h + attn.o_proj(attn_out.transpose(1, 2).reshape(1, 1, n_h * hd))
             r2 = _rms_norm(h, layer.post_attention_layernorm.weight, eps)
-            h = h + mlp.down_proj(act_fn(mlp.gate_proj(r2)) * mlp.up_proj(r2))
+            if hasattr(mlp, "gu_proj"):
+                gu = mlp.gu_proj(r2)
+                if fc["is_silu"] and hasattr(mlp.down_proj, "forward_silu_mul_fused"):
+                    h = h + mlp.down_proj.forward_silu_mul_fused(gu)
+                else:
+                    g_out, u_out = gu.split(mlp.gu_splits, dim=-1)
+                    h = h + mlp.down_proj(act_fn(g_out) * u_out)
+            else:
+                h = h + mlp.down_proj(act_fn(mlp.gate_proj(r2)) * mlp.up_proj(r2))
 
         return fc["lm_head"](_rms_norm(h, bb.norm.weight, eps))
 
@@ -335,9 +414,74 @@ class GenericWaterRunner:
         return self.model(**kwargs).logits
 
     @torch.no_grad()
+    def _flat_prefill_logits(self, input_ids: torch.Tensor) -> torch.Tensor:
+        fc = self._flat_cfg
+        assert fc is not None and self._cos_table is not None and self._sin_table is not None
+        bb = fc["backbone"]
+        hd, n_h, n_kv = fc["head_dim"], fc["n_heads"], fc["n_kv_heads"]
+        eps, scale, act_fn = fc["rms_eps"], fc["attn_scale"], fc["act_fn"]
+        has_qk_norm, sw, layer_types = fc["has_qk_norm"], fc["sliding_window"], fc["layer_types"]
+        B, T = input_ids.shape
+        pos = torch.arange(T, device=self.device, dtype=torch.long)
+        cos = self._cos_table.index_select(0, pos).view(1, 1, T, hd)
+        sin = self._sin_table.index_select(0, pos).view(1, 1, T, hd)
+        h = bb.embed_tokens(input_ids)
+        n_rep = n_h // n_kv
+
+        sliding_mask = None
+        if sw > 0 and T > sw and any(lt == "sliding_attention" for lt in layer_types):
+            idx = torch.arange(T, device=self.device)
+            diff = idx[:, None] - idx[None, :]
+            allow = (diff >= 0) & (diff < sw)
+            sliding_mask = allow.view(1, 1, T, T)
+
+        for li in range(fc["n_layers"]):
+            layer = bb.layers[li]
+            attn, mlp = layer.self_attn, layer.mlp
+            r = _rms_norm(h, layer.input_layernorm.weight, eps)
+            if hasattr(attn, "qkv_proj"):
+                q, k, v = attn.qkv_proj(r).split(attn.qkv_splits, dim=-1)
+            elif hasattr(attn, "kv_proj"):
+                q = attn.q_proj(r)
+                k, v = attn.kv_proj(r).split(attn.kv_splits, dim=-1)
+            else:
+                q, k, v = attn.q_proj(r), attn.k_proj(r), attn.v_proj(r)
+            q = q.view(B, T, n_h, hd)
+            k = k.view(B, T, n_kv, hd)
+            v = v.view(B, T, n_kv, hd)
+            if has_qk_norm:
+                q = _rms_norm(q, attn.q_norm.weight, eps)
+                k = _rms_norm(k, attn.k_norm.weight, eps)
+            q, k = _apply_rope_single(q.transpose(1, 2), k.transpose(1, 2), cos, sin)
+            v = v.transpose(1, 2)
+            if n_rep > 1:
+                k = k.repeat_interleave(n_rep, dim=1)
+                v = v.repeat_interleave(n_rep, dim=1)
+            if layer_types[li] == "sliding_attention" and sliding_mask is not None:
+                attn_out = F.scaled_dot_product_attention(q, k, v, attn_mask=sliding_mask, scale=scale)
+            else:
+                attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True, scale=scale)
+            h = h + attn.o_proj(attn_out.transpose(1, 2).reshape(B, T, n_h * hd))
+            r2 = _rms_norm(h, layer.post_attention_layernorm.weight, eps)
+            if hasattr(mlp, "gu_proj"):
+                gu = mlp.gu_proj(r2)
+                if fc["is_silu"] and hasattr(mlp.down_proj, "forward_silu_mul_fused"):
+                    h = h + mlp.down_proj.forward_silu_mul_fused(gu)
+                else:
+                    g_out, u_out = gu.split(mlp.gu_splits, dim=-1)
+                    h = h + mlp.down_proj(act_fn(g_out) * u_out)
+            else:
+                h = h + mlp.down_proj(act_fn(mlp.gate_proj(r2)) * mlp.up_proj(r2))
+
+        return fc["lm_head"](_rms_norm(h, bb.norm.weight, eps))
+
+    @torch.no_grad()
     def forward_logits(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Full-sequence forward pass returning logits (B, T, V) for KLD / Top-1 / PPL eval."""
-        out = self.model(input_ids=input_ids.to(self.device), use_cache=False)
+        ids = input_ids.to(self.device)
+        if self._flat_fused and self._flat_cfg is not None and ids.shape[1] <= self.max_seq_len:
+            return self._flat_prefill_logits(ids)
+        out = self.model(input_ids=ids, use_cache=False)
         return out.logits if hasattr(out, "logits") else out[0]
 
     @torch.no_grad()
@@ -375,9 +519,14 @@ class GenericWaterRunner:
                 try:
                     self._init_flat_state(fc)
                     if self._try_capture_graph(self._flat_decode_step):
+                        if self._drop_fused_originals(fc):
+                            self._flat_fused = True
+                            torch.cuda.empty_cache()
                         self.decode_backend = "flat_flash_decode_graph"
                         return self.decode_backend
                 except Exception:
+                    self._clear_fused_projections(fc)
+                    self._flat_fused = False
                     self._graph = None
                     self._flat_cfg = None
                     self._k_caches.clear()

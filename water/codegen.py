@@ -297,6 +297,28 @@ static __device__ __forceinline__ uint32_t unpack_scalar_pair_h2(uint32_t pair) 
     __half2 h2 = __hmul2(__halves2half2(__int2half_rn(q0), __int2half_rn(q1)), __float2half2_rn(INV_SCALE));
     return *reinterpret_cast<const uint32_t*>(&h2);
 }
+
+static __device__ __forceinline__ uint32_t scale_half2(uint32_t h2_u32, __half2 sc2) {
+    __half2 v = *reinterpret_cast<__half2*>(&h2_u32);
+    __half2 r = __hmul2(v, sc2);
+    return *reinterpret_cast<uint32_t*>(&r);
+}
+
+static __device__ __forceinline__ void store_mma_quad(
+    uint32_t* __restrict__ W_out_u32,
+    int M, int K_h2, int r0, int r1, int k_h2_base,
+    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+    __half2 s0, __half2 s1
+) {
+    if (r0 < M) {
+        W_out_u32[(size_t)r0 * K_h2 + k_h2_base]     = scale_half2(a0, s0);
+        W_out_u32[(size_t)r0 * K_h2 + k_h2_base + 4] = scale_half2(a2, s0);
+    }
+    if (r1 < M) {
+        W_out_u32[(size_t)r1 * K_h2 + k_h2_base]     = scale_half2(a1, s1);
+        W_out_u32[(size_t)r1 * K_h2 + k_h2_base + 4] = scale_half2(a3, s1);
+    }
+}
 """
 
 
@@ -437,6 +459,34 @@ def synthesize_rate_cuda(rate: float) -> str:
     m0_load = _emit_scalar_load("m0w", B, "w_ptr")
     m1_load = _emit_scalar_load("m1w", B, f"(w_ptr + {B * 32})")
 
+    deq_sync = "    __syncthreads();" if is_lut else ""
+    deq_prev_decl = "        uint32_t prev = 0u;" if is_lut else ""
+    deq_blocks: List[str] = []
+    for mt in range(2):
+        d_lines = [
+            f"    {{",
+            f"        int r0 = m0 + {mt * 16} + gid;",
+            f"        int r1 = r0 + 8;",
+            f"        __half2 s0 = __float2half2_rn((r0 < M) ? (row_scale != nullptr ? row_scale[r0] : 1.0f) : 0.0f);",
+            f"        __half2 s1 = __float2half2_rn((r1 < M) ? (row_scale != nullptr ? row_scale[r1] : 1.0f) : 0.0f);",
+            f"        const uint32_t* wp = w_base + {mt * mtile_stride};",
+            _emit_scalar_load("dw", B, "wp"),
+            deq_prev_decl,
+        ]
+        for sub in range(8):
+            d_lines.append("        {")
+            if is_lut:
+                d_lines.extend(_emit_trellis_sub_lines("dw", B, spec.n_states, sub, "prev", "da"))
+            else:
+                d_lines.extend(_emit_scalar_sub_lines("dw", B, sub, "da"))
+            d_lines.append(
+                f"            store_mma_quad(W_out_u32, M, K_h2, r0, r1, (kt << 6) + {(sub << 3)} + tid_g, da0, da1, da2, da3, s0, s1);"
+            )
+            d_lines.append("        }")
+        d_lines.append("    }")
+        deq_blocks.append("\n".join(d_lines))
+    deq_body_code = "\n".join(deq_blocks)
+
     return _CUDA_PREAMBLE + f"""
 template<int N_TOK>
 __device__ __forceinline__ void water_dense_{tag}_impl(
@@ -537,6 +587,35 @@ extern "C" __global__ void water_dense_{tag}_bf16_n16(
     const float* rs, int M, int K, int n_act, int ks
 ) {{
     water_dense_{tag}_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
+}}
+
+extern "C" __global__ void water_dequant_{tag}_fp16(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb_u32,
+    const float* __restrict__ row_scale,
+    uint32_t* __restrict__ W_out_u32,
+    int M, int K
+) {{
+{smem_lut_decl}
+    int tid = threadIdx.x;
+{smem_lut_load}
+{deq_sync}
+
+    int n_m32 = (M + 31) >> 5;
+    int n_k128 = K >> 7;
+    int tile_id = (blockIdx.x << 2) + (tid >> 5);
+    if (tile_id >= n_m32 * n_k128) return;
+
+    int m32 = tile_id / n_k128;
+    int kt = tile_id - m32 * n_k128;
+    int lane = tid & 31;
+    int gid = lane >> 2;
+    int tid_g = lane & 3;
+    int m0 = m32 << 5;
+    int K_h2 = K >> 1;
+
+    const uint32_t* w_base = W_packed + (size_t)tile_id * {tile_stride}u + lane;
+{deq_body_code}
 }}
 
 extern "C" __global__ void water_moe_{tag}_bf16(
