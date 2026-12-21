@@ -338,6 +338,56 @@ function renderSpeedCurveSvg(pf: QuantPreflight): string {
     </div>`;
 }
 
+function renderDraftLatencyCurveSvg(pf: QuantPreflight): string {
+  const pts = pf.speed_curve;
+  if (!pts || pts.length < 2) return "";
+  const W = 480;
+  const H = 64;
+  const padL = 6;
+  const padR = 6;
+  const padT = 8;
+  const padB = 8;
+  const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
+  const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
+  const xSpan = Math.max(1e-4, xMax - xMin);
+  const bf16Ms = pf.bf16_tok_s && pf.bf16_tok_s > 0 ? 1000.0 / pf.bf16_tok_s : 0;
+  const yVals = pts.map((p) => p.step_ms ?? 0);
+  if (bf16Ms > 0) yVals.push(bf16Ms);
+  if (pf.draft_step_ms !== undefined) yVals.push(pf.draft_step_ms);
+  const yMin = Math.max(0, Math.min(...yVals) * 0.85);
+  const yMax = Math.max(yMin + 0.05, Math.max(...yVals) * 1.08);
+  const ySpan = yMax - yMin;
+
+  const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
+  const sy = (ms: number) => padT + (1 - (ms - yMin) / ySpan) * (H - padT - padB);
+
+  const linePts = pts
+    .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.step_ms ?? yMin).toFixed(1)}`)
+    .join(" ");
+  const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
+  const curX = sx(pf.gpu_weights_gb ?? xMin);
+  const curY = sy(pf.draft_step_ms ?? yMin);
+  const bf16Y = bf16Ms > 0 ? sy(bf16Ms) : -1;
+  const loMs = Math.min(...pts.map((p) => p.step_ms ?? 0));
+  const hiMs = Math.max(...pts.map((p) => p.step_ms ?? 0));
+
+  return `
+    <div style="margin-top:6px;">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Draft step latency versus GPU weights">
+        ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" />` : ""}
+        <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
+        <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+        <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" />
+        <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-accent)" stroke="var(--or-bg)" stroke-width="1.2" />
+      </svg>
+      <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
+        <span>${loMs.toFixed(2)} ms (${xMin.toFixed(2)}G)</span>
+        ${bf16Ms > 0 ? `<span class="muted">BF16 ref: ${bf16Ms.toFixed(2)} ms</span>` : ""}
+        <span>${hiMs.toFixed(2)} ms (${xMax.toFixed(2)}G)</span>
+      </div>
+    </div>`;
+}
+
 function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): string {
   if (!pf) return "";
   if (_calibratingGpu) {
@@ -361,6 +411,7 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
             <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
           </span>
         </div>
+        ${renderDraftLatencyCurveSvg(pf)}
         ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}
       </div>`;
   }

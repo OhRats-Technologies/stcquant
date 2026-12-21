@@ -310,7 +310,29 @@ def estimate_quant_preflight(
                 if is_drafter:
                     # Speculative drafter executes one parallel draft block per step (not 1-tok autoregressive)
                     draft_step_ms = float(spd["step_ms"])
+                    bf16_tok_s = float(spd["bf16_tok_s"])
                     speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
+                    if max_gpu_gb > min_gpu_gb + 1e-4:
+                        n_pts = 11
+                        for idx in range(n_pts):
+                            tg = min_gpu_gb + (idx / float(n_pts - 1)) * (max_gpu_gb - min_gpu_gb)
+                            al_pt = solve_water_allocation(
+                                cfg.source_path,
+                                target_gib=tg,
+                                dense_rate_override=None,
+                                moe_rate=None,
+                                has_col_scale=(cfg.mode == "two_sided"),
+                            )
+                            if al_pt.get("available"):
+                                s_pt = _eval_alloc_speed(al_pt)
+                                if s_pt.get("available"):
+                                    speed_curve.append(
+                                        {
+                                            "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
+                                            "bpw": round(float(al_pt["avg_bpw"]), 2),
+                                            "step_ms": float(s_pt["step_ms"]),
+                                        }
+                                    )
                 else:
                     est_tok_s = float(spd["est_tok_s"])
                     bf16_tok_s = float(spd["bf16_tok_s"])
