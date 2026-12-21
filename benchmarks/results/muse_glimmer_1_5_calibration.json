@@ -5,8 +5,9 @@
   "n_eval_tokens": 2046,
   "bf16": {
     "ppl": 7.5198,
+    "disk_gib": 52.0,
     "tok_s": null,
-    "note": "56 GB BF16 exceeds 24 GB VRAM; reference computed with CPU+GPU offload"
+    "note": "52.0 GiB BF16 text (56 GiB w/ vision) exceeds 24 GB VRAM; reference computed with CPU+GPU offload"
   },
   "packs": [
     {
@@ -177,7 +178,8 @@
     {
       "name": "muse-1.5-everett-18.0g",
       "avg_dense_bpw": 4.999,
-      "disk_gib": 21.5285,
+      "disk_gib": 18.078,
+      "disk_with_vision_gib": 21.5285,
       "rate_counts": {
         "3.5": 2,
         "4.0": 72,
@@ -202,7 +204,8 @@
     {
       "name": "muse-1.5-everett-21.0g",
       "avg_dense_bpw": 5.998,
-      "disk_gib": 24.6117,
+      "disk_gib": 21.161,
+      "disk_with_vision_gib": 24.6117,
       "rate_counts": {
         "4.0": 8,
         "5.0": 34,
