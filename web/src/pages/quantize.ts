@@ -563,7 +563,7 @@ function renderMiniCurveSvg(
   midLabel?: string,
   hiLabel?: string
 ): string {
-  if (pts.length < 2) return "";
+  if (pts.length < 2 || !pts.some((p) => p[yKey] !== undefined)) return "";
   const W = 280;
   const H = 50;
   const padL = 4;
@@ -578,8 +578,11 @@ function renderMiniCurveSvg(
   if (refLineKey) pts.forEach((p) => { if (p[refLineKey] !== undefined) yVals.push(clampY(p[refLineKey])); });
   if (refYVal !== undefined && refYVal > 0) yVals.push(clampY(refYVal));
   yVals.push(clampY(curYVal));
-  const yMin = Math.max(0, Math.min(...yVals) * 0.9);
-  const yMax = Math.max(yMin + 0.5, Math.max(...yVals) * 1.08);
+  const rawMin = Math.min(...yVals);
+  const rawMax = Math.max(...yVals);
+  const padSpan = Math.max(0.25, (rawMax - rawMin) * 0.12);
+  const yMin = Math.max(0, rawMin - padSpan);
+  const yMax = Math.max(yMin + 0.5, rawMax + padSpan);
   const ySpan = yMax - yMin;
 
   const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
@@ -689,9 +692,18 @@ function renderGraphsGridHtml(pf: QuantPreflight | null, gpuName: string, previe
       ${renderMiniCurveSvg(pts, "shannon_gap_db", xGb, curGap, "#c48a3a", undefined, undefined, undefined, `+${loGap.toFixed(1)} dB`, "4^-R bound", `+${hiGap.toFixed(1)} dB`)}
     </div>`;
 
-  // 4. Everett Gain vs Uniform (-% MSE)
-  const curGain = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "gain_pct") ?? pf.uniform_mse_gain_pct ?? 0) : (pf.uniform_mse_gain_pct ?? 0);
-  const hiGain = pts.length ? Math.max(...pts.map((p) => p.gain_pct ?? 0)) : curGain;
+  // 4. Everett Gain vs Uniform (-% MSE), derived mathematically from snr_db & uniform_snr_db if server curve omits gain_pct
+  const gainPts = pts.map((p) => {
+    if (p.gain_pct !== undefined) return p;
+    if (p.snr_db !== undefined && p.uniform_snr_db !== undefined) {
+      const diff = p.snr_db - p.uniform_snr_db;
+      const g = Math.max(0, (1 - Math.pow(10, -diff / 10)) * 100);
+      return { ...p, gain_pct: g };
+    }
+    return p;
+  });
+  const curGain = previewGpuGb !== undefined ? (interpCurveAt(gainPts, xGb, "gain_pct") ?? pf.uniform_mse_gain_pct ?? 0) : (pf.uniform_mse_gain_pct ?? 0);
+  const hiGain = gainPts.some((p) => p.gain_pct !== undefined) ? Math.max(...gainPts.map((p) => p.gain_pct ?? 0)) : curGain;
   const kktSub = pf.kkt_moe_gap_bpw && pf.kkt_moe_gap_bpw > 0.05 ? `KKT +${pf.kkt_moe_gap_bpw.toFixed(1)}b` : "vs Uniform";
   const gainCard = `
     <div class="q-hud-sec">
@@ -699,7 +711,7 @@ function renderGraphsGridHtml(pf: QuantPreflight | null, gpuName: string, previe
         <span>EVERETT GAIN ${infoRich(`<span class="tip-title">Heterogeneous Gain vs Uniform</span><span>Percentage of weight MSE saved by Everett's single-multiplier allocation vs uniform rate at the exact same byte budget.</span><span class="tip-links">${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")}</span>`)}</span>
         <strong style="color:#4f94b8;">-${curGain.toFixed(1)}% MSE</strong>
       </div>
-      ${renderMiniCurveSvg(pts, "gain_pct", xGb, curGain, "#4f94b8", undefined, undefined, undefined, "0%", kktSub, `-${hiGain.toFixed(0)}%`)}
+      ${renderMiniCurveSvg(gainPts, "gain_pct", xGb, curGain, "#4f94b8", undefined, undefined, undefined, "0%", kktSub, `-${hiGain.toFixed(0)}%`)}
     </div>`;
 
   return `<div class="q-hud-graphs">${speedCard}${snrCard}${gapCard}${gainCard}</div>`;

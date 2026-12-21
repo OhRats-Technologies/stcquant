@@ -842,7 +842,7 @@ input[type="checkbox"] {
   }
 }
 .info-tip-body {
-  display: flex;
+  display: flex !important;
   flex-direction: column;
   gap: 6px;
   max-width: 340px;
@@ -855,7 +855,11 @@ input[type="checkbox"] {
   white-space: normal;
   color: var(--or-text);
 }
+.info-tip-body > span {
+  display: block;
+}
 .tip-title {
+  display: block;
   font-family: var(--or-font-mono);
   font-size: 10.5px;
   font-weight: 700;
@@ -864,6 +868,7 @@ input[type="checkbox"] {
   color: var(--or-text);
 }
 .tip-math {
+  display: block;
   font-family: var(--or-font-mono);
   font-size: 11px;
   line-height: 1.45;
@@ -871,6 +876,7 @@ input[type="checkbox"] {
   border-left: 2px solid var(--or-accent);
   background: var(--or-bg);
   color: var(--or-text);
+  white-space: nowrap;
 }
 .tip-row {
   display: flex;
