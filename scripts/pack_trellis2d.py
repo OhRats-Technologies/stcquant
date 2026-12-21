@@ -384,7 +384,7 @@ def main():
                     })
                     shard_bytes += t_bytes
                     print(f"  [pack-moe] {len(manifest['moe_quantized'])}/{len(moe_names)} {k} ({time.time()-t0:.1f}s)", flush=True)
-                elif k in passthrough_keys:
+                elif k in passthrough_keys or (k in rate_map and float(rate_map[k]) >= 16.0):
                     T = f.get_tensor(k)
                     t_bytes = T.numel() * T.element_size()
                     if shard_bytes > 0 and shard_bytes + t_bytes > max_shard_bytes:

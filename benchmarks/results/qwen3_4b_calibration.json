@@ -7,8 +7,8 @@
   "n_eval_tokens": 4088,
   "bf16": {
     "ppl": 15.0419,
-    "tok_s": 72.04,
-    "ms_per_tok": 13.881
+    "tok_s": 72.16,
+    "ms_per_tok": 13.857
   },
   "packs": [
     {
@@ -86,6 +86,33 @@
       "has_nan_or_inf": false
     },
     {
+      "name": "qwen3-4b-everett-fisher-2.42g",
+      "avg_dense_bpw": 3.999,
+      "disk_gib": 2.4207,
+      "rate_counts": {
+        "2.5": 4,
+        "3.0": 14,
+        "3.5": 36,
+        "4.0": 134,
+        "5.0": 49,
+        "6.0": 14,
+        "8.0": 1
+      },
+      "pred_kl_nats": 0.12436,
+      "meas_kl_nats": 0.12613,
+      "kl_ratio_meas_over_pred": 1.014,
+      "ppl": 17.2387,
+      "top1_pct": 86.67,
+      "top5_pct": 98.92,
+      "pinsker_top1_lb_pct": 74.89,
+      "pred_tok_s": 124.7,
+      "meas_tok_s": 117.2,
+      "speedup_vs_bf16": 1.62,
+      "ms_per_tok": 8.532,
+      "decode_backend": "cuda_graph",
+      "has_nan_or_inf": false
+    },
+    {
       "name": "qwen3-4b-u4.0",
       "avg_dense_bpw": 4.0,
       "disk_gib": 2.421,
@@ -102,6 +129,55 @@
       "ms_per_tok": 8.524
     },
     {
+      "name": "qwen3-4b-everett-fisher-2.84g",
+      "avg_dense_bpw": 5.0,
+      "disk_gib": 2.8438,
+      "rate_counts": {
+        "3.5": 4,
+        "4.0": 60,
+        "5.0": 65,
+        "6.0": 122,
+        "8.0": 1
+      },
+      "pred_kl_nats": 0.05101,
+      "meas_kl_nats": 0.05671,
+      "kl_ratio_meas_over_pred": 1.112,
+      "ppl": 15.5328,
+      "top1_pct": 91.93,
+      "top5_pct": 99.49,
+      "pinsker_top1_lb_pct": 83.16,
+      "pred_tok_s": 117.7,
+      "meas_tok_s": 110.3,
+      "speedup_vs_bf16": 1.53,
+      "ms_per_tok": 9.066,
+      "decode_backend": "cuda_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "qwen3-4b-everett-fisher-3.27g",
+      "avg_dense_bpw": 5.999,
+      "disk_gib": 3.2665,
+      "rate_counts": {
+        "4.0": 11,
+        "5.0": 15,
+        "6.0": 195,
+        "8.0": 31
+      },
+      "pred_kl_nats": 0.01768,
+      "meas_kl_nats": 0.02039,
+      "kl_ratio_meas_over_pred": 1.153,
+      "ppl": 14.9627,
+      "top1_pct": 95.01,
+      "top5_pct": 99.95,
+      "pinsker_top1_lb_pct": 89.9,
+      "pred_tok_s": 110.6,
+      "meas_tok_s": 104.3,
+      "speedup_vs_bf16": 1.45,
+      "ms_per_tok": 9.589,
+      "decode_backend": "cuda_graph",
+      "has_nan_or_inf": false
+    },
+    {
       "name": "qwen3-4b-u6.0",
       "avg_dense_bpw": 6.0,
       "disk_gib": 3.267,
@@ -116,6 +192,28 @@
       "meas_tok_s": 105.1,
       "speedup_vs_bf16": 1.46,
       "ms_per_tok": 9.519
+    },
+    {
+      "name": "qwen3-4b-everett-fisher-4.11g",
+      "avg_dense_bpw": 7.996,
+      "disk_gib": 4.1114,
+      "rate_counts": {
+        "6.0": 6,
+        "8.0": 245
+      },
+      "pred_kl_nats": 0.00167,
+      "meas_kl_nats": 0.00399,
+      "kl_ratio_meas_over_pred": 2.396,
+      "ppl": 15.1384,
+      "top1_pct": 97.73,
+      "top5_pct": 99.98,
+      "pinsker_top1_lb_pct": 95.53,
+      "pred_tok_s": 99.8,
+      "meas_tok_s": 95.1,
+      "speedup_vs_bf16": 1.32,
+      "ms_per_tok": 10.514,
+      "decode_backend": "cuda_graph",
+      "has_nan_or_inf": false
     }
   ]
 }

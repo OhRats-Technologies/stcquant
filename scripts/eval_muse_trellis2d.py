@@ -58,6 +58,7 @@ def main() -> None:
     ap.add_argument("--packed-dirs", nargs="+", required=True)
     ap.add_argument("--out-json", default="benchmarks/results/muse_glimmer_1_5_calibration.json")
     ap.add_argument("--decode-steps", type=int, default=64)
+    ap.add_argument("--append-existing", action="store_true", help="Preserve prior packs and update matching names")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -86,6 +87,12 @@ def main() -> None:
     torch.cuda.empty_cache()
 
     hw = get_hardware_snapshot()
+    existing_packs: Dict[str, Dict[str, Any]] = {}
+    if args.append_existing and os.path.isfile(args.out_json):
+        prev = json.load(open(args.out_json, encoding="utf-8"))
+        for row in prev.get("packs", []):
+            existing_packs[row["name"]] = row
+
     results: Dict[str, Any] = {
         "model": "Muse-Glimmer-1.5-30B",
         "bf16_dir": args.bf16_dir,
@@ -179,7 +186,7 @@ def main() -> None:
             "decode_backend": decode_backend,
             "has_nan_or_inf": has_nan,
         }
-        results["packs"].append(row)
+        existing_packs[name] = row
         print(
             f"[muse-eval] {name}: KL meas={kl_meas:.4f} vs pred={pred_kl:.4f} (ratio={row['kl_ratio_meas_over_pred']:.2f}x) | "
             f"Top1={top1_pct:.2f}% (Pinsker>={pinsker_lb:.2f}%) | PPL={ppl_meas:.3f} | "
@@ -190,7 +197,7 @@ def main() -> None:
         gc.collect()
         torch.cuda.empty_cache()
 
-    results["packs"].sort(key=lambda r: (r["disk_gib"], r["name"]))
+    results["packs"] = sorted(existing_packs.values(), key=lambda r: (r["disk_gib"], r["name"]))
     results["seconds"] = round(time.time() - t0, 1)
     os.makedirs(os.path.dirname(os.path.abspath(args.out_json)), exist_ok=True)
     with open(args.out_json, "w", encoding="utf-8") as f:
