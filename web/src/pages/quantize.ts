@@ -166,7 +166,6 @@ function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number):
       ? clamp(((k4v2Ctx - bf16Ctx) / nativeMax) * 100, 0, 100 - bf16Pct)
       : 0;
 
-  const step = nativeMax >= 262144 ? 4096 : 1024;
   const curCtx = clamp(store.qDesiredCtx, 0, nativeMax);
   const pct = (curCtx / nativeMax) * 100;
   const fitPct = clamp((maxFit / nativeMax) * 100, 0, 100);
@@ -175,7 +174,7 @@ function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number):
   const fitPctRound = Math.round(fitPct);
   const readout =
     curCtx > 0
-      ? `${fmtCtx(curCtx)} tok (+${kvGb.toFixed(2)} GiB KV)`
+      ? `${curCtx.toLocaleString()} tok (+${kvGb.toFixed(2)} GiB KV)`
       : "0 tok (+0.00 GiB KV)";
 
   return `
@@ -191,7 +190,7 @@ function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number):
           <div class="q-rail-fill q-ctx-fill ${exceedsFit ? "warn" : ""}" id="q-desired-ctx-fill" style="width:${pct.toFixed(2)}%;"></div>
           ${maxFit > 0 ? `<span class="q-rail-stop" style="left:${fitPct.toFixed(2)}%;" title="Max fittable on ${vramTotal.toFixed(0)} GiB GPU: ${maxFit.toLocaleString()} tok"></span>` : ""}
         </div>
-        <input id="q-desired-ctx" class="q-range" type="range" min="0" max="${nativeMax}" step="${step}" value="${curCtx}" />
+        <input id="q-desired-ctx" class="q-range" type="range" min="0" max="${nativeMax}" step="1" value="${curCtx}" />
       </div>
       <div class="q-dist-legend q-ctx-legend mono">
         <span class="q-dist-item"><span class="q-dist-swatch seg-ctx-bf16"></span>BF16 KV: <strong>${fmtCtx(bf16Ctx)}</strong> <span class="muted">(${bf16Kv.toFixed(2)}G)</span></span>
@@ -792,7 +791,7 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       }
       const readout = document.getElementById("q-desired-ctx-val");
       if (readout) {
-        readout.textContent = val > 0 ? `${fmtCtx(val)} tok (...)` : "0 tok (+0.00 GiB KV)";
+        readout.textContent = val > 0 ? `${val.toLocaleString()} tok (...)` : "0 tok (+0.00 GiB KV)";
         readout.classList.toggle("warn", exceedsFit);
       }
       schedulePreflight();
@@ -852,7 +851,7 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       const curCtx = pf.desired_context ?? store.qDesiredCtx;
       const kvGb = pf.desired_kv_gb ?? 0;
       if (valEl) {
-        valEl.textContent = curCtx > 0 ? `${fmtCtx(curCtx)} tok (+${kvGb.toFixed(2)} GiB KV)` : "0 tok (+0.00 GiB KV)";
+        valEl.textContent = curCtx > 0 ? `${curCtx.toLocaleString()} tok (+${kvGb.toFixed(2)} GiB KV)` : "0 tok (+0.00 GiB KV)";
       }
     }
     const distSlot = document.getElementById("q-dist-slot");

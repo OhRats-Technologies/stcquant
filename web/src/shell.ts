@@ -117,7 +117,7 @@ function renderLoadModal(): string {
   const nativeMax = est?.native_max_context || 0;
   const maxFittable = est?.max_fittable_context || 0;
   const sliderMin = nativeMax > 0 ? Math.min(2048, nativeMax) : 2048;
-  const sliderStep = nativeMax > 131072 ? 4096 : 1024;
+  const sliderStep = 1;
   const curCtx = store.loadContextLen || est?.chosen_context || 0;
 
   return `

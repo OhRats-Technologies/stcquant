@@ -181,12 +181,12 @@ html[data-sidebar="closed"] .site-shell {
   position: sticky;
   top: 0;
   z-index: 9;
-  height: 48px;
+  height: 54px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 46px 0 12px;
+  padding: 0 46px 0 18px;
   overflow: hidden;
   color: var(--or-text);
   background: var(--or-bg);
