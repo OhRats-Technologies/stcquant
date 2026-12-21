@@ -123,8 +123,17 @@ def main():
     sens_by_tensor = {}
     if args.sensitivities and os.path.isfile(args.sensitivities):
         sens = json.load(open(args.sensitivities))
-        for k, v in sens.get("tensors", sens.get("units", {})).items():
-            sens_by_tensor[k] = float(v["w_per_weight"] if isinstance(v, dict) else v)
+        raw_sens = sens.get("tensors") or sens.get("units") or sens
+        for k, v in raw_sens.items():
+            if isinstance(v, dict):
+                val = v.get("w_per_weight", v.get("sens"))
+                if val is not None:
+                    sens_by_tensor[k] = float(val)
+            elif isinstance(v, (int, float)):
+                sens_by_tensor[k] = float(v)
+        print(f"[sens] Loaded {len(sens_by_tensor)} tensor sensitivities from {args.sensitivities}", flush=True)
+        if not sens_by_tensor:
+            raise ValueError(f"Loaded 0 tensor sensitivities from {args.sensitivities}; check JSON format")
 
     # Pass 1: Scan shapes & mean_sq for Fisher rate allocation
     quant_names = []
@@ -169,6 +178,7 @@ def main():
             min_dim=args.min_dim,
             sensitivities=sens_by_tensor or None,
             fuse_groups=not args.no_fuse_groups,
+            exclude_regex=args.exclude,
         )
         raw_rm = alloc.get("rate_map", {})
         raw_mrm = alloc.get("moe_rate_map", {})
@@ -363,7 +373,7 @@ def main():
                         sub_keys[pk] = full_k
                     manifest["moe_quantized"][k] = {"shard": shard_name, "rate": m_rt, "keys": sub_keys}
                     layer_i, fam_s, comp_s = _classify_tensor_meta(k, is_moe=True)
-                    m_rt = float(args.moe_rate)
+                    m_rt = float(moe_rate_map.get(k, args.moe_rate or 3.0))
                     ideal_mse = float(4.0 ** (-m_rt))
                     rel_mse_est = float(ideal_mse * 1.55)
                     report_tensors.append({
@@ -397,15 +407,22 @@ def main():
         print(f"[PAUSED] Flushed partial checkpoint to {partial_path} (next_shard={shard_idx})", flush=True)
         return
 
-    # Copy config & tokenizer metadata if present
-    for meta in ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "encoding_qwen4.py", "processing_qwen4.py", "processor_config.json", "preprocessor_config.json"):
-        src = os.path.join(args.model_dir, meta)
-        if os.path.isfile(src):
-            dst = os.path.join(args.out_dir, meta)
-            if os.path.exists(dst):
-                os.chmod(dst, 0o644)
-                os.remove(dst)
-            shutil.copy2(src, dst)
+    # Copy config, tokenizer, processor, and remote-code Python metadata if present
+    meta_files = {
+        "config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json",
+        "special_tokens_map.json", "chat_template.jinja", "merges.txt", "vocab.json",
+        "processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json",
+        "calibration.json",
+    }
+    for fn in os.listdir(args.model_dir):
+        if fn in meta_files or fn.endswith(".py"):
+            src = os.path.join(args.model_dir, fn)
+            if os.path.isfile(src):
+                dst = os.path.join(args.out_dir, fn)
+                if os.path.exists(dst):
+                    os.chmod(dst, 0o644)
+                    os.remove(dst)
+                shutil.copy2(src, dst)
 
     manifest["total_bytes"] = total_written_bytes
     _atomic_json_dump(manifest, os.path.join(args.out_dir, "trellis2d_manifest.json"))

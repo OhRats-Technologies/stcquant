@@ -285,6 +285,7 @@ def solve_water_allocation(
     has_col_scale: bool = False,
     sensitivities: Optional[Dict[str, float]] = None,
     fuse_groups: bool = True,
+    exclude_regex: Optional[str] = None,
 ) -> Dict[str, object]:
     """Solve Everett's one-multiplier Lagrangian allocation jointly over Dense & 3D MoE operating points.
 
@@ -315,11 +316,27 @@ def solve_water_allocation(
     source_bytes = 0
     n_pass = 0
 
+    excl_re = re.compile(exclude_regex) if exclude_regex else None
     for name, shape, dtype in specs:
         numel = math.prod(shape) if shape else 1
         dt_b = _DTYPE_BYTES.get(dtype, 2)
         src_b = numel * dt_b
         source_bytes += src_b
+
+        if excl_re and excl_re.search(name):
+            role_excl = classify_tensor_role(name, shape, min_dim=min_dim, allow_moe=False)
+            if role_excl == "vision":
+                vision_bytes += src_b
+            elif role_excl == "cpu_table":
+                cpu_table_bytes += src_b
+            elif role_excl == "embedding":
+                embed_bytes += src_b
+                embed_params += numel
+            else:
+                norm_bytes += src_b
+                norm_params += numel
+            n_pass += 1
+            continue
 
         role = classify_tensor_role(name, shape, min_dim=min_dim, allow_moe=True)
         if role == "moe_3d":
@@ -359,6 +376,9 @@ def solve_water_allocation(
     # Build unified Everett optimization units: (kind, key, items, numel, energy, rates, b_by_r)
     # kind in {"dense", "moe"}
     sens = sensitivities or {}
+    sens_vals = [float(v) for v in sens.values() if isinstance(v, (int, float)) and float(v) > 0.0]
+    sens_vals.sort()
+    default_sens = sens_vals[len(sens_vals) // 2] if sens_vals else 1.0
     units: List[Tuple[str, str, object, int, float, Tuple[float, ...], Dict[float, int]]] = []
     min_opt_bytes = 0
     max_opt_bytes = 0
@@ -369,7 +389,7 @@ def solve_water_allocation(
         g_numel = sum(x[3] for x in items)
         total_dense_params += g_numel
         if sens:
-            g_energy = sum(max(1e-12, float(sens.get(x[0], 1.0))) * x[3] for x in items)
+            g_energy = sum(max(1e-30, float(sens.get(x[0], default_sens))) * x[3] for x in items)
         else:
             g_energy = 1.0
         b_by_r = {
@@ -387,7 +407,7 @@ def solve_water_allocation(
     )
     for name, e_dim, n_rows, k_cols, numel in moe_tensors:
         total_moe_params += numel
-        g_energy = max(1e-12, float(sens.get(name, 1.0))) * numel if sens else 1.0
+        g_energy = max(1e-30, float(sens.get(name, default_sens))) * numel if sens else 1.0
         m_rates = (pinned_moe_rate,) if pinned_moe_rate is not None else SUPPORTED_MOE_RATES
         b_by_r = {r: exact_moe_3d_tensor_bytes(e_dim, n_rows, k_cols, rate=r) for r in m_rates}
         min_opt_bytes += b_by_r[m_rates[0]]

@@ -71,9 +71,12 @@ class Qwen3WaterRunner:
             # Materialize non-persistent rotary_emb buffers that were created on meta device
             if hasattr(self.model.model, "rotary_emb"):
                 head_dim = int(getattr(cfg, "head_dim", cfg.hidden_size // cfg.num_attention_heads))
-                theta = float(getattr(cfg, "rope_theta", 1000000.0))
+                rope_params = getattr(cfg, "rope_parameters", None) or {}
+                theta = float(rope_params.get("rope_theta", getattr(cfg, "rope_theta", 1000000.0)))
                 inv_f = 1.0 / (theta ** (torch.arange(0, head_dim, 2, device=self.device, dtype=torch.float32) / head_dim))
                 self.model.model.rotary_emb.register_buffer("inv_freq", inv_f, persistent=False)
+                if hasattr(self.model.model.rotary_emb, "original_inv_freq"):
+                    self.model.model.rotary_emb.register_buffer("original_inv_freq", inv_f.clone(), persistent=False)
         else:
             self.model = AutoModelForCausalLM.from_pretrained(
                 model_dir,
@@ -91,7 +94,8 @@ class Qwen3WaterRunner:
         self.n_kv_heads = int(cfg.num_key_value_heads)
         self.head_dim = int(getattr(cfg, "head_dim", self.hidden_size // self.n_heads))
         self.rms_eps = float(cfg.rms_norm_eps)
-        self.rope_theta = float(getattr(cfg, "rope_theta", 1000000.0))
+        rope_params = getattr(cfg, "rope_parameters", None) or {}
+        self.rope_theta = float(rope_params.get("rope_theta", getattr(cfg, "rope_theta", 1000000.0)))
 
         # Precompute static RoPE cos/sin table: (max_seq_len, head_dim)
         inv_freq = 1.0 / (
@@ -151,9 +155,13 @@ class Qwen3WaterRunner:
             k = attn.k_proj(r).view(1, 1, self.n_kv_heads, self.head_dim)
             v = attn.v_proj(r).view(1, 1, self.n_kv_heads, self.head_dim)
 
-            # Qwen3 QK-norm
-            q = _rms_norm(q, attn.q_norm.weight, self.rms_eps).transpose(1, 2)  # (1, H_q, 1, D)
-            k = _rms_norm(k, attn.k_norm.weight, self.rms_eps).transpose(1, 2)  # (1, H_kv, 1, D)
+            # Optional QK-norm (Qwen3 has q_norm/k_norm; Llama/MiniCPM5 do not)
+            if hasattr(attn, "q_norm") and attn.q_norm is not None:
+                q = _rms_norm(q, attn.q_norm.weight, self.rms_eps)
+            if hasattr(attn, "k_norm") and attn.k_norm is not None:
+                k = _rms_norm(k, attn.k_norm.weight, self.rms_eps)
+            q = q.transpose(1, 2)  # (1, H_q, 1, D)
+            k = k.transpose(1, 2)  # (1, H_kv, 1, D)
             v = v.transpose(1, 2)  # (1, H_kv, 1, D)
 
             q, k = _apply_rope_single(q, k, cos, sin)

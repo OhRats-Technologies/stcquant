@@ -1,10 +1,14 @@
 {
   "model": "Qwen3-4B",
+  "bf16_dir": "/home/fer/.cache/huggingface/hub/models--Qwen--Qwen3-4B/snapshots/1cfa9a7208912126459214e8b04321603b3df60c",
+  "runner": "qwen3",
+  "decode_mode": "cuda_graph",
+  "source_gib": 7.4924,
   "n_eval_tokens": 4088,
   "bf16": {
     "ppl": 15.0419,
-    "tok_s": 71.72,
-    "ms_per_tok": 13.943
+    "tok_s": 72.04,
+    "ms_per_tok": 13.881
   },
   "packs": [
     {
@@ -54,6 +58,32 @@
       "meas_tok_s": 120.1,
       "speedup_vs_bf16": 1.67,
       "ms_per_tok": 8.325
+    },
+    {
+      "name": "qwen3-4b-everett-fisher-2.0g",
+      "avg_dense_bpw": 3.004,
+      "disk_gib": 1.9999,
+      "rate_counts": {
+        "1.5": 3,
+        "2.0": 7,
+        "2.5": 49,
+        "3.0": 86,
+        "3.5": 58,
+        "4.0": 48,
+        "6.0": 1
+      },
+      "pred_kl_nats": 0.37398,
+      "meas_kl_nats": 0.35745,
+      "kl_ratio_meas_over_pred": 0.956,
+      "ppl": 19.4713,
+      "top1_pct": 78.96,
+      "top5_pct": 96.75,
+      "pinsker_top1_lb_pct": 57.72,
+      "pred_tok_s": 130.5,
+      "meas_tok_s": 121.5,
+      "speedup_vs_bf16": 1.69,
+      "ms_per_tok": 8.234,
+      "has_nan_or_inf": false
     },
     {
       "name": "qwen3-4b-u4.0",

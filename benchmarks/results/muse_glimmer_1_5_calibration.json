@@ -1,0 +1,135 @@
+{
+  "model": "Muse-Glimmer-1.5-30B",
+  "bf16_dir": "/models/Muse-Glimmer-1.5-30B",
+  "protocol": "matched 2x2048 (2,046-token) WikiText-2 test split",
+  "n_eval_tokens": 2046,
+  "bf16": {
+    "ppl": 7.5198,
+    "tok_s": null,
+    "note": "56 GB BF16 exceeds 24 GB VRAM; reference computed with CPU+GPU offload"
+  },
+  "packs": [
+    {
+      "name": "muse-trellis-9.5g",
+      "avg_dense_bpw": 2.863,
+      "disk_gib": 11.349,
+      "rate_counts": {
+        "2.0": 4,
+        "2.5": 61,
+        "3.0": 352
+      },
+      "pred_kl_nats": 0.16496,
+      "meas_kl_nats": 16.1426,
+      "kl_p99_nats": 33.89351,
+      "kl_ratio_meas_over_pred": 97.86,
+      "ppl": 49122900.2404,
+      "top1_pct": 0.0,
+      "top5_pct": 0.0,
+      "pinsker_top1_lb_pct": 0.0,
+      "pred_tok_s": 42.4,
+      "meas_tok_s": 30.5,
+      "ms_per_tok": 32.741,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "muse-1.5-u3.0",
+      "avg_dense_bpw": 3.0,
+      "disk_gib": 11.7849,
+      "rate_counts": {
+        "3.0": 417
+      },
+      "pred_kl_nats": 0.15665,
+      "meas_kl_nats": 0.09783,
+      "kl_p99_nats": 1.04313,
+      "kl_ratio_meas_over_pred": 0.625,
+      "ppl": 8.1684,
+      "top1_pct": 86.9,
+      "top5_pct": 99.22,
+      "pinsker_top1_lb_pct": 77.88,
+      "pred_tok_s": 41.8,
+      "meas_tok_s": 33.9,
+      "ms_per_tok": 29.515,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "muse-1.5-everett-mid",
+      "avg_dense_bpw": 3.002,
+      "disk_gib": 11.7905,
+      "rate_counts": {
+        "1.5": 2,
+        "2.0": 26,
+        "2.5": 37,
+        "3.0": 78,
+        "3.5": 90,
+        "4.0": 152,
+        "5.0": 23,
+        "6.0": 9
+      },
+      "pred_kl_nats": 0.11187,
+      "meas_kl_nats": 0.09275,
+      "kl_p99_nats": 0.95477,
+      "kl_ratio_meas_over_pred": 0.829,
+      "ppl": 7.9852,
+      "top1_pct": 88.37,
+      "top5_pct": 99.02,
+      "pinsker_top1_lb_pct": 78.47,
+      "pred_tok_s": 41.8,
+      "meas_tok_s": 33.7,
+      "ms_per_tok": 29.643,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "Muse-Glimmer-1.5-30B-Water-3.7bpw",
+      "avg_dense_bpw": 3.677,
+      "disk_gib": 13.8729,
+      "rate_counts": {
+        "2.5": 3,
+        "3.0": 60,
+        "4.0": 354
+      },
+      "pred_kl_nats": 0.0589,
+      "meas_kl_nats": 0.04224,
+      "kl_p99_nats": 0.43098,
+      "kl_ratio_meas_over_pred": 0.717,
+      "ppl": 7.6564,
+      "top1_pct": 91.79,
+      "top5_pct": 99.76,
+      "pinsker_top1_lb_pct": 85.47,
+      "pred_tok_s": 39.2,
+      "meas_tok_s": 32.4,
+      "ms_per_tok": 30.819,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "muse-1.5-everett-14.5g",
+      "avg_dense_bpw": 3.881,
+      "disk_gib": 14.5049,
+      "rate_counts": {
+        "2.5": 2,
+        "3.0": 45,
+        "3.5": 23,
+        "4.0": 181,
+        "5.0": 71,
+        "6.0": 95
+      },
+      "pred_kl_nats": 0.0415,
+      "meas_kl_nats": 0.03647,
+      "kl_p99_nats": 0.37414,
+      "kl_ratio_meas_over_pred": 0.879,
+      "ppl": 7.6555,
+      "top1_pct": 92.77,
+      "top5_pct": 99.76,
+      "pinsker_top1_lb_pct": 86.5,
+      "pred_tok_s": 38.0,
+      "meas_tok_s": 31.5,
+      "ms_per_tok": 31.749,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    }
+  ],
+  "seconds": 334.0
+}

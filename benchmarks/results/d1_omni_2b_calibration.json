@@ -1,0 +1,140 @@
+{
+  "model": "d1-Omni-2B",
+  "bf16_dir": "/home/fer/models/d1-Omni-2B-lfm3compat",
+  "runner": "generic",
+  "decode_mode": "static_cache_graph",
+  "source_gib": 3.267,
+  "n_eval_tokens": 4088,
+  "bf16": {
+    "ppl": 218.933,
+    "tok_s": 139.51,
+    "ms_per_tok": 7.168
+  },
+  "packs": [
+    {
+      "name": "d1-omni-2b-everett-low",
+      "avg_dense_bpw": 2.0,
+      "disk_gib": 1.6493,
+      "rate_counts": {
+        "1.0": 28,
+        "1.5": 14,
+        "2.0": 28,
+        "2.5": 24,
+        "3.0": 15,
+        "3.5": 6,
+        "4.0": 22,
+        "5.0": 5
+      },
+      "pred_kl_nats": 0.62233,
+      "meas_kl_nats": 0.7647,
+      "kl_ratio_meas_over_pred": 1.229,
+      "ppl": 400.6488,
+      "top1_pct": 46.26,
+      "top5_pct": 74.07,
+      "pinsker_top1_lb_pct": 38.17,
+      "pred_tok_s": 188.8,
+      "meas_tok_s": 169.1,
+      "speedup_vs_bf16": 1.21,
+      "ms_per_tok": 5.914,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "d1-omni-2b-everett-mid",
+      "avg_dense_bpw": 2.999,
+      "disk_gib": 1.8199,
+      "rate_counts": {
+        "1.5": 7,
+        "2.0": 12,
+        "2.5": 27,
+        "3.0": 25,
+        "3.5": 19,
+        "4.0": 25,
+        "5.0": 15,
+        "6.0": 12
+      },
+      "pred_kl_nats": 0.18666,
+      "meas_kl_nats": 0.18012,
+      "kl_ratio_meas_over_pred": 0.965,
+      "ppl": 290.5839,
+      "top1_pct": 70.91,
+      "top5_pct": 95.43,
+      "pinsker_top1_lb_pct": 69.99,
+      "pred_tok_s": 182.7,
+      "meas_tok_s": 164.8,
+      "speedup_vs_bf16": 1.18,
+      "ms_per_tok": 6.067,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "d1-omni-2b-u3.0",
+      "avg_dense_bpw": 3.0,
+      "disk_gib": 1.82,
+      "rate_counts": {
+        "3.0": 142
+      },
+      "pred_kl_nats": 0.36805,
+      "meas_kl_nats": 0.22662,
+      "kl_ratio_meas_over_pred": 0.616,
+      "ppl": 238.2874,
+      "top1_pct": 66.49,
+      "top5_pct": 92.83,
+      "pinsker_top1_lb_pct": 66.34,
+      "pred_tok_s": 182.6,
+      "meas_tok_s": 164.9,
+      "speedup_vs_bf16": 1.18,
+      "ms_per_tok": 6.065,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "d1-omni-2b-everett-high",
+      "avg_dense_bpw": 4.0,
+      "disk_gib": 1.9906,
+      "rate_counts": {
+        "2.5": 9,
+        "3.0": 19,
+        "3.5": 14,
+        "4.0": 46,
+        "5.0": 13,
+        "6.0": 34,
+        "8.0": 7
+      },
+      "pred_kl_nats": 0.06256,
+      "meas_kl_nats": 0.06354,
+      "kl_ratio_meas_over_pred": 1.016,
+      "ppl": 239.4049,
+      "top1_pct": 82.24,
+      "top5_pct": 98.8,
+      "pinsker_top1_lb_pct": 82.18,
+      "pred_tok_s": 176.3,
+      "meas_tok_s": 159.8,
+      "speedup_vs_bf16": 1.15,
+      "ms_per_tok": 6.257,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "d1-omni-2b-u4.0",
+      "avg_dense_bpw": 4.0,
+      "disk_gib": 1.9907,
+      "rate_counts": {
+        "4.0": 142
+      },
+      "pred_kl_nats": 0.1154,
+      "meas_kl_nats": 0.11166,
+      "kl_ratio_meas_over_pred": 0.968,
+      "ppl": 271.4181,
+      "top1_pct": 75.17,
+      "top5_pct": 97.16,
+      "pinsker_top1_lb_pct": 76.37,
+      "pred_tok_s": 176.3,
+      "meas_tok_s": 161.4,
+      "speedup_vs_bf16": 1.16,
+      "ms_per_tok": 6.197,
+      "decode_backend": "static_cache_graph",
+      "has_nan_or_inf": false
+    }
+  ]
+}

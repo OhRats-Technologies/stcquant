@@ -20,12 +20,21 @@ import argparse
 import json
 import os
 import time
+import re
 from typing import Dict, List
 
 import pyarrow.parquet as pq
 import torch
 import torch.nn.functional as F
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
+
+_EXCL_DEFAULT_RE = re.compile(
+    r"(embed_tokens|lm_head|word_embeddings|wte\.|wpe\.|ple_embedding|ngram_embedding|"
+    r"vision_tower|vision_adapter|vision_projection|multi_modal_projector|visual\.|"
+    r"audio_tower|audio_tokenizer|audio_encoder|speech|codec|"
+    r"\.mlp\.gate\.weight$|\.block_sparse_moe\.gate\.weight$|\.router\.weight$)",
+    re.I,
+)
 
 DEFAULT_PARQUET = (
     "/home/fer/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
@@ -63,6 +72,10 @@ def main() -> None:
     ap.add_argument("--seq-len", type=int, default=256)
     ap.add_argument("--mc-draws", type=int, default=2, help="Monte Carlo y~p draws per sequence")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--model-class", default="auto", choices=["auto", "causal", "img2txt", "model"])
+    ap.add_argument("--exclude", default=None, help="Extra regex of parameter names to exclude")
+    ap.add_argument("--use-fp32-grad", action="store_true")
+    ap.add_argument("--no-grad-ckpt", action="store_true")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -75,37 +88,83 @@ def main() -> None:
         raise RuntimeError("No calibration sequences extracted")
     print(f"[fisher] Loaded {len(seqs)} cal sequences x {args.seq_len} tok (mc_draws={args.mc_draws})")
 
-    model = AutoModelForCausalLM.from_pretrained(
+    cfg = AutoConfig.from_pretrained(args.model_dir, trust_remote_code=True)
+    archs = " ".join(str(a) for a in (getattr(cfg, "architectures", None) or []))
+    cls_choice = args.model_class
+    if cls_choice == "auto":
+        if "ForConditionalGeneration" in archs or "ImageTextToText" in archs:
+            cls_choice = "img2txt"
+        elif "ForCausalLM" in archs or "LMHeadModel" in archs:
+            cls_choice = "causal"
+        else:
+            cls_choice = "model"
+
+    loader = {"causal": AutoModelForCausalLM, "img2txt": AutoModelForImageTextToText, "model": AutoModel}[cls_choice]
+    print(f"[fisher] Loading with {loader.__name__} (archs={archs})")
+    model = loader.from_pretrained(
         args.model_dir,
         dtype=torch.bfloat16,
         device_map="cuda",
         trust_remote_code=True,
+        use_kernels=False,
     )
     model.eval()
-    model.gradient_checkpointing_enable()
+    if not args.no_grad_ckpt and hasattr(model, "gradient_checkpointing_enable"):
+        try:
+            model.gradient_checkpointing_enable()
+        except Exception as exc:
+            print(f"[fisher] gradient_checkpointing_enable skipped: {exc}")
 
-    # Identify all 2D quantizable linear parameters (excluding embed_tokens / lm_head)
+    # Offload unused vision/audio/mtp modules to CPU to maximize VRAM headroom for backward
+    for mod_name in ("visual", "vision_tower", "audio_encoder", "audio_tower", "depth_decoder", "mtp"):
+        for root in (model, getattr(model, "model", None)):
+            if root is not None and hasattr(root, mod_name):
+                sub = getattr(root, mod_name)
+                if isinstance(sub, torch.nn.Module):
+                    sub.to("cpu")
+    torch.cuda.empty_cache()
+
+    # Identify all 2D quantizable linear parameters (excluding embed/lm_head/vision/audio/router)
+    extra_excl = re.compile(args.exclude) if args.exclude else None
     target_params: Dict[str, torch.nn.Parameter] = {}
     for name, p in model.named_parameters():
         p.requires_grad_(False)
+        if p.device.type != "cuda":
+            continue
         if p.ndim == 2 and name.endswith(".weight") and min(p.shape) >= 128:
-            low = name.lower()
-            if "embed_tokens" in low or "lm_head" in low:
+            if _EXCL_DEFAULT_RE.search(name):
+                continue
+            if extra_excl and extra_excl.search(name):
                 continue
             p.requires_grad_(True)
             target_params[name] = p
 
-    print(f"[fisher] Tracking {len(target_params)} linear weight tensors")
+    print(f"[fisher] Tracking {len(target_params)} linear weight tensors (VRAM={torch.cuda.memory_allocated()/1e9:.2f} GB)")
     tr_f_accum: Dict[str, float] = {name: 0.0 for name in target_params}
+    cur_T = [1.0]
+    hooks = []
+
+    def _make_grad_hook(tname: str):
+        def _hook(param: torch.nn.Parameter) -> None:
+            if param.grad is not None:
+                tr_f_accum[tname] += float(param.grad.float().pow(2).sum().item()) / cur_T[0]
+                param.grad = None
+        return _hook
+
+    for name, p in target_params.items():
+        hooks.append(p.register_post_accumulate_grad_hook(_make_grad_hook(name)))
+
     n_samples = 0
 
     for s_idx, seq in enumerate(seqs):
         inp = seq.unsqueeze(0).to(dev)
         T = inp.shape[1] - 1
+        cur_T[0] = float(T)
         for d_idx in range(args.mc_draws):
             model.zero_grad(set_to_none=True)
             out = model(input_ids=inp, use_cache=False)
-            logits = out.logits[:, :-1, :].float()  # (1, T, V)
+            raw_logits = out.logits if hasattr(out, "logits") else out[0]
+            logits = raw_logits[:, :-1, :].float()  # (1, T, V)
             # Sample y_t ~ p(. | x_{<=t}) detached from graph for true Fisher
             with torch.no_grad():
                 probs = F.softmax(logits, dim=-1)
@@ -113,15 +172,13 @@ def main() -> None:
             log_probs = F.log_softmax(logits, dim=-1)
             nll_sum = -log_probs.gather(-1, y_samp.unsqueeze(-1)).squeeze(-1).sum()
             nll_sum.backward()
-
-            # E[||grad(sum_t -log p(y_t))||_F^2] / T = tr(F_g)
-            for name, p in target_params.items():
-                if p.grad is not None:
-                    tr_f_accum[name] += float(p.grad.float().pow(2).sum().item()) / float(T)
             n_samples += 1
 
         if (s_idx + 1) % 4 == 0 or (s_idx + 1) == len(seqs):
             print(f"[fisher] seq {s_idx + 1}/{len(seqs)} done ({time.time() - t0:.1f}s)")
+
+    for hk in hooks:
+        hk.remove()
 
     # Convert tr(F_g) -> sens[name] = tr(F_g) * (||W_g||_F^2 / N_g^2)
     # so that sens[name] * N_g = tr(F_g) * (||W_g||_F^2 / N_g) = E_g (nats / unit MSE)
