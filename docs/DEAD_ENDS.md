@@ -1,5 +1,7 @@
 # Dead Ends (Master Index)
 
+> "I haven't failed. I've just found 10,000 ways that won't work."
+
 Entries 1 to 72 were recorded while the repository held the earlier project. Code,
 results and Lean paths named in them (`stcquant/`, `STCQuant/`, `patches/`,
 `benchmarks/*.py`, most `benchmarks/results/*.json`) are at git tag `stcquant-archive`.
