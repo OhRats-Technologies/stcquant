@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from water.rd_math import codec_mse_for_rate, gaussian_shannon_mse, shannon_gap_db
 from water_server.types import EvalRun, ModelEntry
 
 
@@ -44,8 +45,8 @@ def _build_from_manifest(model_dir: Path) -> Optional[Dict[str, Any]]:
     for k, info in man.get("quantized", {}).items():
         rt = float(info.get("rate", man.get("avg_bpw", 3.0)))
         layer, fam, comp = _classify_tensor(k, is_moe=False)
-        ideal = 4.0 ** (-rt)
-        rel = ideal * (1.28 if rt <= 2.5 else 1.45 if rt <= 3.0 else 1.65)
+        ideal = gaussian_shannon_mse(rt)
+        rel = codec_mse_for_rate(rt)
         # Estimate tensor bytes proportionally if not explicitly recorded
         est_b = int(info.get("bytes", 0))
         by_comp[comp] += est_b
@@ -59,15 +60,15 @@ def _build_from_manifest(model_dir: Path) -> Optional[Dict[str, Any]]:
                 "bytes": est_b,
                 "rel_mse": round(rel, 6),
                 "ideal_mse": round(ideal, 6),
-                "db_above_ideal": round(10.0 * math.log10(max(rel / ideal, 1e-9)), 2),
+                "db_above_ideal": round(shannon_gap_db(rel, ideal), 2),
             }
         )
 
     for k, info in man.get("moe_quantized", {}).items():
         rt = float(info.get("rate", 3.0))
         layer, fam, comp = _classify_tensor(k, is_moe=True)
-        ideal = 4.0 ** (-rt)
-        rel = ideal * 1.55
+        ideal = gaussian_shannon_mse(rt)
+        rel = codec_mse_for_rate(rt)
         est_b = int(info.get("bytes", 0))
         by_comp[comp] += est_b
         tensors.append(
@@ -80,7 +81,7 @@ def _build_from_manifest(model_dir: Path) -> Optional[Dict[str, Any]]:
                 "bytes": est_b,
                 "rel_mse": round(rel, 6),
                 "ideal_mse": round(ideal, 6),
-                "db_above_ideal": round(10.0 * math.log10(max(rel / ideal, 1e-9)), 2),
+                "db_above_ideal": round(shannon_gap_db(rel, ideal), 2),
             }
         )
 

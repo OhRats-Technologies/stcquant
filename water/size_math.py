@@ -31,13 +31,19 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES
+from water.rd_math import (
+    RATE_MSE,
+    everett_uniform_gain_pct,
+    gaussian_shannon_mse,
+    interp_operating_point_mse,
+    kkt_moe_dense_rate_gap,
+    mse_to_snr_db,
+    shannon_gap_db,
+    weighted_shannon_gap_db,
+)
 
 RATE_U32_PER_LANE: Dict[float, int] = {
     r: spec.bits_per_pair for r, spec in CODEC_SPECS.items() if spec.codec != "bf16_passthrough"
-}
-
-RATE_MSE: Dict[float, float] = {
-    r: spec.mse for r, spec in CODEC_SPECS.items()
 }
 
 SUPPORTED_DENSE_RATES: Tuple[float, ...] = PACKABLE_DENSE_RATES
@@ -93,7 +99,7 @@ def exact_2d_tensor_bytes(
 def exact_moe_3d_tensor_bytes(e: int, n_rows: int, k_cols: int, rate: float = 3.0) -> int:
     """Exact payload bytes emitted by synthesized/fused MoE kernel for shape (E, N, K)."""
     if rate not in CODEC_SPECS or CODEC_SPECS[rate].codec == "bf16_passthrough":
-        raise ValueError(f"Unsupported MoE rate {rate}; expected one of {ALL_MOE_RATES}")
+        raise ValueError(f"Unsupported MoE rate {rate}; expected one of {SUPPORTED_MOE_RATES}")
     if n_rows % 32 != 0 or k_cols % 128 != 0:
         raise ValueError(f"MoE shape {(e, n_rows, k_cols)} must satisfy N%32==0 and K%128==0")
     b_word = CODEC_SPECS[rate].bits_per_pair
@@ -215,15 +221,6 @@ def read_moe_config(model_dir: str) -> Tuple[int, int]:
         or 0
     )
     return e_exp, k_act
-
-
-def kkt_moe_dense_rate_gap(num_experts: int, num_experts_per_tok: int) -> float:
-    """Exact KKT gap from Water/Allocation/EnergyDensity.lean (moe_dense_rate_gap):
-    r*_dense - r*_moe = 0.5 * log2(E_exp / k_act) at equal active block energy and code factor.
-    """
-    if num_experts <= 0 or num_experts_per_tok <= 0 or num_experts <= num_experts_per_tok:
-        return 0.0
-    return 0.5 * math.log2(float(num_experts) / float(num_experts_per_tok))
 
 
 def recommend_trellis_rates(num_experts: int, num_experts_per_tok: int) -> Tuple[float, float, float]:
@@ -534,58 +531,14 @@ def solve_water_allocation(
         else 0.0
     )
 
-    # Exact Rate-Distortion & Everett Heterogeneous Gain laws (OperatingPoints.lean & EnergyDensity.lean)
+    # Exact Rate-Distortion & Everett Heterogeneous Gain laws (water/rd_math.py)
     total_energy = sum(u[4] for u in units)
     weighted_mse = (total_dist / total_energy) if total_energy > 0.0 else 0.0
-    weight_snr_db = (-10.0 * math.log10(weighted_mse)) if weighted_mse > 1e-12 else 60.0
-
-    # Shannon gap measured strictly across quantized (<16.0b) units so BF16 passthrough doesn't distort 4^(-R)
-    q_dist = 0.0
-    q_energy = 0.0
-    q_rate_num = 0.0
-    q_params = 0
-    for _kind, key, _items, g_numel, g_energy, _rs, _br in units:
-        r = chosen_unit_rate[key]
-        if r < 16.0:
-            q_dist += g_energy * RATE_MSE[r]
-            q_energy += g_energy
-            q_rate_num += r * g_numel
-            q_params += g_numel
-    if q_energy > 0.0 and q_params > 0:
-        q_mse = q_dist / q_energy
-        q_avg_r = q_rate_num / q_params
-        shannon_floor = 4.0 ** (-q_avg_r)
-        shannon_gap_db = (
-            max(0.0, 10.0 * math.log10(q_mse / shannon_floor))
-            if (q_mse > 1e-12 and shannon_floor > 1e-12)
-            else 0.0
-        )
-    else:
-        shannon_gap_db = 0.0
-
-    # Compare against uniform rate allocation at the exact same avg_quant_bpw (heterogeneous_strictly_beats_uniform)
-    def _interp_mse(r_val: float) -> float:
-        rs_all = SUPPORTED_DENSE_RATES
-        if r_val <= rs_all[0]:
-            return RATE_MSE[rs_all[0]]
-        if r_val >= rs_all[-1]:
-            return RATE_MSE[rs_all[-1]]
-        for r0, r1 in zip(rs_all, rs_all[1:]):
-            if r0 <= r_val <= r1:
-                t = (r_val - r0) / max(1e-9, r1 - r0)
-                m0, m1 = RATE_MSE[r0], RATE_MSE[r1]
-                if m0 > 0 and m1 > 0:
-                    return math.exp((1.0 - t) * math.log(m0) + t * math.log(m1))
-                return (1.0 - t) * m0 + t * m1
-        return RATE_MSE[rs_all[0]]
-
-    uniform_mse = _interp_mse(avg_quant_bpw)
-    uniform_snr_db = (-10.0 * math.log10(uniform_mse)) if uniform_mse > 1e-12 else 60.0
-    uniform_mse_gain_pct = (
-        max(0.0, (1.0 - weighted_mse / uniform_mse) * 100.0)
-        if (uniform_mse > 1e-12 and weighted_mse >= 0.0)
-        else 0.0
-    )
+    weight_snr_db = mse_to_snr_db(weighted_mse)
+    gap_db = weighted_shannon_gap_db(((chosen_unit_rate[u[1]], u[4]) for u in units), RATE_MSE)
+    uniform_mse = interp_operating_point_mse(avg_quant_bpw, SUPPORTED_DENSE_RATES, RATE_MSE)
+    uniform_snr_db = mse_to_snr_db(uniform_mse)
+    uniform_mse_gain_pct = everett_uniform_gain_pct(weighted_mse, uniform_mse)
     e_exp_cfg, k_act_cfg = read_moe_config(model_dir)
     kkt_moe_gap_bpw = kkt_moe_dense_rate_gap(e_exp_cfg, k_act_cfg)
     kl_pred = (0.5 * total_dist) if sens else None
@@ -616,7 +569,7 @@ def solve_water_allocation(
         "weighted_mse": round(weighted_mse, 6),
         "weight_snr_db": round(weight_snr_db, 2),
         "uniform_snr_db": round(uniform_snr_db, 2),
-        "shannon_gap_db": round(shannon_gap_db, 2),
+        "shannon_gap_db": round(gap_db, 2),
         "uniform_mse_gain_pct": round(uniform_mse_gain_pct, 1),
         "kkt_moe_gap_bpw": round(kkt_moe_gap_bpw, 2),
         "fisher_calibrated": bool(sens),

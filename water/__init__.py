@@ -1,1 +1,25 @@
 """Water: Fisher-weighted reverse water-filling allocation with ECTCQ-rANS coding."""
+
+from water.rd_math import (
+    RATE_MSE,
+    codec_mse_for_rate,
+    everett_uniform_gain_pct,
+    gaussian_shannon_mse,
+    interp_operating_point_mse,
+    kkt_moe_dense_rate_gap,
+    mse_to_snr_db,
+    shannon_gap_db,
+    weighted_shannon_gap_db,
+)
+
+__all__ = [
+    "RATE_MSE",
+    "codec_mse_for_rate",
+    "everett_uniform_gain_pct",
+    "gaussian_shannon_mse",
+    "interp_operating_point_mse",
+    "kkt_moe_dense_rate_gap",
+    "mse_to_snr_db",
+    "shannon_gap_db",
+    "weighted_shannon_gap_db",
+]
