@@ -235,6 +235,50 @@ def recommend_trellis_rates(num_experts: int, num_experts_per_tok: int) -> Tuple
     return dense_rate, moe_rate, round(gap, 4)
 
 
+def is_speculative_drafter(model_dir: str, specs: Optional[List[Tuple[str, Tuple[int, ...], str]]] = None) -> bool:
+    """Detect any speculative drafter (DFlash-2, EAGLE, Medusa, MTP) structurally from config.json + headers."""
+    cfg_path = os.path.join(model_dir, "config.json") if model_dir else ""
+    if cfg_path and os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, ValueError, json.JSONDecodeError):
+            cfg = {}
+        if any(
+            k in cfg
+            for k in (
+                "dflash_config",
+                "target_layer_ids",
+                "draft_vocab_size",
+                "eagle_config",
+                "medusa_num_heads",
+                "num_nextn_predict_layers",
+            )
+        ):
+            return True
+        tc = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) else {}
+        if any(k in tc for k in ("dflash_config", "target_layer_ids", "draft_vocab_size", "eagle_config")):
+            return True
+        mt = str(cfg.get("model_type", tc.get("model_type", ""))).lower()
+        archs = " ".join(str(a) for a in (cfg.get("architectures") or [])).lower()
+        hay = f"{mt} {archs}"
+        if any(tok in hay for tok in ("dflash", "draft", "eagle", "medusa")):
+            return True
+
+    if specs is None and model_dir:
+        specs = scan_model_tensor_specs(model_dir)
+    if specs:
+        names = [s[0].lower() for s in specs]
+        has_embed = any("embed_tokens" in n or ".wte." in n or "word_embeddings" in n for n in names)
+        has_lm_head = any("lm_head" in n for n in names)
+        has_draft_proj = any(
+            k in n for n in names for k in ("dflash", "medusa_head", "target_proj", "hidden_norm", "enorm", "hnorm", ".fc.weight")
+        )
+        if has_draft_proj and (not has_embed or not has_lm_head):
+            return True
+    return False
+
+
 def solve_water_allocation(
     model_dir: str,
     target_gib: Optional[float] = None,
@@ -500,6 +544,7 @@ def solve_water_allocation(
 
     return {
         "available": True,
+        "is_drafter": is_speculative_drafter(model_dir, specs),
         "rate_map": rate_map,
         "moe_rate_map": moe_rate_map,
         "rate_counts": {f"{r:.1f}": rate_counts[r] for r in SUPPORTED_DENSE_RATES},

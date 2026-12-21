@@ -382,6 +382,12 @@
         "hbm_bw_gbs": {
           "type": "number"
         },
+        "is_drafter": {
+          "type": "boolean"
+        },
+        "draft_step_ms": {
+          "type": "number"
+        },
         "speed_curve": {
           "type": "array",
           "items": {

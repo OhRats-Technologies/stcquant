@@ -105,6 +105,8 @@ export interface QuantPreflight {
   bf16_tok_s?: number;
   speedup_vs_bf16?: number;
   hbm_bw_gbs?: number;
+  is_drafter?: boolean;
+  draft_step_ms?: number;
   speed_curve?: unknown[];
 }
 

@@ -132,6 +132,11 @@ def estimate_quant_preflight(
 
     runtime_overhead_gb = RUNTIME_OVERHEAD_GB
     headroom_gb = HEADROOM_GB
+    is_drafter = bool(alloc.get("is_drafter", False))
+    if is_drafter:
+        # Drafters share the target model's CUDA context and KV headroom; only report add-on weight VRAM
+        runtime_overhead_gb = 0.0
+        headroom_gb = 0.0
     if alloc.get("available"):
         est_output_gb = round(float(alloc["total_gib"]), 4)
         gpu_weights_gb = round(float(alloc["gpu_weights_gib"]), 4)
@@ -204,11 +209,11 @@ def estimate_quant_preflight(
     desired_kv_label = ""
     try:
         spec = read_model_kv_spec(cfg.source_path)
-        native_max_context = int(spec["max_position_embeddings"])
-        supports_quant_kv = bool(spec.get("supports_quant_kv", False))
+        native_max_context = 0 if is_drafter else int(spec["max_position_embeddings"])
+        supports_quant_kv = False if is_drafter else bool(spec.get("supports_quant_kv", False))
         kv_budget_gb = max(0.0, hw.vram_total_gb - base_runtime_vram_gb - headroom_gb)
         kv_budget_b = int(kv_budget_gb * (1024 ** 3))
-        if kv_budget_b > 0:
+        if kv_budget_b > 0 and not is_drafter:
             bf16_ctx, bf16_b = max_context_for_budget(
                 native_max_context,
                 kv_budget_b,
@@ -269,13 +274,14 @@ def estimate_quant_preflight(
     bf16_tok_s = None
     speedup_vs_bf16 = None
     hbm_bw_gbs = None
+    draft_step_ms = None
     speed_curve: list[dict[str, float]] = []
     bench = load_hw_bench(hw.gpu_name)
     if bench is not None and alloc.get("available"):
         try:
             e_exp, k_act = read_moe_config(cfg.source_path)
             num_layers = int(spec["num_layers"]) if "spec" in locals() else 32
-            desired_kv_b = int(round(desired_kv_gb * float(1024 ** 3)))
+            desired_kv_b = 0 if is_drafter else int(round(desired_kv_gb * float(1024 ** 3)))
 
             def _eval_alloc_speed(al: dict) -> dict:
                 rb_map = {
@@ -300,33 +306,36 @@ def estimate_quant_preflight(
             spd = _eval_alloc_speed(alloc)
             if spd.get("available"):
                 hw_calibrated = True
-                est_tok_s = float(spd["est_tok_s"])
-                bf16_tok_s = float(spd["bf16_tok_s"])
-                speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
                 hbm_bw_gbs = float(spd["hbm_bw_gbs"])
-
-                # Build 11-point decode speed curve across achievable [min_gpu_gb, max_gpu_gb]
-                if max_gpu_gb > min_gpu_gb + 1e-4:
-                    n_pts = 11
-                    for idx in range(n_pts):
-                        tg = min_gpu_gb + (idx / float(n_pts - 1)) * (max_gpu_gb - min_gpu_gb)
-                        al_pt = solve_water_allocation(
-                            cfg.source_path,
-                            target_gib=tg,
-                            dense_rate_override=None,
-                            moe_rate=None,
-                            has_col_scale=(cfg.mode == "two_sided"),
-                        )
-                        if al_pt.get("available"):
-                            s_pt = _eval_alloc_speed(al_pt)
-                            if s_pt.get("available"):
-                                speed_curve.append(
-                                    {
-                                        "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
-                                        "bpw": round(float(al_pt["avg_bpw"]), 2),
-                                        "tok_s": float(s_pt["est_tok_s"]),
-                                    }
-                                )
+                if is_drafter:
+                    # Speculative drafter executes one parallel draft block per step (not 1-tok autoregressive)
+                    draft_step_ms = float(spd["step_ms"])
+                    speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
+                else:
+                    est_tok_s = float(spd["est_tok_s"])
+                    bf16_tok_s = float(spd["bf16_tok_s"])
+                    speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
+                    if max_gpu_gb > min_gpu_gb + 1e-4:
+                        n_pts = 11
+                        for idx in range(n_pts):
+                            tg = min_gpu_gb + (idx / float(n_pts - 1)) * (max_gpu_gb - min_gpu_gb)
+                            al_pt = solve_water_allocation(
+                                cfg.source_path,
+                                target_gib=tg,
+                                dense_rate_override=None,
+                                moe_rate=None,
+                                has_col_scale=(cfg.mode == "two_sided"),
+                            )
+                            if al_pt.get("available"):
+                                s_pt = _eval_alloc_speed(al_pt)
+                                if s_pt.get("available"):
+                                    speed_curve.append(
+                                        {
+                                            "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
+                                            "bpw": round(float(al_pt["avg_bpw"]), 2),
+                                            "tok_s": float(s_pt["est_tok_s"]),
+                                        }
+                                    )
         except Exception:
             hw_calibrated = False
 
@@ -418,5 +427,7 @@ def estimate_quant_preflight(
         bf16_tok_s=bf16_tok_s,
         speedup_vs_bf16=speedup_vs_bf16,
         hbm_bw_gbs=hbm_bw_gbs,
+        is_drafter=is_drafter,
+        draft_step_ms=draft_step_ms,
         speed_curve=speed_curve if speed_curve else None,
     )

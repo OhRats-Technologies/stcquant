@@ -119,6 +119,8 @@ class QuantPreflight:
     bf16_tok_s: Optional[float] = None
     speedup_vs_bf16: Optional[float] = None
     hbm_bw_gbs: Optional[float] = None
+    is_drafter: Optional[bool] = None
+    draft_step_ms: Optional[float] = None
     speed_curve: Optional[list[object]] = None
 
     def to_dict(self) -> dict:

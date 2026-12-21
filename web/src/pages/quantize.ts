@@ -28,11 +28,12 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 function detectArchKind(m: ModelEntry | undefined, pf: QuantPreflight | null): "moe" | "drafter" | "dense" {
+  if (pf?.is_drafter) return "drafter";
   if (pf && ((pf.moe_gb ?? 0) > 0 || (pf.moe_frac ?? 0) > 0)) return "moe";
   if (!m) return "dense";
   if (m.kind === "water_drafter") return "drafter";
   const hay = `${m.model_type || ""} ${m.arch || ""} ${m.name || ""}`.toLowerCase();
-  if (hay.includes("draft") || hay.includes("mtp")) {
+  if (hay.includes("draft") || hay.includes("mtp") || hay.includes("dflash") || hay.includes("eagle") || hay.includes("medusa")) {
     return "drafter";
   }
   if (hay.includes("moe")) {
@@ -112,8 +113,14 @@ function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string
   return `
     <div class="q-big-gauge">
       <div class="q-big-stats mono">
-        <span class="q-big-val ${exceeds ? "err" : ""}">${runtimeVram !== null ? `${runtimeVram.toFixed(2)} GiB` : "..."}</span>
-        <span class="q-big-sub muted">${vramTotal > 0 ? `of ${vramTotal.toFixed(0)} GiB GPU VRAM${headroomGib > 0 ? ` (+${headroomGib.toFixed(1)}G headroom)` : ""}` : ""}</span>
+        <span class="q-big-val ${exceeds ? "err" : ""}">${runtimeVram !== null ? (pf?.is_drafter ? `+${runtimeVram.toFixed(2)} GiB` : `${runtimeVram.toFixed(2)} GiB`) : "..."}</span>
+        <span class="q-big-sub muted">${
+          pf?.is_drafter
+            ? `add-on drafter VRAM (shares target CUDA &amp; KV on ${vramTotal.toFixed(0)} GiB GPU)`
+            : vramTotal > 0
+              ? `of ${vramTotal.toFixed(0)} GiB GPU VRAM${headroomGib > 0 ? ` (+${headroomGib.toFixed(1)}G headroom)` : ""}`
+              : ""
+        }</span>
       </div>
       <div class="q-stack-bar ${exceeds ? "exceeds" : ""}" aria-label="GPU VRAM breakdown">
         ${segs
@@ -144,8 +151,9 @@ function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string
 }
 
 function renderDesiredCtxRailHtml(pf: QuantPreflight | null, vramTotal: number): string {
-  const nativeMax = pf?.native_max_context || 0;
-  if (!pf || nativeMax <= 0) return "";
+  if (!pf || pf.is_drafter) return "";
+  const nativeMax = pf.native_max_context || 0;
+  if (nativeMax <= 0) return "";
   const maxFit = pf.max_context || 0;
   const bf16Ctx = pf.bf16_max_context || 0;
   const bf16Kv = pf.bf16_kv_gb || 0;
@@ -339,6 +347,23 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
         <span class="q-budget-v muted">Measuring HBM &amp; Water kernels on ${esc(gpuName || "GPU")}...</span>
       </div>`;
   }
+  if (pf.hw_calibrated && pf.is_drafter && pf.draft_step_ms !== undefined) {
+    const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
+    const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
+    return `
+      <div class="q-dist-block">
+        <div class="q-budget-line mono">
+          <span class="q-budget-k">EST. DRAFT STEP ${info("Estimated weight-read + layer latency per parallel speculative draft block on this GPU. Drafters run once per speculative round alongside a target model rather than standalone 1-token autoregressive decode.")}</span>
+          <span class="q-budget-v">
+            <strong class="q-accent-txt">~${pf.draft_step_ms.toFixed(2)} ms / draft step</strong>
+            ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
+            ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
+            <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
+          </span>
+        </div>
+        ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}
+      </div>`;
+  }
   if (pf.hw_calibrated && pf.est_tok_s !== undefined) {
     const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
     const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
@@ -502,7 +527,7 @@ export function renderQuantize(): string {
               <span class="mono q-avg-chip" id="q-rate-summary" title="Effective GPU-resident bits per parameter including BF16 embeddings, routers, norms, scales, and padding">${pf ? `${(pf.avg_bpw ?? 0).toFixed(2)} bpw eff` : "..."}</span>
             </div>
             <span class="mono muted" style="font-size:11px;" id="q-ctx-chip">
-              ${pf && pf.max_context ? `fits ${fmtCtx(pf.max_context)} / ${fmtCtx(pf.native_max_context || pf.max_context)} native` : ""}
+              ${pf?.is_drafter ? "speculative drafter (shares target KV)" : pf && pf.max_context ? `fits ${fmtCtx(pf.max_context)} / ${fmtCtx(pf.native_max_context || pf.max_context)} native` : ""}
             </span>
           </div>
 
@@ -815,9 +840,11 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     if (rs) rs.textContent = `${(pf.avg_bpw ?? 0).toFixed(2)} bpw eff`;
     const ctxChip = document.getElementById("q-ctx-chip");
     if (ctxChip) {
-      ctxChip.textContent = pf.max_context
-        ? `fits ${fmtCtx(pf.max_context)} / ${fmtCtx(pf.native_max_context || pf.max_context)} native`
-        : "";
+      ctxChip.textContent = pf.is_drafter
+        ? "speculative drafter (shares target KV)"
+        : pf.max_context
+          ? `fits ${fmtCtx(pf.max_context)} / ${fmtCtx(pf.native_max_context || pf.max_context)} native`
+          : "";
     }
 
     const outName = getEffectiveOut();
