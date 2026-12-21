@@ -369,10 +369,21 @@ class NemoChonkRunner:
         self._h_out = torch.empty((top_k, ew), device=d, dtype=torch.bfloat16)
         self._xp_w2 = torch.empty((top_k, ew), device=d, dtype=torch.float16)
         self._p_out = torch.empty((top_k, lat), device=d, dtype=torch.bfloat16)
+        self._z_f32 = torch.zeros((lat,), device=d, dtype=torch.float32)
         self._e_ids = torch.empty((1, top_k), device=d, dtype=torch.int32)
         self._e_wts = torch.empty((1, top_k), device=d, dtype=torch.float32)
         self._t_ids = torch.zeros((top_k,), device=d, dtype=torch.int32)
         self._lat_sum = torch.empty((1, lat), device=d, dtype=torch.bfloat16)
+        # Wave-aware Split-K for routed w2 (N=latent, K=expert_hidden_dim, 4 warps/CTA).
+        sm_count = torch.cuda.get_device_properties(d).multi_processor_count
+        n_m32_w2 = (lat + 31) // 32
+        n_m_blks_w2 = (n_m32_w2 + 3) // 4
+        n_k128_w2 = max(1, ew // 128)
+        base_ctas = top_k * n_m_blks_w2
+        target_ctas = max(base_ctas, sm_count * 6)
+        ks_raw = max(1, (target_ctas + base_ctas - 1) // base_ctas)
+        self._w2_k_splits = max(1, min(ks_raw, n_k128_w2 // 4, 8))
+        self._w2_grid = (base_ctas * self._w2_k_splits, 1, 1)
 
     def reset_state(self) -> None:
         self._gdp_state.zero_()
@@ -381,6 +392,7 @@ class NemoChonkRunner:
         self._gdp_conv_v.zero_()
         self._dsa_kv.zero_()
         self._pos_buf.zero_()
+        self._z_f32.zero_()
 
     def _run_decode_body(self) -> torch.Tensor:
         c = self.cfg
@@ -517,16 +529,21 @@ class NemoChonkRunner:
                     self._e_ids.data_ptr(), self._t_ids.data_ptr(), self._h_out.data_ptr(),
                     1, c.moe_top_k, m1[1], m1[2], m1[3], st,  # type: ignore[index]
                 )
-                self._dispatch.water_moe_dn_silu_r3_bf16(
-                    self._fn_relu2_rht_p, self._fn_moe_r15_p,
-                    self._h_out.data_ptr(), blk.w2_s1.data_ptr(), blk.w2_s2.data_ptr(), self._xp_w2.data_ptr(),  # type: ignore[union-attr]
-                    blk.w2_W.data_ptr(), self._moe_cb_p, blk.w2_rs.data_ptr(),  # type: ignore[union-attr]
-                    self._e_ids.data_ptr(), self._p_out.data_ptr(),
-                    c.moe_top_k, m2[1], m2[2], m2[3], st,  # type: ignore[index]
+                nk.launch(
+                    k["expert_relu2_rht_bf16"], (c.moe_top_k, 1, 1), (256, 1, 1),
+                    (self._h_out, blk.w2_s1, blk.w2_s2, self._xp_w2, c.moe_top_k, m2[2], m2[3]),
+                    smem=m2[3] * 4, stream=st,
                 )
                 nk.launch(
-                    k["combine_latent_rmsnorm_bf16"], (1, 1, 1), (256, 1, 1),
-                    (self._p_out, self._e_wts, blk.latent_norm, self._lat_sum, 1, c.moe_top_k, c.moe_latent_dim),
+                    k["water_moe_r15_splitk_f32"], self._w2_grid, (128, 1, 1),
+                    (blk.w2_W, self._moe_cb_u32, blk.w2_rs, self._xp_w2,
+                     self._e_ids, self._e_wts, self._z_f32,
+                     c.moe_top_k, m2[1], m2[2], self._w2_k_splits),
+                    stream=st,
+                )
+                nk.launch(
+                    k["combine_latent_rmsnorm_f32_bf16"], (1, 1, 1), (256, 1, 1),
+                    (self._z_f32, blk.latent_norm, self._lat_sum, c.moe_latent_dim),
                     stream=st,
                 )
                 y_routed = blk.up_proj(self._lat_sum)  # type: ignore[misc]
