@@ -1958,6 +1958,159 @@ dialog.or-dialog.settings-dialog {
 .q-budget-v { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; color: var(--or-text); }
 .q-actions-row { display: flex; align-items: center; gap: 12px; }
 
+/* Flat HUD Loadout Grid for Quantize (no nested SaaS cards, large scannable numerals) */
+.q-hud-root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+.q-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--or-border-soft);
+}
+.q-hud-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.q-hud-source select {
+  max-width: 420px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.q-hud-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.q-hud-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--or-border-soft);
+}
+.q-hud-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.q-hud-stat-k {
+  font-family: var(--or-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--or-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.q-hud-stat-v {
+  font-family: var(--or-font-mono);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--or-text);
+}
+.q-hud-stat-v.accent { color: var(--or-accent); }
+.q-hud-stat-v.pos { color: var(--or-positive); }
+.q-hud-stat-v.err { color: var(--or-negative); }
+.q-hud-stat-sub {
+  font-family: var(--or-font-mono);
+  font-size: 11.5px;
+  color: var(--or-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-hud-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.q-hud-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.q-hud-col-right {
+  padding-left: 24px;
+  border-left: 1px solid var(--or-border-soft);
+}
+.q-hud-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.q-hud-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--or-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--or-text-muted);
+}
+.q-hud-sec-head strong {
+  color: var(--or-text);
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.q-hud-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--or-border-soft);
+}
+.q-hud-ctrl-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.q-hud-cta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+.q-hud-cta .or-button {
+  min-height: 40px;
+  padding: 0 24px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+@media (max-width: 960px) {
+  .q-hud-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .q-hud-grid { grid-template-columns: 1fr; }
+  .q-hud-col-right { padding-left: 0; border-left: 0; padding-top: 16px; border-top: 1px solid var(--or-border-soft); }
+}
+
 /* Full-width chassis bays + bold loadout gauges + Models cartridge spec grid */
 .q-bay {
   display: flex;

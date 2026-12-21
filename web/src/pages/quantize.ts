@@ -82,6 +82,77 @@ function sliderPosToTarget(pos: number, minGpu: number, maxGpu: number): number 
   return minGpu + (pos / SLIDER_STEPS) * (maxGpu - minGpu);
 }
 
+function renderHudStatsHtml(pf: QuantPreflight | null, vramTotal: number): string {
+  const gpuW = pf?.gpu_weights_gb ?? null;
+  const cudaGib = pf?.runtime_overhead_gb ?? 0;
+  const headroomGib = pf?.headroom_gb ?? 0;
+  const desiredKvGib = pf?.desired_kv_gb ?? 0;
+  const runtimeVram = pf?.runtime_vram_gb ?? (gpuW !== null ? gpuW + cudaGib + desiredKvGib : null);
+  const totalWithHeadroom = runtimeVram !== null ? runtimeVram + headroomGib : null;
+  const exceeds = totalWithHeadroom !== null && vramTotal > 0 && totalWithHeadroom > vramTotal;
+
+  const vramVal = runtimeVram !== null ? (pf?.is_drafter ? `+${runtimeVram.toFixed(2)} GiB` : `${runtimeVram.toFixed(2)} GiB`) : "...";
+  const vramSub = pf?.is_drafter
+    ? `add-on (${(pf.avg_bpw ?? 0).toFixed(2)} bpw eff)`
+    : `${vramTotal > 0 ? `of ${vramTotal.toFixed(0)}G` : ""} | ${(pf?.avg_bpw ?? 0).toFixed(2)} bpw eff`;
+
+  let speedVal = "...";
+  let speedSub = "calibrating GPU...";
+  let speedCls = "accent";
+  if (pf?.hw_calibrated) {
+    if (pf.is_drafter && pf.draft_step_ms && pf.draft_step_ms > 0) {
+      speedVal = `~${Math.round(1000.0 / pf.draft_step_ms).toLocaleString()}/s`;
+      speedSub = `draft steps | ${(pf.speedup_vs_bf16 ?? 1).toFixed(2)}x vs BF16`;
+    } else if (pf.est_tok_s !== undefined) {
+      speedVal = `~${pf.est_tok_s.toFixed(1)} tok/s`;
+      speedSub = `${(pf.speedup_vs_bf16 ?? 1).toFixed(2)}x vs BF16 | ${(pf.hbm_bw_gbs ?? 0).toFixed(0)} GB/s`;
+    }
+  } else if (pf) {
+    speedVal = "Uncalibrated";
+    speedSub = "click Calibrate GPU";
+    speedCls = "";
+  }
+
+  const snr = pf?.weight_snr_db;
+  const snrVal = snr !== undefined ? (snr >= 59 ? "Lossless" : `${snr.toFixed(1)} dB`) : "...";
+  const gain = pf?.uniform_mse_gain_pct ?? 0;
+  const snrSub = pf?.fisher_calibrated && pf.kl_pred !== undefined
+    ? `Pred KL ${pf.kl_pred.toFixed(4)}`
+    : gain > 0.1
+      ? `-${gain.toFixed(1)}% MSE vs uniform`
+      : `Shannon +${(pf?.shannon_gap_db ?? 0).toFixed(2)} dB`;
+
+  const diskTotal = pf?.est_output_gb;
+  const srcGb = pf?.source_size_gb || 0;
+  const savedPct = diskTotal !== undefined && srcGb > 0 ? Math.max(0, Math.round((1 - diskTotal / srcGb) * 100)) : 0;
+  const diskVal = diskTotal !== undefined ? `${diskTotal.toFixed(2)} GiB` : "...";
+  const diskSub = srcGb > 0 ? `${savedPct}% smaller than ${srcGb.toFixed(1)}G` : "packed output";
+
+  return `
+    <div class="q-hud-stats">
+      <div class="q-hud-stat">
+        <span class="q-hud-stat-k">${pf?.is_drafter ? "ADD-ON VRAM" : "RUNTIME VRAM"}</span>
+        <span class="q-hud-stat-v ${exceeds ? "err" : ""}">${vramVal}</span>
+        <span class="q-hud-stat-sub">${vramSub}</span>
+      </div>
+      <div class="q-hud-stat">
+        <span class="q-hud-stat-k">${pf?.is_drafter ? "DRAFT SPEED" : "DECODE SPEED"}</span>
+        <span class="q-hud-stat-v ${speedCls}">${speedVal}</span>
+        <span class="q-hud-stat-sub">${speedSub}</span>
+      </div>
+      <div class="q-hud-stat">
+        <span class="q-hud-stat-k">WEIGHT SNR</span>
+        <span class="q-hud-stat-v pos">${snrVal}</span>
+        <span class="q-hud-stat-sub">${snrSub}</span>
+      </div>
+      <div class="q-hud-stat">
+        <span class="q-hud-stat-k">DISK PACKED</span>
+        <span class="q-hud-stat-v">${diskVal}</span>
+        <span class="q-hud-stat-sub">${diskSub}</span>
+      </div>
+    </div>`;
+}
+
 function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string {
   const gpuW = pf?.gpu_weights_gb ?? null;
   const cudaGib = pf?.runtime_overhead_gb ?? 0;
@@ -107,7 +178,7 @@ function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string
   const segs = [
     { key: "dense", label: "Dense", val: denseGib, cls: "seg-dense" },
     { key: "moe", label: `MoE ${moeRate.toFixed(1)}b`, val: moeGib, cls: "seg-moe" },
-    { key: "embed", label: "Embed BF16", val: embedGib, cls: "seg-embed" },
+    { key: "embed", label: "Embed", val: embedGib, cls: "seg-embed" },
     { key: "other", label: "Norm/Router", val: otherGpuGib, cls: "seg-other" },
     { key: "cuda", label: "CUDA", val: cudaGib, cls: "seg-cuda" },
     { key: "kv", label: desiredCtx > 0 ? `KV (${fmtCtx(desiredCtx)})` : "KV", val: desiredKvGib, cls: "seg-kv" },
@@ -116,16 +187,6 @@ function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string
 
   return `
     <div class="q-big-gauge">
-      <div class="q-big-stats mono">
-        <span class="q-big-val ${exceeds ? "err" : ""}">${runtimeVram !== null ? (pf?.is_drafter ? `+${runtimeVram.toFixed(2)} GiB` : `${runtimeVram.toFixed(2)} GiB`) : "..."}</span>
-        <span class="q-big-sub muted">${
-          pf?.is_drafter
-            ? `add-on drafter VRAM (shares target CUDA &amp; KV on ${vramTotal.toFixed(0)} GiB GPU)`
-            : vramTotal > 0
-              ? `of ${vramTotal.toFixed(0)} GiB GPU VRAM${headroomGib > 0 ? ` (+${headroomGib.toFixed(1)}G headroom)` : ""}`
-              : ""
-        }</span>
-      </div>
       <div class="q-stack-bar ${exceeds ? "exceeds" : ""}" aria-label="GPU VRAM breakdown">
         ${segs
           .map(
@@ -146,7 +207,7 @@ function renderVramBarHtml(pf: QuantPreflight | null, vramTotal: number): string
             ? `<span class="q-dist-item ${exceeds ? "err" : ""}"><span class="q-dist-swatch seg-free"></span>${
                 exceeds
                   ? `Over VRAM: <strong>+${(totalWithHeadroom - vramTotal).toFixed(2)}G</strong>`
-                  : `Free for KV: <strong>${freeVram.toFixed(2)}G</strong>`
+                  : `Free: <strong>${freeVram.toFixed(2)}G</strong>`
               }</span>`
             : ""
         }
@@ -246,9 +307,10 @@ function renderRateDistHtml(pf: QuantPreflight | null): string {
       </div>
       <div class="q-dist-legend mono">
         ${segs
+          .filter((x) => x.cnt > 0)
           .map(
             (x) =>
-              `<span class="q-dist-item ${x.cnt === 0 ? "empty" : ""}"><span class="q-dist-swatch r-${x.r.replace(".", "")}"></span>${x.r === "16.0" ? "16b BF16" : `${x.r}b`}: <strong>${x.cnt}</strong> <span class="muted">(${x.gib.toFixed(2)}G)</span></span>`
+              `<span class="q-dist-item"><span class="q-dist-swatch r-${x.r.replace(".", "")}"></span>${x.r === "16.0" ? "16b" : `${x.r}b`}: <strong>${x.cnt}</strong> <span class="muted">(${x.gib.toFixed(2)}G)</span></span>`
           )
           .join("")}
       </div>
@@ -650,52 +712,42 @@ export function renderQuantize(): string {
   const diskDeficit = diskOutGb !== null && diskFree > 0 && diskOutGb > diskFree ? diskOutGb - diskFree : 0;
 
   return `
-    <div class="quant-split">
-      <div class="q-form-col">
-        <div class="q-bay">
-          <div class="q-source-head">
-            <label for="q-source">Source Chassis (BF16 / FP16) ${info("Packs directly from full-precision base weights. Tensor roles (embeddings, PLE CPU tables, vision towers, routers, MoE experts, dense linears) are parsed directly from safetensors headers.")}</label>
-            <span class="q-arch-badge mono ${arch}">${arch.toUpperCase()}</span>
-          </div>
+    <div class="q-hud-root">
+      <div class="q-hud-top">
+        <div class="q-hud-source">
+          <span class="q-arch-badge mono ${arch}">${arch.toUpperCase()}</span>
           ${
             bases.length === 0
               ? `<div class="inline-msg warn">No raw BF16 base models found. Add a directory in Settings or download one from OhRats Hub.</div>`
-              : `<select id="q-source">
+              : `<select id="q-source" aria-label="Source model">
                   ${bases.map((b) => `<option value="${esc(b.path)}" ${b.path === selModel?.path ? "selected" : ""}>${esc(b.name)} (${b.size_gb.toFixed(1)} GiB)</option>`).join("")}
                 </select>`
           }
-          <div class="q-out-bar">
-            <div class="q-out-meta">
-              <span class="q-out-k mono">OUTPUT</span>
-              ${
-                _customOutEnabled
-                  ? `<input id="q-out" type="text" class="q-out-input mono" value="${esc(effectiveOut)}" placeholder="${esc(autoName)}" />`
-                  : `<span id="q-out-auto" class="mono q-out-val" title="${esc(effectiveOut)}">${esc(effectiveOut)}</span>`
-              }
-            </div>
-            <div class="q-out-actions">
-              ${outExists ? `<span class="q-exists-tag mono">EXISTS</span>` : ""}
-              <button type="button" class="text-action" id="q-toggle-out">${_customOutEnabled ? "Auto" : "Edit"}</button>
-            </div>
-          </div>
         </div>
+        <div class="q-hud-out mono">
+          <span class="muted">OUT</span>
+          ${
+            _customOutEnabled
+              ? `<input id="q-out" type="text" class="q-out-input mono" value="${esc(effectiveOut)}" placeholder="${esc(autoName)}" />`
+              : `<span id="q-out-auto" class="q-out-val" title="${esc(effectiveOut)}">${esc(effectiveOut)}</span>`
+          }
+          ${outExists ? `<span class="q-exists-tag">EXISTS</span>` : ""}
+          <button type="button" class="text-action" id="q-toggle-out">${_customOutEnabled ? "Auto" : "Edit"}</button>
+        </div>
+      </div>
 
-        <div class="q-controls-panel q-bay">
-          <div class="q-master-head">
-            <div class="q-master-title">
-              <span class="q-alloc-k mono">RUNTIME GPU VRAM</span>
-              <span class="mono q-avg-chip" id="q-rate-summary" title="Effective GPU-resident bits per parameter including BF16 embeddings, routers, norms, scales, and padding">${pf ? `${(pf.avg_bpw ?? 0).toFixed(2)} bpw eff` : "..."}</span>
-            </div>
-            <span class="mono muted" style="font-size:11px;" id="q-ctx-chip">
-              ${pf?.is_drafter ? "speculative drafter (shares target KV)" : pf && pf.max_context ? `fits ${fmtCtx(pf.max_context)} / ${fmtCtx(pf.native_max_context || pf.max_context)} native` : ""}
-            </span>
-          </div>
+      <div id="q-hud-stats-slot">${renderHudStatsHtml(pf, vramTotal)}</div>
+      <div id="q-vram-bar-slot">${renderVramBarHtml(pf, vramTotal)}</div>
 
-          <div id="q-vram-bar-slot">${renderVramBarHtml(pf, vramTotal)}</div>
-
+      <div class="q-hud-grid">
+        <div class="q-hud-col">
           <div class="q-rail-block">
             <div class="q-rail-head">
-              <label for="q-target-gib">Target GPU Weights ${info("Drag smoothly across the model's exact packable GPU weight range. Water solves Everett's single-multiplier Lagrangian across vertical-fusion groups to hit your exact byte budget with minimum distortion. Effective bpw counts all GPU-resident weights (quantized + BF16 embeddings/routers/norms + scales/padding).")}</label>
+              <label for="q-target-gib">Target GPU Weights ${infoRich(`
+                <span class="tip-title">Continuous GPU Weight Budget</span>
+                <span>Drag smoothly across the model's full packable range (1.0 to 16.0 bpw). Water solves Everett's single-multiplier Lagrangian jointly over dense fusion groups and routed MoE experts.</span>
+                <span class="tip-links">${leanLink("Allocation/Lagrangian.lean", "Lagrangian.lean")} ${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")}</span>
+              `)}</label>
               <span class="mono q-rail-readout" id="q-target-gib-val">${curTarget.toFixed(2)} GiB${pf ? ` (${(pf.avg_bpw ?? 0).toFixed(2)} bpw | ${(pf.avg_dense_bpw ?? 0).toFixed(1)}b dense)` : ""}</span>
             </div>
             <div class="q-rail-wrap">
@@ -720,32 +772,22 @@ export function renderQuantize(): string {
           </div>
 
           <div id="q-desired-ctx-slot">${renderDesiredCtxRailHtml(pf, vramTotal)}</div>
-          <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
-          <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
-
           <div id="q-dist-slot">${renderRateDistHtml(pf)}</div>
-          <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
 
-          <div class="q-mode-row">
-            <div class="q-mode-label">
-              <span>Transform ${info("Fast Decode uses a one-sided RHT with fused Tensor Core decode kernels; Max Quality uses a two-sided RHT for lower distortion. Routed MoE experts use the fused 3.0 bpw one-sided kernel.")}</span>
+          <div class="q-hud-controls-row">
+            <div class="q-hud-ctrl-group">
+              <span class="q-alloc-k mono">TRANSFORM ${info("Fast Decode: 1-sided RHT with fused Tensor Core decode. Max Quality: 2-sided RHT for lower distortion.")}</span>
+              <div class="seg-group" role="group" aria-label="Transform mode">
+                <button type="button" class="seg-btn ${store.qMode === "one_sided" ? "active" : ""}" data-qmode="one_sided">Fast Decode</button>
+                <button type="button" class="seg-btn ${store.qMode === "two_sided" ? "active" : ""}" data-qmode="two_sided">Max Quality</button>
+              </div>
             </div>
-            <div class="seg-group" role="group" aria-label="Transform mode">
-              <button type="button" class="seg-btn ${store.qMode === "one_sided" ? "active" : ""}" data-qmode="one_sided">Fast Decode</button>
-              <button type="button" class="seg-btn ${store.qMode === "two_sided" ? "active" : ""}" data-qmode="two_sided">Max Quality</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="q-bay">
-          <div class="q-alloc-bar">
-            <div class="q-alloc-head">
-              <span class="q-alloc-k mono">PACKING RIG</span>
-              <span class="mono muted q-alloc-summary">${_manualPackAlloc ? "Manual override" : `Auto (${cores} cores | ${ramFree} GiB RAM free | ${vramFree.toFixed(1)} GiB VRAM free)`}</span>
-            </div>
-            <div class="seg-group" role="group" aria-label="Packing resource allocation">
-              <button type="button" class="seg-btn ${!_manualPackAlloc ? "active" : ""}" data-qalloc="auto">Auto</button>
-              <button type="button" class="seg-btn ${_manualPackAlloc ? "active" : ""}" data-qalloc="manual">Manual</button>
+            <div class="q-hud-ctrl-group">
+              <span class="q-alloc-k mono">RIG</span>
+              <div class="seg-group" role="group" aria-label="Packing resource allocation">
+                <button type="button" class="seg-btn ${!_manualPackAlloc ? "active" : ""}" data-qalloc="auto">Auto</button>
+                <button type="button" class="seg-btn ${_manualPackAlloc ? "active" : ""}" data-qalloc="manual">Manual</button>
+              </div>
             </div>
           </div>
 
@@ -753,26 +795,8 @@ export function renderQuantize(): string {
             _manualPackAlloc
               ? `<div class="q-manual-alloc">
                   <div class="q-hw-rails">
-                    ${renderHardwareRail(
-                      "q-threads",
-                      "CPU Threads",
-                      clamp(store.qThreads, 1, cores),
-                      1,
-                      cores,
-                      `${Math.round(clamp(store.qThreads, 1, cores))}`,
-                    )}
-                    ${renderHardwareRail(
-                      "q-ram",
-                      "RAM Cap",
-                      clamp(store.qMaxRam, 1, ramTotal),
-                      1,
-                      ramTotal,
-                      `${Math.round(clamp(store.qMaxRam, 1, ramTotal))} GiB`,
-                      ramFree,
-                      `Free RAM: ${ramFree} GiB`,
-                      `free ${ramFree} GiB`,
-                      store.qMaxRam > ramFree
-                    )}
+                    ${renderHardwareRail("q-threads", "CPU Threads", clamp(store.qThreads, 1, cores), 1, cores, `${Math.round(clamp(store.qThreads, 1, cores))}`)}
+                    ${renderHardwareRail("q-ram", "RAM Cap", clamp(store.qMaxRam, 1, ramTotal), 1, ramTotal, `${Math.round(clamp(store.qMaxRam, 1, ramTotal))} GiB`, ramFree, `Free RAM: ${ramFree} GiB`, `free ${ramFree} GiB`, store.qMaxRam > ramFree)}
                   </div>
                   <div class="q-accel-row">
                     <label class="q-accel-toggle">
@@ -784,73 +808,58 @@ export function renderQuantize(): string {
                 </div>`
               : ""
           }
+
+          <div id="q-preflight-slot" class="q-preflight-slot">${renderPreflightHtml()}</div>
+
+          <div class="q-hud-cta">
+            <button class="or-button" id="btn-start-quant" ${bases.length === 0 || diskDeficit > 0 ? "disabled" : ""}>Start Pack</button>
+            <span class="mono muted" style="font-size:11.5px;" id="q-prev-disk">${diskOutGb !== null ? `${Math.max(0, diskFree - diskOutGb).toFixed(1)} GiB disk free after` : `${diskFree.toFixed(1)} GiB disk free`}</span>
+            ${diskDeficit > 0 ? `<span class="inline-msg err">Short ${diskDeficit.toFixed(2)} GiB disk</span>` : ""}
+            ${store.quantErr ? `<span class="inline-msg err">${esc(store.quantErr)}</span>` : ""}
+            ${store.quantMsg ? `<span class="inline-msg ok">${esc(store.quantMsg)}</span>` : ""}
+          </div>
         </div>
 
-        <div id="q-preflight-slot" class="q-preflight-slot">${renderPreflightHtml()}</div>
+        <div class="q-hud-col q-hud-col-right">
+          <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
+          <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
+          <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
 
-        <div class="q-actions-row">
-          <button class="or-button" id="btn-start-quant" ${bases.length === 0 || diskDeficit > 0 ? "disabled" : ""}>Start Pack</button>
-          ${diskDeficit > 0 ? `<span class="inline-msg err">Insufficient disk: short ${diskDeficit.toFixed(2)} GiB</span>` : ""}
-          ${store.quantErr ? `<span class="inline-msg err">${esc(store.quantErr)}</span>` : ""}
-          ${store.quantMsg ? `<span class="inline-msg ok">${esc(store.quantMsg)}</span>` : ""}
+          <div class="q-hud-sec">
+            <div class="q-hud-sec-head">
+              <span>PACK QUEUE</span>
+              <span class="muted">${s.jobs.length === 0 ? "Idle" : `${s.jobs.length} total`}</span>
+            </div>
+            ${
+              s.jobs.length === 0
+                ? `<div class="mono muted" style="font-size:11.5px;">Ready to pack. Base: ${sourceGb.toFixed(1)} GiB BF16.</div>`
+                : s.jobs
+                    .map((j) => {
+                      const pct = Math.round((j.progress || 0) * 100);
+                      const dot = j.status === "running" ? "busy" : j.status === "completed" ? "ok" : j.status === "paused" ? "warn" : j.status === "failed" ? "err" : "";
+                      return `
+                <div class="job-row">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                    <span style="font-weight:600;font-size:13px;">${esc(j.title)}</span>
+                    <span class="mono" style="font-size:11px;display:inline-flex;align-items:center;gap:6px;"><span class="dot ${dot}"></span>${esc(j.status)} ${pct}%</span>
+                  </div>
+                  <div class="prog-track"><div class="prog-fill" style="width:${pct}%;"></div></div>
+                  <div class="mono muted" style="font-size:11px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span>${esc(j.message)}</span>
+                    <span class="nowrap">shards: ${j.completed_shards ?? 0}${j.total_shards ? `/${j.total_shards}` : ""} | ETA: ${fmtDuration(j.eta_s)}</span>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    ${j.status === "running" && j.checkpointable ? `<button class="or-button secondary sm" data-jact="pause" data-jid="${esc(j.id)}">Pause</button>` : ""}
+                    ${j.status === "paused" ? `<button class="or-button sm" data-jact="resume" data-jid="${esc(j.id)}">Resume</button>` : ""}
+                    ${j.status === "running" || j.status === "paused" ? `<button class="or-button danger sm" data-jid="${esc(j.id)}" data-jact="cancel">Cancel</button>` : ""}
+                    ${j.status === "completed" && j.output_path ? `<button class="text-action" data-janalyze="${esc(j.output_path)}">Analyze</button>` : ""}
+                  </div>
+                </div>`;
+                    })
+                    .join("")
+            }
+          </div>
         </div>
-      </div>
-
-      <div class="quant-right q-bay">
-        <div class="section-head" style="padding-bottom:10px;border-bottom:1px solid var(--or-border-soft);">
-          <span class="mono" style="letter-spacing:0.08em;text-transform:uppercase;font-size:11px;">Job Queue &amp; Preview</span>
-          <span class="mono muted" style="font-size:11px;">${s.jobs.length} total</span>
-        </div>
-        ${
-          s.jobs.length === 0
-            ? `<div class="q-preview-card mono">
-                <div class="q-preview-row">
-                  <span class="muted">BASE</span>
-                  <strong>${sourceGb.toFixed(2)} GiB BF16</strong>
-                </div>
-                <div class="q-preview-row">
-                  <span class="muted">GPU WEIGHTS</span>
-                  <strong class="q-accent-txt" id="q-prev-gpu">${gpuWeightsGb !== null ? `${gpuWeightsGb.toFixed(2)} GiB` : "..."}</strong>
-                </div>
-                <div class="q-preview-row">
-                  <span class="muted">DISK PACKED</span>
-                  <strong id="q-prev-out">${diskOutGb !== null ? `${diskOutGb.toFixed(2)} GiB` : "..."}</strong>
-                </div>
-                <div class="q-linked-divider"></div>
-                <div class="q-preview-row">
-                  <span class="muted">DISK AFTER</span>
-                  <strong id="q-prev-disk">${diskOutGb !== null ? `${Math.max(0, diskFree - diskOutGb).toFixed(1)} GiB free` : `${diskFree.toFixed(1)} GiB free`}</strong>
-                </div>
-                <div class="q-preview-row">
-                  <span class="muted">QUEUE</span>
-                  <span class="muted">Idle, ready to pack</span>
-                </div>
-              </div>`
-            : s.jobs
-                .map((j) => {
-                  const pct = Math.round((j.progress || 0) * 100);
-                  const dot = j.status === "running" ? "busy" : j.status === "completed" ? "ok" : j.status === "paused" ? "warn" : j.status === "failed" ? "err" : "";
-                  return `
-            <div class="job-row">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-                <span style="font-weight:600;font-size:13px;">${esc(j.title)}</span>
-                <span class="mono" style="font-size:11px;display:inline-flex;align-items:center;gap:6px;"><span class="dot ${dot}"></span>${esc(j.status)} ${pct}%</span>
-              </div>
-              <div class="prog-track"><div class="prog-fill" style="width:${pct}%;"></div></div>
-              <div class="mono muted" style="font-size:11px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <span>${esc(j.message)}</span>
-                <span class="nowrap">shards: ${j.completed_shards ?? 0}${j.total_shards ? `/${j.total_shards}` : ""} | ETA: ${fmtDuration(j.eta_s)}</span>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                ${j.status === "running" && j.checkpointable ? `<button class="or-button secondary sm" data-jact="pause" data-jid="${esc(j.id)}">Pause</button>` : ""}
-                ${j.status === "paused" ? `<button class="or-button sm" data-jact="resume" data-jid="${esc(j.id)}">Resume</button>` : ""}
-                ${j.status === "running" || j.status === "paused" ? `<button class="or-button danger sm" data-jid="${esc(j.id)}" data-jact="cancel">Cancel</button>` : ""}
-                ${j.status === "completed" && j.output_path ? `<button class="text-action" data-janalyze="${esc(j.output_path)}">Analyze</button>` : ""}
-              </div>
-            </div>`;
-                })
-                .join("")
-        }
       </div>
     </div>
   `;
@@ -942,6 +951,8 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     const vramTotal = s?.hardware.vram_total_gb || 0;
     const slot = document.getElementById("q-preflight-slot");
     if (slot) slot.innerHTML = renderPreflightHtml();
+    const hudStatsSlot = document.getElementById("q-hud-stats-slot");
+    if (hudStatsSlot) hudStatsSlot.innerHTML = renderHudStatsHtml(pf, vramTotal);
     const vramBarSlot = document.getElementById("q-vram-bar-slot");
     if (vramBarSlot) vramBarSlot.innerHTML = renderVramBarHtml(pf, vramTotal);
     const speedSlot = document.getElementById("q-speed-slot");
