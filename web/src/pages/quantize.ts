@@ -350,30 +350,32 @@ function renderDraftLatencyCurveSvg(pf: QuantPreflight): string {
   const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
   const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
   const xSpan = Math.max(1e-4, xMax - xMin);
-  const bf16Ms = pf.bf16_tok_s && pf.bf16_tok_s > 0 ? 1000.0 / pf.bf16_tok_s : 0;
-  const yVals = pts.map((p) => p.step_ms ?? 0);
-  if (bf16Ms > 0) yVals.push(bf16Ms);
-  if (pf.draft_step_ms !== undefined) yVals.push(pf.draft_step_ms);
+  const toStepsPerSec = (ms: number | undefined) => (ms && ms > 0 ? 1000.0 / ms : 0);
+  const bf16Sps = pf.bf16_tok_s && pf.bf16_tok_s > 0 ? pf.bf16_tok_s : 0;
+  const curSps = toStepsPerSec(pf.draft_step_ms);
+  const yVals = pts.map((p) => toStepsPerSec(p.step_ms));
+  if (bf16Sps > 0) yVals.push(bf16Sps);
+  if (curSps > 0) yVals.push(curSps);
   const yMin = Math.max(0, Math.min(...yVals) * 0.85);
-  const yMax = Math.max(yMin + 0.05, Math.max(...yVals) * 1.08);
+  const yMax = Math.max(yMin + 1, Math.max(...yVals) * 1.08);
   const ySpan = yMax - yMin;
 
   const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
-  const sy = (ms: number) => padT + (1 - (ms - yMin) / ySpan) * (H - padT - padB);
+  const sy = (sps: number) => padT + (1 - (sps - yMin) / ySpan) * (H - padT - padB);
 
   const linePts = pts
-    .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.step_ms ?? yMin).toFixed(1)}`)
+    .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(toStepsPerSec(p.step_ms)).toFixed(1)}`)
     .join(" ");
   const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
   const curX = sx(pf.gpu_weights_gb ?? xMin);
-  const curY = sy(pf.draft_step_ms ?? yMin);
-  const bf16Y = bf16Ms > 0 ? sy(bf16Ms) : -1;
-  const loMs = Math.min(...pts.map((p) => p.step_ms ?? 0));
-  const hiMs = Math.max(...pts.map((p) => p.step_ms ?? 0));
+  const curY = sy(curSps);
+  const bf16Y = bf16Sps > 0 ? sy(bf16Sps) : -1;
+  const hiSps = Math.max(...pts.map((p) => toStepsPerSec(p.step_ms)));
+  const loSps = Math.min(...pts.map((p) => toStepsPerSec(p.step_ms)));
 
   return `
     <div style="margin-top:6px;">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Draft step latency versus GPU weights">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Draft steps per second versus GPU weights">
         ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" />` : ""}
         <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
         <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
@@ -381,9 +383,9 @@ function renderDraftLatencyCurveSvg(pf: QuantPreflight): string {
         <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-accent)" stroke="var(--or-bg)" stroke-width="1.2" />
       </svg>
       <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
-        <span>${loMs.toFixed(2)} ms (${xMin.toFixed(2)}G)</span>
-        ${bf16Ms > 0 ? `<span class="muted">BF16 ref: ${bf16Ms.toFixed(2)} ms</span>` : ""}
-        <span>${hiMs.toFixed(2)} ms (${xMax.toFixed(2)}G)</span>
+        <span>${Math.round(hiSps).toLocaleString()} steps/s (${xMin.toFixed(2)}G)</span>
+        ${bf16Sps > 0 ? `<span class="muted">BF16 ref: ${Math.round(bf16Sps).toLocaleString()} steps/s</span>` : ""}
+        <span>${Math.round(loSps).toLocaleString()} steps/s (${xMax.toFixed(2)}G)</span>
       </div>
     </div>`;
 }
@@ -397,15 +399,16 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
         <span class="q-budget-v muted">Measuring HBM &amp; Water kernels on ${esc(gpuName || "GPU")}...</span>
       </div>`;
   }
-  if (pf.hw_calibrated && pf.is_drafter && pf.draft_step_ms !== undefined) {
+  if (pf.hw_calibrated && pf.is_drafter && pf.draft_step_ms !== undefined && pf.draft_step_ms > 0) {
+    const sps = 1000.0 / pf.draft_step_ms;
     const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
     const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
     return `
       <div class="q-dist-block">
         <div class="q-budget-line mono">
-          <span class="q-budget-k">EST. DRAFT STEP ${info("Estimated weight-read + layer latency per parallel speculative draft block on this GPU. Drafters run once per speculative round alongside a target model rather than standalone 1-token autoregressive decode.")}</span>
+          <span class="q-budget-k">EST. DRAFT SPEED ${info("Estimated parallel speculative draft steps per second on this GPU (1000 / step_ms). Each draft step proposes a parallel token block alongside the target model.")}</span>
           <span class="q-budget-v">
-            <strong class="q-accent-txt">~${pf.draft_step_ms.toFixed(2)} ms / draft step</strong>
+            <strong class="q-accent-txt">~${Math.round(sps).toLocaleString()} draft steps/s</strong>
             ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
             ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
             <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
