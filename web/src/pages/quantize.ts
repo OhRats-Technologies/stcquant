@@ -1,4 +1,8 @@
-import { esc, fmtDuration, info } from "../components/ui";
+import { esc, fmtDuration, info, infoRich } from "../components/ui";
+
+const LEAN_BASE = "https://github.com/OhRats-Technologies/stcquant/blob/main/Water";
+const leanLink = (path: string, label: string) =>
+  `<a href="${LEAN_BASE}/${path}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 import type { ModelEntry, QuantPreflight } from "../generated/types";
 import { api, loadState, schedulePreflight, store, triggerRender } from "../state/store";
 
@@ -222,7 +226,13 @@ function renderRateDistHtml(pf: QuantPreflight | null): string {
   return `
     <div class="q-dist-block">
       <div class="q-dist-head mono">
-        <span>EVERETT LAGRANGIAN ALLOCATION ${info("Optimal per-fusion-group bit allocation solved by bisection on a single Lagrange multiplier (Water/Allocation/Lagrangian.lean & EnergyDensity.lean). Higher energy-density blocks automatically receive more bits.")}</span>
+        <span>EVERETT LAGRANGIAN ALLOCATION ${infoRich(`
+          <span class="tip-title">Single-Multiplier Bit Allocation</span>
+          <span>Every fusion group independently picks its optimal operating point at one shared slope &mu;:</span>
+          <span class="tip-math">r<sub>g</sub>*(&mu;) = argmin<sub>r</sub> [ E<sub>g</sub> D(r) + &mu; B<sub>g</sub>(r) ]</span>
+          <span>Higher energy-density blocks (small N<sub>g</sub>, dense trunk, down projections) automatically receive more bits than large MoE expert banks.</span>
+          <span class="tip-links">${leanLink("Allocation/Lagrangian.lean", "Lagrangian.lean")} ${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")}</span>
+        `)}</span>
         <span>avg <strong>${(pf.avg_dense_bpw ?? 0).toFixed(2)} bpw</strong> dense</span>
       </div>
       <div class="q-dist-bar" aria-label="Rate allocation distribution">
@@ -316,19 +326,23 @@ function renderSpeedCurveSvg(pf: QuantPreflight): string {
   const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
   const curX = sx(pf.gpu_weights_gb ?? xMin);
   const curY = sy(pf.est_tok_s ?? yMin);
+  const curPctX = clamp(((pf.gpu_weights_gb ?? xMin) - xMin) / xSpan, 0, 1) * 100;
+  const curPctY = clamp(1 - ((pf.est_tok_s ?? yMin) - yMin) / ySpan, 0, 1) * 100;
   const bf16Y = bf16Tps > 0 ? sy(bf16Tps) : -1;
   const hiTps = Math.max(...pts.map((p) => p.tok_s ?? 0));
   const loTps = Math.min(...pts.map((p) => p.tok_s ?? 0));
 
   return `
     <div style="margin-top:6px;">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Decode speed versus GPU weights">
-        ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" />` : ""}
-        <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
-        <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
-        <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" />
-        <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-accent)" stroke="var(--or-bg)" stroke-width="1.2" />
-      </svg>
+      <div class="q-curve-wrap">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;background:transparent;" aria-label="Decode speed versus GPU weights">
+          ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" />` : ""}
+          <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
+          <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+          <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke" />
+        </svg>
+        <span class="q-curve-dot" style="left:${(1.25 + curPctX * 0.975).toFixed(2)}%;top:${(12.5 + curPctY * 0.75).toFixed(2)}%;background:var(--or-accent);"></span>
+      </div>
       <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
         <span>${hiTps.toFixed(1)} tok/s (${xMin.toFixed(1)}G)</span>
         ${bf16Tps > 0 ? `<span class="muted">BF16 ref: ${bf16Tps.toFixed(1)} tok/s</span>` : ""}
@@ -367,20 +381,23 @@ function renderDraftLatencyCurveSvg(pf: QuantPreflight): string {
     .join(" ");
   const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
   const curX = sx(pf.gpu_weights_gb ?? xMin);
-  const curY = sy(curSps);
+  const curPctX = clamp(((pf.gpu_weights_gb ?? xMin) - xMin) / xSpan, 0, 1) * 100;
+  const curPctY = clamp(1 - (curSps - yMin) / ySpan, 0, 1) * 100;
   const bf16Y = bf16Sps > 0 ? sy(bf16Sps) : -1;
   const hiSps = Math.max(...pts.map((p) => toStepsPerSec(p.step_ms)));
   const loSps = Math.min(...pts.map((p) => toStepsPerSec(p.step_ms)));
 
   return `
     <div style="margin-top:6px;">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Draft steps per second versus GPU weights">
-        ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" />` : ""}
-        <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
-        <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
-        <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" />
-        <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-accent)" stroke="var(--or-bg)" stroke-width="1.2" />
-      </svg>
+      <div class="q-curve-wrap">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:56px;display:block;background:transparent;" aria-label="Draft steps per second versus GPU weights">
+          ${bf16Y >= padT && bf16Y <= H - padB ? `<line x1="${padL}" y1="${bf16Y.toFixed(1)}" x2="${W - padR}" y2="${bf16Y.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" />` : ""}
+          <polygon points="${areaPts}" fill="var(--or-accent)" fill-opacity="0.10" />
+          <polyline points="${linePts}" fill="none" stroke="var(--or-accent)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+          <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-accent)" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke" />
+        </svg>
+        <span class="q-curve-dot" style="left:${(1.25 + curPctX * 0.975).toFixed(2)}%;top:${(12.5 + curPctY * 0.75).toFixed(2)}%;background:var(--or-accent);"></span>
+      </div>
       <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
         <span>${Math.round(hiSps).toLocaleString()} steps/s (${xMin.toFixed(2)}G)</span>
         ${bf16Sps > 0 ? `<span class="muted">BF16 ref: ${Math.round(bf16Sps).toLocaleString()} steps/s</span>` : ""}
@@ -466,6 +483,9 @@ function renderLawsHtml(pf: QuantPreflight | null): string {
     const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
     const xSpan = Math.max(1e-4, xMax - xMin);
     const yVals = pts.map((p) => Math.min(50, p.snr_db ?? 0));
+    pts.forEach((p) => {
+      if (p.uniform_snr_db !== undefined) yVals.push(Math.min(50, p.uniform_snr_db));
+    });
     yVals.push(Math.min(50, snr));
     const yMin = Math.max(0, Math.min(...yVals) - 1.5);
     const yMax = Math.max(yMin + 2, Math.max(...yVals) + 1.5);
@@ -477,23 +497,30 @@ function renderLawsHtml(pf: QuantPreflight | null): string {
     const linePts = pts
       .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.snr_db ?? yMin).toFixed(1)}`)
       .join(" ");
+    const unifPts = pts.every((p) => p.uniform_snr_db !== undefined)
+      ? pts.map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.uniform_snr_db ?? yMin).toFixed(1)}`).join(" ")
+      : "";
     const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
     const curX = sx(pf.gpu_weights_gb ?? xMin);
-    const curY = sy(snr);
+    const curPctX = clamp(((pf.gpu_weights_gb ?? xMin) - xMin) / xSpan, 0, 1) * 100;
+    const curPctY = clamp(1 - (Math.min(50, snr) - yMin) / ySpan, 0, 1) * 100;
     const loSnr = Math.min(...pts.map((p) => p.snr_db ?? 0));
     const hiSnr = Math.max(...pts.map((p) => p.snr_db ?? 0));
 
     svgHtml = `
       <div style="margin-top:6px;">
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:50px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Weight SNR dB versus GPU weights">
-          <polygon points="${areaPts}" fill="var(--or-positive)" fill-opacity="0.10" />
-          <polyline points="${linePts}" fill="none" stroke="var(--or-positive)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
-          <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-positive)" stroke-opacity="0.35" stroke-width="1" />
-          <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-positive)" stroke="var(--or-bg)" stroke-width="1.2" />
-        </svg>
+        <div class="q-curve-wrap">
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:50px;display:block;background:transparent;" aria-label="Weight SNR dB versus GPU weights">
+            ${unifPts ? `<polyline points="${unifPts}" fill="none" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1.2" vector-effect="non-scaling-stroke" />` : ""}
+            <polygon points="${areaPts}" fill="var(--or-positive)" fill-opacity="0.10" />
+            <polyline points="${linePts}" fill="none" stroke="var(--or-positive)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+            <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-positive)" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke" />
+          </svg>
+          <span class="q-curve-dot" style="left:${(1.25 + curPctX * 0.975).toFixed(2)}%;top:${(14.3 + curPctY * 0.714).toFixed(2)}%;background:var(--or-positive);"></span>
+        </div>
         <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
           <span>${loSnr.toFixed(1)} dB (${xMin.toFixed(1)}G)</span>
-          <span class="muted">higher SNR = lower weight error</span>
+          <span class="muted">solid: Everett | dashed: Uniform</span>
           <span>${hiSnr >= 59 ? "Lossless" : `${hiSnr.toFixed(1)} dB`} (${xMax.toFixed(1)}G)</span>
         </div>
       </div>`;
@@ -502,7 +529,14 @@ function renderLawsHtml(pf: QuantPreflight | null): string {
   return `
     <div class="q-dist-block">
       <div class="q-dist-head mono">
-        <span>RATE-DISTORTION LAWS ${info("Exact mathematical estimates from Water/Allocation/EnergyDensity.lean & Water/Codec/OperatingPoints.lean. Weight SNR = -10 log10(weighted MSE); Shannon Gap = dB above Gaussian 4^(-R) limit; Everett Gain = % MSE saved vs uniform allocation at the exact same byte budget.")}</span>
+        <span>RATE-DISTORTION LAWS ${infoRich(`
+          <span class="tip-title">Formally Verified Rate-Distortion Laws</span>
+          <span class="tip-row"><strong>Weight SNR (dB)</strong>Signal-to-noise ratio of packed weights (higher = cleaner):</span>
+          <span class="tip-math">SNR = &minus;10 log<sub>10</sub>(D<sub>Everett</sub>)</span>
+          <span class="tip-row"><strong>Shannon Gap</strong>Overhead of quantized (&lt;16b) tensors above the Gaussian rate-distortion limit 4<sup>&minus;R</sup>.</span>
+          <span class="tip-row"><strong>Everett vs Uniform</strong>Exact MSE reduction from allocating bits by energy density instead of one uniform rate at the same byte budget (solid vs dashed curve).</span>
+          <span class="tip-links">${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")} ${leanLink("Codec/OperatingPoints.lean", "OperatingPoints.lean")}</span>
+        `)}</span>
         <span>${
           pf.fisher_calibrated && pf.kl_pred !== undefined
             ? `Pred KL: <strong>${pf.kl_pred.toFixed(4)}</strong>`
@@ -511,7 +545,7 @@ function renderLawsHtml(pf: QuantPreflight | null): string {
       </div>
       <div class="q-dist-legend mono">
         <span class="q-dist-item">Weight SNR: <strong>${snr >= 59 ? "Lossless" : `${snr.toFixed(1)} dB`}</strong></span>
-        <span class="q-dist-item">Shannon Gap: <strong>+${gap.toFixed(2)} dB</strong></span>
+        ${gap > 0.01 ? `<span class="q-dist-item">Shannon Gap: <strong>+${gap.toFixed(2)} dB</strong></span>` : ""}
         ${gain > 0.1 ? `<span class="q-dist-item">Everett vs Uniform: <strong>-${gain.toFixed(1)}% MSE</strong></span>` : ""}
         ${kktGap > 0.05 ? `<span class="q-dist-item">KKT MoE Gap: <strong>+${kktGap.toFixed(2)} bpw</strong></span>` : ""}
       </div>

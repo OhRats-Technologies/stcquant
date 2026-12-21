@@ -1,5 +1,5 @@
-import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||[];if(a.length===0)return'<div class="muted mono">No Pareto points available.</div>';let c=680,r=280,d=62,i=28,m=20,b=42,g=c-d-i,h=r-m-b,S=Math.max(40,...a.map((n)=>n.size_gb))*1.05,I=(n)=>e.paretoLogY?Math.log10(Math.max(n,0.005)):n,T=e.paretoLogY?Math.log10(0.005):0,k=e.paretoLogY?Math.log10(0.5):Math.max(0.42,...a.map((n)=>(Number(n.kl)||0)*1.1)),l=(n)=>d+n/S*g,x=(n)=>m+h-(I(n)-T)/Math.max(k-T,0.000001)*h,_=e.paretoLogY?[0.01,0.03,0.1,0.3]:[0,0.1,0.2,0.3,0.4],R=[0,10,20,30,40],A=a.slice().sort((n,y)=>n.size_gb-y.size_gb).map((n)=>`${l(n.size_gb).toFixed(1)},${x(n.kl*0.72).toFixed(1)}`).join(" "),u=a.slice().sort((n,y)=>n.size_gb-y.size_gb),z=e.paretoHoverIdx>=0?u[e.paretoHoverIdx]:u[1]||u[0],H=[],Y=u.map((n,y)=>{let P=l(n.size_gb),B=x(n.kl),M=P+8,F=B-8;if(H.some((E)=>Math.abs(E.x-M)<88&&Math.abs(E.y-F)<15))F=B+16;if(H.some((E)=>Math.abs(E.x-M)<88&&Math.abs(E.y-F)<15))M=P-92,F=B-10;H.push({x:M,y:F});let q=y===e.paretoHoverIdx;return`
-        <g data-pidx="${y}" style="cursor:pointer;">
+import{t,o,e,s,v}from"/assets/chunk-xa0tf0pd.js";function N(p){let a=p?.pareto||[];if(a.length===0)return'<div class="muted mono">No Pareto points available.</div>';let c=680,r=280,d=62,i=28,m=20,b=42,g=c-d-i,h=r-m-b,S=Math.max(40,...a.map((n)=>n.size_gb))*1.05,I=(n)=>e.paretoLogY?Math.log10(Math.max(n,0.005)):n,T=e.paretoLogY?Math.log10(0.005):0,k=e.paretoLogY?Math.log10(0.5):Math.max(0.42,...a.map((n)=>(Number(n.kl)||0)*1.1)),l=(n)=>d+n/S*g,x=(n)=>m+h-(I(n)-T)/Math.max(k-T,0.000001)*h,_=e.paretoLogY?[0.01,0.03,0.1,0.3]:[0,0.1,0.2,0.3,0.4],R=[0,10,20,30,40],A=a.slice().sort((n,u)=>n.size_gb-u.size_gb).map((n)=>`${l(n.size_gb).toFixed(1)},${x(n.kl*0.72).toFixed(1)}`).join(" "),f=a.slice().sort((n,u)=>n.size_gb-u.size_gb),z=e.paretoHoverIdx>=0?f[e.paretoHoverIdx]:f[1]||f[0],H=[],Y=f.map((n,u)=>{let P=l(n.size_gb),B=x(n.kl),M=P+8,F=B-8;if(H.some((E)=>Math.abs(E.x-M)<88&&Math.abs(E.y-F)<15))F=B+16;if(H.some((E)=>Math.abs(E.x-M)<88&&Math.abs(E.y-F)<15))M=P-92,F=B-10;H.push({x:M,y:F});let q=u===e.paretoHoverIdx;return`
+        <g data-pidx="${u}" style="cursor:pointer;">
           <circle cx="${P.toFixed(1)}" cy="${B.toFixed(1)}" r="${q?6:4.5}" fill="${n.source==="live_eval"?"var(--or-positive)":"var(--or-accent)"}" />
           <text x="${M.toFixed(1)}" y="${F.toFixed(1)}" font-size="10.5" fill="var(--or-text)" font-family="var(--or-font-mono)">${t(n.name)}</text>
         </g>`}).join("");return`
@@ -23,14 +23,14 @@ import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||
     </div>
 
     <svg viewBox="0 0 ${c} ${r}" style="width:100%;max-width:780px;height:auto;display:block;margin-bottom:20px;">
-      ${_.map((n)=>{let y=x(n);return`<line x1="${d}" y1="${y.toFixed(1)}" x2="${c-i}" y2="${y.toFixed(1)}" stroke="var(--or-border-soft)" stroke-dasharray="3 3" />
-                  <text x="${d-8}" y="${(y+3).toFixed(1)}" font-size="10" text-anchor="end" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">${n}</text>`}).join("")}
-      ${R.map((n)=>{let y=l(n);return`<line x1="${y.toFixed(1)}" y1="${m}" x2="${y.toFixed(1)}" y2="${m+h}" stroke="var(--or-border-soft)" stroke-dasharray="3 3" />
-                  <text x="${y.toFixed(1)}" y="${r-20}" font-size="10" text-anchor="middle" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">${n}G</text>`}).join("")}
+      ${_.map((n)=>{let u=x(n);return`<line x1="${d}" y1="${u.toFixed(1)}" x2="${c-i}" y2="${u.toFixed(1)}" stroke="var(--or-border-soft)" stroke-dasharray="3 3" />
+                  <text x="${d-8}" y="${(u+3).toFixed(1)}" font-size="10" text-anchor="end" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">${n}</text>`}).join("")}
+      ${R.map((n)=>{let u=l(n);return`<line x1="${u.toFixed(1)}" y1="${m}" x2="${u.toFixed(1)}" y2="${m+h}" stroke="var(--or-border-soft)" stroke-dasharray="3 3" />
+                  <text x="${u.toFixed(1)}" y="${r-20}" font-size="10" text-anchor="middle" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">${n}G</text>`}).join("")}
       <line x1="${d}" y1="${m}" x2="${d}" y2="${m+h}" stroke="var(--or-border)" />
       <line x1="${d}" y1="${m+h}" x2="${c-i}" y2="${m+h}" stroke="var(--or-border)" />
       ${e.paretoIdeal?`<polyline fill="none" stroke="var(--or-text-muted)" stroke-width="1.2" stroke-dasharray="5 4" points="${A}" />`:""}
-      <polyline fill="none" stroke="var(--or-accent)" stroke-width="1.8" points="${u.map((n)=>`${l(n.size_gb).toFixed(1)},${x(n.kl).toFixed(1)}`).join(" ")}" />
+      <polyline fill="none" stroke="var(--or-accent)" stroke-width="1.8" points="${f.map((n)=>`${l(n.size_gb).toFixed(1)},${x(n.kl).toFixed(1)}`).join(" ")}" />
       ${Y}
       <text x="${d+g/2}" y="${r-4}" font-size="10.5" text-anchor="middle" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">Checkpoint Size (GiB)</text>
     </svg>
@@ -38,7 +38,7 @@ import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||
     <table class="data-table">
       <thead><tr><th>Run</th><th>Size</th><th>Matched KL</th><th>Top-1</th><th>Recipe</th><th>Source</th></tr></thead>
       <tbody>
-        ${u.map((n)=>`<tr><td>${t(n.name)}</td><td>${n.size_gb.toFixed(2)} GiB</td><td>${n.kl.toFixed(4)}</td><td>${n.top1.toFixed(1)}%</td><td>${t(n.recipe)}</td><td class="muted">${t(n.source)}</td></tr>`).join("")}
+        ${f.map((n)=>`<tr><td>${t(n.name)}</td><td>${n.size_gb.toFixed(2)} GiB</td><td>${n.kl.toFixed(4)}</td><td>${n.top1.toFixed(1)}%</td><td>${t(n.recipe)}</td><td class="muted">${t(n.source)}</td></tr>`).join("")}
       </tbody>
     </table>
   `}function W(p){let a=p?.tensors||[];if(a.length===0)return'<div class="muted mono">No tensor statistics available for this checkpoint.</div>';let c=Array.from(new Set(a.map((l)=>l.family))).sort(),r=Array.from(new Set(a.filter((l)=>l.layer>=0).map((l)=>l.layer))).sort((l,x)=>l-x),d=new Map;for(let l of a){if(l.layer<0)continue;let x=`${l.layer}:${l.family}`;if(!d.has(x))d.set(x,l)}let i=e.anatomyMetric,m=(l)=>{if(!l)return"transparent";if(i==="rate_bpw")return`rgba(201, 91, 43, ${(0.18+Math.min(1,Math.max(0,(l.rate_bpw-2)/2.5))*0.72).toFixed(2)})`;if(i==="db_above_ideal")return`rgba(201, 91, 43, ${(0.15+Math.min(1,Math.max(0,l.db_above_ideal/3))*0.8).toFixed(2)})`;return`rgba(201, 91, 43, ${(0.15+Math.min(1,Math.max(0,l.rel_mse/0.04))*0.8).toFixed(2)})`},b=14,g=18,h=96,S=22,I=h+Math.max(r.length,1)*(b+2)+12,T=S+c.length*(g+2)+12,k=e.selectedTensor;return`
@@ -61,7 +61,7 @@ import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||
           ${r.map((l,x)=>x%5===0?`<text x="${h+x*(b+2)+b/2}" y="14" font-size="9.5" text-anchor="middle" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">L${l}</text>`:"").join("")}
           ${c.map((l,x)=>{let _=S+x*(g+2);return`
                 <text x="${h-8}" y="${_+13}" font-size="10.5" text-anchor="end" fill="var(--or-text-muted)" font-family="var(--or-font-mono)">${t(l)}</text>
-                ${r.map((R,A)=>{let u=d.get(`${R}:${l}`);if(!u)return"";let z=h+A*(b+2);return`<rect class="hm-cell" data-tkey="${t(u.name)}" x="${z}" y="${_}" width="${b}" height="${g}" fill="${m(u)}" stroke="var(--or-border-soft)" stroke-width="0.5"><title>${t(u.name)}: ${u.rate_bpw} bpw, +${u.db_above_ideal} dB</title></rect>`}).join("")}`}).join("")}
+                ${r.map((R,A)=>{let f=d.get(`${R}:${l}`);if(!f)return"";let z=h+A*(b+2);return`<rect class="hm-cell" data-tkey="${t(f.name)}" x="${z}" y="${_}" width="${b}" height="${g}" fill="${m(f)}" stroke="var(--or-border-soft)" stroke-width="0.5"><title>${t(f.name)}: ${f.rate_bpw} bpw, +${f.db_above_ideal} dB</title></rect>`}).join("")}`}).join("")}
         </svg>
       </div>
 
@@ -124,7 +124,7 @@ import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||
         </svg>
       </div>
     </div>
-  `}var G=!1,j=null,w="";function C(){let p=e.analyzeModelPath||"";if(G)return;if(e.analyzeReport&&j===p)return;G=!0,w="",j=p,v().catch((a)=>{w=a instanceof Error?a.message:"Failed to load analysis report.",s()}).finally(()=>{G=!1})}function f(){let a=(e.snap?.models||[]).filter((r)=>r.kind!=="base_bf16"&&r.has_manifest),c=e.analyzeReport;return`
+  `}var G=!1,j=null,w="";function C(){let p=e.analyzeModelPath||"";if(G)return;if(e.analyzeReport&&j===p)return;G=!0,w="",j=p,v().catch((a)=>{w=a instanceof Error?a.message:"Failed to load analysis report.",s()}).finally(()=>{G=!1})}function L(){let a=(e.snap?.models||[]).filter((r)=>r.kind!=="base_bf16"&&r.has_manifest),c=e.analyzeReport;return`
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:18px;">
       <div class="tabs" style="border-bottom:0;">
         ${["pareto","anatomy","budget","runtime"].map((r)=>`<button class="tab ${e.analyzeTab===r?"active":""}" data-atab="${r}">${r==="pareto"?"Pareto Wall":r==="anatomy"?"Layer Anatomy":r==="budget"?"Bit Allocation":"Runtime & Speculative"}</button>`).join("")}
@@ -136,5 +136,5 @@ import{t,o,e,s,v}from"/assets/chunk-aay4s52m.js";function N(p){let a=p?.pareto||
     <div style="border-top:1px solid var(--or-border-soft);padding-top:20px;">
       ${w?`<div class="inline-msg err" style="display:flex;align-items:center;gap:12px;"><span>${t(w)}</span><button class="or-button secondary" id="a-retry">Retry</button></div>`:!c?'<div class="muted mono">Loading analysis report...</div>':e.analyzeTab==="pareto"?N(c):e.analyzeTab==="anatomy"?W(c):e.analyzeTab==="budget"?D(c):K(c)}
     </div>
-  `}function L(p){if(!e.analyzeReport&&!w)C();document.getElementById("a-retry")?.addEventListener("click",()=>{w="",j=null,C(),s()},{signal:p}),document.querySelectorAll("[data-atab]").forEach((a)=>{a.addEventListener("click",()=>{e.analyzeTab=a.dataset.atab,s()},{signal:p})}),document.getElementById("a-model")?.addEventListener("change",(a)=>{e.analyzeModelPath=a.currentTarget.value,j=null,w="",C(),s()},{signal:p}),document.getElementById("p-logy")?.addEventListener("change",(a)=>{e.paretoLogY=a.currentTarget.checked,s()},{signal:p}),document.getElementById("p-ideal")?.addEventListener("change",(a)=>{e.paretoIdeal=a.currentTarget.checked,s()},{signal:p}),document.querySelectorAll("[data-pidx]").forEach((a)=>{a.addEventListener("mouseenter",()=>{let c=parseInt(a.dataset.pidx||"-1",10);if(c===e.paretoHoverIdx)return;e.paretoHoverIdx=c,s()},{signal:p})}),document.getElementById("a-metric")?.addEventListener("change",(a)=>{e.anatomyMetric=a.currentTarget.value,s()},{signal:p}),document.querySelectorAll("[data-tkey]").forEach((a)=>{a.addEventListener("click",()=>{let c=a.dataset.tkey;e.selectedTensor=(e.analyzeReport?.tensors||[]).find((r)=>r.name===c)||null,s()},{signal:p})})}
-export{f,L};
+  `}function y(p){if(!e.analyzeReport&&!w)C();document.getElementById("a-retry")?.addEventListener("click",()=>{w="",j=null,C(),s()},{signal:p}),document.querySelectorAll("[data-atab]").forEach((a)=>{a.addEventListener("click",()=>{e.analyzeTab=a.dataset.atab,s()},{signal:p})}),document.getElementById("a-model")?.addEventListener("change",(a)=>{e.analyzeModelPath=a.currentTarget.value,j=null,w="",C(),s()},{signal:p}),document.getElementById("p-logy")?.addEventListener("change",(a)=>{e.paretoLogY=a.currentTarget.checked,s()},{signal:p}),document.getElementById("p-ideal")?.addEventListener("change",(a)=>{e.paretoIdeal=a.currentTarget.checked,s()},{signal:p}),document.querySelectorAll("[data-pidx]").forEach((a)=>{a.addEventListener("mouseenter",()=>{let c=parseInt(a.dataset.pidx||"-1",10);if(c===e.paretoHoverIdx)return;e.paretoHoverIdx=c,s()},{signal:p})}),document.getElementById("a-metric")?.addEventListener("change",(a)=>{e.anatomyMetric=a.currentTarget.value,s()},{signal:p}),document.querySelectorAll("[data-tkey]").forEach((a)=>{a.addEventListener("click",()=>{let c=a.dataset.tkey;e.selectedTensor=(e.analyzeReport?.tensors||[]).find((r)=>r.name===c)||null,s()},{signal:p})})}
+export{L,y};

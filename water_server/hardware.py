@@ -378,6 +378,7 @@ def estimate_quant_preflight(
                                             "bpw": round(float(al_pt["avg_bpw"]), 2),
                                             "step_ms": float(s_pt["step_ms"]),
                                             "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
+                                            "uniform_snr_db": float(al_pt.get("uniform_snr_db", 0.0)),
                                         }
                                     )
                 else:
@@ -404,6 +405,7 @@ def estimate_quant_preflight(
                                             "bpw": round(float(al_pt["avg_bpw"]), 2),
                                             "tok_s": float(s_pt["est_tok_s"]),
                                             "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
+                                            "uniform_snr_db": float(al_pt.get("uniform_snr_db", 0.0)),
                                         }
                                     )
         except Exception:

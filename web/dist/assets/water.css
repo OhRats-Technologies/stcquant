@@ -841,6 +841,78 @@ input[type="checkbox"] {
     transform: translateY(0);
   }
 }
+.info-tip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 340px;
+  font-family: var(--or-font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.48;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  color: var(--or-text);
+}
+.tip-title {
+  font-family: var(--or-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--or-text);
+}
+.tip-math {
+  font-family: var(--or-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 5px 8px;
+  border-left: 2px solid var(--or-accent);
+  background: var(--or-bg);
+  color: var(--or-text);
+}
+.tip-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tip-row strong {
+  font-family: var(--or-font-mono);
+  font-size: 11px;
+  color: var(--or-text);
+}
+.tip-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: 5px;
+  border-top: 1px solid var(--or-border-soft);
+  font-family: var(--or-font-mono);
+  font-size: 10.5px;
+}
+.tip-links a {
+  color: var(--or-accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--or-accent) 45%, transparent);
+}
+.tip-links a:hover {
+  border-bottom-color: var(--or-accent);
+}
+.q-curve-wrap {
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--or-border-soft);
+}
+.q-curve-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--or-bg);
+  pointer-events: none;
+}
 .info-tip[popover].is-flipped {
   --tip-clip: polygon(
     48px 0,

@@ -538,12 +538,30 @@ def solve_water_allocation(
     total_energy = sum(u[4] for u in units)
     weighted_mse = (total_dist / total_energy) if total_energy > 0.0 else 0.0
     weight_snr_db = (-10.0 * math.log10(weighted_mse)) if weighted_mse > 1e-12 else 60.0
-    shannon_floor = 4.0 ** (-avg_quant_bpw) if avg_quant_bpw > 0.0 else 1.0
-    shannon_gap_db = (
-        max(0.0, 10.0 * math.log10(weighted_mse / shannon_floor))
-        if (weighted_mse > 1e-12 and shannon_floor > 1e-12)
-        else 0.0
-    )
+
+    # Shannon gap measured strictly across quantized (<16.0b) units so BF16 passthrough doesn't distort 4^(-R)
+    q_dist = 0.0
+    q_energy = 0.0
+    q_rate_num = 0.0
+    q_params = 0
+    for _kind, key, _items, g_numel, g_energy, _rs, _br in units:
+        r = chosen_unit_rate[key]
+        if r < 16.0:
+            q_dist += g_energy * RATE_MSE[r]
+            q_energy += g_energy
+            q_rate_num += r * g_numel
+            q_params += g_numel
+    if q_energy > 0.0 and q_params > 0:
+        q_mse = q_dist / q_energy
+        q_avg_r = q_rate_num / q_params
+        shannon_floor = 4.0 ** (-q_avg_r)
+        shannon_gap_db = (
+            max(0.0, 10.0 * math.log10(q_mse / shannon_floor))
+            if (q_mse > 1e-12 and shannon_floor > 1e-12)
+            else 0.0
+        )
+    else:
+        shannon_gap_db = 0.0
 
     # Compare against uniform rate allocation at the exact same avg_quant_bpw (heterogeneous_strictly_beats_uniform)
     def _interp_mse(r_val: float) -> float:
@@ -562,6 +580,7 @@ def solve_water_allocation(
         return RATE_MSE[rs_all[0]]
 
     uniform_mse = _interp_mse(avg_quant_bpw)
+    uniform_snr_db = (-10.0 * math.log10(uniform_mse)) if uniform_mse > 1e-12 else 60.0
     uniform_mse_gain_pct = (
         max(0.0, (1.0 - weighted_mse / uniform_mse) * 100.0)
         if (uniform_mse > 1e-12 and weighted_mse >= 0.0)
@@ -596,6 +615,7 @@ def solve_water_allocation(
         "max_avg_bpw": round(max_eff_bpw, 3),
         "weighted_mse": round(weighted_mse, 6),
         "weight_snr_db": round(weight_snr_db, 2),
+        "uniform_snr_db": round(uniform_snr_db, 2),
         "shannon_gap_db": round(shannon_gap_db, 2),
         "uniform_mse_gain_pct": round(uniform_mse_gain_pct, 1),
         "kkt_moe_gap_bpw": round(kkt_moe_gap_bpw, 2),
