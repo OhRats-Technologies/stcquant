@@ -164,10 +164,32 @@ class WaterEngine:
         cfg = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
         self._config = cfg
         self.model_type = getattr(cfg, "model_type", "")
+        self.generic_runner = None
+
         if self.model_type not in ("muse_glimmer", "qwen4_moe"):
-            raise RuntimeError(
-                f"Unsupported model_type {self.model_type!r}: serving supports Muse-Glimmer and Qwen4 checkpoints only."
+            from water.generic_runner import GenericWaterRunner
+            eos = getattr(cfg, "eos_token_id", None)
+            if eos is None and hasattr(cfg, "text_config"):
+                eos = getattr(cfg.text_config, "eos_token_id", None)
+            self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
+            self.generic_runner = GenericWaterRunner(
+                model_dir,
+                device=str(device),
+                dtype=self.dtype,
+                max_seq_len=max_seq_len,
             )
+            self.target = self.generic_runner.model
+            self._is_muse = False
+            self.q4_runner = None
+            self.drafter = None
+            self.kv = None
+            self.generic_runner.capture_decode_graph()
+            print(
+                f"[engine] GenericWaterRunner ready for {self.model_type!r} "
+                f"(backend={self.generic_runner.decode_backend}) in {time.time() - t0:.2f}s",
+                flush=True,
+            )
+            return
 
         if self.model_type == "muse_glimmer":
             self._image_token_id = int(getattr(cfg, "image_token_id", 200092))
@@ -736,6 +758,41 @@ class WaterEngine:
             if max_new_tokens is None or int(max_new_tokens) <= 0:
                 max_new_tokens = max(1, self.max_seq_len - len(prompt_ids))
             if cancel_event is not None and cancel_event.is_set():
+                return
+            if self.generic_runner is not None:
+                t_start = time.perf_counter()
+                gen_tokens: List[int] = []
+                # Prefill prompt via generic_runner.decode_step so static KV cache is populated
+                logits = None
+                for pos, tid in enumerate(prompt_ids):
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    logits = self.generic_runner.decode_step(int(tid), pos)
+                t_prefill = time.perf_counter() - t_start
+                cur_pos = len(prompt_ids)
+                for _step in range(int(max_new_tokens)):
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    if cur_pos >= self.max_seq_len or logits is None:
+                        break
+                    last_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
+                    if temperature <= 0.0:
+                        nxt = int(last_logits.argmax().item())
+                    else:
+                        probs = torch.softmax(last_logits.float() / float(temperature), dim=-1)
+                        nxt = int(torch.multinomial(probs, 1).item())
+                    gen_tokens.append(nxt)
+                    elapsed = max(time.perf_counter() - t_start - t_prefill, 1e-6)
+                    yield [nxt], {
+                        "prefill_ms": round(t_prefill * 1000.0, 2),
+                        "decode_tok_s": round(len(gen_tokens) / elapsed, 1),
+                        "n_generated": len(gen_tokens),
+                        "backend": self.generic_runner.decode_backend,
+                    }
+                    if nxt in self.eos_ids:
+                        break
+                    logits = self.generic_runner.decode_step(nxt, cur_pos)
+                    cur_pos += 1
                 return
             prefix_reuse = 0
             if self._is_muse:
