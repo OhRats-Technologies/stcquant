@@ -41,11 +41,13 @@ export interface QuantJobConfig {
   output_name: string;
   dense_rate: number;
   moe_rate: number;
-  mode: number;
+  mode: "one_sided" | "two_sided";
   max_threads: number;
   max_ram_gb: number;
   gpu_offload: boolean;
   resume?: boolean;
+  target_gib?: number;
+  desired_context?: number;
 }
 
 export interface QuantPreflight {
@@ -58,6 +60,45 @@ export interface QuantPreflight {
   disk_free_gb: number;
   ram_free_gb: number;
   vram_total_gb: number;
+  source_bits?: number;
+  dense_frac?: number;
+  moe_frac?: number;
+  meta_overhead_gb?: number;
+  min_output_gb?: number;
+  source_size_gb?: number;
+  gpu_weights_gb?: number;
+  runtime_vram_gb?: number;
+  runtime_overhead_gb?: number;
+  headroom_gb?: number;
+  min_gpu_gb?: number;
+  max_gpu_gb?: number;
+  avg_dense_bpw?: number;
+  avg_quant_bpw?: number;
+  avg_bpw?: number;
+  min_avg_bpw?: number;
+  max_avg_bpw?: number;
+  rate_counts?: unknown;
+  rate_gib?: unknown;
+  supported_dense_rates?: number[];
+  moe_rate_used?: number;
+  dense_gb?: number;
+  embed_gb?: number;
+  other_gpu_gb?: number;
+  moe_gb?: number;
+  vision_gb?: number;
+  cpu_table_gb?: number;
+  max_context?: number;
+  kv_label?: string;
+  native_max_context?: number;
+  bf16_max_context?: number;
+  bf16_kv_gb?: number;
+  k4v2_max_context?: number;
+  k4v2_kv_gb?: number;
+  supports_quant_kv?: boolean;
+  desired_context?: number;
+  desired_kv_gb?: number;
+  desired_kv_mode?: string;
+  desired_kv_label?: string;
 }
 
 export interface JobRecord {
@@ -134,6 +175,9 @@ export interface EngineLease {
   job_id?: string;
   vram_gb?: number;
   serve_port?: number;
+  max_seq_len?: number;
+  kv_mode?: string;
+  kv_label?: string;
 }
 
 export interface AppSnapshot {

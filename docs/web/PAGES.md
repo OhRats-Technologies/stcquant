@@ -1,6 +1,6 @@
 # Water Page-by-Page Functional Specification
 
-Six sidebar routes. Each page owns its own layout rhythm and stays flat, direct, and scientifically useful.
+Seven sidebar routes. Each page owns its own layout rhythm and stays flat, direct, and scientifically useful.
 
 ---
 
@@ -111,7 +111,7 @@ Flat underline mode tabs (only render modes that have live working backend endpo
 **Purpose:** Real-time structured log stream for debugging server, packer, inference engine, and eval runs.
 
 ### Layout
-- **Flat toolbar:** Source filter (`All`, `server`, `engine`, `packer`, `eval`, `jobs`), level filter (`All`, `info`, `warn`, `error`), search input, `Auto-scroll` toggle, `Copy JSONL`, `Clear view`.
+- **Flat toolbar:** Source filter (`All`, `server`, `engine`, `packer`, `eval`, `jobs`), level filter (`All`, `info`, `warn`, `error`), search input, `Auto-scroll` toggle, `Copy JSONL`, `Refresh`, `Delete` (persistent clear, with confirmation).
 - **Full-bleed monospace stream:** Sits directly on `--or-bg` (no rounded outer box), bordered only by a top hairline. Each line has fixed-width tabular timestamp, color-coded level tag, source tag, and message.
 
 ---
@@ -136,3 +136,18 @@ Single-column flat settings document (`max-width: 680px`), organized into 4 hair
 4. **Server Network**
    - `Host` and `Port` inputs side by side + `Apply & Rebind` button.
    - Inline error if the target socket cannot bind; seamless redirect after rebind succeeds.
+
+---
+
+## 7. Server (`/server`)
+
+**Purpose:** Manage the OpenAI-compatible HTTP serving endpoint from one flat panel, modeled on a local model server dashboard.
+
+### Layout
+- **Top bar (flat, bottom hairline):**
+  - Left: `Server Settings` button opening the Host/Port/API-key dialog, and inline action messages.
+  - Right: `Reachable at:` base URL with `Copy`, and primary `+ Load Model` button opening the target + DFlash-2 drafter picker dialog.
+- **Split body (`1fr` main | `300px` model sidebar):**
+  - **Main:** `Loaded Models` section showing the active Water quant, rate summary, size and drafter with an `Unload` button, or an empty state with the loopback warning when bound to `127.0.0.1`. Below it, `Supported Endpoints` lists live `GET /v1/models`, `POST /v1/chat/completions`, and `GET /api/v1/health` rows with auth requirements and a copyable curl example.
+  - **Sidebar:** `Water Models` list of scanned runnable quants with loaded state and quick `Load` / `Unload` actions. Only one model is loaded at a time under the single-GPU lease; switching prompts to unload the active model.
+- **Docked Server Logs (bottom, 220 px):** live `engine` and `server` log stream with auto-scroll toggle, `Copy`, and a link to the full `Logs` page. Switching the model to a busy quantize/evaluate lease disables loading until the active job finishes.

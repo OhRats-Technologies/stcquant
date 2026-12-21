@@ -82,6 +82,23 @@ class WaterStore:
                     message TEXT NOT NULL,
                     job_id TEXT
                 );
+                CREATE TABLE IF NOT EXISTS telemetry_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    source TEXT NOT NULL,
+                    level TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    code TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL,
+                    page TEXT NOT NULL DEFAULT '',
+                    route TEXT NOT NULL DEFAULT '',
+                    duration_ms REAL NOT NULL DEFAULT 0.0,
+                    stack TEXT NOT NULL DEFAULT '',
+                    context_json TEXT NOT NULL DEFAULT '{}',
+                    fingerprint TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry_events(ts DESC);
+                CREATE INDEX IF NOT EXISTS idx_telemetry_fp ON telemetry_events(fingerprint);
                 """
             )
             self._conn.commit()
@@ -308,3 +325,164 @@ class WaterStore:
             )
             for r in reversed(rows)
         ]
+
+    def clear_logs(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM logs")
+            self._conn.commit()
+
+    def add_telemetry(
+        self,
+        *,
+        source: str,
+        level: str,
+        category: str,
+        message: str,
+        fingerprint: str,
+        code: str = "",
+        page: str = "",
+        route: str = "",
+        duration_ms: float = 0.0,
+        stack: str = "",
+        context: Optional[dict] = None,
+        ts: Optional[float] = None,
+    ) -> dict:
+        now = float(ts) if ts else time.time()
+        ctx_str = json.dumps(context or {}, ensure_ascii=False)[:4000]
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO telemetry_events
+                    (ts, source, level, category, code, message, page, route, duration_ms, stack, context_json, fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    source[:32],
+                    level[:16],
+                    category[:64],
+                    code[:64],
+                    message[:1000],
+                    page[:64],
+                    route[:256],
+                    float(duration_ms or 0.0),
+                    stack[:6000],
+                    ctx_str,
+                    fingerprint[:64],
+                ),
+            )
+            eid = int(cur.lastrowid)
+            self._conn.execute(
+                "DELETE FROM telemetry_events WHERE id NOT IN (SELECT id FROM telemetry_events ORDER BY id DESC LIMIT 2000)"
+            )
+            self._conn.commit()
+        return {
+            "id": eid,
+            "ts": now,
+            "source": source[:32],
+            "level": level[:16],
+            "category": category[:64],
+            "code": code[:64],
+            "message": message[:1000],
+            "page": page[:64],
+            "route": route[:256],
+            "duration_ms": round(float(duration_ms or 0.0), 1),
+            "stack": stack[:6000],
+            "context": context or {},
+            "fingerprint": fingerprint[:64],
+        }
+
+    def list_telemetry(
+        self,
+        limit: int = 200,
+        level: Optional[str] = None,
+        category: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> dict:
+        with self._lock:
+            where = []
+            args: list = []
+            if level:
+                where.append("level = ?")
+                args.append(level)
+            if category:
+                where.append("category = ?")
+                args.append(category)
+            if source:
+                where.append("source = ?")
+                args.append(source)
+            wsql = ("WHERE " + " AND ".join(where)) if where else ""
+            rows = self._conn.execute(
+                f"SELECT * FROM telemetry_events {wsql} ORDER BY id DESC LIMIT ?",
+                (*args, max(1, min(int(limit), 500))),
+            ).fetchall()
+            issue_rows = self._conn.execute(
+                """
+                SELECT fingerprint, source, level, category, code, message, route,
+                       COUNT(*) AS count, MAX(ts) AS last_ts, MIN(ts) AS first_ts,
+                       MAX(duration_ms) AS max_ms, MAX(stack) AS stack
+                FROM telemetry_events
+                GROUP BY fingerprint
+                ORDER BY last_ts DESC
+                LIMIT 100
+                """
+            ).fetchall()
+            counts_row = self._conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN level IN ('error','fatal') THEN 1 ELSE 0 END) AS errors,
+                    SUM(CASE WHEN level = 'warn' THEN 1 ELSE 0 END) AS warns
+                FROM telemetry_events
+                """
+            ).fetchone()
+        events = []
+        for r in rows:
+            try:
+                ctx = json.loads(r["context_json"] or "{}")
+            except Exception:
+                ctx = {}
+            events.append({
+                "id": int(r["id"]),
+                "ts": float(r["ts"]),
+                "source": r["source"],
+                "level": r["level"],
+                "category": r["category"],
+                "code": r["code"],
+                "message": r["message"],
+                "page": r["page"],
+                "route": r["route"],
+                "duration_ms": round(float(r["duration_ms"] or 0.0), 1),
+                "stack": r["stack"],
+                "context": ctx,
+                "fingerprint": r["fingerprint"],
+            })
+        issues = [
+            {
+                "fingerprint": r["fingerprint"],
+                "source": r["source"],
+                "level": r["level"],
+                "category": r["category"],
+                "code": r["code"],
+                "message": r["message"],
+                "route": r["route"],
+                "count": int(r["count"]),
+                "last_ts": float(r["last_ts"]),
+                "first_ts": float(r["first_ts"]),
+                "max_ms": round(float(r["max_ms"] or 0.0), 1),
+                "stack": r["stack"],
+            }
+            for r in issue_rows
+        ]
+        summary = {
+            "total": int(counts_row["total"] or 0) if counts_row else 0,
+            "errors": int(counts_row["errors"] or 0) if counts_row else 0,
+            "warns": int(counts_row["warns"] or 0) if counts_row else 0,
+            "unique_issues": len(issues),
+        }
+        return {"events": events, "issues": issues, "summary": summary}
+
+    def clear_telemetry(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM telemetry_events")
+            self._conn.commit()

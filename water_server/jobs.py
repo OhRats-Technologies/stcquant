@@ -55,6 +55,16 @@ class EventBus:
             if q in self._subs:
                 self._subs.remove(q)
 
+    def close(self) -> None:
+        """Wake every SSE subscriber with a None sentinel so handler threads can exit."""
+        with self._lock:
+            subs, self._subs = self._subs, []
+        for q in subs:
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+
     def emit(self, event: str, payload: dict) -> int:
         with self._lock:
             self._seq += 1
@@ -84,6 +94,8 @@ class JobManager:
         self._evals: Dict[str, EvalRun] = {r.id: r for r in store.list_eval_runs(30)}
         self._shard_re = re.compile(r"\[shard\]\s+Wrote\s+trellis2d-(\d+)\.safetensors")
         self._pack_re = re.compile(r"\[pack\]\s+(\d+)/(\d+)\s+quantized")
+        self._stats_re = re.compile(r"\[server\]\s+done\s+prompt=(\d+)\s+cached=(\d+)\s+gen=(\d+)\s+ttft_ms=([0-9.]+)\s+decode_tok_s=([0-9.]+)\s+tau=([0-9.]+)")
+        self.last_serve_stats: Optional[dict] = None
 
     @property
     def lease(self) -> EngineLease:
@@ -117,6 +129,9 @@ class JobManager:
         model_path: str,
         drafter_id: Optional[str] = None,
         drafter_path: Optional[str] = None,
+        max_seq_len: int = 0,
+        kv_mode: Optional[str] = None,
+        kv_label: Optional[str] = None,
         force_unload: bool = False,
     ) -> Tuple[bool, str]:
         with self._lock:
@@ -144,6 +159,8 @@ class JobManager:
         ]
         if drafter_path:
             cmd.extend(["--draft-dir", drafter_path])
+        if max_seq_len and max_seq_len > 0:
+            cmd.extend(["--max-seq-len", str(int(max_seq_len))])
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(ROOT)
@@ -169,16 +186,47 @@ class JobManager:
                 model_id=model_id,
                 drafter_id=drafter_id,
                 serve_port=SERVE_INTERNAL_PORT,
+                max_seq_len=max_seq_len if max_seq_len > 0 else None,
+                kv_mode=kv_mode,
+                kv_label=kv_label,
             )
         )
         self._log("info", "engine", f"Starting serving daemon for {model_name} on 127.0.0.1:{SERVE_INTERNAL_PORT}")
 
         def _watch() -> None:
             assert proc.stdout is not None
+            in_tb = False
             for raw in proc.stdout:
                 line = raw.rstrip()
-                if line:
-                    self._log("info", "engine", line)
+                if not line:
+                    continue
+                low = line.lower()
+                if "traceback (most recent call last):" in low:
+                    in_tb = True
+                is_err = (
+                    in_tb
+                    or "error" in low
+                    or "exception" in low
+                    or "out of memory" in low
+                    or '" 500 ' in line
+                )
+                is_warn = (not is_err) and ("warning" in low or "[warn]" in low)
+                lvl = "error" if is_err else ("warn" if is_warn else "info")
+                if in_tb and line and not line.startswith(" ") and "traceback" not in low:
+                    in_tb = False
+                self._log(lvl, "engine", line)
+                m_st = self._stats_re.search(line)
+                if m_st:
+                    self.last_serve_stats = {
+                        "prompt_tokens": int(m_st.group(1)),
+                        "cached_tokens": int(m_st.group(2)),
+                        "gen_tokens": int(m_st.group(3)),
+                        "ttft_ms": float(m_st.group(4)),
+                        "decode_tok_s": float(m_st.group(5)),
+                        "tau": float(m_st.group(6)),
+                        "ts": time.time(),
+                    }
+                    self.bus.emit("serve.stats", self.last_serve_stats)
             rc = proc.wait()
             with self._lock:
                 if self._serve_proc is proc:
@@ -250,6 +298,11 @@ class JobManager:
         self._set_lease(EngineLease(state="quantizing", label=f"Packing {cfg.output_name}", job_id=jid))
         self.bus.emit("job.progress", job.to_dict())
 
+        rate_args = (
+            ["--target-gib", str(round(float(cfg.target_gib), 4))]
+            if cfg.target_gib is not None and float(cfg.target_gib) > 0
+            else ["--uniform-rate", str(cfg.dense_rate)]
+        )
         cmd = [
             _find_python(),
             "-u",
@@ -258,12 +311,11 @@ class JobManager:
             cfg.source_path,
             "--out-dir",
             out_path,
-            "--uniform-rate",
-            str(cfg.dense_rate),
+            *rate_args,
             "--moe-rate",
             str(cfg.moe_rate),
             "--mode",
-            str(cfg.mode),
+            "3" if cfg.mode == "two_sided" else "4",
         ]
         if cfg.resume:
             cmd.append("--resume")
@@ -323,6 +375,12 @@ class JobManager:
         self._set_lease(EngineLease(state="quantizing", label=f"Resuming {cfg_dict['output_name']}", job_id=job_id))
         self.bus.emit("job.progress", job.to_dict())
 
+        r_tgib = cfg_dict.get("target_gib")
+        rate_args = (
+            ["--target-gib", str(round(float(r_tgib), 4))]
+            if r_tgib is not None and float(r_tgib) > 0
+            else ["--uniform-rate", str(cfg_dict["dense_rate"])]
+        )
         cmd = [
             _find_python(),
             "-u",
@@ -331,12 +389,11 @@ class JobManager:
             cfg_dict["source_path"],
             "--out-dir",
             out_path,
-            "--uniform-rate",
-            str(cfg_dict["dense_rate"]),
+            *rate_args,
             "--moe-rate",
             str(cfg_dict["moe_rate"]),
             "--mode",
-            str(cfg_dict.get("mode", 4)),
+            "3" if str(cfg_dict.get("mode", "one_sided")) in ("two_sided", "3") else "4",
             "--resume",
         ]
         env = os.environ.copy()
@@ -649,7 +706,12 @@ class JobManager:
         if "/" not in repo_id:
             return None, "Repository ID must be in 'org/name' format."
 
-        local_name = subdir.strip("/").split("/")[-1] if subdir.strip() else repo_id.split("/")[-1]
+        repo_short = repo_id.split("/")[-1]
+        sub_clean = subdir.strip("/").split("/")[-1] if subdir.strip() else ""
+        if sub_clean:
+            local_name = sub_clean if repo_short.lower() in sub_clean.lower() else f"{repo_short}-{sub_clean}"
+        else:
+            local_name = repo_short
         dest_dir = Path(os.path.expanduser(target_root)) / local_name
         jid = uuid.uuid4().hex[:10]
         now = time.time()

@@ -271,3 +271,198 @@ class StaticKVCache:
             self.quant_layers[li].restore_cpu(qsnap)
         self.seq_len = int(snap["seq_len"])
         torch.cuda.synchronize(self.device)
+
+
+class SlotKVCache:
+    """Lightweight per-request KV slot for concurrent multi-agent batching (B >= 2).
+
+    - Sliding-window layers keep only a compact ring buffer of size `min(max_seq_len, sliding_window + 64)`.
+    - Full-attention layers reference a read-only shared prefix in `StaticKVCache` (0 extra VRAM)
+      and store only the request's private suffix in dynamically growing BF16 buffers.
+    """
+
+    def __init__(
+        self,
+        num_layers: int,
+        num_kv_heads: int,
+        head_dim: int,
+        max_seq_len: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        is_ring: List[bool],
+        sliding_window: int = 0,
+        init_priv_cap: int = 512,
+    ):
+        self.num_layers = num_layers
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = head_dim
+        self.max_seq_len = max_seq_len
+        self.device = device
+        self.dtype = dtype
+        self.is_ring = list(is_ring)
+        self.sliding_window = int(sliding_window or 0)
+        self.sw_cap = (
+            min(max_seq_len, self.sliding_window + 64)
+            if self.sliding_window > 0
+            else max_seq_len
+        )
+        self.shared_static: Optional[StaticKVCache] = None
+        self.shared_len: int = 0
+        self.seq_len: int = 0
+
+        self.sw_k: List[Optional[torch.Tensor]] = []
+        self.sw_v: List[Optional[torch.Tensor]] = []
+        self.priv_k: List[Optional[torch.Tensor]] = []
+        self.priv_v: List[Optional[torch.Tensor]] = []
+        self._priv_cap = max(256, int(init_priv_cap))
+
+        for i in range(num_layers):
+            if self.is_ring[i]:
+                self.sw_k.append(torch.empty((1, num_kv_heads, self.sw_cap, head_dim), device=device, dtype=dtype))
+                self.sw_v.append(torch.empty((1, num_kv_heads, self.sw_cap, head_dim), device=device, dtype=dtype))
+                self.priv_k.append(None)
+                self.priv_v.append(None)
+            else:
+                self.sw_k.append(None)
+                self.sw_v.append(None)
+                self.priv_k.append(torch.empty((1, num_kv_heads, self._priv_cap, head_dim), device=device, dtype=dtype))
+                self.priv_v.append(torch.empty((1, num_kv_heads, self._priv_cap, head_dim), device=device, dtype=dtype))
+
+    @classmethod
+    def fork_from_static(
+        cls,
+        static_kv: StaticKVCache,
+        shared_len: int,
+        init_priv_cap: int = 512,
+    ) -> "SlotKVCache":
+        """Fork a lightweight slot sharing `[0, shared_len)` full-layer KV with `static_kv`."""
+        num_layers = len(static_kv.is_ring)
+        # Infer num_kv_heads and head_dim from any BF16 or quantized layer
+        num_kv_heads = 0
+        head_dim = 0
+        for i in range(num_layers):
+            if static_kv.k[i] is not None:
+                num_kv_heads = static_kv.k[i].shape[1]
+                head_dim = static_kv.k[i].shape[3]
+                break
+            if i in static_kv.quant_layers:
+                ql = static_kv.quant_layers[i]
+                num_kv_heads = ql.H
+                head_dim = ql.D
+                break
+        slot = cls(
+            num_layers=num_layers,
+            num_kv_heads=num_kv_heads,
+            head_dim=head_dim,
+            max_seq_len=static_kv.max_seq_len,
+            device=static_kv.device,
+            dtype=static_kv.dtype,
+            is_ring=static_kv.is_ring,
+            sliding_window=static_kv.sliding_window,
+            init_priv_cap=init_priv_cap,
+        )
+        shared_len = max(0, min(int(shared_len), int(static_kv.seq_len)))
+        slot.shared_static = static_kv if shared_len > 0 else None
+        slot.shared_len = shared_len
+        slot.seq_len = shared_len
+
+        if shared_len > 0:
+            sw_win = slot.sliding_window if slot.sliding_window > 0 else shared_len
+            start = max(0, shared_len - sw_win)
+            n_copy = shared_len - start
+            dev = static_kv.device
+            pos = torch.arange(start, shared_len, device=dev, dtype=torch.long)
+            dst_slots = pos % slot.sw_cap
+            for i in range(num_layers):
+                if slot.is_ring[i] and static_kv.k[i] is not None:
+                    src_cap = static_kv.cache_len[i]
+                    src_slots = pos % src_cap
+                    slot.sw_k[i].index_copy_(2, dst_slots, static_kv.k[i].index_select(2, src_slots))
+                    slot.sw_v[i].index_copy_(2, dst_slots, static_kv.v[i].index_select(2, src_slots))
+        return slot
+
+    def _ensure_priv_cap(self, need: int) -> None:
+        if need <= self._priv_cap:
+            return
+        new_cap = self._priv_cap
+        while new_cap < need:
+            new_cap = min(self.max_seq_len, new_cap * 2)
+        cur_priv = max(0, self.seq_len - self.shared_len)
+        for i in range(self.num_layers):
+            if not self.is_ring[i] and self.priv_k[i] is not None:
+                nk = torch.empty((1, self.num_kv_heads, new_cap, self.head_dim), device=self.device, dtype=self.dtype)
+                nv = torch.empty((1, self.num_kv_heads, new_cap, self.head_dim), device=self.device, dtype=self.dtype)
+                if cur_priv > 0:
+                    nk[:, :, :cur_priv, :].copy_(self.priv_k[i][:, :, :cur_priv, :])
+                    nv[:, :, :cur_priv, :].copy_(self.priv_v[i][:, :, :cur_priv, :])
+                self.priv_k[i] = nk
+                self.priv_v[i] = nv
+        self._priv_cap = new_cap
+
+    def write_layer(self, layer_idx: int, k_new: torch.Tensor, v_new: torch.Tensor, pos0: int) -> None:
+        """Write `k_new, v_new` of shape `(1, H_kv, L, D)` starting at absolute position `pos0`."""
+        L = k_new.shape[2]
+        if self.is_ring[layer_idx]:
+            cap = self.sw_cap
+            s = pos0 % cap
+            if s + L <= cap:
+                self.sw_k[layer_idx][:, :, s : s + L, :].copy_(k_new)
+                self.sw_v[layer_idx][:, :, s : s + L, :].copy_(v_new)
+            else:
+                first = cap - s
+                self.sw_k[layer_idx][:, :, s:, :].copy_(k_new[:, :, :first, :])
+                self.sw_v[layer_idx][:, :, s:, :].copy_(v_new[:, :, :first, :])
+                self.sw_k[layer_idx][:, :, : L - first, :].copy_(k_new[:, :, first:, :])
+                self.sw_v[layer_idx][:, :, : L - first, :].copy_(v_new[:, :, first:, :])
+        else:
+            p0 = pos0 - self.shared_len
+            if p0 < 0:
+                raise RuntimeError(f"SlotKVCache write at pos0={pos0} before shared_len={self.shared_len}")
+            self._ensure_priv_cap(p0 + L)
+            self.priv_k[layer_idx][:, :, p0 : p0 + L, :].copy_(k_new)
+            self.priv_v[layer_idx][:, :, p0 : p0 + L, :].copy_(v_new)
+
+    def read_sliding_kv(self, layer_idx: int, pos1: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Return contiguous `(k, v)` for `[max(0, pos1 - sliding_window), pos1)`."""
+        start = max(0, pos1 - self.sliding_window) if self.sliding_window > 0 else 0
+        cap = self.sw_cap
+        s = start % cap
+        e = pos1 % cap
+        n = pos1 - start
+        if n == 0:
+            return self.sw_k[layer_idx][:, :, :0, :], self.sw_v[layer_idx][:, :, :0, :]
+        if s + n <= cap:
+            return self.sw_k[layer_idx][:, :, s : s + n, :], self.sw_v[layer_idx][:, :, s : s + n, :]
+        k_out = torch.cat([self.sw_k[layer_idx][:, :, s:, :], self.sw_k[layer_idx][:, :, :e, :]], dim=2)
+        v_out = torch.cat([self.sw_v[layer_idx][:, :, s:, :], self.sw_v[layer_idx][:, :, :e, :]], dim=2)
+        return k_out, v_out
+
+    def read_full_kv(
+        self,
+        layer_idx: int,
+        pos1: int,
+        shared_prefix_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Return `(k, v)` covering `[0, pos1)` for a full-attention layer."""
+        priv_len = max(0, pos1 - self.shared_len)
+        pk = self.priv_k[layer_idx][:, :, :priv_len, :]
+        pv = self.priv_v[layer_idx][:, :, :priv_len, :]
+        if self.shared_len <= 0 or self.shared_static is None:
+            return pk, pv
+        if shared_prefix_cache is not None and layer_idx in shared_prefix_cache:
+            sk, sv = shared_prefix_cache[layer_idx]
+        elif self.shared_static.is_quant[layer_idx]:
+            sk, sv = self.shared_static.decode_full_layer(layer_idx, self.shared_len)
+        else:
+            sk = self.shared_static.k[layer_idx][:, :, : self.shared_len, :]
+            sv = self.shared_static.v[layer_idx][:, :, : self.shared_len, :]
+        if priv_len == 0:
+            return sk, sv
+        return torch.cat([sk, pk], dim=2), torch.cat([sv, pv], dim=2)
+
+    def release(self) -> None:
+        self.sw_k.clear()
+        self.sw_v.clear()
+        self.priv_k.clear()
+        self.priv_v.clear()
+        self.shared_static = None

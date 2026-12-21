@@ -7,10 +7,11 @@ export const esc = (s: unknown): string =>
 
 let _popSeq = 0;
 
-/** Native HTML Popover API (interest/click-accessible, top-layer, zero z-index hacks). */
+/** Native HTML Popover API with tactical HUD badge and CSS anchor positioning. */
 export function info(text: string): string {
   const id = `pop-${++_popSeq}`;
-  return `<span class="info-wrap"><button class="info-btn" type="button" popovertarget="${id}" aria-label="Info">i</button><span id="${id}" popover="auto" class="info-tip">${esc(text)}</span></span>`;
+  const anchor = `--info-${_popSeq}`;
+  return `<span class="info-wrap"><button class="info-btn" type="button" style="anchor-name:${anchor};" popovertarget="${id}" aria-label="Info"><svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true"><rect x="4.85" y="1.75" width="1.3" height="1.3" fill="currentColor"></rect><rect x="4.85" y="4.5" width="1.3" height="4.75" fill="currentColor"></rect></svg></button><span id="${id}" popover="auto" class="info-tip" style="position-anchor:${anchor};"><span class="info-tip-body">${esc(text)}</span></span></span>`;
 }
 
 export function fmtTime(ts: number): string {

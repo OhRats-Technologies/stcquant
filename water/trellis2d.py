@@ -29,6 +29,7 @@ RATE_SPECS = {
     2.0: {"n_states": 16, "n_branches": 16, "bits_per_step": 4, "u32_per_lane": 4, "mse": 0.08551},
     2.5: {"n_states": 32, "n_branches": 32, "bits_per_step": 5, "u32_per_lane": 5, "mse": 0.04394},
     3.0: {"n_states": 16, "n_branches": 64, "bits_per_step": 6, "u32_per_lane": 6, "mse": 0.02424},
+    3.5: {"n_states": 8, "n_branches": 128, "bits_per_step": 7, "u32_per_lane": 7, "mse": 0.01378},
     4.0: {"n_states": 4, "n_branches": 256, "bits_per_step": 8, "u32_per_lane": 8, "mse": 0.00760},
 }
 
@@ -501,12 +502,13 @@ def _get_cuda_fns():
         "trellis2d_r2_n8", "trellis2d_r2_n16", "trellis2d_r2_bf16_n8", "trellis2d_r2_bf16_n16",
         "trellis2d_r25_n8", "trellis2d_r25_n16", "trellis2d_r25_bf16_n8", "trellis2d_r25_bf16_n16",
         "trellis2d_r3_n8", "trellis2d_r3_n16", "trellis2d_r3_bf16_n8", "trellis2d_r3_bf16_n16",
+        "trellis2d_r35_n8", "trellis2d_r35_n16", "trellis2d_r35_bf16_n8", "trellis2d_r35_bf16_n16",
         "trellis2d_r4_n8", "trellis2d_r4_n16", "trellis2d_r4_bf16_n8", "trellis2d_r4_bf16_n16",
-        "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16", "rht_post_gemm_mode2_bf16", "row_scale_to_bf16",
-        "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r4_fp16",
+        "rht_pre_gemm_bf16", "silu_mul_rht_bf16", "rht_post_gemm_mode3_bf16", "row_scale_to_bf16",
+        "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r35_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
         "rht_pre_fast_512", "rht_pre_fast_4096", "silu_mul_rht_fast_512", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
-        "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r4_i8",
+        "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r35_i8", "trellis2d_dequant_r4_i8",
         "fp16_to_i8_row_quant", "i32_dequant_to_bf16", "i32_dequant_silu_mul_bf16",
         "grouped_dynamic_conv_bf16", "qkv_norm2_rope_kv_bf16",
     ):
@@ -696,6 +698,20 @@ def _pack_branches_to_u32(branches: torch.Tensor, rate: float) -> torch.Tensor:
         w4 = (ch[..., 5] >> 8) | ((ch[..., 6] & 0xFFFF) << 16)
         w5 = (ch[..., 6] >> 16) | (ch[..., 7] << 8)
         words = torch.stack([w0, w1, w2, w3, w4, w5], dim=-2)  # (n_m32, n_k128, 2, 6, 32)
+        return words.to(torch.uint32).contiguous()
+    elif rate == 3.5:
+        # 32 x 7-bit = 8 x 28-bit chunks -> 7 uint32_t per lane, layout (n_m32, n_k128, 2, 7, 32)
+        b4 = b.reshape(*b.shape[:-1], 8, 4)
+        shifts = torch.arange(0, 28, 7, device=b.device, dtype=torch.int64)
+        ch = (b4 << shifts).sum(dim=-1)  # (..., 8) each 28-bit
+        w0 = ch[..., 0] | ((ch[..., 1] & 0xF) << 28)
+        w1 = (ch[..., 1] >> 4) | ((ch[..., 2] & 0xFF) << 24)
+        w2 = (ch[..., 2] >> 8) | ((ch[..., 3] & 0xFFF) << 20)
+        w3 = (ch[..., 3] >> 12) | ((ch[..., 4] & 0xFFFF) << 16)
+        w4 = (ch[..., 4] >> 16) | ((ch[..., 5] & 0xFFFFF) << 12)
+        w5 = (ch[..., 5] >> 20) | ((ch[..., 6] & 0xFFFFFF) << 8)
+        w6 = (ch[..., 6] >> 24) | (ch[..., 7] << 4)
+        words = torch.stack([w0, w1, w2, w3, w4, w5, w6], dim=-2)  # (n_m32, n_k128, 2, 7, 32)
         return words.to(torch.uint32).contiguous()
     elif rate == 4.0:
         # 32 x 8-bit = 8 uint32_t per lane = 2 halves x 4 uint32_t (uint4) per lane
@@ -963,7 +979,7 @@ class Trellis2DLinear(nn.Module):
         self.blocks = n_m_blks * ks
 
         fns = _get_cuda_fns()
-        key_r = {2.0: "r2", 2.5: "r25", 3.0: "r3", 4.0: "r4"}[self.rate]
+        key_r = {2.0: "r2", 2.5: "r25", 3.0: "r3", 3.5: "r35", 4.0: "r4"}[self.rate]
         if self.mode == 4:
             self._fn8 = fns[f"trellis2d_{key_r}_bf16_n8"]
             self._fn16 = fns[f"trellis2d_{key_r}_bf16_n16"]
@@ -971,7 +987,7 @@ class Trellis2DLinear(nn.Module):
         else:
             self._fn8 = fns[f"trellis2d_{key_r}_n8"]
             self._fn16 = fns[f"trellis2d_{key_r}_n16"]
-            self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"] if self.mode == 3 else fns["rht_post_gemm_mode2_bf16"]
+            self._fn_post_mod = fns["rht_post_gemm_mode3_bf16"]
         self._fn_pre = fns["rht_pre_gemm_bf16"]
         self._fn_deq = fns[f"trellis2d_dequant_{key_r}_fp16"]
         self._fn_deq_i8 = fns[f"trellis2d_dequant_{key_r}_i8"]
@@ -1461,7 +1477,7 @@ def allocate_trellis2d_rates(
     for i, name in enumerate(names):
         g = float(gains.get(name, 1.0))
         eff_w = float(w_sens[i]) * float(mean_sq[i]) / max(g, 1e-12)
-        for r_from, r_to in ((2.0, 2.5), (2.5, 3.0), (3.0, 4.0)):
+        for r_from, r_to in ((2.0, 2.5), (2.5, 3.0), (3.0, 3.5), (3.5, 4.0)):
             dd = RATE_SPECS[r_from]["mse"] - RATE_SPECS[r_to]["mse"]
             d_bits = r_to - r_from
             add_bytes = int(round(numels[i] * d_bits / 8.0))

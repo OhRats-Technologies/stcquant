@@ -93,25 +93,191 @@ def get_hardware_snapshot(output_dir: str | None = None) -> HardwareSnapshot:
     )
 
 
+from water.kv_math import (
+    HEADROOM_GB,
+    RUNTIME_OVERHEAD_GB,
+    _describe_kv_plan,
+    choose_optimal_kv_plan,
+    max_context_for_budget,
+    read_model_kv_spec,
+)
+from water.size_math import (
+    SUPPORTED_DENSE_RATES,
+    SUPPORTED_MOE_RATES,
+    solve_water_allocation,
+)
+
+
+def _snap_supported_rate(rate: float, allowed: Tuple[float, ...]) -> float:
+    return min(allowed, key=lambda r: abs(r - rate))
+
+
 def estimate_quant_preflight(
     cfg: QuantJobConfig,
     source_size_gb: float,
     hw: HardwareSnapshot,
 ) -> QuantPreflight:
-    avg_bpw = 0.20 * cfg.dense_rate + 0.80 * cfg.moe_rate
-    est_output_gb = round(max(0.25, source_size_gb * (avg_bpw / 16.0) + 0.4), 2)
+    moe_rate = _snap_supported_rate(float(cfg.moe_rate), SUPPORTED_MOE_RATES)
+    use_lagrangian = cfg.target_gib is not None and float(cfg.target_gib) > 0.0
+    dense_rate = _snap_supported_rate(float(cfg.dense_rate), SUPPORTED_DENSE_RATES)
+    alloc = solve_water_allocation(
+        cfg.source_path,
+        target_gib=float(cfg.target_gib) if use_lagrangian else None,
+        dense_rate_override=None if use_lagrangian else dense_rate,
+        moe_rate=moe_rate,
+        has_col_scale=(cfg.mode == "two_sided"),
+    )
+
+    runtime_overhead_gb = RUNTIME_OVERHEAD_GB
+    headroom_gb = HEADROOM_GB
+    if alloc.get("available"):
+        est_output_gb = round(float(alloc["total_gib"]), 4)
+        gpu_weights_gb = round(float(alloc["gpu_weights_gib"]), 4)
+        min_gpu_gb = round(float(alloc["min_gpu_gib"]), 4)
+        max_gpu_gb = round(float(alloc["max_gpu_gib"]), 4)
+        avg_dense_bpw = float(alloc["avg_dense_bpw"])
+        avg_quant_bpw = float(alloc["avg_quant_bpw"])
+        avg_bpw = float(alloc["avg_bpw"])
+        min_avg_bpw = float(alloc["min_avg_bpw"])
+        max_avg_bpw = float(alloc["max_avg_bpw"])
+        rate_counts = dict(alloc["rate_counts"])
+        rate_gib = dict(alloc["rate_gib"])
+        supported_dense_rates = [float(r) for r in alloc.get("supported_dense_rates", SUPPORTED_DENSE_RATES)]
+        dense_gb = round(float(alloc["dense_gib"]), 4)
+        embed_gb = round(float(alloc["embed_gib"]), 4)
+        other_gpu_gb = round(float(alloc["other_gpu_gib"]), 4)
+        moe_gb = round(float(alloc["moe_gib"]), 4)
+        vision_gb = round(float(alloc["vision_gib"]), 4)
+        cpu_table_gb = round(float(alloc["cpu_table_gib"]), 4)
+        dense_b = int(alloc["dense_bytes"])
+        moe_b = int(alloc["moe_bytes"])
+        pass_b = int(alloc["passthrough_bytes"])
+        total_b = max(1, int(alloc["total_bytes"]))
+        dense_frac = round(dense_b / total_b, 6)
+        moe_frac = round(moe_b / total_b, 6)
+        meta_overhead_gb = round(pass_b / float(1024 ** 3), 6)
+        src_gb_out = round(float(alloc["source_gib"]), 4)
+    else:
+        est_output_gb = round(source_size_gb, 4)
+        gpu_weights_gb = est_output_gb
+        min_gpu_gb = est_output_gb
+        max_gpu_gb = est_output_gb
+        avg_dense_bpw = dense_rate
+        avg_quant_bpw = dense_rate
+        avg_bpw = dense_rate
+        min_avg_bpw = dense_rate
+        max_avg_bpw = dense_rate
+        rate_counts = {}
+        rate_gib = {}
+        supported_dense_rates = list(SUPPORTED_DENSE_RATES)
+        dense_gb = 0.0
+        embed_gb = 0.0
+        other_gpu_gb = 0.0
+        moe_gb = 0.0
+        vision_gb = 0.0
+        cpu_table_gb = 0.0
+        dense_frac = 0.0
+        moe_frac = 0.0
+        meta_overhead_gb = 0.0
+        src_gb_out = round(source_size_gb, 4)
+
+    base_runtime_vram_gb = round(gpu_weights_gb + runtime_overhead_gb, 4)
+
+    # Compute exact max fittable context (BF16 vs Water K4V2) and desired context KV against model native max
+    max_context = 0
+    kv_label = ""
+    native_max_context = 0
+    bf16_max_context = 0
+    bf16_kv_gb = 0.0
+    k4v2_max_context = 0
+    k4v2_kv_gb = 0.0
+    supports_quant_kv = False
+    desired_context = max(0, int(cfg.desired_context or 0))
+    desired_kv_gb = 0.0
+    desired_kv_mode = ""
+    desired_kv_label = ""
+    try:
+        spec = read_model_kv_spec(cfg.source_path)
+        native_max_context = int(spec["max_position_embeddings"])
+        supports_quant_kv = bool(spec.get("supports_quant_kv", False))
+        kv_budget_gb = max(0.0, hw.vram_total_gb - base_runtime_vram_gb - headroom_gb)
+        kv_budget_b = int(kv_budget_gb * (1024 ** 3))
+        if kv_budget_b > 0:
+            bf16_ctx, bf16_b = max_context_for_budget(
+                native_max_context,
+                kv_budget_b,
+                spec["num_kv_heads"],
+                spec["head_dim"],
+                spec["layer_types"],
+                spec["sliding_window"],
+                quant_bits_k=0,
+                quant_bits_v=0,
+            )
+            bf16_max_context = int(bf16_ctx)
+            bf16_kv_gb = round(bf16_b / float(1024 ** 3), 2)
+            max_context = bf16_max_context
+            _, kv_label = _describe_kv_plan(spec["model_type"], spec["layer_types"], 0, 0)
+            if supports_quant_kv:
+                q_ctx, q_b = max_context_for_budget(
+                    native_max_context,
+                    kv_budget_b,
+                    spec["num_kv_heads"],
+                    spec["head_dim"],
+                    spec["layer_types"],
+                    spec["sliding_window"],
+                    quant_bits_k=4,
+                    quant_bits_v=2,
+                )
+                k4v2_max_context = int(q_ctx)
+                k4v2_kv_gb = round(q_b / float(1024 ** 3), 2)
+                if k4v2_max_context > max_context:
+                    max_context = k4v2_max_context
+                    _, kv_label = _describe_kv_plan(spec["model_type"], spec["layer_types"], 4, 2)
+        if desired_context > 0 and native_max_context > 0:
+            desired_context = min(desired_context, native_max_context)
+            plan = choose_optimal_kv_plan(
+                model_max_positions=native_max_context,
+                kv_budget_bytes=kv_budget_b,
+                H=spec["num_kv_heads"],
+                D=spec["head_dim"],
+                layer_types=spec["layer_types"],
+                sliding_window=spec["sliding_window"],
+                model_type=spec["model_type"],
+                requested_ctx=desired_context,
+                kv_bits_k=-1,
+                kv_bits_v=-1,
+            )
+            desired_kv_gb = round(float(plan["kv_bytes"]) / float(1024 ** 3), 4)
+            desired_kv_mode = str(plan["kv_mode"])
+            desired_kv_label = str(plan["kv_label"])
+    except Exception:
+        max_context = 0
+        kv_label = ""
+        desired_kv_gb = 0.0
+
+    runtime_vram_gb = round(base_runtime_vram_gb + desired_kv_gb, 4)
+
     est_peak_ram_gb = round(min(max(6.0, source_size_gb * 0.22 + 4.5), cfg.max_ram_gb or hw.ram_total_gb), 2)
     est_peak_vram_gb = round(min(hw.vram_total_gb, 8.0 if cfg.gpu_offload else 0.0), 2)
-    # Calibrated from RTX 3090 pack_trellis2d runs (~70 GB raw BF16 -> ~22 min on 3090)
     gb_per_min = 3.2 if cfg.gpu_offload and hw.vram_total_gb >= 12.0 else 0.7
     est_duration_min = round(max(0.5, source_size_gb / gb_per_min), 1)
 
     ram_free_gb = max(0.0, hw.ram_total_gb - hw.ram_used_gb)
     warnings: list[str] = []
     severity = "ok"
+    if not alloc.get("available"):
+        warnings.append("Exact safetensors header scan unavailable for this path; output size shown is raw source size.")
+        severity = "warn"
     if est_output_gb + 2.0 > hw.disk_free_gb:
         warnings.append(f"Low disk space: need ~{est_output_gb + 2.0:.1f} GiB free, have {hw.disk_free_gb:.1f} GiB.")
         severity = "critical"
+    if runtime_vram_gb + headroom_gb > hw.vram_total_gb and hw.vram_total_gb > 0:
+        kv_note = f" + {desired_kv_gb:.2f} GiB KV" if desired_kv_gb > 0 else ""
+        warnings.append(
+            f"Runtime VRAM ({runtime_vram_gb:.2f} GiB = weights + {runtime_overhead_gb:.1f} GiB CUDA{kv_note}, plus {headroom_gb:.1f} GiB headroom) exceeds {hw.vram_total_gb:.0f} GiB GPU."
+        )
+        if severity == "ok":
+            severity = "warn"
     if est_peak_ram_gb > ram_free_gb * 0.9:
         warnings.append(f"Estimated peak RAM ({est_peak_ram_gb:.1f} GiB) exceeds 90% of free RAM ({ram_free_gb:.1f} GiB).")
         severity = "critical"
@@ -121,10 +287,6 @@ def estimate_quant_preflight(
             severity = "warn"
     if cfg.gpu_offload and hw.vram_total_gb < 10.0:
         warnings.append("GPU VRAM below 10 GiB; CPU fallback recommended.")
-        if severity == "ok":
-            severity = "warn"
-    if cfg.max_threads >= hw.cpu_cores:
-        warnings.append(f"Using all {hw.cpu_cores} CPU threads may make the desktop sluggish while packing.")
         if severity == "ok":
             severity = "warn"
 
@@ -138,4 +300,43 @@ def estimate_quant_preflight(
         disk_free_gb=round(hw.disk_free_gb, 1),
         ram_free_gb=round(ram_free_gb, 1),
         vram_total_gb=round(hw.vram_total_gb, 1),
+        source_bits=16.0,
+        dense_frac=dense_frac,
+        moe_frac=moe_frac,
+        meta_overhead_gb=meta_overhead_gb,
+        min_output_gb=min_gpu_gb,
+        source_size_gb=src_gb_out,
+        gpu_weights_gb=gpu_weights_gb,
+        runtime_vram_gb=runtime_vram_gb,
+        runtime_overhead_gb=runtime_overhead_gb,
+        headroom_gb=headroom_gb,
+        min_gpu_gb=min_gpu_gb,
+        max_gpu_gb=max_gpu_gb,
+        avg_dense_bpw=avg_dense_bpw,
+        avg_quant_bpw=avg_quant_bpw,
+        avg_bpw=avg_bpw,
+        min_avg_bpw=min_avg_bpw,
+        max_avg_bpw=max_avg_bpw,
+        rate_counts=rate_counts,
+        rate_gib=rate_gib,
+        supported_dense_rates=supported_dense_rates,
+        moe_rate_used=moe_rate,
+        dense_gb=dense_gb,
+        embed_gb=embed_gb,
+        other_gpu_gb=other_gpu_gb,
+        moe_gb=moe_gb,
+        vision_gb=vision_gb,
+        cpu_table_gb=cpu_table_gb,
+        max_context=max_context,
+        kv_label=kv_label,
+        native_max_context=native_max_context,
+        bf16_max_context=bf16_max_context,
+        bf16_kv_gb=bf16_kv_gb,
+        k4v2_max_context=k4v2_max_context,
+        k4v2_kv_gb=k4v2_kv_gb,
+        supports_quant_kv=supports_quant_kv,
+        desired_context=desired_context,
+        desired_kv_gb=desired_kv_gb,
+        desired_kv_mode=desired_kv_mode,
+        desired_kv_label=desired_kv_label,
     )

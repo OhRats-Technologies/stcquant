@@ -52,11 +52,13 @@ class QuantJobConfig:
     output_name: str
     dense_rate: float
     moe_rate: float
-    mode: int
+    mode: Literal['one_sided', 'two_sided']
     max_threads: int
     max_ram_gb: float
     gpu_offload: bool
     resume: Optional[bool] = None
+    target_gib: Optional[float] = None
+    desired_context: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -72,6 +74,45 @@ class QuantPreflight:
     disk_free_gb: float
     ram_free_gb: float
     vram_total_gb: float
+    source_bits: Optional[float] = None
+    dense_frac: Optional[float] = None
+    moe_frac: Optional[float] = None
+    meta_overhead_gb: Optional[float] = None
+    min_output_gb: Optional[float] = None
+    source_size_gb: Optional[float] = None
+    gpu_weights_gb: Optional[float] = None
+    runtime_vram_gb: Optional[float] = None
+    runtime_overhead_gb: Optional[float] = None
+    headroom_gb: Optional[float] = None
+    min_gpu_gb: Optional[float] = None
+    max_gpu_gb: Optional[float] = None
+    avg_dense_bpw: Optional[float] = None
+    avg_quant_bpw: Optional[float] = None
+    avg_bpw: Optional[float] = None
+    min_avg_bpw: Optional[float] = None
+    max_avg_bpw: Optional[float] = None
+    rate_counts: Optional[object] = None
+    rate_gib: Optional[object] = None
+    supported_dense_rates: Optional[list[float]] = None
+    moe_rate_used: Optional[float] = None
+    dense_gb: Optional[float] = None
+    embed_gb: Optional[float] = None
+    other_gpu_gb: Optional[float] = None
+    moe_gb: Optional[float] = None
+    vision_gb: Optional[float] = None
+    cpu_table_gb: Optional[float] = None
+    max_context: Optional[int] = None
+    kv_label: Optional[str] = None
+    native_max_context: Optional[int] = None
+    bf16_max_context: Optional[int] = None
+    bf16_kv_gb: Optional[float] = None
+    k4v2_max_context: Optional[int] = None
+    k4v2_kv_gb: Optional[float] = None
+    supports_quant_kv: Optional[bool] = None
+    desired_context: Optional[int] = None
+    desired_kv_gb: Optional[float] = None
+    desired_kv_mode: Optional[str] = None
+    desired_kv_label: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -163,6 +204,9 @@ class EngineLease:
     job_id: Optional[str] = None
     vram_gb: Optional[float] = None
     serve_port: Optional[int] = None
+    max_seq_len: Optional[int] = None
+    kv_mode: Optional[str] = None
+    kv_label: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

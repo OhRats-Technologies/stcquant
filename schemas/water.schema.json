@@ -4,178 +4,714 @@
   "definitions": {
     "HardwareSnapshot": {
       "type": "object",
-      "required": ["ts", "gpu_name", "vram_used_gb", "vram_total_gb", "gpu_util_pct", "gpu_temp_c", "ram_used_gb", "ram_total_gb", "swap_used_gb", "swap_total_gb", "cpu_cores", "cpu_used_pct", "disk_free_gb"],
+      "required": [
+        "ts",
+        "gpu_name",
+        "vram_used_gb",
+        "vram_total_gb",
+        "gpu_util_pct",
+        "gpu_temp_c",
+        "ram_used_gb",
+        "ram_total_gb",
+        "swap_used_gb",
+        "swap_total_gb",
+        "cpu_cores",
+        "cpu_used_pct",
+        "disk_free_gb"
+      ],
       "properties": {
-        "ts": { "type": "number" },
-        "gpu_name": { "type": "string" },
-        "vram_used_gb": { "type": "number" },
-        "vram_total_gb": { "type": "number" },
-        "gpu_util_pct": { "type": "number" },
-        "gpu_temp_c": { "type": "number" },
-        "ram_used_gb": { "type": "number" },
-        "ram_total_gb": { "type": "number" },
-        "swap_used_gb": { "type": "number" },
-        "swap_total_gb": { "type": "number" },
-        "cpu_cores": { "type": "integer" },
-        "cpu_used_pct": { "type": "number" },
-        "disk_free_gb": { "type": "number" }
+        "ts": {
+          "type": "number"
+        },
+        "gpu_name": {
+          "type": "string"
+        },
+        "vram_used_gb": {
+          "type": "number"
+        },
+        "vram_total_gb": {
+          "type": "number"
+        },
+        "gpu_util_pct": {
+          "type": "number"
+        },
+        "gpu_temp_c": {
+          "type": "number"
+        },
+        "ram_used_gb": {
+          "type": "number"
+        },
+        "ram_total_gb": {
+          "type": "number"
+        },
+        "swap_used_gb": {
+          "type": "number"
+        },
+        "swap_total_gb": {
+          "type": "number"
+        },
+        "cpu_cores": {
+          "type": "integer"
+        },
+        "cpu_used_pct": {
+          "type": "number"
+        },
+        "disk_free_gb": {
+          "type": "number"
+        }
       }
     },
     "ModelEntry": {
       "type": "object",
-      "required": ["id", "name", "org", "path", "kind", "size_gb", "model_type", "fits_vram", "has_manifest", "mtime"],
+      "required": [
+        "id",
+        "name",
+        "org",
+        "path",
+        "kind",
+        "size_gb",
+        "model_type",
+        "fits_vram",
+        "has_manifest",
+        "mtime"
+      ],
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "org": { "type": "string" },
-        "path": { "type": "string" },
-        "kind": { "type": "string", "enum": ["water_quant", "water_drafter", "base_bf16"] },
-        "size_gb": { "type": "number" },
-        "model_type": { "type": "string" },
-        "arch": { "type": "string" },
-        "params_b": { "type": "number" },
-        "fits_vram": { "type": "string", "enum": ["fits", "tight", "exceeds", "base_only"] },
-        "has_manifest": { "type": "boolean" },
-        "has_pack_report": { "type": "boolean" },
-        "rate_summary": { "type": "string" },
-        "compatible_drafter": { "type": "string" },
-        "mtime": { "type": "number" },
-        "n_shards": { "type": "integer" },
-        "is_partial": { "type": "boolean" }
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "org": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "water_quant",
+            "water_drafter",
+            "base_bf16"
+          ]
+        },
+        "size_gb": {
+          "type": "number"
+        },
+        "model_type": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "params_b": {
+          "type": "number"
+        },
+        "fits_vram": {
+          "type": "string",
+          "enum": [
+            "fits",
+            "tight",
+            "exceeds",
+            "base_only"
+          ]
+        },
+        "has_manifest": {
+          "type": "boolean"
+        },
+        "has_pack_report": {
+          "type": "boolean"
+        },
+        "rate_summary": {
+          "type": "string"
+        },
+        "compatible_drafter": {
+          "type": "string"
+        },
+        "mtime": {
+          "type": "number"
+        },
+        "n_shards": {
+          "type": "integer"
+        },
+        "is_partial": {
+          "type": "boolean"
+        }
       }
     },
     "QuantJobConfig": {
       "type": "object",
-      "required": ["source_path", "output_name", "dense_rate", "moe_rate", "mode", "max_threads", "max_ram_gb", "gpu_offload"],
+      "required": [
+        "source_path",
+        "output_name",
+        "dense_rate",
+        "moe_rate",
+        "mode",
+        "max_threads",
+        "max_ram_gb",
+        "gpu_offload"
+      ],
       "properties": {
-        "source_path": { "type": "string" },
-        "output_name": { "type": "string" },
-        "dense_rate": { "type": "number" },
-        "moe_rate": { "type": "number" },
-        "mode": { "type": "integer" },
-        "max_threads": { "type": "integer" },
-        "max_ram_gb": { "type": "number" },
-        "gpu_offload": { "type": "boolean" },
-        "resume": { "type": "boolean" }
+        "source_path": {
+          "type": "string"
+        },
+        "output_name": {
+          "type": "string"
+        },
+        "dense_rate": {
+          "type": "number"
+        },
+        "moe_rate": {
+          "type": "number"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["one_sided", "two_sided"]
+        },
+        "max_threads": {
+          "type": "integer"
+        },
+        "max_ram_gb": {
+          "type": "number"
+        },
+        "gpu_offload": {
+          "type": "boolean"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "target_gib": {
+          "type": "number"
+        },
+        "desired_context": {
+          "type": "integer"
+        }
       }
     },
     "QuantPreflight": {
       "type": "object",
-      "required": ["est_output_gb", "est_peak_ram_gb", "est_peak_vram_gb", "est_duration_min", "severity", "warnings", "disk_free_gb", "ram_free_gb", "vram_total_gb"],
+      "required": [
+        "est_output_gb",
+        "est_peak_ram_gb",
+        "est_peak_vram_gb",
+        "est_duration_min",
+        "severity",
+        "warnings",
+        "disk_free_gb",
+        "ram_free_gb",
+        "vram_total_gb"
+      ],
       "properties": {
-        "est_output_gb": { "type": "number" },
-        "est_peak_ram_gb": { "type": "number" },
-        "est_peak_vram_gb": { "type": "number" },
-        "est_duration_min": { "type": "number" },
-        "severity": { "type": "string", "enum": ["ok", "warn", "critical"] },
-        "warnings": { "type": "array", "items": { "type": "string" } },
-        "disk_free_gb": { "type": "number" },
-        "ram_free_gb": { "type": "number" },
-        "vram_total_gb": { "type": "number" }
+        "est_output_gb": {
+          "type": "number"
+        },
+        "est_peak_ram_gb": {
+          "type": "number"
+        },
+        "est_peak_vram_gb": {
+          "type": "number"
+        },
+        "est_duration_min": {
+          "type": "number"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warn",
+            "critical"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disk_free_gb": {
+          "type": "number"
+        },
+        "ram_free_gb": {
+          "type": "number"
+        },
+        "vram_total_gb": {
+          "type": "number"
+        },
+        "source_bits": {
+          "type": "number"
+        },
+        "dense_frac": {
+          "type": "number"
+        },
+        "moe_frac": {
+          "type": "number"
+        },
+        "meta_overhead_gb": {
+          "type": "number"
+        },
+        "min_output_gb": {
+          "type": "number"
+        },
+        "source_size_gb": {
+          "type": "number"
+        },
+        "gpu_weights_gb": {
+          "type": "number"
+        },
+        "runtime_vram_gb": {
+          "type": "number"
+        },
+        "runtime_overhead_gb": {
+          "type": "number"
+        },
+        "headroom_gb": {
+          "type": "number"
+        },
+        "min_gpu_gb": {
+          "type": "number"
+        },
+        "max_gpu_gb": {
+          "type": "number"
+        },
+        "avg_dense_bpw": {
+          "type": "number"
+        },
+        "avg_quant_bpw": {
+          "type": "number"
+        },
+        "avg_bpw": {
+          "type": "number"
+        },
+        "min_avg_bpw": {
+          "type": "number"
+        },
+        "max_avg_bpw": {
+          "type": "number"
+        },
+        "rate_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "rate_gib": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "supported_dense_rates": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "moe_rate_used": {
+          "type": "number"
+        },
+        "dense_gb": {
+          "type": "number"
+        },
+        "embed_gb": {
+          "type": "number"
+        },
+        "other_gpu_gb": {
+          "type": "number"
+        },
+        "moe_gb": {
+          "type": "number"
+        },
+        "vision_gb": {
+          "type": "number"
+        },
+        "cpu_table_gb": {
+          "type": "number"
+        },
+        "max_context": {
+          "type": "integer"
+        },
+        "kv_label": {
+          "type": "string"
+        },
+        "native_max_context": {
+          "type": "integer"
+        },
+        "bf16_max_context": {
+          "type": "integer"
+        },
+        "bf16_kv_gb": {
+          "type": "number"
+        },
+        "k4v2_max_context": {
+          "type": "integer"
+        },
+        "k4v2_kv_gb": {
+          "type": "number"
+        },
+        "supports_quant_kv": {
+          "type": "boolean"
+        },
+        "desired_context": {
+          "type": "integer"
+        },
+        "desired_kv_gb": {
+          "type": "number"
+        },
+        "desired_kv_mode": {
+          "type": "string"
+        },
+        "desired_kv_label": {
+          "type": "string"
+        }
       }
     },
     "JobRecord": {
       "type": "object",
-      "required": ["id", "kind", "status", "title", "progress", "eta_s", "created_at", "updated_at", "message"],
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "title",
+        "progress",
+        "eta_s",
+        "created_at",
+        "updated_at",
+        "message"
+      ],
       "properties": {
-        "id": { "type": "string" },
-        "kind": { "type": "string", "enum": ["quantize", "serve", "eval", "download"] },
-        "status": { "type": "string", "enum": ["queued", "running", "paused", "completed", "failed", "cancelled"] },
-        "title": { "type": "string" },
-        "progress": { "type": "number" },
-        "eta_s": { "type": "number" },
-        "created_at": { "type": "number" },
-        "updated_at": { "type": "number" },
-        "message": { "type": "string" },
-        "output_path": { "type": "string" },
-        "checkpointable": { "type": "boolean" },
-        "completed_shards": { "type": "integer" },
-        "total_shards": { "type": "integer" }
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "quantize",
+            "serve",
+            "eval",
+            "download"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "paused",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "progress": {
+          "type": "number"
+        },
+        "eta_s": {
+          "type": "number"
+        },
+        "created_at": {
+          "type": "number"
+        },
+        "updated_at": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "checkpointable": {
+          "type": "boolean"
+        },
+        "completed_shards": {
+          "type": "integer"
+        },
+        "total_shards": {
+          "type": "integer"
+        }
       }
     },
     "EvalRun": {
       "type": "object",
-      "required": ["id", "mode", "model_id", "model_name", "status", "created_at", "updated_at", "message"],
+      "required": [
+        "id",
+        "mode",
+        "model_id",
+        "model_name",
+        "status",
+        "created_at",
+        "updated_at",
+        "message"
+      ],
       "properties": {
-        "id": { "type": "string" },
-        "mode": { "type": "string", "enum": ["probe", "kl", "diff"] },
-        "model_id": { "type": "string" },
-        "model_name": { "type": "string" },
-        "drafter_name": { "type": "string" },
-        "compare_model_name": { "type": "string" },
-        "status": { "type": "string", "enum": ["running", "completed", "failed", "cancelled"] },
-        "created_at": { "type": "number" },
-        "updated_at": { "type": "number" },
-        "message": { "type": "string" },
-        "prompt": { "type": "string" },
-        "max_new_tokens": { "type": "integer" },
-        "prefill_ms": { "type": "number" },
-        "tok_s": { "type": "number" },
-        "tau": { "type": "number" },
-        "step_ms": { "type": "number" },
-        "vram_gb": { "type": "number" },
-        "kl": { "type": "number" },
-        "ppl": { "type": "number" },
-        "top1": { "type": "number" },
-        "diff_first_idx": { "type": "integer" },
-        "diff_agree_pct": { "type": "number" },
-        "output_text": { "type": "string" },
-        "compare_text": { "type": "string" },
-        "survival": { "type": "array", "items": { "type": "number" } }
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "probe",
+            "kl",
+            "diff"
+          ]
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "model_name": {
+          "type": "string"
+        },
+        "drafter_name": {
+          "type": "string"
+        },
+        "compare_model_name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "created_at": {
+          "type": "number"
+        },
+        "updated_at": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "max_new_tokens": {
+          "type": "integer"
+        },
+        "prefill_ms": {
+          "type": "number"
+        },
+        "tok_s": {
+          "type": "number"
+        },
+        "tau": {
+          "type": "number"
+        },
+        "step_ms": {
+          "type": "number"
+        },
+        "vram_gb": {
+          "type": "number"
+        },
+        "kl": {
+          "type": "number"
+        },
+        "ppl": {
+          "type": "number"
+        },
+        "top1": {
+          "type": "number"
+        },
+        "diff_first_idx": {
+          "type": "integer"
+        },
+        "diff_agree_pct": {
+          "type": "number"
+        },
+        "output_text": {
+          "type": "string"
+        },
+        "compare_text": {
+          "type": "string"
+        },
+        "survival": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
       }
     },
     "LogEntry": {
       "type": "object",
-      "required": ["seq", "ts", "level", "source", "message"],
+      "required": [
+        "seq",
+        "ts",
+        "level",
+        "source",
+        "message"
+      ],
       "properties": {
-        "seq": { "type": "integer" },
-        "ts": { "type": "number" },
-        "level": { "type": "string", "enum": ["info", "warn", "error", "debug"] },
-        "source": { "type": "string" },
-        "message": { "type": "string" },
-        "job_id": { "type": "string" }
+        "seq": {
+          "type": "integer"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warn",
+            "error",
+            "debug"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        }
       }
     },
     "SettingsView": {
       "type": "object",
-      "required": ["model_dirs", "output_dir", "include_hf_cache", "hf_cache_path", "env_path", "host", "port", "hf_token_configured", "password_configured", "api_key_configured"],
+      "required": [
+        "model_dirs",
+        "output_dir",
+        "include_hf_cache",
+        "hf_cache_path",
+        "env_path",
+        "host",
+        "port",
+        "hf_token_configured",
+        "password_configured",
+        "api_key_configured"
+      ],
       "properties": {
-        "model_dirs": { "type": "array", "items": { "type": "string" } },
-        "output_dir": { "type": "string" },
-        "include_hf_cache": { "type": "boolean" },
-        "hf_cache_path": { "type": "string" },
-        "env_path": { "type": "string" },
-        "host": { "type": "string" },
-        "port": { "type": "integer" },
-        "hf_token_configured": { "type": "boolean" },
-        "password_configured": { "type": "boolean" },
-        "api_key_configured": { "type": "boolean" }
+        "model_dirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "output_dir": {
+          "type": "string"
+        },
+        "include_hf_cache": {
+          "type": "boolean"
+        },
+        "hf_cache_path": {
+          "type": "string"
+        },
+        "env_path": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "hf_token_configured": {
+          "type": "boolean"
+        },
+        "password_configured": {
+          "type": "boolean"
+        },
+        "api_key_configured": {
+          "type": "boolean"
+        }
       }
     },
     "EngineLease": {
       "type": "object",
-      "required": ["state", "label"],
+      "required": [
+        "state",
+        "label"
+      ],
       "properties": {
-        "state": { "type": "string", "enum": ["idle", "serving", "quantizing", "evaluating"] },
-        "label": { "type": "string" },
-        "model_id": { "type": "string" },
-        "drafter_id": { "type": "string" },
-        "job_id": { "type": "string" },
-        "vram_gb": { "type": "number" },
-        "serve_port": { "type": "integer" }
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "serving",
+            "quantizing",
+            "evaluating"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "drafter_id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "vram_gb": {
+          "type": "number"
+        },
+        "serve_port": {
+          "type": "integer"
+        },
+        "max_seq_len": {
+          "type": "integer"
+        },
+        "kv_mode": {
+          "type": "string"
+        },
+        "kv_label": {
+          "type": "string"
+        }
       }
     },
     "AppSnapshot": {
       "type": "object",
-      "required": ["seq", "lease", "hardware", "models", "jobs", "eval_runs", "settings"],
+      "required": [
+        "seq",
+        "lease",
+        "hardware",
+        "models",
+        "jobs",
+        "eval_runs",
+        "settings"
+      ],
       "properties": {
-        "seq": { "type": "integer" },
-        "lease": { "$ref": "#/definitions/EngineLease" },
-        "hardware": { "$ref": "#/definitions/HardwareSnapshot" },
-        "models": { "type": "array", "items": { "$ref": "#/definitions/ModelEntry" } },
-        "jobs": { "type": "array", "items": { "$ref": "#/definitions/JobRecord" } },
-        "eval_runs": { "type": "array", "items": { "$ref": "#/definitions/EvalRun" } },
-        "settings": { "$ref": "#/definitions/SettingsView" }
+        "seq": {
+          "type": "integer"
+        },
+        "lease": {
+          "$ref": "#/definitions/EngineLease"
+        },
+        "hardware": {
+          "$ref": "#/definitions/HardwareSnapshot"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelEntry"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/JobRecord"
+          }
+        },
+        "eval_runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvalRun"
+          }
+        },
+        "settings": {
+          "$ref": "#/definitions/SettingsView"
+        }
       }
     }
   }

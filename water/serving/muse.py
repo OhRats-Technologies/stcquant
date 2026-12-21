@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 from water.dflash2 import TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
 from water.serving.flash_decode import flash_decode_bf16, flash_decode_k4v2
-from water.serving.kv_cache import StaticKVCache
+from water.serving.kv_cache import SlotKVCache, StaticKVCache
 from water.trellis2d import (
     Trellis2DLinear,
     fused_qkv_norm_rope_kv_bf16,
@@ -755,3 +755,215 @@ class MuseTextCausalLM(nn.Module):
                 ql.pending_v = self._g_quant_v[li]
         self._verify_graph_obj.replay()
         return [int(x) for x in self._verify_preds_out.tolist()], self._verify_cat_out
+
+
+    @torch.no_grad()
+    def forward_slot_prefill(
+        self,
+        input_ids: torch.Tensor,
+        slot: SlotKVCache,
+        shared_prefix_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+    ) -> torch.Tensor:
+        """Prefill a private suffix `(1, L)` directly into a `SlotKVCache` using W8A8 INT8 GEMMs."""
+        lm = self.model.language_model
+        B, L = input_ids.shape
+        assert B == 1
+        pos0 = slot.seq_len
+        pos1 = pos0 + L
+        dev = input_ids.device
+
+        h = lm.embed_tokens(input_ids)
+        pos_ids = torch.arange(pos0, pos1, device=dev, dtype=torch.long).unsqueeze(0)
+        cos, sin = lm.rotary_emb(h, pos_ids)
+        cos = cos.unsqueeze(1)
+        sin = sin.unsqueeze(1)
+
+        rep = self.num_heads // self.num_kv_heads
+        for i, layer in enumerate(lm.layers):
+            residual = h
+            hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
+            attn = layer.self_attn
+            qkvg = attn.qkvg_proj(hn)
+            qk_w = getattr(attn.qk_norm, "weight", None)
+            qk_eps = float(getattr(attn.qk_norm, "variance_epsilon", getattr(attn.qk_norm, "eps", 1e-6)))
+            k_tmp = torch.empty((1, self.num_kv_heads, L, self.head_dim), device=dev, dtype=slot.dtype)
+            v_tmp = torch.empty((1, self.num_kv_heads, L, self.head_dim), device=dev, dtype=slot.dtype)
+            q = fused_qkv_norm_rope_kv_bf16(
+                qkvg, qk_w, cos, sin, k_tmp, v_tmp,
+                self.num_heads, self.num_kv_heads,
+                bool(self.layer_rope_theta[i]), float(attn.qk_scale_factor),
+                eps=qk_eps, pos0=0,
+            )
+            gate_val = qkvg[:, :, -attn.qkvg_splits[-1] :]
+            slot.write_layer(i, k_tmp, v_tmp, pos0)
+
+            if slot.is_ring[i]:
+                k_all, v_all = slot.read_sliding_kv(i, pos1)
+                kv_len = k_all.shape[2]
+                if kv_len == L:
+                    heads_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, is_causal=(L > 1), scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                else:
+                    q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
+                    k_start = pos1 - kv_len
+                    k_pos = torch.arange(k_start, pos1, device=dev, dtype=torch.long)[None, :]
+                    mask = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
+                    heads_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, attn_mask=mask, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+            else:
+                k_all, v_all = slot.read_full_kv(i, pos1, shared_prefix_cache=shared_prefix_cache)
+                kv_len = k_all.shape[2]
+                if kv_len == L:
+                    heads_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, is_causal=(L > 1), scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                else:
+                    q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
+                    k_pos = torch.arange(0, pos1, device=dev, dtype=torch.long)[None, :]
+                    mask = k_pos <= q_pos
+                    heads_out = F.scaled_dot_product_attention(
+                        q, k_all, v_all, attn_mask=mask, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+
+            attn_out = heads_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
+            attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
+            h = fused_rmsnorm_bf16(
+                attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps,
+                residual=residual,
+            )
+            qkvg = q = k_tmp = v_tmp = k_all = v_all = heads_out = attn_out = gate_val = residual = hn = None
+
+            residual = h
+            hn = fused_rmsnorm_bf16(h, layer.pre_feedforward_layernorm._fused_w, layer.pre_feedforward_layernorm._fused_eps)
+            if hasattr(layer.mlp, "gu_proj"):
+                if L >= 32 and getattr(layer.mlp.gu_proj, "_can_int8_prefill", False):
+                    gu_act = layer.mlp.gu_proj(hn, return_silu_mul_prefill=True)
+                    mlp_out = layer.mlp.down_proj(gu_act)
+                    gu_act = None
+                else:
+                    gu = layer.mlp.gu_proj(hn, return_fp16_prefill=(L >= 32))
+                    mlp_out = (
+                        layer.mlp.down_proj.forward_silu_mul_fused(gu)
+                        if hasattr(layer.mlp.down_proj, "forward_silu_mul_fused")
+                        else layer.mlp.down_proj(fused_silu_mul_bf16(gu))
+                    )
+                    gu = None
+            else:
+                mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+            h = fused_rmsnorm_bf16(
+                mlp_out, layer.post_feedforward_layernorm._fused_w, layer.post_feedforward_layernorm._fused_eps,
+                residual=residual,
+            )
+            hn = mlp_out = residual = None
+
+        slot.seq_len = pos1
+        last_h = fused_rmsnorm_bf16(h[:, -1:, :], lm.norm._fused_w, lm.norm._fused_eps)
+        return self.project_logits(last_h)[0, 0]
+
+    @torch.no_grad()
+    def forward_batched_decode(
+        self,
+        input_ids: torch.Tensor,
+        pos_ids: torch.Tensor,
+        slots: List[SlotKVCache],
+        slot_lens: List[int],
+        shared_prefix_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+    ) -> torch.Tensor:
+        """Amortized multi-request decode pass (`1 <= R <= 16` total rows across `B` active slots).
+
+        All 208 Trellis2D weight GEMMs run ONCE per step in `trellis2d_r*_bf16_n16` (or `n8`),
+        amortizing the 14.9 GB HBM weight read across all concurrent requests.
+        Returns logits of shape `(R, vocab_size)`.
+        """
+        lm = self.model.language_model
+        B_in, R = input_ids.shape
+        assert B_in == 1 and sum(slot_lens) == R
+        dev = input_ids.device
+
+        h = lm.embed_tokens(input_ids)
+        cos, sin = lm.rotary_emb(h, pos_ids)
+        cos = cos.unsqueeze(1)
+        sin = sin.unsqueeze(1)
+
+        rep = self.num_heads // self.num_kv_heads
+        for i, layer in enumerate(lm.layers):
+            residual = h
+            hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
+            attn = layer.self_attn
+            qkvg = attn.qkvg_proj(hn)
+            qk_w = getattr(attn.qk_norm, "weight", None)
+            qk_eps = float(getattr(attn.qk_norm, "variance_epsilon", getattr(attn.qk_norm, "eps", 1e-6)))
+            k_tmp = torch.empty((1, self.num_kv_heads, R, self.head_dim), device=dev, dtype=slots[0].dtype)
+            v_tmp = torch.empty((1, self.num_kv_heads, R, self.head_dim), device=dev, dtype=slots[0].dtype)
+            q = fused_qkv_norm_rope_kv_bf16(
+                qkvg, qk_w, cos, sin, k_tmp, v_tmp,
+                self.num_heads, self.num_kv_heads,
+                bool(self.layer_rope_theta[i]), float(attn.qk_scale_factor),
+                eps=qk_eps, pos0=0,
+            )
+            gate_val = qkvg[:, :, -attn.qkvg_splits[-1] :]
+
+            head_parts: List[torch.Tensor] = []
+            off = 0
+            for slot, r_i in zip(slots, slot_lens):
+                pos0_s = slot.seq_len
+                pos1_s = pos0_s + r_i
+                qs = q[:, :, off : off + r_i, :]
+                ks = k_tmp[:, :, off : off + r_i, :]
+                vs = v_tmp[:, :, off : off + r_i, :]
+                slot.write_layer(i, ks, vs, pos0_s)
+
+                if slot.is_ring[i]:
+                    k_all, v_all = slot.read_sliding_kv(i, pos1_s)
+                else:
+                    k_all, v_all = slot.read_full_kv(i, pos1_s, shared_prefix_cache=shared_prefix_cache)
+
+                if r_i == 1:
+                    out_s = F.scaled_dot_product_attention(
+                        qs, k_all, v_all, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                else:
+                    kv_len = k_all.shape[2]
+                    q_pos = torch.arange(pos0_s, pos1_s, device=dev, dtype=torch.long)[:, None]
+                    k_start = pos1_s - kv_len
+                    k_pos = torch.arange(k_start, pos1_s, device=dev, dtype=torch.long)[None, :]
+                    if slot.is_ring[i] and self.sliding_window > 0:
+                        mask_s = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
+                    else:
+                        mask_s = k_pos <= q_pos
+                    out_s = F.scaled_dot_product_attention(
+                        qs, k_all, v_all, attn_mask=mask_s, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
+                    )
+                head_parts.append(out_s)
+                off += r_i
+
+            heads_out = torch.cat(head_parts, dim=2) if len(head_parts) > 1 else head_parts[0]
+            attn_out = heads_out.transpose(1, 2).contiguous().view(1, R, self.num_heads * self.head_dim)
+            attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
+            h = fused_rmsnorm_bf16(
+                attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps,
+                residual=residual,
+            )
+
+            residual = h
+            hn = fused_rmsnorm_bf16(h, layer.pre_feedforward_layernorm._fused_w, layer.pre_feedforward_layernorm._fused_eps)
+            if hasattr(layer.mlp, "gu_proj"):
+                gu = layer.mlp.gu_proj(hn)
+                mlp_out = (
+                    layer.mlp.down_proj.forward_silu_mul_fused(gu)
+                    if hasattr(layer.mlp.down_proj, "forward_silu_mul_fused")
+                    else layer.mlp.down_proj(fused_silu_mul_bf16(gu))
+                )
+            else:
+                mlp_out = layer.mlp.down_proj(F.silu(layer.mlp.gate_proj(hn)) * layer.mlp.up_proj(hn))
+            h = fused_rmsnorm_bf16(
+                mlp_out, layer.post_feedforward_layernorm._fused_w, layer.post_feedforward_layernorm._fused_eps,
+                residual=residual,
+            )
+
+        for slot, r_i in zip(slots, slot_lens):
+            slot.seq_len += r_i
+        last_h = fused_rmsnorm_bf16(h, lm.norm._fused_w, lm.norm._fused_eps)
+        return self.project_logits(last_h)[0]

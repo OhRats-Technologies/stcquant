@@ -1,0 +1,671 @@
+"""Parametric CUDA Kernel Synthesizer for Water (0.0 to 16.0 bpw, Dense + 3D MoE).
+
+Replaces hand-duplicated per-rate CUDA kernels with one unified `SHF.R` bit-stream
+synthesizer compiled on-demand via NVRTC and disk-cached per (sm_arch, signature):
+  - Low-rate 2D Bitshift-Trellis LUT: 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0 bpw
+    (2..8 uint32 words/lane, 1-4 KB SMEM half2 LUT, zero materialization Tensor Core MMA)
+  - High-rate Scalar RHT: 5.0, 6.0, 8.0 bpw
+    (10, 12, 16 uint32 words/lane, zero SMEM LUT, 1-cycle sign-extend + half2 MMA)
+  - Exact Lossless: 16.0 bpw (native BF16 passthrough)
+  - Supports both Dense (2D) and 3D MoE routed expert kernels from the same unified
+    coalesced `(..., 2, B, 32)` uint32 bit-stream layout.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import torch
+try:
+    from cuda.bindings import driver, nvrtc
+except ImportError:
+    driver = None  # type: ignore[assignment]
+    nvrtc = None  # type: ignore[assignment]
+
+@dataclass(frozen=True)
+class CodecSpec:
+    rate: float
+    codec: str          # "trellis2d" | "scalar_rht" | "bf16_passthrough"
+    bits_per_pair: int  # B: uint32 words per warp lane (32 pairs/lane -> 32*B bits = B u32)
+    n_states: int       # 0 for scalar_rht / bf16
+    n_branches: int     # 0 for scalar_rht / bf16
+    mse: float          # Unit-variance N(0, 1) MSE
+
+    @property
+    def lut_size(self) -> int:
+        return self.n_states * self.n_branches
+
+    @property
+    def bits_per_weight(self) -> int:
+        return self.bits_per_pair // 2
+
+    @property
+    def tag(self) -> str:
+        s = f"{self.rate:.1f}".replace(".0", "").replace(".", "")
+        return f"r{s}"
+
+
+# Measured / exact unit-variance N(0,1) MSE operating ladder.
+# Trellis2D 2.0..4.0 values are measured from water/trellis2d.py;
+# 1.0/1.5 are measured from deterministic universal codebooks;
+# 5.0/6.0/8.0 are exact uniform clipped-Gaussian RHT scalar quantizer MSEs
+# verified by numerical integration over N(0,1) at SCALAR_CLIP_SIGMA.
+CODEC_SPECS: Dict[float, CodecSpec] = {
+    1.0:  CodecSpec(1.0,  "trellis2d",        2,   4,   4, 0.28500),
+    1.5:  CodecSpec(1.5,  "trellis2d",        3,   8,   8, 0.16200),
+    2.0:  CodecSpec(2.0,  "trellis2d",        4,  16,  16, 0.08551),
+    2.5:  CodecSpec(2.5,  "trellis2d",        5,  32,  32, 0.04394),
+    3.0:  CodecSpec(3.0,  "trellis2d",        6,  16,  64, 0.02424),
+    3.5:  CodecSpec(3.5,  "trellis2d",        7,   8, 128, 0.01378),
+    4.0:  CodecSpec(4.0,  "trellis2d",        8,   4, 256, 0.00760),
+    5.0:  CodecSpec(5.0,  "scalar_rht",      10,   0,   0, 0.00369),
+    6.0:  CodecSpec(6.0,  "scalar_rht",      12,   0,   0, 0.00107),
+    8.0:  CodecSpec(8.0,  "scalar_rht",      16,   0,   0, 0.00009),
+    16.0: CodecSpec(16.0, "bf16_passthrough", 32,  0,   0, 0.00000),
+}
+
+ALL_DENSE_RATES: Tuple[float, ...] = tuple(sorted(CODEC_SPECS.keys()))
+ALL_MOE_RATES: Tuple[float, ...] = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0)
+
+# Rates currently wired end-to-end in water/trellis2d.py + scripts/pack_trellis2d.py
+PACKABLE_DENSE_RATES: Tuple[float, ...] = (2.0, 2.5, 3.0, 3.5, 4.0, 16.0)
+PACKABLE_MOE_RATES: Tuple[float, ...] = (3.0,)
+
+# Optimal clip range c_b (in units of sigma) for b-bit symmetric signed RHT quantization on N(0,1)
+SCALAR_CLIP_SIGMA: Dict[int, float] = {
+    5: 2.90,
+    6: 3.28,
+    8: 3.92,
+}
+
+_KERNEL_CACHE_DIR = Path(
+    os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
+) / "ohrats-water" / "kernels"
+
+_MOD_CACHE: Dict[str, object] = {}
+_FN_CACHE: Dict[Tuple[str, str], object] = {}
+
+
+# ---------------------------------------------------------------------------
+# Unified Coalesced Bit-Stream Packer (Works for ANY B in {2..16})
+# ---------------------------------------------------------------------------
+@torch.no_grad()
+def pack_symbols_u32(symbols: torch.Tensor, bits_per_pair: int) -> torch.Tensor:
+    """Pack `symbols` of shape `(..., 32_lanes, 32_steps)` (each in `[0, 2^B)`)
+    into coalesced `(..., B_words, 32_lanes)` uint32 layout.
+
+    Every lane holds a contiguous little-endian bit-stream of 32 `B`-bit integers
+    (`32 * B` bits = `B` uint32 words), enabling 1-instruction `__funnelshift_r`
+    extraction inside the synthesized CUDA kernels for any `B`.
+    """
+    B = int(bits_per_pair)
+    assert symbols.shape[-2:] == (32, 32), f"Expected (..., 32, 32), got {tuple(symbols.shape)}"
+    lead = symbols.shape[:-2]
+    dev = symbols.device
+    sym = symbols.to(torch.int64) & ((1 << B) - 1)  # (..., 32, 32)
+    words = torch.zeros((*lead, B, 32), device=dev, dtype=torch.int64)
+    mask32 = 0xFFFFFFFF
+    for step in range(32):
+        bit_pos = step * B
+        w_idx = bit_pos >> 5
+        bit_off = bit_pos & 31
+        val = sym[..., step]  # (..., 32_lanes)
+        words[..., w_idx, :] |= (val << bit_off) & mask32
+        if bit_off + B > 32:
+            words[..., w_idx + 1, :] |= (val >> (32 - bit_off)) & mask32
+    return words.to(torch.uint32).contiguous()
+
+
+@torch.no_grad()
+def pack_scalar_rht_pairs(W_lanes: torch.Tensor, bits_per_weight: int) -> Tuple[torch.Tensor, float]:
+    """Quantize unit-RMS RHT-transformed weight pairs `(..., 32_lanes, 32_steps, 2)`
+    into symmetric `b`-bit signed integers packed as `(..., 2*b, 32_lanes)` uint32.
+
+    Returns `(W_packed, dequant_scale)` where `W_approx = q_int * dequant_scale`.
+    """
+    b = int(bits_per_weight)
+    qmax = (1 << (b - 1)) - 1
+    clip = SCALAR_CLIP_SIGMA.get(b, 3.5)
+    step = clip / float(qmax)
+    q = torch.round(W_lanes / step).clamp(-qmax, qmax).to(torch.int64)
+    mask_b = (1 << b) - 1
+    q0 = q[..., 0] & mask_b
+    q1 = q[..., 1] & mask_b
+    pairs = q0 | (q1 << b)  # (..., 32, 32), each 2*b bits
+    return pack_symbols_u32(pairs, 2 * b), step
+
+
+# ---------------------------------------------------------------------------
+# CUDA C++ Kernel Synthesizer
+# ---------------------------------------------------------------------------
+_CUDA_PREAMBLE = r"""
+#include <cuda_fp16.h>
+#include <cuda_bf16.h>
+
+typedef unsigned char uint8_t;
+typedef unsigned short uint16_t;
+typedef unsigned int uint32_t;
+typedef unsigned long long uint64_t;
+
+static __device__ __forceinline__ void mma_m16n8k16_f16_f16(
+    uint32_t &d0, uint32_t &d1,
+    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+    uint32_t b0, uint32_t b1,
+    uint32_t c0, uint32_t c1
+) {
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 "
+        "{%0, %1}, {%2, %3, %4, %5}, {%6, %7}, {%8, %9};\n"
+        : "=r"(d0), "=r"(d1)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "r"(c0), "r"(c1)
+    );
+}
+
+static __device__ __forceinline__ void cp_async_cg_16(void* smem_ptr, const void* gmem_ptr) {
+    uint32_t smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(smem_addr), "l"(gmem_ptr));
+}
+static __device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n"); }
+static __device__ __forceinline__ void cp_async_wait_1() { asm volatile("cp.async.wait_group 1;\n"); }
+static __device__ __forceinline__ void cp_async_wait_0() { asm volatile("cp.async.wait_group 0;\n"); }
+
+template<int N_TOK>
+static __device__ __forceinline__ void load_x_tile(
+    half s_X[N_TOK][136], const half* __restrict__ X, int K, int n_act, int col_base, int tid
+) {
+    #pragma unroll
+    for (int idx = tid; idx < (N_TOK * 16); idx += 128) {
+        int tok = idx >> 4;
+        int vec = idx & 15;
+        if (tok < n_act) {
+            cp_async_cg_16(&s_X[tok][vec << 3], X + (size_t)tok * K + col_base + (vec << 3));
+        } else {
+            uint4 z = make_uint4(0u, 0u, 0u, 0u);
+            *reinterpret_cast<uint4*>(&s_X[tok][vec << 3]) = z;
+        }
+    }
+    cp_async_commit();
+}
+
+template<int N_TOK>
+static __device__ __forceinline__ void store_accum_bf16(
+    __nv_bfloat16* __restrict__ Y_bf16, float* __restrict__ Y_f32,
+    const float* __restrict__ row_scale, int M, int n_act, int k_splits,
+    int m32, int group_id, int tid_g,
+    float f0_0, float f0_1, float f0_2, float f0_3,
+    float f1_0, float f1_1, float f1_2, float f1_3,
+    float g0_0, float g0_1, float g0_2, float g0_3,
+    float g1_0, float g1_1, float g1_2, float g1_3
+) {
+    int m0 = m32 << 5;
+    int r0 = m0 + group_id, r1 = r0 + 8;
+    int r2 = m0 + 16 + group_id, r3 = r2 + 8;
+    int t0 = tid_g << 1, t1 = t0 + 1;
+
+    if (k_splits == 1) {
+        float s0 = (r0 < M) ? row_scale[r0] : 0.f;
+        float s1 = (r1 < M) ? row_scale[r1] : 0.f;
+        float s2 = (r2 < M) ? row_scale[r2] : 0.f;
+        float s3 = (r3 < M) ? row_scale[r3] : 0.f;
+        if (t0 < n_act) {
+            if (r0 < M) Y_bf16[(size_t)t0 * M + r0] = __float2bfloat16(f0_0 * s0);
+            if (r1 < M) Y_bf16[(size_t)t0 * M + r1] = __float2bfloat16(f0_2 * s1);
+            if (r2 < M) Y_bf16[(size_t)t0 * M + r2] = __float2bfloat16(f1_0 * s2);
+            if (r3 < M) Y_bf16[(size_t)t0 * M + r3] = __float2bfloat16(f1_2 * s3);
+        }
+        if (t1 < n_act) {
+            if (r0 < M) Y_bf16[(size_t)t1 * M + r0] = __float2bfloat16(f0_1 * s0);
+            if (r1 < M) Y_bf16[(size_t)t1 * M + r1] = __float2bfloat16(f0_3 * s1);
+            if (r2 < M) Y_bf16[(size_t)t1 * M + r2] = __float2bfloat16(f1_1 * s2);
+            if (r3 < M) Y_bf16[(size_t)t1 * M + r3] = __float2bfloat16(f1_3 * s3);
+        }
+        if (N_TOK == 16) {
+            int t2 = t0 + 8, t3 = t1 + 8;
+            if (t2 < n_act) {
+                if (r0 < M) Y_bf16[(size_t)t2 * M + r0] = __float2bfloat16(g0_0 * s0);
+                if (r1 < M) Y_bf16[(size_t)t2 * M + r1] = __float2bfloat16(g0_2 * s1);
+                if (r2 < M) Y_bf16[(size_t)t2 * M + r2] = __float2bfloat16(g1_0 * s2);
+                if (r3 < M) Y_bf16[(size_t)t2 * M + r3] = __float2bfloat16(g1_2 * s3);
+            }
+            if (t3 < n_act) {
+                if (r0 < M) Y_bf16[(size_t)t3 * M + r0] = __float2bfloat16(g0_1 * s0);
+                if (r1 < M) Y_bf16[(size_t)t3 * M + r1] = __float2bfloat16(g0_3 * s1);
+                if (r2 < M) Y_bf16[(size_t)t3 * M + r2] = __float2bfloat16(g1_1 * s2);
+                if (r3 < M) Y_bf16[(size_t)t3 * M + r3] = __float2bfloat16(g1_3 * s3);
+            }
+        }
+    } else {
+        if (t0 < n_act) {
+            if (r0 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r0, f0_0);
+            if (r1 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r1, f0_2);
+            if (r2 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r2, f1_0);
+            if (r3 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r3, f1_2);
+        }
+        if (t1 < n_act) {
+            if (r0 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r0, f0_1);
+            if (r1 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r1, f0_3);
+            if (r2 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r2, f1_1);
+            if (r3 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r3, f1_3);
+        }
+        if (N_TOK == 16) {
+            int t2 = t0 + 8, t3 = t1 + 8;
+            if (t2 < n_act) {
+                if (r0 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r0, g0_0);
+                if (r1 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r1, g0_2);
+                if (r2 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r2, g1_0);
+                if (r3 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r3, g1_2);
+            }
+            if (t3 < n_act) {
+                if (r0 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r0, g0_1);
+                if (r1 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r1, g0_3);
+                if (r2 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r2, g1_1);
+                if (r3 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r3, g1_3);
+            }
+        }
+    }
+}
+
+static __device__ __forceinline__ uint32_t funnel_extract(uint32_t lo, uint32_t hi, int bo, uint32_t mask) {
+    return __funnelshift_r(lo, hi, bo) & mask;
+}
+
+template<int B_WEIGHT>
+static __device__ __forceinline__ uint32_t unpack_scalar_pair_h2(uint32_t pair) {
+    constexpr int SHIFT = 32 - B_WEIGHT;
+    int q0 = (int)(pair << SHIFT) >> SHIFT;
+    int q1 = (int)((pair >> B_WEIGHT) << SHIFT) >> SHIFT;
+    __half2 h2 = __halves2half2(__int2half_rn(q0), __int2half_rn(q1));
+    return *reinterpret_cast<const uint32_t*>(&h2);
+}
+"""
+
+
+def _emit_scalar_load(prefix: str, B: int, base_expr: str) -> str:
+    return "\n".join(
+        f"            uint32_t {prefix}_{i} = __ldg({base_expr} + {i * 32});"
+        for i in range(B)
+    )
+
+
+def _emit_funnel_expr(prefix: str, B: int, bit_pos: int, mask_str: str) -> str:
+    wi = bit_pos >> 5
+    bo = bit_pos & 31
+    lo = f"{prefix}_{wi}"
+    hi = f"{prefix}_{wi + 1}" if (wi + 1) < B else "0u"
+    if bo == 0:
+        return f"({lo} & {mask_str})"
+    return f"funnel_extract({lo}, {hi}, {bo}, {mask_str})"
+
+
+def _emit_trellis_sub_lines(prefix: str, B: int, n_states: int, sub: int, prev_var: str, out_prefix: str) -> List[str]:
+    br_mask = (1 << B) - 1
+    st_mask = n_states - 1
+    ch_bits = 4 * B
+    ch_mask = "0xFFFFFFFFu" if ch_bits == 32 else f"{(1 << ch_bits) - 1}u"
+    ch_expr = _emit_funnel_expr(prefix, B, sub * ch_bits, ch_mask)
+    return [
+        f"            uint32_t {out_prefix}_ch = {ch_expr};",
+        f"            uint32_t {out_prefix}_x0 = {out_prefix}_ch & {br_mask}u;",
+        f"            uint32_t {out_prefix}_x1 = ({out_prefix}_ch >> {B}) & {br_mask}u;",
+        f"            uint32_t {out_prefix}_x2 = ({out_prefix}_ch >> {2 * B}) & {br_mask}u;",
+        f"            uint32_t {out_prefix}_x3 = ({out_prefix}_ch >> {3 * B}) & {br_mask}u;",
+        f"            uint32_t {out_prefix}0 = s_cb[(({prev_var} & {st_mask}u) << {B}) | {out_prefix}_x0];",
+        f"            uint32_t {out_prefix}1 = s_cb[(({out_prefix}_x0 & {st_mask}u) << {B}) | {out_prefix}_x1];",
+        f"            uint32_t {out_prefix}2 = s_cb[(({out_prefix}_x1 & {st_mask}u) << {B}) | {out_prefix}_x2];",
+        f"            uint32_t {out_prefix}3 = s_cb[(({out_prefix}_x2 & {st_mask}u) << {B}) | {out_prefix}_x3];",
+        f"            {prev_var} = {out_prefix}_x3;",
+    ]
+
+
+def _emit_scalar_sub_lines(prefix: str, B: int, sub: int, out_prefix: str) -> List[str]:
+    bw = B // 2
+    pair_mask = (1 << B) - 1
+    lines = []
+    for k in range(4):
+        expr = _emit_funnel_expr(prefix, B, (sub * 4 + k) * B, f"{pair_mask}u")
+        lines.append(f"            uint32_t {out_prefix}{k} = unpack_scalar_pair_h2<{bw}>({expr});")
+    return lines
+
+
+def synthesize_rate_cuda(rate: float) -> str:
+    """Generate specialized Dense (n8, n16) + 3D MoE CUDA kernels for `rate`."""
+    spec = CODEC_SPECS[rate]
+    assert spec.codec in ("trellis2d", "scalar_rht"), f"No kernel synthesis needed for {spec.codec}"
+    B = spec.bits_per_pair
+    tag = spec.tag
+    tile_stride = 2 * B * 32
+    mtile_stride = B * 32
+
+    is_lut = spec.codec == "trellis2d"
+    lut_sz = spec.lut_size
+    smem_lut_decl = f"    __shared__ uint32_t s_cb[{lut_sz}];" if is_lut else ""
+    if is_lut:
+        if lut_sz >= 128:
+            lut_iters = lut_sz // 128
+            smem_lut_load = f"    #pragma unroll\n    for (int i = 0; i < {lut_iters}; ++i) s_cb[tid + i * 128] = cb_u32[tid + i * 128];"
+        else:
+            smem_lut_load = f"    if (tid < {lut_sz}) s_cb[tid] = cb_u32[tid];"
+    else:
+        smem_lut_load = ""
+
+    prev_decl = "            uint32_t prev0 = 0u, prev1 = 0u;" if is_lut else ""
+    moe_prev_decl = "            uint32_t prev = 0u;" if is_lut else ""
+
+    # Unroll 8 sub-steps with scalar register loads so NVRTC avoids local-memory spills
+    sub_blocks: List[str] = []
+    for sub in range(8):
+        off = (sub << 4) + (0)
+        lines = [
+            f"            {{",
+            f"                int off = {(sub << 4)} + (tid_g << 1);",
+            f"                uint32_t b0 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off]);",
+            f"                uint32_t b1 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off + 8]);",
+        ]
+        if is_lut:
+            lines.extend(_emit_trellis_sub_lines("m0w", B, spec.n_states, sub, "prev0", "a"))
+        else:
+            lines.extend(_emit_scalar_sub_lines("m0w", B, sub, "a"))
+        lines.append("                mma_m16n8k16_f16_f16(c0_0, c0_1, a0, a1, a2, a3, b0, b1, c0_0, c0_1);")
+        if is_lut:
+            lines.extend(_emit_trellis_sub_lines("m1w", B, spec.n_states, sub, "prev1", "e"))
+        else:
+            lines.extend(_emit_scalar_sub_lines("m1w", B, sub, "e"))
+        lines.append("                mma_m16n8k16_f16_f16(c1_0, c1_1, e0, e1, e2, e3, b0, b1, c1_0, c1_1);")
+        lines.append("                if (N_TOK == 16) {")
+        lines.append("                    uint32_t b2 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off]);")
+        lines.append("                    uint32_t b3 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off + 8]);")
+        lines.append("                    mma_m16n8k16_f16_f16(d0_0, d0_1, a0, a1, a2, a3, b2, b3, d0_0, d0_1);")
+        lines.append("                    mma_m16n8k16_f16_f16(d1_0, d1_1, e0, e1, e2, e3, b2, b3, d1_0, d1_1);")
+        lines.append("                }")
+        lines.append("            }")
+        sub_blocks.append("\n".join(lines))
+    dense_subs_code = "\n".join(sub_blocks)
+
+    moe_blocks: List[str] = []
+    for mt in range(2):
+        m_lines = [
+            f"            {{",
+            f"                const uint32_t* wp = w_ptr + {mt * mtile_stride};",
+            _emit_scalar_load("mw", B, "wp"),
+            f"                __half2 h_r0 = __float2half2_rn(0.0f);",
+            f"                __half2 h_r1 = __float2half2_rn(0.0f);",
+            moe_prev_decl,
+        ]
+        for sub in range(8):
+            m_lines.append("                {")
+            if is_lut:
+                m_lines.extend(["    " + ln for ln in _emit_trellis_sub_lines("mw", B, spec.n_states, sub, "prev", "wa")])
+            else:
+                m_lines.extend(["    " + ln for ln in _emit_scalar_sub_lines("mw", B, sub, "wa")])
+            m_lines.append(f"                    uint32_t xv0 = sx_tile[{(sub << 3)} + tid_g];")
+            m_lines.append(f"                    uint32_t xv1 = sx_tile[{(sub << 3)} + tid_g + 4];")
+            m_lines.append("                    h_r0 = __hfma2(*reinterpret_cast<const __half2*>(&wa0), *reinterpret_cast<const __half2*>(&xv0), h_r0);")
+            m_lines.append("                    h_r0 = __hfma2(*reinterpret_cast<const __half2*>(&wa2), *reinterpret_cast<const __half2*>(&xv1), h_r0);")
+            m_lines.append("                    h_r1 = __hfma2(*reinterpret_cast<const __half2*>(&wa1), *reinterpret_cast<const __half2*>(&xv0), h_r1);")
+            m_lines.append("                    h_r1 = __hfma2(*reinterpret_cast<const __half2*>(&wa3), *reinterpret_cast<const __half2*>(&xv1), h_r1);")
+            m_lines.append("                }")
+        m_lines.append("                float2 f0 = __half22float2(h_r0);")
+        m_lines.append("                float2 f1 = __half22float2(h_r1);")
+        if mt == 0:
+            m_lines.append("                acc0_0 += f0.x + f0.y; acc1_0 += f1.x + f1.y;")
+        else:
+            m_lines.append("                acc0_1 += f0.x + f0.y; acc1_1 += f1.x + f1.y;")
+        m_lines.append("            }")
+        moe_blocks.append("\n".join(m_lines))
+    moe_body_code = "\n".join(moe_blocks)
+
+    m0_load = _emit_scalar_load("m0w", B, "w_ptr")
+    m1_load = _emit_scalar_load("m1w", B, f"(w_ptr + {B * 32})")
+
+    return _CUDA_PREAMBLE + f"""
+template<int N_TOK>
+__device__ __forceinline__ void water_dense_{tag}_impl(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb_u32,
+    const half* __restrict__ X,
+    float* __restrict__ Y_f32,
+    __nv_bfloat16* __restrict__ Y_bf16,
+    const float* __restrict__ row_scale,
+    int M, int K, int n_act, int k_splits
+) {{
+    __shared__ half s_X[2][N_TOK][136];
+{smem_lut_decl}
+
+    int tid = threadIdx.x;
+{smem_lut_load}
+
+    int warp_in_blk = tid >> 5;
+    int lane = tid & 31;
+    int n_m32 = (M + 31) >> 5;
+    int m_blk = blockIdx.x / k_splits;
+    int ks = blockIdx.x - m_blk * k_splits;
+    int m32 = (m_blk << 2) + warp_in_blk;
+    bool valid_warp = (m32 < n_m32);
+
+    int n_k128 = K >> 7;
+    int k0 = (ks * n_k128) / k_splits;
+    int k1 = ((ks + 1) * n_k128) / k_splits;
+
+    int group_id = lane >> 2;
+    int tid_g = lane & 3;
+
+    float f0_0 = 0.f, f0_1 = 0.f, f0_2 = 0.f, f0_3 = 0.f;
+    float f1_0 = 0.f, f1_1 = 0.f, f1_2 = 0.f, f1_3 = 0.f;
+    float g0_0 = 0.f, g0_1 = 0.f, g0_2 = 0.f, g0_3 = 0.f;
+    float g1_0 = 0.f, g1_1 = 0.f, g1_2 = 0.f, g1_3 = 0.f;
+
+    const uint32_t* w_ptr = valid_warp ? (W_packed + ((size_t)m32 * n_k128 + k0) * {tile_stride}u + lane) : nullptr;
+    if (k0 < k1) load_x_tile<N_TOK>(s_X[0], X, K, n_act, k0 << 7, tid);
+
+    int buf = 0;
+    for (int kt = k0; kt < k1; ++kt) {{
+        int next_buf = buf ^ 1;
+        if (kt + 1 < k1) {{
+            load_x_tile<N_TOK>(s_X[next_buf], X, K, n_act, (kt + 1) << 7, tid);
+            cp_async_wait_1();
+        }} else {{
+            cp_async_wait_0();
+        }}
+        __syncthreads();
+
+        if (valid_warp) {{
+{m0_load}
+{m1_load}
+            w_ptr += {tile_stride};
+
+            uint32_t c0_0 = 0u, c0_1 = 0u, c1_0 = 0u, c1_1 = 0u;
+            uint32_t d0_0 = 0u, d0_1 = 0u, d1_0 = 0u, d1_1 = 0u;
+{prev_decl}
+{dense_subs_code}
+
+            float2 h0 = __half22float2(*reinterpret_cast<__half2*>(&c0_0));
+            float2 h1 = __half22float2(*reinterpret_cast<__half2*>(&c0_1));
+            f0_0 += h0.x; f0_1 += h0.y; f0_2 += h1.x; f0_3 += h1.y;
+            float2 h2 = __half22float2(*reinterpret_cast<__half2*>(&c1_0));
+            float2 h3 = __half22float2(*reinterpret_cast<__half2*>(&c1_1));
+            f1_0 += h2.x; f1_1 += h2.y; f1_2 += h3.x; f1_3 += h3.y;
+
+            if (N_TOK == 16) {{
+                float2 q0 = __half22float2(*reinterpret_cast<__half2*>(&d0_0));
+                float2 q1 = __half22float2(*reinterpret_cast<__half2*>(&d0_1));
+                g0_0 += q0.x; g0_1 += q0.y; g0_2 += q1.x; g0_3 += q1.y;
+                float2 q2 = __half22float2(*reinterpret_cast<__half2*>(&d1_0));
+                float2 q3 = __half22float2(*reinterpret_cast<__half2*>(&d1_1));
+                g1_0 += q2.x; g1_1 += q2.y; g1_2 += q3.x; g1_3 += q3.y;
+            }}
+        }}
+        __syncthreads();
+        buf = next_buf;
+    }}
+
+    if (valid_warp) {{
+        store_accum_bf16<N_TOK>(Y_bf16, Y_f32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
+    }}
+}}
+
+extern "C" __global__ void water_dense_{tag}_bf16_n8(
+    const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
+    const float* rs, int M, int K, int n_act, int ks
+) {{
+    water_dense_{tag}_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
+}}
+
+extern "C" __global__ void water_dense_{tag}_bf16_n16(
+    const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb,
+    const float* rs, int M, int K, int n_act, int ks
+) {{
+    water_dense_{tag}_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
+}}
+
+extern "C" __global__ void water_moe_{tag}_bf16(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb_u32,
+    const float* __restrict__ row_scale,
+    const uint32_t* __restrict__ X_h2,
+    const int* __restrict__ expert_ids,
+    const int* __restrict__ tok_ids,
+    __nv_bfloat16* __restrict__ Y_out,
+    int n_pairs, int N, int K
+) {{
+{smem_lut_decl}
+    __shared__ uint32_t s_X[64];
+
+    int n_m32 = (N + 31) >> 5;
+    int n_m_blks = (n_m32 + 3) >> 2;
+    int bid = blockIdx.x;
+    int p = bid / n_m_blks;
+    int m_blk = bid - p * n_m_blks;
+    if (p >= n_pairs) return;
+
+    int tid = threadIdx.x;
+    int e = expert_ids[p];
+    int tok = (tok_ids != nullptr) ? tok_ids[p] : p;
+    int n_k128 = K >> 7;
+    int K_h2 = K >> 1;
+    const uint32_t* x_row = X_h2 + (size_t)tok * (size_t)K_h2;
+
+{smem_lut_load}
+    __syncthreads();
+
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    int gid = lane >> 2;
+    int tid_g = lane & 3;
+    int m32 = (m_blk << 2) + wid;
+    int m0 = m32 << 5;
+    bool valid_warp = (m32 < n_m32);
+
+    size_t expert_stride = (size_t)n_m32 * (size_t)n_k128 * {tile_stride}u;
+    const uint32_t* w_base = valid_warp
+        ? (W_packed + (size_t)e * expert_stride + (size_t)m32 * (size_t)n_k128 * {tile_stride}u + lane)
+        : nullptr;
+
+    float acc0_0 = 0.0f, acc1_0 = 0.0f;
+    float acc0_1 = 0.0f, acc1_1 = 0.0f;
+
+    for (int kt = 0; kt < n_k128; ++kt) {{
+        if (tid < 64) s_X[tid] = x_row[(kt << 6) + tid];
+        __syncthreads();
+        if (valid_warp) {{
+            const uint32_t* sx_tile = s_X;
+            const uint32_t* w_ptr = w_base + (size_t)kt * {tile_stride}u;
+{moe_body_code}
+        }}
+        __syncthreads();
+    }}
+    if (!valid_warp) return;
+
+    #pragma unroll
+    for (int off = 2; off > 0; off >>= 1) {{
+        acc0_0 += __shfl_xor_sync(0xffffffffu, acc0_0, off);
+        acc1_0 += __shfl_xor_sync(0xffffffffu, acc1_0, off);
+        acc0_1 += __shfl_xor_sync(0xffffffffu, acc0_1, off);
+        acc1_1 += __shfl_xor_sync(0xffffffffu, acc1_1, off);
+    }}
+    if (tid_g == 0) {{
+        const float* rs = row_scale + (size_t)e * N;
+        __nv_bfloat16* y_row = Y_out + (size_t)p * N;
+        int r0 = m0 + gid, r1 = r0 + 8;
+        int r2 = m0 + 16 + gid, r3 = r2 + 8;
+        if (r0 < N) y_row[r0] = __float2bfloat16(acc0_0 * rs[r0]);
+        if (r1 < N) y_row[r1] = __float2bfloat16(acc1_0 * rs[r1]);
+        if (r2 < N) y_row[r2] = __float2bfloat16(acc0_1 * rs[r2]);
+        if (r3 < N) y_row[r3] = __float2bfloat16(acc1_1 * rs[r3]);
+    }}
+}}
+"""
+
+
+def _find_cuda_include() -> str:
+    for cand in ("/opt/cuda/include", "/usr/local/cuda/include", "/usr/include"):
+        if os.path.isfile(os.path.join(cand, "cuda_fp16.h")):
+            return cand
+    return "/opt/cuda/include"
+
+
+def compile_rate_module(rate: float, device: Optional[torch.device] = None):
+    """Compile (or load from disk cache) the NVRTC module for `rate`."""
+    spec = CODEC_SPECS[rate]
+    dev = device or torch.device("cuda")
+    major, minor = torch.cuda.get_device_capability(dev)
+    arch = f"sm_{major}{minor}"
+    src = synthesize_rate_cuda(rate)
+    key = hashlib.sha1(f"{arch}|{src}".encode("utf-8")).hexdigest()[:16]
+
+    if key in _MOD_CACHE:
+        return _MOD_CACHE[key], key
+
+    _KERNEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    ptx_path = _KERNEL_CACHE_DIR / f"water_{spec.tag}_{arch}_{key}.ptx"
+
+    if ptx_path.is_file():
+        ptx_bytes = ptx_path.read_bytes()
+    else:
+        inc = _find_cuda_include()
+        err, prog = nvrtc.nvrtcCreateProgram(src.encode("utf-8"), f"water_{spec.tag}.cu".encode("utf-8"), 0, [], [])
+        assert err == nvrtc.nvrtcResult.NVRTC_SUCCESS
+        opts = [
+            f"--gpu-architecture={arch}".encode("utf-8"),
+            b"--use_fast_math",
+            f"-I{inc}".encode("utf-8"),
+        ]
+        (err,) = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
+        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
+            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
+            buf = bytearray(log_sz)
+            nvrtc.nvrtcGetProgramLog(prog, buf)
+            nvrtc.nvrtcDestroyProgram(prog)
+            raise RuntimeError(f"NVRTC compile error for rate={rate}:\n{buf.decode('utf-8', errors='replace')}")
+        _, sz = nvrtc.nvrtcGetPTXSize(prog)
+        ptx = bytearray(sz)
+        nvrtc.nvrtcGetPTX(prog, ptx)
+        nvrtc.nvrtcDestroyProgram(prog)
+        ptx_bytes = bytes(ptx)
+        try:
+            ptx_path.write_bytes(ptx_bytes)
+        except OSError:
+            pass
+
+    torch.empty(1, device=dev)
+    err, mod = driver.cuModuleLoadData(ptx_bytes)
+    assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleLoadData failed: {err}"
+    _MOD_CACHE[key] = mod
+    return mod, key
+
+
+def get_synthesized_fn(rate: float, fn_name: str, device: Optional[torch.device] = None):
+    mod, key = compile_rate_module(rate, device=device)
+    ck = (key, fn_name)
+    if ck not in _FN_CACHE:
+        err, fn = driver.cuModuleGetFunction(mod, fn_name.encode("utf-8"))
+        assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleGetFunction({fn_name}) failed: {err}"
+        _FN_CACHE[ck] = fn
+    return _FN_CACHE[ck]

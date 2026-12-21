@@ -1,0 +1,9 @@
+{
+  "name": "muse-kv-quant-tree",
+  "base_url": "http://127.0.0.1:8080",
+  "model": "muse-trellis-12g-m4",
+  "concurrency": 1,
+  "prefill_lengths": [],
+  "temperature": 0.0,
+  "require_ac": true
+}

@@ -16,6 +16,8 @@ BLOCK_B = 16
 RING_CAP = WINDOW + 2 * BLOCK_B
 RING_EXTRA = 2048
 HEADROOM_BYTES = int(1.5 * (1024 ** 3))
+HEADROOM_GB = HEADROOM_BYTES / (1024.0 ** 3)
+RUNTIME_OVERHEAD_GB = 1.2
 AUTO_PREFERRED_BF16_MIN_CTX = 32768
 
 
@@ -120,16 +122,34 @@ def max_context_for_budget(
 
 
 def read_model_kv_spec(model_dir: str) -> Dict[str, Any]:
-    """Read model KV architecture parameters from config.json (zero torch dependency)."""
+    """Read model KV architecture parameters from config.json (zero torch dependency, model-agnostic)."""
     cfg_p = Path(model_dir) / "config.json"
     cfg = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {}
-    tc = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) and "num_hidden_layers" in cfg["text_config"] else cfg
+    tc = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) and (
+        "num_hidden_layers" in cfg["text_config"] or "hidden_size" in cfg["text_config"]
+    ) else cfg
     model_type = str(cfg.get("model_type", tc.get("model_type", "unknown")))
-    num_layers = int(tc.get("num_hidden_layers", 32) or 32)
-    num_kv_heads = int(tc.get("num_key_value_heads", 2) or 2)
-    head_dim = int(tc.get("head_dim", 128) or 128)
+    num_layers = int(tc.get("num_hidden_layers") or tc.get("n_layer") or tc.get("num_layers") or 32)
+    num_attn_heads = int(tc.get("num_attention_heads") or tc.get("n_head") or 0)
+    hidden_size = int(tc.get("hidden_size") or tc.get("n_embd") or tc.get("d_model") or 0)
+    num_kv_heads = int(
+        tc.get("num_key_value_heads")
+        or tc.get("num_kv_heads")
+        or tc.get("n_head_kv")
+        or num_attn_heads
+        or 2
+    )
+    derived_head_dim = (hidden_size // num_attn_heads) if (hidden_size > 0 and num_attn_heads > 0) else 128
+    head_dim = int(tc.get("head_dim") or tc.get("kv_head_dim") or derived_head_dim)
     sliding_window = int(tc.get("sliding_window") or 0)
-    max_pos = int(tc.get("max_position_embeddings") or 131072)
+    max_pos = int(
+        tc.get("max_position_embeddings")
+        or cfg.get("max_position_embeddings")
+        or tc.get("max_seq_len")
+        or tc.get("n_positions")
+        or tc.get("seq_length")
+        or 131072
+    )
 
     raw_types = tc.get("layer_types")
     if isinstance(raw_types, list) and len(raw_types) >= num_layers:
@@ -138,7 +158,10 @@ def read_model_kv_spec(model_dir: str) -> Dict[str, Any]:
         default_t = "sliding_attention" if sliding_window > 0 else "full_attention"
         layer_types = [default_t] * num_layers
 
-    supports_quant_kv = (model_type == "muse_glimmer")
+    n_slide = sum(1 for t in layer_types if t == "sliding_attention")
+    n_linear = sum(1 for t in layer_types if t in ("linear_attention", "gdn"))
+    n_full = max(0, len(layer_types) - n_slide - n_linear)
+    supports_quant_kv = (n_full > 0) and (head_dim % 2 == 0)
     return {
         "model_type": model_type,
         "num_layers": num_layers,
@@ -171,11 +194,12 @@ def choose_optimal_kv_plan(
     D: int,
     layer_types: List[str],
     sliding_window: int,
-    model_type: str = "muse_glimmer",
+    model_type: str = "unknown",
     requested_ctx: int = 0,
     kv_bits_k: int = -1,
     kv_bits_v: int = -1,
     ring_extra: int = RING_EXTRA,
+    supports_quant_kv: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Automatically select the optimal (context, KV precision, CUDA graph) configuration.
 
@@ -184,7 +208,14 @@ def choose_optimal_kv_plan(
     - Automatically engage Water K4V2 packed bit-plane KV when BF16 cannot fit the requested
       context (or when auto-mode BF16 cannot reach 32K tokens on a smaller GPU).
     """
-    supports_quant = (model_type == "muse_glimmer")
+    n_slide = sum(1 for t in layer_types if t == "sliding_attention")
+    n_lin = sum(1 for t in layer_types if t in ("linear_attention", "gdn"))
+    n_full = max(0, len(layer_types) - n_slide - n_lin)
+    supports_quant = (
+        bool(supports_quant_kv)
+        if supports_quant_kv is not None
+        else ((n_full > 0) and (D % 2 == 0))
+    )
     auto_quant = (kv_bits_k < 0 or kv_bits_v < 0)
     explicit_quant = (kv_bits_k > 0 and kv_bits_v > 0 and supports_quant)
     auto_cap = max(1, int(model_max_positions))
@@ -341,11 +372,11 @@ def estimate_model_load(
     model_gb = _dir_weights_gb(model_dir)
     drafter_gb = _dir_weights_gb(drafter_dir)
     # Runtime overhead: CUDA context + PyTorch caching allocator + fused buffers (~1.2 GiB)
-    runtime_overhead_gb = 1.2
+    runtime_overhead_gb = RUNTIME_OVERHEAD_GB
     weights_gb = model_gb + drafter_gb + runtime_overhead_gb
 
     base_free_gb = max(0.0, vram_total_gb - min(vram_used_gb, 2.0)) if ignore_current_used else max(0.0, vram_total_gb - vram_used_gb)
-    headroom_gb = HEADROOM_BYTES / (1024.0 ** 3)
+    headroom_gb = HEADROOM_GB
     kv_budget_gb = max(0.0, base_free_gb - weights_gb - headroom_gb)
     kv_budget_bytes = int(kv_budget_gb * (1024 ** 3))
 

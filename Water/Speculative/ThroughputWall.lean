@@ -83,4 +83,90 @@ theorem roofline_tps_le_hbm_ceiling (τ M BW T_oh : ℝ)
       div_le_div_of_nonneg_left (le_of_lt hτ) hMBW hle
     _ = τ * BW / M := by field_simp
 
+
+/-- **Multi-request greedy slot-exchange dominance at fixed batch budget `R`.**
+For any finite active slot set `A` with weighted survival probabilities `v : α → ℝ`
+and fixed verification step latency `T_step > 0` (at total batch rows `R = |A|`),
+replacing an included slot `a ∈ A` with an excluded frontier slot `b ∉ A` satisfying
+`v a < v b` strictly increases both aggregate expected accepted tokens and aggregate
+throughput `(∑ x ∈ A, v x) / T_step`. Iterating this exchange proves that the global
+greedy max-heap over all `B` concurrent requests' calibrated frontier nodes is optimal
+for any fixed budget `R`. -/
+theorem batched_slot_exchange_dominance {α : Type*} [DecidableEq α]
+    (A : Finset α) (a b : α) (v : α → ℝ) (T_step : ℝ)
+    (ha : a ∈ A) (hb : b ∉ A) (hgt : v a < v b) (hT : 0 < T_step) :
+    (∑ x ∈ A, v x) / T_step < (∑ x ∈ insert b (A.erase a), v x) / T_step := by
+  have hb_erase : b ∉ A.erase a := fun h => hb (Finset.mem_of_mem_erase h)
+  have hsum_old : (∑ x ∈ A, v x) = v a + ∑ x ∈ A.erase a, v x := by
+    rw [← Finset.add_sum_erase A v ha]
+  have hsum_new : (∑ x ∈ insert b (A.erase a), v x) = v b + ∑ x ∈ A.erase a, v x := by
+    rw [Finset.sum_insert hb_erase]
+  apply div_lt_div_of_pos_right _ hT
+  linarith
+
+/-- **Multi-request HBM amortization gain at fixed verification width `R`.**
+When `B` concurrent requests share a single weight-bandwidth-bound verification step
+of cost `M / BW + T_oh > 0` with aggregate expected accepted tokens `τ_sum > τ_single`,
+batched aggregate throughput strictly exceeds single-request throughput while obeying
+the same HBM roofline `τ_sum * BW / M`. -/
+theorem multi_request_amortized_gain (τ_single τ_sum M BW T_oh : ℝ)
+    (hτs : 0 < τ_single) (hgt : τ_single < τ_sum)
+    (hM : 0 < M) (hBW : 0 < BW) (hoh : 0 ≤ T_oh) :
+    τ_single / (M / BW + T_oh) < τ_sum / (M / BW + T_oh) ∧
+    τ_sum / (M / BW + T_oh) ≤ τ_sum * BW / M := by
+  have hden : 0 < M / BW + T_oh := by
+    have : 0 < M / BW := div_pos hM hBW
+    linarith
+  constructor
+  · exact div_lt_div_of_pos_right hgt hden
+  · exact roofline_tps_le_hbm_ceiling τ_sum M BW T_oh (by linarith) hM hBW hoh
+
+/-- **Lagrangian stopping rule for speculative row expansion.**
+At current aggregate acceptance `A` and step latency `T > 0`, adding one extra
+verification row with marginal weighted acceptance gain `dA` and marginal
+latency cost `dT > 0` strictly increases throughput `A / T` if and only if
+the marginal gain exceeds the Lagrange threshold `(A / T) * dT`. -/
+theorem marginal_gain_stopping_iff
+    (A T dA dT : ℝ)
+    (hT : 0 < T) (hdT : 0 < dT) :
+    A / T < (A + dA) / (T + dT) ↔ (A / T) * dT < dA := by
+  have hTsum : 0 < T + dT := by linarith
+  rw [div_lt_div_iff₀ hT hTsum]
+  constructor
+  · intro h
+    have hmul : A * dT < dA * T := by linarith
+    calc
+      (A / T) * dT = (A * dT) / T := by ring
+      _ < (dA * T) / T := div_lt_div_of_pos_right hmul hT
+      _ = dA := by field_simp
+  · intro h
+    have hmul : A * dT < dA * T := by
+      have := mul_lt_mul_of_pos_right h hT
+      have hsimp : (A / T) * dT * T = A * dT := by field_simp
+      linarith
+    linarith
+
+/-- **Saturation recovers plain batched decode (`r_i = 1`).**
+If `B` active requests each require at least one root verification row
+(`1 ≤ r i`) and the total row budget satisfies `∑ i, r i ≤ B`, then every
+request receives exactly one row (zero speculative drafts). -/
+theorem optimal_row_budget_plain_decode_when_saturated
+    {B : ℕ} (r : Fin B → ℕ)
+    (hmin : ∀ i, 1 ≤ r i)
+    (hsum : (∑ i : Fin B, r i) ≤ B) :
+    ∀ i, r i = 1 := by
+  have hge : B ≤ ∑ i : Fin B, r i := by
+    calc
+      B = ∑ _i : Fin B, (1 : ℕ) := by simp
+      _ ≤ ∑ i : Fin B, r i := Finset.sum_le_sum fun i _ => hmin i
+  have heq : (∑ i : Fin B, r i) = ∑ _i : Fin B, (1 : ℕ) := by
+    have h1 : (∑ i : Fin B, r i) = B := le_antisymm hsum hge
+    simpa using h1
+  intro i
+  by_contra hne
+  have hgt : 1 < r i := lt_of_le_of_ne (hmin i) (Ne.symm hne)
+  have hlt : (∑ _j : Fin B, (1 : ℕ)) < ∑ j : Fin B, r j :=
+    Finset.sum_lt_sum (fun j _ => hmin j) ⟨i, Finset.mem_univ i, hgt⟩
+  exact (ne_of_lt hlt) heq.symm
+
 end Water.Speculative.ThroughputWall

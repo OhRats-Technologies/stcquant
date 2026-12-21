@@ -1,0 +1,5 @@
+{"name": "muse-kv-quant-tree", "time": "2026-12-20T03:06:24", "ttft_short_ms": 348.6, "c1_decode": 67.18, "c1_all": [67.18, 74.25, 57.73], "ok": true, "flags": []}
+{"name": "muse-kv-quant-tree", "time": "2026-12-20T03:07:47", "ttft_short_ms": 342.4, "c1_decode": 70.3, "c1_all": [80.72, 76.84, 59.52, 59.1, 78.17, 63.75], "ok": true, "flags": []}
+{"name": "muse-kv-quant-tree", "time": "2026-12-20T03:22:47", "ttft_short_ms": 345.2, "c1_decode": 68.34, "c1_all": [68.81, 72.89, 58.53, 60.41, 77.55, 67.88], "ok": true, "flags": []}
+{"name": "muse-kv-quant-tree", "time": "2026-12-20T03:27:31", "ttft_short_ms": 342.2, "c1_decode": 67.64, "c1_all": [66.52, 73.62, 62.08, 63.25, 79.38, 68.76], "ok": true, "flags": []}
+{"name": "muse-kv-quant-tree", "time": "2026-12-20T03:30:27", "ttft_short_ms": 345.0, "c1_decode": 72.59, "c1_all": [68.25, 73.56, 90.28, 63.74, 82.24, 71.63], "ok": true, "flags": []}

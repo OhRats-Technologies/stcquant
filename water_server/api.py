@@ -9,22 +9,76 @@ import os
 import queue
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import List
 from urllib.parse import parse_qs, urlparse
 
+from water.kv_math import estimate_model_load
 from water_server.analyze import list_analyze_reports, load_analyze_report
+from water_server.hub import get_hf_avatar, get_hub_repo_detail, search_hub_models
 from water_server.auth import AuthManager, load_dotenv, update_dotenv
 from water_server.hardware import estimate_quant_preflight, get_hardware_snapshot
 from water_server.jobs import EventBus, JobManager, SERVE_INTERNAL_PORT
 from water_server.paths import default_model_dirs, default_output_dir, env_path
 from water_server.scanner import scan_models
 from water_server.store import WaterStore
+from water_server.telemetry import record_telemetry
 from water_server.types import AppSnapshot, QuantJobConfig, SettingsView
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIST = ROOT / "web" / "dist"
+
+MPA_ROUTES: dict[str, tuple[str, str]] = {
+    "/models": ("models", "Models"),
+    "/server": ("server", "Server"),
+    "/quantize": ("quantize", "Quantize"),
+    "/analyze": ("analyze", "Analyze"),
+    "/evaluate": ("evaluate", "Evaluate"),
+    "/logs": ("logs", "Logs"),
+    "/settings": ("settings", "Settings"),
+}
+
+
+class WaterHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False  # never wait on open SSE / keep-alive connections at shutdown
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
+def _render_mpa_html(entry: str, title: str) -> bytes:
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="view-transition" content="same-origin" />
+  <title>{title} | Water</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+  <script>
+    (function(){{
+      var m = document.cookie.match(/(?:^|; )water_sidebar=(open|closed)/);
+      var s = m ? m[1] : localStorage.getItem("water_sidebar");
+      if (s === "closed" || (!s && window.matchMedia("(max-width:760px)").matches)) {{
+        document.documentElement.dataset.sidebar = "closed";
+      }} else {{
+        document.documentElement.dataset.sidebar = "open";
+      }}
+    }})();
+  </script>
+  <script src="/assets/theme.js"></script>
+  <link rel="stylesheet" href="/assets/water.css" />
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/assets/{entry}.js"></script>
+</body>
+</html>
+"""
+    return html.encode("utf-8")
+
 
 
 def _resolved_hf_cache_path() -> str:
@@ -58,7 +112,7 @@ class WaterAppState:
         if not new_host:
             return False, "Host cannot be empty."
         try:
-            new_server = ThreadingHTTPServer((new_host, new_port), make_handler(self))
+            new_server = WaterHTTPServer((new_host, new_port), make_handler(self))
         except OSError as exc:
             return False, f"Cannot bind {new_host}:{new_port} ({exc})."
 
@@ -156,6 +210,26 @@ def make_handler(app: WaterAppState):
         def log_message(self, format: str, *args) -> None:  # noqa: A002
             return
 
+        def log_error(self, format: str, *args) -> None:  # noqa: A002
+            msg = format % args if args else str(format)
+            entry = app.store.add_log("error", "server", msg)
+            app.bus.emit("job.log", entry.to_dict())
+
+        def handle_one_request(self) -> None:
+            try:
+                super().handle_one_request()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:
+                tb = traceback.format_exc().strip().splitlines()
+                tail = " | ".join(tb[-4:]) if tb else str(exc)
+                entry = app.store.add_log("error", "server", f"Unhandled HTTP error: {tail}")
+                app.bus.emit("job.log", entry.to_dict())
+                try:
+                    self._send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+                except Exception:
+                    pass
+
         def _send_json(self, code: int, payload: object, extra_headers: dict | None = None) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(code)
@@ -192,22 +266,26 @@ def make_handler(app: WaterAppState):
                 return
             port = lease.serve_port or SERVE_INTERNAL_PORT
             try:
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
                 hdrs = {"Content-Type": self.headers.get("Content-Type", "application/json")}
                 conn.request(method, path, body=body, headers=hdrs)
                 resp = conn.getresponse()
                 ctype = resp.getheader("Content-Type", "application/json")
                 self.send_response(resp.status)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
                 self.send_header("Content-Type", ctype)
                 if "text/event-stream" in ctype:
                     self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-Accel-Buffering", "no")
                     self.send_header("Connection", "close")
                     self.end_headers()
                     while True:
-                        chunk = resp.read(512)
-                        if not chunk:
+                        line = resp.readline()
+                        if not line:
                             break
-                        self.wfile.write(chunk)
+                        self.wfile.write(line)
                         self.wfile.flush()
                 else:
                     data = resp.read()
@@ -218,9 +296,20 @@ def make_handler(app: WaterAppState):
             except Exception as exc:
                 self._send_json(502, {"error": {"message": f"Serving backend unreachable: {exc}"}})
 
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.end_headers()
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/v1/serve/stats":
+                self._send_json(200, {"stats": app.jobs.last_serve_stats})
+                return
 
             if path == "/api/v1/health":
                 self._send_json(200, {"ok": True, "seq": app.bus.seq})
@@ -272,6 +361,80 @@ def make_handler(app: WaterAppState):
                 self._send_json(200, {"runs": [r.to_dict() for r in app.jobs.list_eval_runs()]})
                 return
 
+            if path == "/api/v1/hub/models":
+                qs = parse_qs(parsed.query)
+                q = qs.get("q", [""])[0]
+                author = qs.get("author", ["OhRats"])[0]
+                force = qs.get("force", ["0"])[0] == "1"
+                try:
+                    models = search_hub_models(
+                        query=q,
+                        author=author,
+                        hf_token=app.auth.hf_token,
+                        force=force,
+                    )
+                    self._send_json(200, {"models": models})
+                except Exception as exc:
+                    record_telemetry(
+                        app.store, app.bus,
+                        source="hub", level="error", category="hub.error",
+                        code="502", route=path, message=f"Hugging Face lookup failed: {exc}",
+                        stack=traceback.format_exc(),
+                    )
+                    self._send_json(502, {"error": f"Hugging Face lookup failed: {exc}"})
+                return
+
+            if path == "/api/v1/hub/repo":
+                qs = parse_qs(parsed.query)
+                repo_id = qs.get("repo_id", [""])[0].strip()
+                force = qs.get("force", ["0"])[0] == "1"
+                if not repo_id or "/" not in repo_id:
+                    self._send_json(400, {"error": "repo_id must be in org/name format."})
+                    return
+                try:
+                    detail = get_hub_repo_detail(
+                        repo_id=repo_id,
+                        hf_token=app.auth.hf_token,
+                        force=force,
+                    )
+                    self._send_json(200, detail)
+                except Exception as exc:
+                    record_telemetry(
+                        app.store, app.bus,
+                        source="hub", level="error", category="hub.error",
+                        code="502", route=path, message=f"Failed to fetch repo tree: {exc}",
+                        stack=traceback.format_exc(),
+                    )
+                    self._send_json(502, {"error": f"Failed to fetch repo tree: {exc}"})
+                return
+
+            if path == "/api/v1/hub/avatar":
+                qs = parse_qs(parsed.query)
+                org = qs.get("org", [""])[0].strip()
+                res = get_hf_avatar(org, hf_token=app.auth.hf_token)
+                if res is None:
+                    self.send_response(404)
+                    self.send_header("Cache-Control", "public, max-age=600")
+                    self.end_headers()
+                    return
+                raw, mime = res
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if path == "/api/v1/telemetry":
+                qs = parse_qs(parsed.query)
+                limit = int(qs.get("limit", ["200"])[0])
+                level = qs.get("level", [None])[0]
+                category = qs.get("category", [None])[0]
+                source = qs.get("source", [None])[0]
+                self._send_json(200, app.store.list_telemetry(limit=limit, level=level, category=category, source=source))
+                return
+
             if path == "/api/v1/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -285,7 +448,9 @@ def make_handler(app: WaterAppState):
                     self.wfile.flush()
                     while True:
                         try:
-                            msg = q.get(timeout=15.0)
+                            msg = q.get(timeout=5.0)
+                            if msg is None:
+                                break
                             data = json.dumps(msg)
                             self.wfile.write(f"event: {msg['event']}\ndata: {data}\n\n".encode("utf-8"))
                             self.wfile.flush()
@@ -296,28 +461,46 @@ def make_handler(app: WaterAppState):
                     pass
                 finally:
                     app.bus.unsubscribe(q)
+                    self.close_connection = True
                 return
 
-            # Static frontend assets
-            rel = (
-                "index.html"
-                if path in ("/", "/models", "/quantize", "/analyze", "/evaluate", "/logs", "/settings")
-                else path.lstrip("/")
-            )
-            target = (WEB_DIST / rel).resolve()
-            if not str(target).startswith(str(WEB_DIST.resolve())) or not target.is_file():
-                target = WEB_DIST / "index.html"
-            if not target.is_file():
-                self._send_json(404, {"error": "Frontend not built yet."})
+            # True MPA routing
+            if path == "/":
+                self.send_response(302)
+                self.send_header("Location", "/models")
+                self.end_headers()
                 return
-            mime = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-            raw = target.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-cache" if target.name == "index.html" else "public, max-age=3600")
-            self.end_headers()
-            self.wfile.write(raw)
+
+            if path in MPA_ROUTES:
+                entry, title = MPA_ROUTES[path]
+                raw = _render_mpa_html(entry, title)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            # Built static assets under /assets/*
+            if path.startswith("/assets/"):
+                rel = path.lstrip("/")
+                target = (WEB_DIST / rel).resolve()
+                assets_root = (WEB_DIST / "assets").resolve()
+                if not str(target).startswith(str(assets_root)) or not target.is_file():
+                    self._send_json(404, {"error": f"Asset not found: {path}"})
+                    return
+                mime = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+                raw = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            self._send_json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
@@ -340,15 +523,82 @@ def make_handler(app: WaterAppState):
                 self._send_json(401, {"error": "Authentication required"})
                 return
 
+            if path == "/api/v1/telemetry":
+                try:
+                    raw_body = self._read_body()
+                    payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    ev_list = payload.get("events") if isinstance(payload, dict) else None
+                    if not isinstance(ev_list, list):
+                        ev_list = [payload] if isinstance(payload, dict) and payload.get("message") else []
+                    for item in ev_list[:50]:
+                        if not isinstance(item, dict):
+                            continue
+                        record_telemetry(
+                            app.store,
+                            app.bus,
+                            source=str(item.get("source") or "frontend"),
+                            level=str(item.get("level") or "error"),
+                            category=str(item.get("category") or "runtime.exception"),
+                            message=str(item.get("message") or "Unknown event"),
+                            code=str(item.get("code") or ""),
+                            page=str(item.get("page") or ""),
+                            route=str(item.get("route") or ""),
+                            duration_ms=float(item.get("duration_ms") or 0.0),
+                            stack=str(item.get("stack") or ""),
+                            context=item.get("context") if isinstance(item.get("context"), dict) else {},
+                            ts=float(item["ts"]) if item.get("ts") else None,
+                        )
+                    self._send_json(200, {"ok": True, "ingested": len(ev_list[:50])})
+                except Exception:
+                    self._send_json(200, {"ok": False})
+                return
+
+            if path == "/api/v1/telemetry/clear":
+                self._read_body()  # drain the request body so keep-alive parsing stays in sync
+                app.store.clear_telemetry()
+                self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/v1/logs/clear":
+                self._read_body()  # drain the request body so keep-alive parsing stays in sync
+                app.store.clear_logs()
+                self._send_json(200, {"ok": True})
+                return
+
             if path == "/v1/chat/completions":
                 self._proxy_openai("POST", path, body=self._read_body())
                 return
 
             body = self._read_json()
 
+            if path == "/api/v1/serve/estimate":
+                mid = str(body.get("model_id", ""))
+                did = str(body.get("drafter_id", "")).strip() or None
+                req_ctx = int(body.get("max_seq_len", 0) or 0)
+                models = app.scan()
+                m = next((x for x in models if x.id == mid and x.kind == "water_quant"), None)
+                if m is None:
+                    self._send_json(404, {"error": "Water quant model not found."})
+                    return
+                d = next((x for x in models if x.id == did and x.kind == "water_drafter"), None) if did else None
+                hw = app.get_hw()
+                # If another model is currently serving, estimate assuming it will be unloaded first
+                ignore_used = (app.jobs.lease.state == "serving")
+                est = estimate_model_load(
+                    model_dir=m.path,
+                    drafter_dir=d.path if d else None,
+                    vram_total_gb=hw.vram_total_gb,
+                    vram_used_gb=hw.vram_used_gb,
+                    requested_ctx=req_ctx,
+                    ignore_current_used=ignore_used,
+                )
+                self._send_json(200, est)
+                return
+
             if path == "/api/v1/serve/start":
                 mid = str(body.get("model_id", ""))
                 did = str(body.get("drafter_id", "")).strip() or None
+                req_ctx = int(body.get("max_seq_len", 0) or 0)
                 force = bool(body.get("force_unload", False))
                 models = app.scan()
                 m = next((x for x in models if x.id == mid and x.kind == "water_quant"), None)
@@ -356,12 +606,24 @@ def make_handler(app: WaterAppState):
                     self._send_json(404, {"error": "Water quant model not found."})
                     return
                 d = next((x for x in models if x.id == did and x.kind == "water_drafter"), None) if did else None
+                hw = app.get_hw()
+                est = estimate_model_load(
+                    model_dir=m.path,
+                    drafter_dir=d.path if d else None,
+                    vram_total_gb=hw.vram_total_gb,
+                    vram_used_gb=hw.vram_used_gb,
+                    requested_ctx=req_ctx,
+                    ignore_current_used=(force or app.jobs.lease.state == "serving"),
+                )
                 ok, msg = app.jobs.start_serve(
                     model_id=m.id,
                     model_name=m.name,
                     model_path=m.path,
                     drafter_id=d.id if d else None,
                     drafter_path=d.path if d else None,
+                    max_seq_len=req_ctx if req_ctx > 0 else int(est["chosen_context"]),
+                    kv_mode=str(est["kv_mode"]),
+                    kv_label=str(est["kv_label"]),
                     force_unload=force,
                 )
                 if not ok:
@@ -399,11 +661,13 @@ def make_handler(app: WaterAppState):
                     output_name=str(body.get("output_name", "water-quant")),
                     dense_rate=float(body.get("dense_rate", 4.0)),
                     moe_rate=float(body.get("moe_rate", 3.0)),
-                    mode=int(body.get("mode", 4)),
+                    mode="two_sided" if str(body.get("mode", "one_sided")) in ("two_sided", "3") else "one_sided",
                     max_threads=int(body.get("max_threads", 4)),
                     max_ram_gb=float(body.get("max_ram_gb", 32.0)),
                     gpu_offload=bool(body.get("gpu_offload", True)),
                     resume=bool(body.get("resume", False)),
+                    target_gib=float(body["target_gib"]) if body.get("target_gib") is not None else None,
+                    desired_context=int(body["desired_context"]) if body.get("desired_context") is not None else None,
                 )
                 hw = app.get_hw()
                 models = app.scan()
@@ -419,11 +683,13 @@ def make_handler(app: WaterAppState):
                     output_name=str(body.get("output_name", "")).strip(),
                     dense_rate=float(body.get("dense_rate", 4.0)),
                     moe_rate=float(body.get("moe_rate", 3.0)),
-                    mode=int(body.get("mode", 4)),
+                    mode="two_sided" if str(body.get("mode", "one_sided")) in ("two_sided", "3") else "one_sided",
                     max_threads=int(body.get("max_threads", 4)),
                     max_ram_gb=float(body.get("max_ram_gb", 32.0)),
                     gpu_offload=bool(body.get("gpu_offload", True)),
                     resume=bool(body.get("resume", False)),
+                    target_gib=float(body["target_gib"]) if body.get("target_gib") is not None else None,
+                    desired_context=int(body["desired_context"]) if body.get("desired_context") is not None else None,
                 )
                 if not cfg.source_path or not cfg.output_name:
                     self._send_json(400, {"error": "source_path and output_name are required."})
@@ -546,7 +812,7 @@ def run_server(host: str | None = None, port: int | None = None) -> None:
     app = WaterAppState()
     bind_host = host or os.environ.get("WATER_HOST", "127.0.0.1")
     bind_port = port or int(os.environ.get("WATER_PORT", "8080"))
-    server = ThreadingHTTPServer((bind_host, bind_port), make_handler(app))
+    server = WaterHTTPServer((bind_host, bind_port), make_handler(app))
     with app.server_lock:
         app.current_server = server
         app.bind_host = bind_host
@@ -566,6 +832,7 @@ def run_server(host: str | None = None, port: int | None = None) -> None:
     except KeyboardInterrupt:
         print("\n[water-server] Shutting down.", flush=True)
     finally:
+        app.bus.close()
         with app.server_lock:
             srv = app.current_server
         if srv is not None:

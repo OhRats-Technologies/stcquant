@@ -622,6 +622,92 @@ class WaterEngine:
         return video_embeds, metas
 
     @torch.no_grad()
+    def _save_kv_snapshot_locked(self, saved_sid: Optional[str], saved_ids: List[int]) -> None:
+        """Save current GPU KV state into the bounded CPU snapshot ring (caller holds self._lock)."""
+        snap_cpu = self.kv.snapshot_cpu()
+        self._kv_snapshots = [
+            (sid_s, ids_s, sn) for (sid_s, ids_s, sn) in self._kv_snapshots
+            if not (
+                (saved_sid is not None and sid_s == saved_sid)
+                or (saved_sid is None and sid_s is None and len(ids_s) == len(saved_ids) and ids_s == saved_ids)
+            )
+        ]
+        self._kv_snapshots.append((saved_sid, saved_ids, snap_cpu))
+        kv_b = self.kv.memory_bytes()[0] if self.kv is not None else 0
+        max_snaps = _max_cpu_snapshot_slots(kv_b)
+        while len(self._kv_snapshots) > max_snaps:
+            # Prefer keeping pinned system-prefix snapshots over older session snapshots
+            evict_idx = 0
+            for idx_k, (sid_k, _ids_k, _sn_k) in enumerate(self._kv_snapshots):
+                if sid_k != "__system_prefix__":
+                    evict_idx = idx_k
+                    break
+            self._kv_snapshots.pop(evict_idx)
+
+    @torch.no_grad()
+    def prepare_shared_prefix_locked(self, prefix_ids: List[int]) -> int:
+        """Ensure `self.kv` holds `prefix_ids` (reusing GPU/CPU cache if possible). Caller holds `self._lock`."""
+        if not self._is_muse or not prefix_ids:
+            return 0
+        dev = self.device
+        ring_margin = (self.kv.ring_cap - self.kv.sliding_window) if self.kv.ring_cap > 0 else self.max_seq_len
+
+        def _ring_safe_lcp(cached_seq: List[int], target_seq: List[int]) -> int:
+            lcp_n = 0
+            lim_n = min(len(cached_seq), len(target_seq))
+            while lcp_n < lim_n and cached_seq[lcp_n] == target_seq[lcp_n]:
+                lcp_n += 1
+            if lcp_n >= 64 and (len(cached_seq) - lcp_n) <= ring_margin:
+                return lcp_n
+            return 0
+
+        prefix_reuse = 0
+        if self.enable_prefix_cache and not self._kv_has_images:
+            if self._cached_ids and self.kv.seq_len == len(self._cached_ids):
+                lcp = _ring_safe_lcp(self._cached_ids, prefix_ids)
+                if lcp >= 64:
+                    eff_lcp = self.kv.truncate_prefix(lcp)
+                    if eff_lcp >= 64 and (len(self._cached_ids) - eff_lcp) <= ring_margin:
+                        prefix_reuse = eff_lcp
+                        self._cached_ids = self._cached_ids[:eff_lcp]
+            if prefix_reuse == 0:
+                best_idx = -1
+                best_lcp = 0
+                for idx_s, (_sid_s, ids_s, _sn) in enumerate(self._kv_snapshots):
+                    cand_lcp = _ring_safe_lcp(ids_s, prefix_ids)
+                    if cand_lcp > best_lcp:
+                        best_lcp = cand_lcp
+                        best_idx = idx_s
+                if best_idx >= 0:
+                    _sid_s, ids_s, sn = self._kv_snapshots[best_idx]
+                    self.kv.restore_cpu(sn)
+                    eff_lcp = self.kv.truncate_prefix(best_lcp)
+                    if eff_lcp >= 64 and (len(ids_s) - eff_lcp) <= ring_margin:
+                        prefix_reuse = eff_lcp
+                        self._cached_ids = ids_s[:eff_lcp]
+                        self._kv_has_images = False
+        if prefix_reuse == 0:
+            self.kv.reset()
+            self._cached_ids = []
+            self._kv_has_images = False
+
+        chunk_sz = self._prefill_chunk
+        total_len = len(prefix_ids)
+        for s_pos in range(prefix_reuse, total_len, chunk_sz):
+            e_pos = min(total_len, s_pos + chunk_sz)
+            inp_c = torch.tensor([prefix_ids[s_pos:e_pos]], device=dev, dtype=torch.long)
+            self.target.forward_fast(
+                inp_c,
+                self.kv,
+                commit_quant=self.kv.has_quantized_full,
+            )
+            del inp_c
+        self._cached_ids = list(prefix_ids)
+        self._active_session_id = "__system_prefix__"
+        if self.enable_prefix_cache and total_len >= 256:
+            self._save_kv_snapshot_locked("__system_prefix__", list(prefix_ids))
+        return total_len
+
     def generate_stream(
         self,
         prompt_ids: List[int],
@@ -669,13 +755,38 @@ class WaterEngine:
                 same_session = (session_id is None and self._active_session_id is None) or (
                     session_id is not None and self._active_session_id == session_id
                 )
-                if use_cache and same_session:
-                    if self._cached_ids and self.kv.seq_len == len(self._cached_ids):
-                        lcp = _ring_safe_lcp(self._cached_ids, prompt_ids)
-                        if lcp >= 64:
-                            eff_lcp = self.kv.truncate_prefix(lcp)
-                            if eff_lcp >= 64 and (len(self._cached_ids) - eff_lcp) <= ring_margin:
-                                prefix_reuse = eff_lcp
+                gpu_lcp = 0
+                if use_cache and self._cached_ids and self.kv.seq_len == len(self._cached_ids):
+                    gpu_lcp = _ring_safe_lcp(self._cached_ids, prompt_ids)
+
+                # Check if any CPU snapshot has a strictly longer ring-safe prefix match than live GPU KV
+                best_idx = -1
+                best_lcp = 0
+                best_same_sid = False
+                if self.enable_prefix_cache and not has_media:
+                    for idx_s, (sid_s, ids_s, _sn) in enumerate(self._kv_snapshots):
+                        cand_lcp = _ring_safe_lcp(ids_s, prompt_ids)
+                        if cand_lcp < 64:
+                            continue
+                        is_same = (session_id is not None and sid_s == session_id)
+                        if cand_lcp > best_lcp or (cand_lcp == best_lcp and is_same and not best_same_sid):
+                            best_lcp = cand_lcp
+                            best_idx = idx_s
+                            best_same_sid = is_same
+
+                if gpu_lcp >= 64 and (gpu_lcp >= best_lcp or (same_session and gpu_lcp + 64 >= best_lcp)):
+                    # Save outgoing session to CPU RAM before truncating if switching sessions
+                    if (
+                        not same_session
+                        and len(self._cached_ids) >= 256
+                        and self.kv.seq_len == len(self._cached_ids)
+                    ):
+                        self._save_kv_snapshot_locked(self._active_session_id, list(self._cached_ids))
+                    eff_lcp = self.kv.truncate_prefix(gpu_lcp)
+                    if eff_lcp >= 64 and (len(self._cached_ids) - eff_lcp) <= ring_margin:
+                        prefix_reuse = eff_lcp
+                        self._cached_ids = self._cached_ids[:eff_lcp]
+                        self._active_session_id = session_id
 
                 if prefix_reuse == 0:
                     # Save current long text-only session to CPU RAM before switching
@@ -685,39 +796,13 @@ class WaterEngine:
                         and len(self._cached_ids) >= 256
                         and self.kv.seq_len == len(self._cached_ids)
                     ):
-                        snap_cpu = self.kv.snapshot_cpu()
-                        saved_ids = list(self._cached_ids)
-                        saved_sid = self._active_session_id
-                        # Deduplicate older snapshot for the same session or high LCP overlap
-                        self._kv_snapshots = [
-                            (sid_s, ids_s, sn) for (sid_s, ids_s, sn) in self._kv_snapshots
-                            if not (
-                                (saved_sid is not None and sid_s == saved_sid)
-                                or (saved_sid is None and sid_s is None and _ring_safe_lcp(ids_s, saved_ids) >= 256)
-                            )
-                        ]
-                        self._kv_snapshots.append((saved_sid, saved_ids, snap_cpu))
-                        kv_b = self.kv.memory_bytes()[0] if self.kv is not None else 0
-                        max_snaps = _max_cpu_snapshot_slots(kv_b)
-                        while len(self._kv_snapshots) > max_snaps:
-                            self._kv_snapshots.pop(0)
+                        self._save_kv_snapshot_locked(self._active_session_id, list(self._cached_ids))
 
-                    # Check CPU snapshots for a matching text-only session
-                    best_idx = -1
-                    best_lcp = 0
-                    if self.enable_prefix_cache and not has_media:
-                        for idx_s, (sid_s, ids_s, _sn) in enumerate(self._kv_snapshots):
-                            if session_id is not None and sid_s != session_id:
-                                continue
-                            if session_id is None and sid_s is not None:
-                                continue
-                            cand_lcp = _ring_safe_lcp(ids_s, prompt_ids)
-                            if cand_lcp > best_lcp:
-                                best_lcp = cand_lcp
-                                best_idx = idx_s
-
-                    if best_idx >= 0:
-                        _sid_s, ids_s, sn = self._kv_snapshots.pop(best_idx)
+                    if best_idx >= 0 and best_idx < len(self._kv_snapshots):
+                        sid_s, ids_s, sn = self._kv_snapshots[best_idx]
+                        # Keep shared system-prefix or cross-session snapshots so other subagents can also reuse them
+                        if sid_s is not None and sid_s == session_id:
+                            self._kv_snapshots.pop(best_idx)
                         self.kv.restore_cpu(sn)
                         eff_lcp = self.kv.truncate_prefix(best_lcp)
                         if eff_lcp >= 64 and (len(ids_s) - eff_lcp) <= ring_margin:

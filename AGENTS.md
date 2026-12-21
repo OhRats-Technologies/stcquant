@@ -14,6 +14,7 @@ physical analogies are hypotheses, never premises or evidence.
    section of [negative results](docs/DEAD_ENDS.md), existing theorems and raw
    results first. Do not repeat a sweep to recover context.
 3. Load the relevant repository skills before acting (read directly if the harness does not auto-discover them):
+   - Informal or ambiguous user requests (intent, scope, confidence): [request-translation](.agents/skills/request-translation/SKILL.md). Load at the start of every session.
    - Theory and bounds: [predictive-bounds](.agents/skills/predictive-bounds/SKILL.md)
    - Benchmarks, codecs, and rate accounting: [compression-evidence](.agents/skills/compression-evidence/SKILL.md)
    - GPU prefill/decode kernels (CUDA/NVRTC, Triton, Trellis2D, wave/roofline): [decode-kernels](.agents/skills/decode-kernels/SKILL.md)
@@ -22,6 +23,8 @@ physical analogies are hypotheses, never premises or evidence.
    - Hybrid SSM/GDN, 3D MoE, Hyper-Connections, PLE, and QSA fusion: [ssm-moe-fusion](.agents/skills/ssm-moe-fusion/SKILL.md)
    - Profiling gate and layer-by-layer parity debugging: [parity-and-profiling](.agents/skills/parity-and-profiling/SKILL.md)
    - Parallel subagents: [parallel-swarm](.agents/skills/parallel-swarm/SKILL.md)
+   - Serving speed hill-climbing, ceilings, harness, and A/B methodology: [inference-optimisation](.agents/skills/inference-optimisation/SKILL.md)
+   - Webserver, MPA UI, schema codegen, and OhRats design: [web-and-ui-craft](.agents/skills/web-and-ui-craft/SKILL.md)
    - Handoffs and agent switches: [handoff](.agents/skills/handoff/SKILL.md)
 4. Derive the invariant, obstruction or testable prediction first. Use a small
    counterexample or exact oracle before expensive runs. Reuse proofs by
@@ -55,8 +58,42 @@ physical analogies are hypotheses, never premises or evidence.
   end-to-end timings. Report entropy-coded code lengths and packed byte totals
   separately. Packed rANS `k | coset` tables use 2^16 slots (`k_bits` key);
   packs without `k_bits` are 12-bit and must still decode.
+- Use Bun for all JavaScript/TypeScript work: build the MPA web UI with `bun build --target=browser --production --splitting --public-path=/assets/ --outdir=web/dist/assets --entry-naming='[name].[ext]' --chunk-naming='chunk-[hash].[ext]' web/src/entries/*.ts` and copy `web/styles/water.css` to `web/dist/assets/water.css`. Never invoke `node`, `npm`, `npx`, or `deno`.
 - Write concise, objective English. No em dashes, emoji or U+00B7 in prose,
   UI, graphics, videos or code strings. Separate measurements from guidance.
+
+## Agent conduct
+
+Distilled from session reviews; these prevent repeated failure modes.
+
+- Answer direct questions before starting implementation. During long
+  autonomous work, post a visible progress note at each subtask boundary.
+- State your reading of an informal request (what is wanted, what you
+  assumed, confidence) before acting, per request-translation. Decide
+  once; do not re-litigate the same ambiguity without new evidence.
+- File-size guard: when a file passes ~1000 lines or grows by more than
+  ~300 lines in one sitting, stop and propose a split before adding more.
+- Never restart, kill, or replace processes the user started (webserver,
+  serving daemon). If you start a process, disclose its PID, log path,
+  and how to stop it.
+- When moving or renaming files or directories, grep for hardcoded
+  references to the old paths and update them in the same change.
+- Report every error encountered, including transient ones (failed edits,
+  HTTP 500s), in the final summary.
+- Never tune from a single measurement. When two measurements of the same
+  quantity contradict, re-measure and check `nvidia-smi` for contention
+  before editing code.
+- If a command fails, do not retry with a forbidden tool (`node`, `npm`,
+  `npx`, `deno`). Stop and ask. The repo-level `opencode.json` denies
+  these at the permission layer.
+- No arbitrary hardcoded limits or fake UI fallbacks: derive model bounds
+  (context length, layer types, VRAM budgets) from `config.json` and live
+  host probes through one shared module (`water/kv_math.py`). Never mask
+  a failed API call with a fabricated fallback number; surface the error.
+- Keep the web UI a true MPA (real `<a href>` links and per-route entry
+  bundles) so browser reloads and server restarts preserve the current page.
+- Never force a slower path (such as quantized KV disabling CUDA Graphs)
+  as a global default when the fast path (BF16 + CUDA Graphs) fits VRAM.
 
 ## Manuscripts
 

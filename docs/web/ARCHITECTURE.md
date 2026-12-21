@@ -96,7 +96,7 @@ stcquant/
       icons/                # Normalized monochrome SVGs (vendor marks + UI icons)
       state/store.ts        # Snapshot + SSE state store
       components/           # Shell, Topbar, InfoPopover, Charts, Dialog
-      pages/                # models.ts, quantize.ts, analyze.ts, evaluate.ts, logs.ts, settings.ts
+      pages/                # models.ts, server.ts, quantize.ts, analyze.ts, evaluate.ts, logs.ts, settings.ts
       main.ts               # Router + bootstrap
     dist/                   # Bun production bundle
 ```

@@ -17,7 +17,7 @@ function renderPareto(rep: any): string {
   const maxX = Math.max(40, ...pts.map((p) => p.size_gb)) * 1.05;
   const yVal = (kl: number) => (store.paretoLogY ? Math.log10(Math.max(kl, 0.005)) : kl);
   const yMin = store.paretoLogY ? Math.log10(0.005) : 0;
-  const yMax = store.paretoLogY ? Math.log10(0.5) : Math.max(0.42, ...pts.map((p) => p.kl) * 1.1);
+  const yMax = store.paretoLogY ? Math.log10(0.5) : Math.max(0.42, ...pts.map((p) => (Number(p.kl) || 0) * 1.1));
 
   const sx = (gb: number) => padL + (gb / maxX) * plotW;
   const sy = (kl: number) => padT + plotH - ((yVal(kl) - yMin) / Math.max(yMax - yMin, 1e-6)) * plotH;
@@ -260,7 +260,7 @@ function renderRuntime(rep: any): string {
       <div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
           <strong>Decode Kernel Latency (${totalMs.toFixed(2)} ms CUDA)</strong>
-          ${info("Per-step GPU time for B=8 verification on RTX 3090.")}
+          ${info("Per-step GPU time measured for B=8 speculative verification on this host.")}
         </div>
         <div class="mono muted" style="font-size:11px;margin-bottom:14px;">Source: ${esc(rt.source)} · Live: ${rt.tok_s} tok/s · Step: ${rt.step_ms} ms</div>
         ${bd
@@ -297,6 +297,27 @@ function renderRuntime(rep: any): string {
   `;
 }
 
+let _analyzeInFlight = false;
+let _analyzeLastPath: string | null = null;
+let _analyzeErr = "";
+
+function fetchAnalyzeOnce(): void {
+  const path = store.analyzeModelPath || "";
+  if (_analyzeInFlight) return;
+  if (store.analyzeReport && _analyzeLastPath === path) return;
+  _analyzeInFlight = true;
+  _analyzeErr = "";
+  _analyzeLastPath = path;
+  loadAnalyzeReport()
+    .catch((e: unknown) => {
+      _analyzeErr = e instanceof Error ? e.message : "Failed to load analysis report.";
+      triggerRender();
+    })
+    .finally(() => {
+      _analyzeInFlight = false;
+    });
+}
+
 export function renderAnalyze(): string {
   const s = store.snap;
   const quants = (s?.models || []).filter((m) => m.kind !== "base_bf16" && m.has_manifest);
@@ -320,24 +341,32 @@ export function renderAnalyze(): string {
     </div>
     <div style="border-top:1px solid var(--or-border-soft);padding-top:20px;">
       ${
-        !rep
-          ? `<div class="muted mono">Loading analysis report...</div>`
-          : store.analyzeTab === "pareto"
-            ? renderPareto(rep)
-            : store.analyzeTab === "anatomy"
-              ? renderAnatomy(rep)
-              : store.analyzeTab === "budget"
-                ? renderBudget(rep)
-                : renderRuntime(rep)
+        _analyzeErr
+          ? `<div class="inline-msg err" style="display:flex;align-items:center;gap:12px;"><span>${esc(_analyzeErr)}</span><button class="or-button secondary" id="a-retry">Retry</button></div>`
+          : !rep
+            ? `<div class="muted mono">Loading analysis report...</div>`
+            : store.analyzeTab === "pareto"
+              ? renderPareto(rep)
+              : store.analyzeTab === "anatomy"
+                ? renderAnatomy(rep)
+                : store.analyzeTab === "budget"
+                  ? renderBudget(rep)
+                  : renderRuntime(rep)
       }
     </div>
   `;
 }
 
 export function bindAnalyzeEvents(signal: AbortSignal): void {
-  if (!store.analyzeReport) {
-    loadAnalyzeReport().catch(() => {});
+  if (!store.analyzeReport && !_analyzeErr) {
+    fetchAnalyzeOnce();
   }
+  document.getElementById("a-retry")?.addEventListener("click", () => {
+    _analyzeErr = "";
+    _analyzeLastPath = null;
+    fetchAnalyzeOnce();
+    triggerRender();
+  }, { signal });
   document.querySelectorAll<HTMLButtonElement>("[data-atab]").forEach((el) => {
     el.addEventListener("click", () => {
       store.analyzeTab = el.dataset.atab as typeof store.analyzeTab;
@@ -346,7 +375,10 @@ export function bindAnalyzeEvents(signal: AbortSignal): void {
   });
   document.getElementById("a-model")?.addEventListener("change", (e) => {
     store.analyzeModelPath = (e.currentTarget as HTMLSelectElement).value;
-    loadAnalyzeReport().catch(() => {});
+    _analyzeLastPath = null;
+    _analyzeErr = "";
+    fetchAnalyzeOnce();
+    triggerRender();
   }, { signal });
   document.getElementById("p-logy")?.addEventListener("change", (e) => {
     store.paretoLogY = (e.currentTarget as HTMLInputElement).checked;
@@ -358,7 +390,9 @@ export function bindAnalyzeEvents(signal: AbortSignal): void {
   }, { signal });
   document.querySelectorAll<SVGGElement>("[data-pidx]").forEach((el) => {
     el.addEventListener("mouseenter", () => {
-      store.paretoHoverIdx = parseInt(el.dataset.pidx || "-1", 10);
+      const idx = parseInt(el.dataset.pidx || "-1", 10);
+      if (idx === store.paretoHoverIdx) return;
+      store.paretoHoverIdx = idx;
       triggerRender();
     }, { signal });
   });

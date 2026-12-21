@@ -31,6 +31,7 @@ from water.serving.chat import (
 )
 from water.serving.engine import WaterEngine, run_benchmark
 from water.serving.sampling import SamplingParams, StopSequenceFilter
+from water.serving.scheduler import WaterContinuousScheduler
 
 
 class _FIFORequestQueue:
@@ -176,9 +177,13 @@ class WaterModelManager:
         self.enable_prefix_cache = bool(enable_prefix_cache)
         self.active_id: Optional[str] = None
         self.active_engine: Optional[WaterEngine] = None
+        self.active_scheduler: Optional[WaterContinuousScheduler] = None
         self._lock = threading.Lock()
 
     def unload(self):
+        if self.active_scheduler is not None:
+            self.active_scheduler.stop()
+            self.active_scheduler = None
         if self.active_engine is not None:
             print(f"[water-daemon] Unloading {self.active_id}...", flush=True)
             del self.active_engine
@@ -209,6 +214,7 @@ class WaterModelManager:
             )
             self.active_id = model_id
             self.active_engine = eng
+            self.active_scheduler = WaterContinuousScheduler(eng)
             return model_id, eng
 
 
@@ -220,6 +226,7 @@ def _handle_completion(
     queue: _FIFORequestQueue,
     default_max_tokens: int = 0,
     log_prefix: str = "[server]",
+    scheduler: Optional[WaterContinuousScheduler] = None,
 ) -> None:
     """Shared SSE/JSON completion handler for both single-model and daemon modes."""
     sampling = SamplingParams.from_openai_body(body)
@@ -227,9 +234,11 @@ def _handle_completion(
     session_id = _extract_session_id(handler.headers, body)
     cancel_event = threading.Event()
 
-    if not queue.acquire(cancel_event=cancel_event):
-        handler._send_json(503, {"error": {"message": "Server busy: request queue timed out."}})
-        return
+    use_sched = scheduler is not None
+    if not use_sched:
+        if not queue.acquire(cancel_event=cancel_event):
+            handler._send_json(503, {"error": {"message": "Server busy: request queue timed out."}})
+            return
 
     gen = None
     try:
@@ -273,15 +282,26 @@ def _handle_completion(
             flush=True,
         )
 
-        gen = engine.generate_stream(
-            prompt_ids,
-            max_new_tokens=max_tokens,
-            sampling=sampling,
-            image_embeds=image_embeds,
-            video_embeds=video_embeds,
-            session_id=session_id,
-            cancel_event=cancel_event,
-        )
+        if use_sched:
+            gen = scheduler.submit_stream(
+                prompt_ids,
+                max_new_tokens=max_tokens,
+                sampling=sampling,
+                image_embeds=image_embeds,
+                video_embeds=video_embeds,
+                session_id=session_id,
+                cancel_event=cancel_event,
+            )
+        else:
+            gen = engine.generate_stream(
+                prompt_ids,
+                max_new_tokens=max_tokens,
+                sampling=sampling,
+                image_embeds=image_embeds,
+                video_embeds=video_embeds,
+                session_id=session_id,
+                cancel_event=cancel_event,
+            )
         try:
             first_item = next(gen)
         except StopIteration:
@@ -427,13 +447,15 @@ def _handle_completion(
                 "timings": _log_request_stats(len(prompt_ids), len(out_ids), last_st),
             })
     finally:
+        cancel_event.set()
         if gen is not None:
             try:
                 gen.close()
             except Exception:
                 pass
-        engine.release_request_memory()
-        queue.release()
+        if not use_sched:
+            engine.release_request_memory()
+            queue.release()
 
 
 def _make_handler(
@@ -443,6 +465,7 @@ def _make_handler(
     queue: _FIFORequestQueue,
     default_max_tokens: int,
     log_prefix: str,
+    single_scheduler: Optional[WaterContinuousScheduler] = None,
 ):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -473,7 +496,11 @@ def _make_handler(
                 self._send_json(200, {
                     "status": "ok",
                     "loaded_model": loaded,
-                    "queue_depth": queue.depth,
+                    "queue_depth": (
+                        manager.active_scheduler.depth
+                        if (manager is not None and manager.active_scheduler is not None)
+                        else (single_scheduler.depth if single_scheduler is not None else queue.depth)
+                    ),
                     "vram_gb": round(torch.cuda.memory_allocated() / 1e9, 2),
                 })
             elif self.path in ("/v1/models", "/api/v1/models"):
@@ -533,8 +560,10 @@ def _make_handler(
 
             if manager is not None:
                 model_id, engine = manager.get_engine(body.get("model"))
+                active_sched = manager.active_scheduler
             else:
                 model_id, engine = single_model_name, single_engine
+                active_sched = single_scheduler
 
             _handle_completion(
                 self,
@@ -544,6 +573,7 @@ def _make_handler(
                 queue=queue,
                 default_max_tokens=default_max_tokens,
                 log_prefix=log_prefix,
+                scheduler=active_sched,
             )
 
     return Handler
@@ -572,9 +602,16 @@ def start_server(
     queue_timeout_s: float = 600.0,
 ):
     queue = _FIFORequestQueue(timeout_s=queue_timeout_s)
-    handler = _make_handler(None, engine, model_name, queue, default_max_tokens, "[server]")
+    scheduler = WaterContinuousScheduler(engine, queue_timeout_s=queue_timeout_s)
+    handler = _make_handler(
+        None, engine, model_name, queue, default_max_tokens, "[server]", single_scheduler=scheduler
+    )
     srv = ThreadingHTTPServer((host, port), handler)
-    print(f"[server] Listening on http://{host}:{port}/v1/chat/completions (model={model_name})", flush=True)
+    print(
+        f"[server] Listening on http://{host}:{port}/v1/chat/completions "
+        f"(model={model_name}, continuous_batching=auto)",
+        flush=True,
+    )
     srv.serve_forever()
 
 

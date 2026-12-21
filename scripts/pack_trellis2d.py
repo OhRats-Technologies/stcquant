@@ -37,6 +37,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from water.size_math import SUPPORTED_DENSE_RATES, classify_tensor_role, solve_water_allocation
 from water.trellis2d import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
 
 
@@ -92,8 +93,9 @@ def main():
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--target-gb", type=float, default=None, help="Target GB for quantized 2D weights (Fisher mode)")
-    ap.add_argument("--uniform-rate", "--dense-rate", dest="uniform_rate", type=float, default=None, choices=[2.0, 2.5, 3.0, 4.0], help="Fixed rate for all 2D weights")
-    ap.add_argument("--moe-rate", type=float, default=None, choices=[2.0, 2.5, 3.0, 4.0], help="Rate for 3D MoE expert tensors (e.g. 3.0)")
+    ap.add_argument("--target-gib", type=float, default=None, help="Target active GPU weights in GiB (Everett Lagrangian mixed-rate mode)")
+    ap.add_argument("--uniform-rate", "--dense-rate", dest="uniform_rate", type=float, default=None, choices=[1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 16.0], help="Fixed rate for all 2D weights")
+    ap.add_argument("--moe-rate", type=float, default=None, choices=[1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0], help="Rate for 3D MoE expert tensors (e.g. 3.0)")
     ap.add_argument("--mode", type=int, default=4, choices=[3, 4], help="4=one-sided fast decode, 3=two-sided")
     ap.add_argument("--resume", action="store_true", help="Resume from trellis2d_manifest.partial.json if present")
     ap.add_argument("--sensitivities", default=None)
@@ -104,8 +106,8 @@ def main():
     ap.add_argument("--no-fuse-groups", action="store_true")
     args = ap.parse_args()
 
-    if args.target_gb is None and args.uniform_rate is None:
-        raise ValueError("Specify either --target-gb or --uniform-rate")
+    if args.target_gb is None and args.target_gib is None and args.uniform_rate is None:
+        raise ValueError("Specify --target-gib, --target-gb, or --uniform-rate")
 
     t0 = time.time()
     os.makedirs(args.out_dir, exist_ok=True)
@@ -136,20 +138,10 @@ def main():
                 if skip_re and skip_re.search(k):
                     continue
                 sh = list(f.get_slice(k).get_shape())
-                is_3d_moe = (
-                    args.moe_rate is not None
-                    and len(sh) == 3
-                    and "experts" in k
-                    and (sh[1] % 32 == 0)
-                    and (sh[2] % 128 == 0)
-                    and not (excl_re and excl_re.search(k))
-                )
-                is_2d_linear = (
-                    len(sh) == 2
-                    and k.endswith(".weight")
-                    and min(sh[0], sh[1]) >= args.min_dim
-                    and not (excl_re and excl_re.search(k))
-                )
+                role = classify_tensor_role(k, tuple(sh), min_dim=args.min_dim, allow_moe=(args.moe_rate is not None))
+                is_excluded = bool(excl_re and excl_re.search(k))
+                is_3d_moe = (role == "moe_3d") and not is_excluded
+                is_2d_linear = (role == "dense_linear") and not is_excluded
                 if is_3d_moe:
                     moe_names.add(k)
                 elif is_2d_linear:
@@ -157,7 +149,7 @@ def main():
                     q_rows.append(sh[0])
                     q_cols.append(sh[1])
                     q_w.append(sens_by_tensor.get(k, 1.0))
-                    if args.uniform_rate is None:
+                    if args.uniform_rate is None and args.target_gib is None:
                         t_w = f.get_tensor(k)
                         q_msq.append(float(t_w.float().pow(2).mean().item()))
                         del t_w
@@ -168,6 +160,23 @@ def main():
 
     if args.uniform_rate is not None:
         rate_map = {n: float(args.uniform_rate) for n in quant_names}
+    elif args.target_gib is not None:
+        alloc = solve_water_allocation(
+            args.model_dir,
+            target_gib=float(args.target_gib),
+            moe_rate=args.moe_rate,
+            min_dim=args.min_dim,
+            sensitivities=sens_by_tensor or None,
+            fuse_groups=not args.no_fuse_groups,
+        )
+        raw_rm = alloc.get("rate_map", {})
+        rate_map = {n: float(raw_rm.get(n, 3.0)) for n in quant_names}
+        print(
+            f"[plan] Everett Lagrangian target={args.target_gib:.2f} GiB -> "
+            f"gpu={alloc['gpu_weights_gib']:.2f} GiB, disk={alloc['total_gib']:.2f} GiB, "
+            f"avg_dense={alloc['avg_dense_bpw']:.3f} bpw, dist={alloc['rate_counts']}",
+            flush=True,
+        )
     else:
         rate_map, est_bytes = allocate_trellis2d_rates(
             quant_names,
@@ -194,8 +203,8 @@ def main():
                         rate_map[n] = r_max
         print(f"[plan] Planned {len(quant_names)} quantized tensors -> est {est_bytes/1e9:.3f} GB", flush=True)
 
-    r_counts = {2.0: 0, 2.5: 0, 3.0: 0, 4.0: 0}
-    r_params = {2.0: 0, 2.5: 0, 3.0: 0, 4.0: 0}
+    r_counts = {r: 0 for r in SUPPORTED_DENSE_RATES}
+    r_params = {r: 0 for r in SUPPORTED_DENSE_RATES}
     for n, r, c in zip(quant_names, q_rows, q_cols):
         rt = rate_map[n]
         r_counts[rt] += 1
@@ -204,7 +213,7 @@ def main():
     avg_bpw = sum(rt * r_params[rt] for rt in r_params) / tot_p
     print(
         f"[plan] {len(quant_names)} quantized ({tot_p/1e9:.3f}B params, avg={avg_bpw:.3f} bpw, "
-        f"2.0/2.5/3.0={r_counts[2.0]}/{r_counts[2.5]}/{r_counts[3.0]}), "
+        f"2.0/2.5/3.0/3.5/4.0={r_counts[2.0]}/{r_counts[2.5]}/{r_counts[3.0]}/{r_counts[3.5]}/{r_counts[4.0]}), "
         f"{len(passthrough_keys)} passthrough",
         flush=True,
     )
@@ -286,7 +295,7 @@ def main():
                     continue
                 if k in manifest["quantized"] or k in manifest["moe_quantized"] or k in manifest["passthrough"]:
                     continue
-                if k in rate_map:
+                if k in rate_map and float(rate_map[k]) < 16.0:
                     W = f.get_tensor(k)
                     rt = rate_map[k]
                     is_grp = (not args.no_fuse_groups) and any(

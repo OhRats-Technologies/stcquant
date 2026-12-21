@@ -750,6 +750,175 @@ extern "C" __global__ void trellis2d_r3_bf16_n16(const uint32_t* W, const uint32
 }
 
 // ===========================================================================
+// R = 3.5 bpw: 8 states x 128 branches -> 1024-entry half2 LUT (4 KB SMEM)
+// Bit layout per lane per K=128 tile (32 2D steps, 7 bits/step = 224 bits = 7 uint32_t):
+//   step t (0..31) has 7-bit branch b[t]. state s[t] = (t == 0 ? 0 : (b[t-1] & 7)).
+//   LUT index = ((s[t] & 7) << 7) | b[t] in [0..1023].
+// ===========================================================================
+template<int N_TOK, bool DIRECT_BF16>
+__device__ __forceinline__ void trellis2d_r35_impl(
+    const uint32_t* __restrict__ W_packed, // (ceil(M/32), K/128, 14, 32) uint32_t
+    const uint32_t* __restrict__ cb1024,   // (1024,) packed half2
+    const half* __restrict__ X,
+    float* __restrict__ Y,
+    __nv_bfloat16* __restrict__ Y_bf16,
+    const float* __restrict__ row_scale,
+    int M, int K, int n_act, int k_splits, float scale
+) {
+    __shared__ half s_X[2][N_TOK][136];
+    __shared__ uint32_t s_cb[1024];
+
+    int tid = threadIdx.x;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) s_cb[tid + i * 128] = cb1024[tid + i * 128];
+
+    int warp_in_blk = tid >> 5;
+    int lane = tid & 31;
+
+    int n_m32 = (M + 31) >> 5;
+    int m_blk = blockIdx.x / k_splits;
+    int ks = blockIdx.x - m_blk * k_splits;
+    int m32 = (m_blk << 2) + warp_in_blk;
+    bool valid_warp = (m32 < n_m32);
+
+    int n_k128 = K >> 7;
+    int k0 = (ks * n_k128) / k_splits;
+    int k1 = ((ks + 1) * n_k128) / k_splits;
+
+    int group_id = lane >> 2;
+    int tid_g = lane & 3;
+
+    float f0_0 = 0.f, f0_1 = 0.f, f0_2 = 0.f, f0_3 = 0.f;
+    float f1_0 = 0.f, f1_1 = 0.f, f1_2 = 0.f, f1_3 = 0.f;
+    float g0_0 = 0.f, g0_1 = 0.f, g0_2 = 0.f, g0_3 = 0.f;
+    float g1_0 = 0.f, g1_1 = 0.f, g1_2 = 0.f, g1_3 = 0.f;
+
+    const uint32_t* w_ptr = valid_warp ? (W_packed + ((size_t)m32 * n_k128 + k0) * 448u + lane) : nullptr;
+
+    if (k0 < k1) load_x_tile<N_TOK>(s_X[0], X, K, n_act, k0 << 7, tid);
+
+    int buf = 0;
+    for (int kt = k0; kt < k1; ++kt) {
+        int next_buf = buf ^ 1;
+        if (kt + 1 < k1) {
+            load_x_tile<N_TOK>(s_X[next_buf], X, K, n_act, (kt + 1) << 7, tid);
+            cp_async_wait_1();
+        } else {
+            cp_async_wait_0();
+        }
+        __syncthreads();
+
+        if (valid_warp) {
+            uint32_t m0w[7], m1w[7];
+            #pragma unroll
+            for (int i = 0; i < 7; ++i) {
+                m0w[i] = __ldg(w_ptr + i * 32);
+                m1w[i] = __ldg(w_ptr + (7 + i) * 32);
+            }
+            w_ptr += 448;
+
+            uint32_t ch0[8], ch1[8];
+            ch0[0] = m0w[0] & 0xFFFFFFFu;
+            ch0[1] = (m0w[0] >> 28) | ((m0w[1] & 0xFFFFFFu) << 4);
+            ch0[2] = (m0w[1] >> 24) | ((m0w[2] & 0xFFFFFu) << 8);
+            ch0[3] = (m0w[2] >> 20) | ((m0w[3] & 0xFFFFu) << 12);
+            ch0[4] = (m0w[3] >> 16) | ((m0w[4] & 0xFFFu) << 16);
+            ch0[5] = (m0w[4] >> 12) | ((m0w[5] & 0xFFu) << 20);
+            ch0[6] = (m0w[5] >> 8)  | ((m0w[6] & 0xFu) << 24);
+            ch0[7] = (m0w[6] >> 4)  & 0xFFFFFFFu;
+
+            ch1[0] = m1w[0] & 0xFFFFFFFu;
+            ch1[1] = (m1w[0] >> 28) | ((m1w[1] & 0xFFFFFFu) << 4);
+            ch1[2] = (m1w[1] >> 24) | ((m1w[2] & 0xFFFFFu) << 8);
+            ch1[3] = (m1w[2] >> 20) | ((m1w[3] & 0xFFFFu) << 12);
+            ch1[4] = (m1w[3] >> 16) | ((m1w[4] & 0xFFFu) << 16);
+            ch1[5] = (m1w[4] >> 12) | ((m1w[5] & 0xFFu) << 20);
+            ch1[6] = (m1w[5] >> 8)  | ((m1w[6] & 0xFu) << 24);
+            ch1[7] = (m1w[6] >> 4)  & 0xFFFFFFFu;
+
+            uint32_t c0_0 = 0u, c0_1 = 0u, c1_0 = 0u, c1_1 = 0u;
+            uint32_t d0_0 = 0u, d0_1 = 0u, d1_0 = 0u, d1_1 = 0u;
+            uint32_t prev0 = 0u, prev1 = 0u;
+
+            #pragma unroll
+            for (int sub = 0; sub < 8; ++sub) {
+                int off = (sub << 4) + (tid_g << 1);
+                uint32_t b0 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off]);
+                uint32_t b1 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off + 8]);
+
+                uint32_t w0 = ch0[sub];
+                uint32_t x0 = w0 & 127u, x1 = (w0 >> 7) & 127u, x2 = (w0 >> 14) & 127u, x3 = (w0 >> 21) & 127u;
+                uint32_t a0 = s_cb[((prev0 & 7u) << 7) | x0];
+                uint32_t a1 = s_cb[((x0 & 7u) << 7) | x1];
+                uint32_t a2 = s_cb[((x1 & 7u) << 7) | x2];
+                uint32_t a3 = s_cb[((x2 & 7u) << 7) | x3];
+                prev0 = x3;
+                mma_m16n8k16_f16_f16(c0_0, c0_1, a0, a1, a2, a3, b0, b1, c0_0, c0_1);
+
+                uint32_t w1 = ch1[sub];
+                uint32_t y0 = w1 & 127u, y1 = (w1 >> 7) & 127u, y2 = (w1 >> 14) & 127u, y3 = (w1 >> 21) & 127u;
+                uint32_t e0 = s_cb[((prev1 & 7u) << 7) | y0];
+                uint32_t e1 = s_cb[((y0 & 7u) << 7) | y1];
+                uint32_t e2 = s_cb[((y1 & 7u) << 7) | y2];
+                uint32_t e3 = s_cb[((y2 & 7u) << 7) | y3];
+                prev1 = y3;
+                mma_m16n8k16_f16_f16(c1_0, c1_1, e0, e1, e2, e3, b0, b1, c1_0, c1_1);
+
+                if (N_TOK == 16) {
+                    uint32_t b2 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off]);
+                    uint32_t b3 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off + 8]);
+                    mma_m16n8k16_f16_f16(d0_0, d0_1, a0, a1, a2, a3, b2, b3, d0_0, d0_1);
+                    mma_m16n8k16_f16_f16(d1_0, d1_1, e0, e1, e2, e3, b2, b3, d1_0, d1_1);
+                }
+            }
+
+            float2 h0 = __half22float2(*reinterpret_cast<__half2*>(&c0_0));
+            float2 h1 = __half22float2(*reinterpret_cast<__half2*>(&c0_1));
+            f0_0 += h0.x; f0_1 += h0.y; f0_2 += h1.x; f0_3 += h1.y;
+            float2 h2 = __half22float2(*reinterpret_cast<__half2*>(&c1_0));
+            float2 h3 = __half22float2(*reinterpret_cast<__half2*>(&c1_1));
+            f1_0 += h2.x; f1_1 += h2.y; f1_2 += h3.x; f1_3 += h3.y;
+
+            if (N_TOK == 16) {
+                float2 q0 = __half22float2(*reinterpret_cast<__half2*>(&d0_0));
+                float2 q1 = __half22float2(*reinterpret_cast<__half2*>(&d0_1));
+                g0_0 += q0.x; g0_1 += q0.y; g0_2 += q1.x; g0_3 += q1.y;
+                float2 q2 = __half22float2(*reinterpret_cast<__half2*>(&d1_0));
+                float2 q3 = __half22float2(*reinterpret_cast<__half2*>(&d1_1));
+                g1_0 += q2.x; g1_1 += q2.y; g1_2 += q3.x; g1_3 += q3.y;
+            }
+        }
+        __syncthreads();
+        buf = next_buf;
+    }
+
+    if (valid_warp) {
+        if (DIRECT_BF16) {
+            store_accum_rowsc<N_TOK>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
+        } else {
+            store_accum<N_TOK>(Y, M, n_act, k_splits, scale, m32, group_id, tid_g,
+                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
+        }
+    }
+}
+
+extern "C" __global__ void trellis2d_r35_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
+    trellis2d_r35_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
+}
+extern "C" __global__ void trellis2d_r35_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
+    trellis2d_r35_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
+}
+extern "C" __global__ void trellis2d_r35_bf16_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
+    trellis2d_r35_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+}
+extern "C" __global__ void trellis2d_r35_bf16_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
+    trellis2d_r35_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+}
+
+// ===========================================================================
 // FUSED SHARED-MEMORY RHT PRE-GEMM & POST-GEMM KERNELS (b <= 4096)
 // Eliminates ~20,000 tiny PyTorch FWHT/permute/scale kernel launches per step.
 // ===========================================================================
@@ -939,24 +1108,6 @@ extern "C" __global__ void rht_post_gemm_mode3_bf16(
         if (bias != nullptr) v += __bfloat162float(bias[dst]);
         Y_out[(size_t)row * N + dst] = __float2bfloat16(v);
     }
-}
-
-extern "C" __global__ void rht_post_gemm_mode2_bf16(
-    const float* __restrict__ Y_in,           // (B, N)
-    const float* __restrict__ row_inv,        // (N,) or nullptr
-    const __nv_bfloat16* __restrict__ bias,   // (N,) or nullptr
-    __nv_bfloat16* __restrict__ Y_out,        // (B, N)
-    int B, int N
-) {
-    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    size_t tot = (size_t)B * (size_t)N;
-    if (idx >= tot) return;
-    int col = (int)(idx % (size_t)N);
-    float v = Y_in[idx];
-    if (col & 1) v = -v;
-    if (row_inv != nullptr) v *= row_inv[col];
-    if (bias != nullptr) v += __bfloat162float(bias[col]);
-    Y_out[idx] = __float2bfloat16(v);
 }
 
 
@@ -1301,6 +1452,66 @@ extern "C" __global__ void trellis2d_dequant_r3_fp16(
             uint32_t a1 = s_cb[((x0 & 15u) << 6) | x1];
             uint32_t a2 = s_cb[((x1 & 15u) << 6) | x2];
             uint32_t a3 = s_cb[((x2 & 15u) << 6) | x3];
+            prev = x3;
+            store_mma_quad(W_out_u32, M, K_h2, r0, r1, (kt << 6) + (sub << 3) + tid_g, a0, a1, a2, a3, s0, s1);
+        }
+    }
+}
+
+extern "C" __global__ void trellis2d_dequant_r35_fp16(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb1024,
+    const float* __restrict__ row_scale,
+    uint32_t* __restrict__ W_out_u32,
+    int M, int K
+) {
+    __shared__ uint32_t s_cb[1024];
+    int tid = threadIdx.x;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) s_cb[tid + i * 128] = cb1024[tid + i * 128];
+    __syncthreads();
+
+    int n_m32 = (M + 31) >> 5;
+    int n_k128 = K >> 7;
+    int tile_id = (blockIdx.x << 2) + (tid >> 5);
+    if (tile_id >= n_m32 * n_k128) return;
+
+    int m32 = tile_id / n_k128;
+    int kt = tile_id - m32 * n_k128;
+    int lane = tid & 31;
+    int gid = lane >> 2;
+    int tid_g = lane & 3;
+    int m0 = m32 << 5;
+    int K_h2 = K >> 1;
+
+    const uint32_t* w_ptr = W_packed + (size_t)tile_id * 448u + lane;
+    #pragma unroll
+    for (int mt = 0; mt < 2; ++mt) {
+        int r0 = m0 + (mt << 4) + gid;
+        int r1 = r0 + 8;
+        __half2 s0 = __float2half2_rn((r0 < M) ? row_scale[r0] : 0.f);
+        __half2 s1 = __float2half2_rn((r1 < M) ? row_scale[r1] : 0.f);
+        const uint32_t* wp = w_ptr + mt * 224;
+        uint32_t w0 = __ldg(wp), w1 = __ldg(wp + 32), w2 = __ldg(wp + 64), w3 = __ldg(wp + 96);
+        uint32_t w4 = __ldg(wp + 128), w5 = __ldg(wp + 160), w6 = __ldg(wp + 192);
+        uint32_t ch[8];
+        ch[0] = w0 & 0xFFFFFFFu;
+        ch[1] = (w0 >> 28) | ((w1 & 0xFFFFFFu) << 4);
+        ch[2] = (w1 >> 24) | ((w2 & 0xFFFFFu) << 8);
+        ch[3] = (w2 >> 20) | ((w3 & 0xFFFFu) << 12);
+        ch[4] = (w3 >> 16) | ((w4 & 0xFFFu) << 16);
+        ch[5] = (w4 >> 12) | ((w5 & 0xFFu) << 20);
+        ch[6] = (w5 >> 8)  | ((w6 & 0xFu) << 24);
+        ch[7] = (w6 >> 4)  & 0xFFFFFFFu;
+        uint32_t prev = 0u;
+        #pragma unroll
+        for (int sub = 0; sub < 8; ++sub) {
+            uint32_t c = ch[sub];
+            uint32_t x0 = c & 127u, x1 = (c >> 7) & 127u, x2 = (c >> 14) & 127u, x3 = (c >> 21) & 127u;
+            uint32_t a0 = s_cb[((prev & 7u) << 7) | x0];
+            uint32_t a1 = s_cb[((x0 & 7u) << 7) | x1];
+            uint32_t a2 = s_cb[((x1 & 7u) << 7) | x2];
+            uint32_t a3 = s_cb[((x2 & 7u) << 7) | x3];
             prev = x3;
             store_mma_quad(W_out_u32, M, K_h2, r0, r1, (kt << 6) + (sub << 3) + tid_g, a0, a1, a2, a3, s0, s1);
         }
@@ -2283,6 +2494,63 @@ extern "C" __global__ void trellis2d_dequant_r3_i8(
             uint16_t a1 = s_cb[((x0 & 15u) << 6) | x1];
             uint16_t a2 = s_cb[((x1 & 15u) << 6) | x2];
             uint16_t a3 = s_cb[((x2 & 15u) << 6) | x3];
+            prev = x3;
+            store_mma_quad_i8(W_out_u16, M, K_h2, r0, r1, (kt << 6) + (sub << 3) + tid_g, a0, a1, a2, a3);
+        }
+    }
+}
+
+extern "C" __global__ void trellis2d_dequant_r35_i8(
+    const uint32_t* __restrict__ W_packed,
+    const uint16_t* __restrict__ cb1024,
+    uint16_t* __restrict__ W_out_u16,
+    int M, int K
+) {
+    __shared__ uint16_t s_cb[1024];
+    int tid = threadIdx.x;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) s_cb[tid + i * 128] = cb1024[tid + i * 128];
+    __syncthreads();
+
+    int n_m32 = (M + 31) >> 5;
+    int n_k128 = K >> 7;
+    int tile_id = (blockIdx.x << 2) + (tid >> 5);
+    if (tile_id >= n_m32 * n_k128) return;
+
+    int m32 = tile_id / n_k128;
+    int kt = tile_id - m32 * n_k128;
+    int lane = tid & 31;
+    int gid = lane >> 2;
+    int tid_g = lane & 3;
+    int m0 = m32 << 5;
+    int K_h2 = K >> 1;
+
+    const uint32_t* w_ptr = W_packed + (size_t)tile_id * 448u + lane;
+    #pragma unroll
+    for (int mt = 0; mt < 2; ++mt) {
+        int r0 = m0 + (mt << 4) + gid;
+        int r1 = r0 + 8;
+        const uint32_t* wp = w_ptr + mt * 224;
+        uint32_t w0 = __ldg(wp), w1 = __ldg(wp + 32), w2 = __ldg(wp + 64), w3 = __ldg(wp + 96);
+        uint32_t w4 = __ldg(wp + 128), w5 = __ldg(wp + 160), w6 = __ldg(wp + 192);
+        uint32_t ch[8];
+        ch[0] = w0 & 0xFFFFFFFu;
+        ch[1] = (w0 >> 28) | ((w1 & 0xFFFFFFu) << 4);
+        ch[2] = (w1 >> 24) | ((w2 & 0xFFFFFu) << 8);
+        ch[3] = (w2 >> 20) | ((w3 & 0xFFFFu) << 12);
+        ch[4] = (w3 >> 16) | ((w4 & 0xFFFu) << 16);
+        ch[5] = (w4 >> 12) | ((w5 & 0xFFu) << 20);
+        ch[6] = (w5 >> 8)  | ((w6 & 0xFu) << 24);
+        ch[7] = (w6 >> 4)  & 0xFFFFFFFu;
+        uint32_t prev = 0u;
+        #pragma unroll
+        for (int sub = 0; sub < 8; ++sub) {
+            uint32_t c = ch[sub];
+            uint32_t x0 = c & 127u, x1 = (c >> 7) & 127u, x2 = (c >> 14) & 127u, x3 = (c >> 21) & 127u;
+            uint16_t a0 = s_cb[((prev & 7u) << 7) | x0];
+            uint16_t a1 = s_cb[((x0 & 7u) << 7) | x1];
+            uint16_t a2 = s_cb[((x1 & 7u) << 7) | x2];
+            uint16_t a3 = s_cb[((x2 & 7u) << 7) | x3];
             prev = x3;
             store_mma_quad_i8(W_out_u16, M, K_h2, r0, r1, (kt << 6) + (sub << 3) + tid_g, a0, a1, a2, a3);
         }

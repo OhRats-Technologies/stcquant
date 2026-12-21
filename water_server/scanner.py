@@ -74,10 +74,13 @@ def _classify_dir(path: Path, vram_total_gb: float) -> Optional[ModelEntry]:
         kind = "water_drafter" if is_drafter else "water_quant"
         d_rate = man.get("dense_rate")
         m_rate = man.get("moe_rate")
+        avg_bpw = man.get("avg_bpw")
         if d_rate and m_rate:
             rate_summary = f"dense {d_rate}b · moe {m_rate}b"
         elif d_rate:
             rate_summary = f"{d_rate} bpw"
+        elif avg_bpw:
+            rate_summary = f"{float(avg_bpw):.2f} bpw · Trellis2D"
         else:
             rate_summary = "Trellis2D"
         if vram_total_gb <= 0:
@@ -90,7 +93,7 @@ def _classify_dir(path: Path, vram_total_gb: float) -> Optional[ModelEntry]:
             fits = "exceeds"
         org = "OhRats"
         compat = "dflash2-qwen4-trellis3-m4" if model_type == "qwen4_moe" and not is_drafter else (
-            "dflash2-trellis3-m4" if "muse" in low_name and not is_drafter else None
+            "dflash2-trellis3-m4" if ("muse" in low_name or "muse" in model_type.lower()) and not is_drafter else None
         )
         return ModelEntry(
             id=mid,

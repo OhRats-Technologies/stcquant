@@ -1,5 +1,5 @@
 import { esc, info } from "../components/ui";
-import { api, applyTheme, loadState, store, triggerRender } from "../state/store";
+import { api, loadState, store, triggerRender } from "../state/store";
 
 function msgHtml(key: string): string {
   const m = store.settingsMsg[key];
@@ -7,109 +7,215 @@ function msgHtml(key: string): string {
   return `<span class="inline-msg ${m.kind}">${esc(m.text)}</span>`;
 }
 
-export function renderSettings(): string {
+function currentThemeMode(): "dark" | "light" {
+  const root = document.documentElement;
+  return root.classList.contains("dark") || root.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function renderSettingsPanel(): string {
   const st = store.snap?.settings;
-  if (!st) return `<div class="muted mono">Loading settings...</div>`;
+  if (store.settingsTab === "appearance") {
+    const mode = currentThemeMode();
+    return `
+      <div class="settings-panel-head">
+        <h3>Appearance</h3>
+        <p class="muted">Choose the surface polarity for the Water console. Saved automatically in this browser.</p>
+      </div>
+      <div class="theme-choice-grid" role="group" aria-label="Theme">
+        <button type="button" class="theme-choice-card ${mode === "dark" ? "active" : ""}" data-theme-choice="dark" aria-pressed="${mode === "dark"}">
+          <span class="theme-preview theme-preview-dark" aria-hidden="true">
+            <span class="tp-rail"><i></i><i></i><i></i></span>
+            <span class="tp-main"><span class="tp-bar"></span><span class="tp-body"></span></span>
+          </span>
+          <span class="theme-choice-meta">
+            <strong>DARK</strong>
+            <span class="mono muted">Charcoal ground, bronze hairlines</span>
+          </span>
+        </button>
+        <button type="button" class="theme-choice-card ${mode === "light" ? "active" : ""}" data-theme-choice="light" aria-pressed="${mode === "light"}">
+          <span class="theme-preview theme-preview-light" aria-hidden="true">
+            <span class="tp-rail"><i></i><i></i><i></i></span>
+            <span class="tp-main"><span class="tp-bar"></span><span class="tp-body"></span></span>
+          </span>
+          <span class="theme-choice-meta">
+            <strong>LIGHT</strong>
+            <span class="mono muted">Paper ground, crisp ink contrast</span>
+          </span>
+        </button>
+      </div>
+    `;
+  }
+  if (!st) return `<div class="muted mono" style="padding:12px 0;">Loading settings...</div>`;
+
+  if (store.settingsTab === "credentials") {
+    return `
+      <div class="settings-panel-head">
+        <h3>Credentials</h3>
+        <p class="muted">Stored locally in <code>${esc(st.env_path)}</code></p>
+      </div>
+      <div class="settings-status-row mono muted">
+        <span>HF_TOKEN: <strong>${st.hf_token_configured ? "set" : "unset"}</strong></span>
+        <span>PASSWORD: <strong>${st.password_configured ? "set" : "open"}</strong></span>
+        <span>API_KEY: <strong>${st.api_key_configured ? "set" : "unset"}</strong></span>
+      </div>
+      <div class="field">
+        <label for="s-hftok">HF_TOKEN</label>
+        <input id="s-hftok" type="password" placeholder="leave blank to keep" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="s-pass">WATER_PASSWORD</label>
+        <input id="s-pass" type="password" placeholder="leave blank to keep" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="s-apikey">WATER_API_KEY</label>
+        <input id="s-apikey" type="password" placeholder="leave blank to keep" autocomplete="off" />
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:4px;">
+        <button class="or-button" id="btn-save-secrets">Update Credentials</button>
+        ${msgHtml("secrets")}
+      </div>
+    `;
+  }
+
+  if (store.settingsTab === "network") {
+    return `
+      <div class="settings-panel-head">
+        <h3>Server Network ${info("Verifies the new address is free before switching, saves it to your local config, and redirects.")}</h3>
+        <p class="muted">Configure the local HTTP and OpenAI-compatible API listener.</p>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="s-host">Host</label>
+          <input id="s-host" type="text" value="${esc(st.host)}" />
+        </div>
+        <div class="field">
+          <label for="s-port">Port</label>
+          <input id="s-port" type="number" min="1" max="65535" value="${st.port}" />
+        </div>
+      </div>
+      <div class="mono muted" style="font-size:11px;">Use 0.0.0.0 to accept connections from other machines on your network.</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:4px;">
+        <button class="or-button" id="btn-save-server">Apply &amp; Rebind</button>
+        ${msgHtml("server")}
+      </div>
+    `;
+  }
 
   return `
-    <div class="settings-wrap">
-      <section class="section">
-        <div class="section-head"><span>Appearance</span></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-          <span class="mono muted" style="font-size:12px;">Theme</span>
-          <div class="seg-group" role="group" aria-label="Theme">
-            ${(["light", "dark", "system"] as const)
-              .map((t) => `<button class="seg-btn ${store.theme === t ? "active" : ""}" data-theme-mode="${t}">${t}</button>`)
-              .join("")}
-          </div>
-        </div>
-      </section>
+    <div class="settings-panel-head">
+      <h3>Model Storage</h3>
+      <p class="muted">Directories scanned for Water quants, DFlash-2 drafters, and BF16 base checkpoints.</p>
+    </div>
+    <div>
+      ${st.model_dirs
+        .map(
+          (d, i) => `
+        <div class="dir-row">
+          <span class="dir-path">${esc(d)}</span>
+          <button class="text-action" data-rm-dir="${i}">Remove</button>
+        </div>`
+        )
+        .join("")}
+    </div>
+    <div style="display:flex;gap:8px;">
+      <input id="s-add-dir" type="text" placeholder="/path/to/models" />
+      <button class="or-button secondary sm" id="btn-add-dir">Add</button>
+    </div>
+    <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;">
+      <input id="s-hfcache" type="checkbox" ${st.include_hf_cache ? "checked" : ""} style="margin-top:3px;" />
+      <span>
+        Scan Hugging Face Hub cache
+        <span class="mono muted" style="display:block;font-size:11px;word-break:break-all;">${esc(st.hf_cache_path)}</span>
+      </span>
+    </label>
+    <div class="field">
+      <label for="s-out">Download &amp; Quantization Output Directory</label>
+      <input id="s-out" type="text" value="${esc(st.output_dir)}" />
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:4px;">
+      <button class="or-button" id="btn-save-storage">Save Storage</button>
+      ${msgHtml("storage")}
+    </div>
+  `;
+}
 
-      <section class="section">
-        <div class="section-head"><span>Model Storage</span></div>
-        <div>
-          ${st.model_dirs
-            .map(
-              (d, i) => `
-            <div class="dir-row">
-              <span>${esc(d)}</span>
-              <button class="text-action" data-rm-dir="${i}">Remove</button>
-            </div>`
-            )
-            .join("")}
+export function renderSettingsModal(): string {
+  if (!store.showSettingsModal) return "";
+  return `
+    <dialog class="or-dialog settings-dialog" id="settings-dialog" open>
+      <div class="settings-modal-shell">
+        <aside class="settings-modal-nav">
+          <div class="settings-modal-title">Settings</div>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "storage" ? "active" : ""}" data-stab="storage">Storage</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "credentials" ? "active" : ""}" data-stab="credentials">Credentials</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "network" ? "active" : ""}" data-stab="network">Network</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "appearance" ? "active" : ""}" data-stab="appearance">Appearance</button>
+        </aside>
+        <div class="settings-modal-body">
+          <button type="button" class="modal-close-btn" id="settings-close" aria-label="Close settings">&times;</button>
+          ${renderSettingsPanel()}
         </div>
-        <div style="display:flex;gap:8px;">
-          <input id="s-add-dir" type="text" placeholder="/path/to/models" />
-          <button class="or-button secondary sm" id="btn-add-dir">Add</button>
-        </div>
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;">
-          <input id="s-hfcache" type="checkbox" ${st.include_hf_cache ? "checked" : ""} style="margin-top:3px;" />
-          <span>
-            Scan Hugging Face Hub cache
-            <span class="mono muted" style="display:block;font-size:11px;">${esc(st.hf_cache_path)}</span>
-          </span>
-        </label>
-        <div class="field">
-          <label for="s-out">Quantization Output Directory</label>
-          <input id="s-out" type="text" value="${esc(st.output_dir)}" />
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <button class="or-button" id="btn-save-storage">Save Storage</button>
-          ${msgHtml("storage")}
-        </div>
-      </section>
+      </div>
+    </dialog>
+  `;
+}
 
-      <section class="section">
-        <div class="section-head"><span>Credentials</span></div>
-        <div class="mono muted" style="font-size:11.5px;">
-          ${esc(st.env_path)} · HF_TOKEN: ${st.hf_token_configured ? "set" : "unset"} · PASSWORD: ${st.password_configured ? "set" : "open"} · API_KEY: ${st.api_key_configured ? "set" : "unset"}
+export function renderSettings(): string {
+  return `
+    <div class="settings-page-center">
+      <div class="settings-modal-shell inline">
+        <aside class="settings-modal-nav">
+          <div class="settings-modal-title">Settings</div>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "storage" ? "active" : ""}" data-stab="storage">Storage</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "credentials" ? "active" : ""}" data-stab="credentials">Credentials</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "network" ? "active" : ""}" data-stab="network">Network</button>
+          <button type="button" class="settings-nav-btn ${store.settingsTab === "appearance" ? "active" : ""}" data-stab="appearance">Appearance</button>
+        </aside>
+        <div class="settings-modal-body">
+          ${renderSettingsPanel()}
         </div>
-        <div class="field">
-          <label for="s-hftok">HF_TOKEN</label>
-          <input id="s-hftok" type="password" placeholder="leave blank to keep" />
-        </div>
-        <div class="field">
-          <label for="s-pass">WATER_PASSWORD</label>
-          <input id="s-pass" type="password" placeholder="leave blank to keep" />
-        </div>
-        <div class="field">
-          <label for="s-apikey">WATER_API_KEY</label>
-          <input id="s-apikey" type="password" placeholder="leave blank to keep" />
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <button class="or-button secondary" id="btn-save-secrets">Update Credentials</button>
-          ${msgHtml("secrets")}
-        </div>
-      </section>
-
-      <section class="section">
-        <div class="section-head"><span>Server Network ${info("Test-binds the new socket before switching, writes WATER_HOST and WATER_PORT, and redirects.")}</span></div>
-        <div class="grid2">
-          <div class="field">
-            <label for="s-host">Host</label>
-            <input id="s-host" type="text" value="${esc(st.host)}" />
-          </div>
-          <div class="field">
-            <label for="s-port">Port</label>
-            <input id="s-port" type="number" min="1" max="65535" value="${st.port}" />
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <button class="or-button secondary" id="btn-save-server">Apply &amp; Rebind</button>
-          ${msgHtml("server")}
-        </div>
-      </section>
+      </div>
     </div>
   `;
 }
 
 export function bindSettingsEvents(signal: AbortSignal): void {
-  document.querySelectorAll<HTMLButtonElement>("[data-theme-mode]").forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>("[data-stab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      applyTheme(btn.dataset.themeMode as "light" | "dark" | "system");
+      store.settingsTab = btn.dataset.stab as "storage" | "credentials" | "network" | "appearance";
       triggerRender();
     }, { signal });
   });
+
+  const syncThemeCards = () => {
+    const mode = currentThemeMode();
+    document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((card) => {
+      const isMatch = card.dataset.themeChoice === mode;
+      card.classList.toggle("active", isMatch);
+      card.setAttribute("aria-pressed", String(isMatch));
+    });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.themeChoice === "light" ? "light" : "dark";
+      const root = document.documentElement;
+      const ohratsTheme = (window as unknown as { OhRatsTheme?: { apply: (t: string, p: boolean) => void } }).OhRatsTheme;
+      if (ohratsTheme) {
+        ohratsTheme.apply(next, true);
+      } else {
+        root.classList.toggle("dark", next === "dark");
+        root.dataset.theme = next;
+        try { localStorage.setItem("theme", next); } catch {}
+      }
+      syncThemeCards();
+    }, { signal });
+  });
+  window.addEventListener("ohrats:theme", syncThemeCards, { signal });
+
+  document.getElementById("settings-close")?.addEventListener("click", () => {
+    store.showSettingsModal = false;
+    triggerRender();
+  }, { signal });
 
   document.querySelectorAll<HTMLButtonElement>("[data-rm-dir]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -179,7 +285,7 @@ export function bindSettingsEvents(signal: AbortSignal): void {
       });
       if (res.rebound && res.port) {
         const navHost = !res.host || res.host === "0.0.0.0" || res.host === "::" ? window.location.hostname : res.host;
-        const target = `${window.location.protocol}//${navHost}:${res.port}/settings`;
+        const target = `${window.location.protocol}//${navHost}:${res.port}${window.location.pathname}`;
         store.settingsMsg.server = { text: `Rebinding to ${target}...`, kind: "ok" };
         triggerRender();
         setTimeout(() => { window.location.href = target; }, 650);
