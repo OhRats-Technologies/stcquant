@@ -122,8 +122,35 @@ def max_context_for_budget(
 
 
 def read_model_kv_spec(model_dir: str) -> Dict[str, Any]:
-    """Read model KV architecture parameters from config.json (zero torch dependency, model-agnostic)."""
+    """Read model KV architecture parameters from config.json or Mistral params.json (zero torch dependency)."""
     cfg_p = Path(model_dir) / "config.json"
+    params_p = Path(model_dir) / "params.json"
+    if not cfg_p.is_file() and params_p.is_file():
+        p = json.loads(params_p.read_text(encoding="utf-8"))
+        num_layers = int(p.get("n_layers") or 32)
+        num_kv_heads = int(p.get("n_kv_heads") or p.get("n_heads") or 1)
+        head_dim = int(p.get("head_dim") or 256)
+        max_pos = int(p.get("max_position_embeddings") or 131072)
+        pat = str(p.get("hybrid_layer_pattern") or "")
+        dsa_sharing = str((p.get("dsa") or {}).get("sharing") or "")
+        if dsa_sharing:
+            n_full = sum(1 for tok in dsa_sharing.split(",") if tok.strip() == "full")
+        elif pat:
+            n_full = pat.count("*")
+        else:
+            n_full = num_layers
+        n_full = max(1, min(num_layers, n_full))
+        layer_types = ["full_attention"] * n_full + ["linear_attention"] * (num_layers - n_full)
+        return {
+            "model_type": "nemochonk_mistral",
+            "num_layers": num_layers,
+            "num_kv_heads": num_kv_heads,
+            "head_dim": head_dim,
+            "sliding_window": 0,
+            "layer_types": layer_types,
+            "max_position_embeddings": max_pos,
+            "supports_quant_kv": False,
+        }
     cfg = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {}
     tc = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) and (
         "num_hidden_layers" in cfg["text_config"] or "hidden_size" in cfg["text_config"]
