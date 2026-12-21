@@ -2,19 +2,35 @@
 
 <p align="center">
   <a href="paper/main.pdf"><img src="https://img.shields.io/badge/preprint-PDF-2e6da4.svg" alt="preprint" /></a>
+  <a href="https://huggingface.co/OhRats"><img src="https://img.shields.io/badge/Hugging%20Face-OhRats-e07a38.svg" alt="Hugging Face" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green.svg" alt="license" /></a>
-  <a href="Water/"><img src="https://img.shields.io/badge/proofs-Lean%204-5b4b3a.svg" alt="Lean 4" /></a>
+  <a href="Water/"><img src="https://img.shields.io/badge/proofs-Lean%204%20(147)-5b4b3a.svg" alt="Lean 4" /></a>
 </p>
 
-> **Notice (Active Schema & Kernel Update):** Water's packed checkpoint schema, joint multi-rate MoE+dense allocator, and synthesized CUDA kernels are undergoing an active update. Previous Hugging Face weight packs and earlier benchmark charts have been taken offline / removed from this README so visitors do not download incompatible weights or rely on outdated numbers. Fresh checkpoints and matched benchmarks will be published once the updated packing and evaluation pass completes.
->
-> For the mathematical formulation and formally verified theorems, see the [preprint](paper/main.pdf) and [`Water/`](Water/). The earlier STCQuant project is preserved at git tag `stcquant-archive`.
+Water compresses the weights of a large language model to any continuous byte budget with
+one Lagrange multiplier, pairing Everett's optimal bit allocation with warp-parallel 2D
+Bitshift-Trellis LUT Tensor Core kernels (`1.0` to `8.0` bpw dense & 3D MoE, plus lossless
+`16.0` bpw BF16 passthrough) and bit-plane KV compression. For the mathematical formulation
+and formally verified theorems, see the [preprint](paper/main.pdf) and [`Water/`](Water/).
 
-Water compresses the weights of a large language model to a byte budget with one
-Lagrange multiplier. Every dense fusion group and routed MoE expert tensor chooses its own
-operating point at a shared slope (using either zero-dataset structural energy density or
-measured Fisher sensitivity + probit route-flip terms). The same allocation rule assigns
-bits across layers and between keys and values in a bit-plane KV-cache codec.
+## Pareto Frontier & RTX 3090 Throughput
+
+<p align="center">
+  <img src="docs/assets/fig_pareto.png" alt="Multi-model Water Pareto frontier (Size vs KL and Top-1)" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/fig_wall.png" alt="Fisher KL prediction accuracy and RTX 3090 fused decode throughput" width="100%" />
+</p>
+
+| Model Family (Hugging Face) | Published Quants | Highlight (Size / Top-1 / KL) | RTX 3090 Fused Decode |
+|---|---|---|---|
+| [OhRats/d1-Omni-2B-Water](https://huggingface.co/OhRats/d1-Omni-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `2.0 GiB` / `82.2%` / `0.064` (`4.0b`) to `96.5%` (`8.0b`) | **334.2 tok/s** (`2.99 ms/tok`) |
+| [OhRats/LFM3-Omni-2B-Water](https://huggingface.co/OhRats/LFM3-Omni-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `2.0 GiB` / `84.1%` / `0.117` (`4.0b`) to `96.7%` (`8.0b`) | **332.8 tok/s** (`3.00 ms/tok`) |
+| [OhRats/MiniCPM5-2B-Water](https://huggingface.co/OhRats/MiniCPM5-2B-Water) | `4.0b`, `5.0b`, `6.0b`, `8.0b` | `1.9 GiB` / `83.5%` / `0.117` (`4.0b`) to `97.6%` (`8.0b`) | **209.2 tok/s** (`3.0b`) / `118.4` (`4.0b`) |
+| [OhRats/Qwen3.5-9B-Water](https://huggingface.co/OhRats/Qwen3.5-9B-Water) | `3.0b`, `4.0b`, `5.0b`, `6.0b`, `8.0b` | `8.3 GiB` / `89.6%` / `0.054` (`4.0b`) to `98.2%` (`8.0b`) | **100.1 - 112.8 tok/s** (`2.5x` BF16) |
+| [OhRats/Muse-Glimmer-1.5-30B-Water](https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water) | `3.0b`, `3.9b`, `5.0b`, `6.0b` | `14.5 GiB` / `92.8%` / `0.037` (`3.9b`) to `97.1%` (`6.0b`) | **51.6 tok/s** (`100.2 tok/s` w/ DFlash-2) |
+| `NemoChonk-Nano-95B` (512-expert MoE) | `m1.5d4.0` | `19.2 GiB` GPU-resident (`25.4 GiB` disk) | **105.6 tok/s** (`9.47 ms/tok`) |
 
 ## Method
 
