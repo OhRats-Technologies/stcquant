@@ -388,6 +388,24 @@
         "draft_step_ms": {
           "type": "number"
         },
+        "weight_snr_db": {
+          "type": "number"
+        },
+        "shannon_gap_db": {
+          "type": "number"
+        },
+        "uniform_mse_gain_pct": {
+          "type": "number"
+        },
+        "kkt_moe_gap_bpw": {
+          "type": "number"
+        },
+        "fisher_calibrated": {
+          "type": "boolean"
+        },
+        "kl_pred": {
+          "type": "number"
+        },
         "speed_curve": {
           "type": "array",
           "items": {

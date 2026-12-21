@@ -313,7 +313,14 @@ def run_diagnostics() -> Dict[str, Any]:
     import ctypes
     import torch
     from cuda.bindings import driver
-    from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES, get_synthesized_fn, pack_symbols_u32
+    from water.codegen import (
+        CODEC_SPECS,
+        PACKABLE_DENSE_RATES,
+        PACKABLE_MOE_RATES,
+        get_synthesized_fn,
+        pack_scalar_rht_pairs,
+        pack_symbols_u32,
+    )
     from water.trellis2d import _get_mma_lane_indices
 
     dev = torch.device("cuda:0")
@@ -322,28 +329,37 @@ def run_diagnostics() -> Dict[str, Any]:
     M, K = 256, 256
     n_m32, n_k128 = M // 32, K // 128
     x_f16 = torch.randn((1, K), device=dev, dtype=torch.float16)
-    row_sc = torch.ones(M, device=dev, dtype=torch.float32)
 
     parity: Dict[str, float] = {}
     for r in PACKABLE_DENSE_RATES:
         spec = CODEC_SPECS[r]
-        if spec.codec != "trellis2d":
+        if spec.codec == "bf16_passthrough":
             continue
         B = spec.bits_per_pair
-        n_s, n_br = spec.n_states, spec.n_branches
-        cb = torch.randn((n_s, n_br, 2), device=dev, dtype=torch.float16)
-        cb_u32 = cb.view(torch.uint32).reshape(-1).contiguous()
-        branches = torch.randint(0, n_br, (n_m32, n_k128, 2, 32, 32), device=dev, dtype=torch.int64)
-        w_packed = pack_symbols_u32(branches, B)
+        if spec.codec == "trellis2d":
+            n_s, n_br = spec.n_states, spec.n_branches
+            cb = torch.randn((n_s, n_br, 2), device=dev, dtype=torch.float16)
+            cb_u32 = cb.view(torch.uint32).reshape(-1).contiguous()
+            branches = torch.randint(0, n_br, (n_m32, n_k128, 2, 32, 32), device=dev, dtype=torch.int64)
+            w_packed = pack_symbols_u32(branches, B)
+            prev = torch.zeros((n_m32, n_k128, 2, 32), device=dev, dtype=torch.int64)
+            w_lanes = torch.empty((n_m32, n_k128, 2, 32, 32, 2), device=dev, dtype=torch.float32)
+            cb_f32 = cb.float()
+            for step in range(32):
+                br = branches[..., step]
+                w_lanes[..., step, :] = cb_f32[prev & (n_s - 1), br]
+                prev = br
+            row_sc = torch.ones(M, device=dev, dtype=torch.float32)
+        else:
+            bw = spec.bits_per_weight
+            qmax = (1 << (bw - 1)) - 1
+            w_raw = torch.randn((n_m32, n_k128, 2, 32, 32, 2), device=dev, dtype=torch.float32)
+            w_packed, s_step = pack_scalar_rht_pairs(w_raw, bw)
+            q_ref = torch.round(w_raw / s_step).clamp(-qmax, qmax)
+            w_lanes = q_ref * s_step
+            cb_u32 = torch.zeros(1, device=dev, dtype=torch.uint32)
+            row_sc = torch.full((M,), float(s_step), device=dev, dtype=torch.float32)
 
-        # Reference FP32 reconstruction matching trellis transition state = prev & (n_s - 1)
-        prev = torch.zeros((n_m32, n_k128, 2, 32), device=dev, dtype=torch.int64)
-        w_lanes = torch.empty((n_m32, n_k128, 2, 32, 32, 2), device=dev, dtype=torch.float32)
-        cb_f32 = cb.float()
-        for step in range(32):
-            br = branches[..., step]
-            w_lanes[..., step, :] = cb_f32[prev & (n_s - 1), br]
-            prev = br
         w_tile = torch.empty((n_m32, n_k128, 2, 16, 64, 2), device=dev, dtype=torch.float32)
         w_tile[:, :, :, r_idx, c_idx, :] = w_lanes
         w_ref = w_tile.permute(0, 2, 3, 1, 4, 5).reshape(M, K)

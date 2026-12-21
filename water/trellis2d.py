@@ -26,6 +26,8 @@ from water.engine import _solve_kfac_scales
 from water.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor, rht2_fwd, rht_fwd, rht_inv
 
 RATE_SPECS = {
+    1.0: {"n_states": 4, "n_branches": 4, "bits_per_step": 2, "u32_per_lane": 2, "mse": 0.28500},
+    1.5: {"n_states": 8, "n_branches": 8, "bits_per_step": 3, "u32_per_lane": 3, "mse": 0.16200},
     2.0: {"n_states": 16, "n_branches": 16, "bits_per_step": 4, "u32_per_lane": 4, "mse": 0.08551},
     2.5: {"n_states": 32, "n_branches": 32, "bits_per_step": 5, "u32_per_lane": 5, "mse": 0.04394},
     3.0: {"n_states": 16, "n_branches": 64, "bits_per_step": 6, "u32_per_lane": 6, "mse": 0.02424},
@@ -721,6 +723,9 @@ def _pack_branches_to_u32(branches: torch.Tensor, rate: float) -> torch.Tensor:
         words = (b4 << shifts).sum(dim=-1)  # (n_m32, n_k128, 2_mtiles, 32_lanes, 2_halves, 4_words)
         words = words.permute(0, 1, 4, 2, 3, 5).contiguous()  # (n_m32, n_k128, 2_halves, 2_mtiles, 32_lanes, 4_words)
         return words.to(torch.uint32).contiguous()
+    from water.codegen import CODEC_SPECS, pack_symbols_u32
+    if rate in CODEC_SPECS and CODEC_SPECS[rate].codec == "trellis2d":
+        return pack_symbols_u32(branches, CODEC_SPECS[rate].bits_per_pair)
     raise ValueError(f"Unsupported rate: {rate}")
 
 
@@ -735,10 +740,13 @@ def pack_tensor_trellis2d(
     one_sided: bool = True,
     shared_col_scale: bool = False,
 ) -> Dict[str, torch.Tensor]:
-    """Pack a 2D weight matrix (N, K) with Water K-FAC + RHT + 2D Bitshift-Trellis LUT."""
-    assert rate in RATE_SPECS, f"Unsupported rate {rate}"
-    spec = RATE_SPECS[rate]
-    n_s, n_br = spec["n_states"], spec["n_branches"]
+    """Pack a 2D weight matrix (N, K) with Water K-FAC + RHT + 2D Bitshift-Trellis LUT or Scalar RHT (1.0..8.0 bpw)."""
+    from water.codegen import CODEC_SPECS, pack_scalar_rht_pairs
+
+    assert rate in CODEC_SPECS and CODEC_SPECS[rate].codec in ("trellis2d", "scalar_rht"), f"Unsupported rate {rate}"
+    cspec = CODEC_SPECS[rate]
+    is_scalar_rht = cspec.codec == "scalar_rht"
+    n_s, n_br = cspec.n_states, cspec.n_branches
 
     N, K = W.shape
     Wf = W.to(dev, dtype=torch.float32, non_blocking=True)
@@ -785,8 +793,7 @@ def pack_tensor_trellis2d(
     b_n = largest_pow2_divisor(N)
     use_two_sided = (N < 65536 and K < 65536 and b_n >= 16)
 
-    cbs = get_universal_codebooks(dev)
-    cb_f32 = cbs[rate].float()
+    cb_f32 = None if is_scalar_rht else get_universal_codebooks(dev)[rate].float()
     r_idx, c_idx = _get_mma_lane_indices(dev)
 
     N_pad = ((N + 31) // 32) * 32
@@ -829,8 +836,8 @@ def pack_tensor_trellis2d(
             del blk
         X_mat = Wf
 
-    # 3. Chunked GPU Viterbi encoding directly in MMA lane layout!
-    u32_per_lane = spec["u32_per_lane"]
+    # 3. Chunked GPU encoding directly in MMA lane layout!
+    u32_per_lane = cspec.bits_per_pair
     if rate == 2.0:
         packed_cpu = torch.empty((n_m32, n_k128, 2, 32, 4), dtype=torch.uint32)
     elif rate == 4.0:
@@ -838,7 +845,7 @@ def pack_tensor_trellis2d(
     else:
         packed_cpu = torch.empty((n_m32, n_k128, 2, u32_per_lane, 32), dtype=torch.uint32)
 
-    # Encode in row chunks of 32 * 16 = 512 rows (peak VRAM < 400 MB even on 202048x6656!)
+    scalar_step = 1.0
     m32_chunk = 16
     for m0 in range(0, n_m32, m32_chunk):
         m1 = min(n_m32, m0 + m32_chunk)
@@ -846,15 +853,25 @@ def pack_tensor_trellis2d(
         chunk_rows = (m1 - m0) * 32
         sub = torch.zeros((chunk_rows, K_pad), device=dev, dtype=torch.float32)
         sub[: r_end - r_start, :K] = X_mat[r_start:r_end]
-        # Reshape into (chunk_m32, 2, 16, n_k128, 64, 2) -> (chunk_m32, n_k128, 2, 16, 64, 2)
         tiles = sub.view(m1 - m0, 2, 16, n_k128, 64, 2).permute(0, 3, 1, 2, 4, 5)
-        # Gather lane sequences: (chunk_m32, n_k128, 2, 32, 32, 2)
         seqs = tiles[:, :, :, r_idx, c_idx, :]
-        B_seq = seqs.shape[0] * seqs.shape[1] * 2 * 32
-        br, _ = viterbi_encode_2d(seqs.reshape(B_seq, 32, 2), cb_f32, n_s, n_br)
-        br = br.reshape(m1 - m0, n_k128, 2, 32, 32)
-        packed_cpu[m0:m1] = _pack_branches_to_u32(br, rate).cpu()
-        del sub, tiles, seqs, br
+        if is_scalar_rht:
+            pk_chunk, scalar_step = pack_scalar_rht_pairs(seqs, cspec.bits_per_weight)
+            packed_cpu[m0:m1] = pk_chunk.cpu()
+            del pk_chunk
+        else:
+            B_seq = seqs.shape[0] * seqs.shape[1] * 2 * 32
+            br, _ = viterbi_encode_2d(seqs.reshape(B_seq, 32, 2), cb_f32, n_s, n_br)
+            br = br.reshape(m1 - m0, n_k128, 2, 32, 32)
+            packed_cpu[m0:m1] = _pack_branches_to_u32(br, rate).cpu()
+            del br
+        del sub, tiles, seqs
+
+    if is_scalar_rht:
+        if row_eff_scale_cpu is not None:
+            row_eff_scale_cpu = row_eff_scale_cpu * float(scalar_step)
+        else:
+            global_rms = global_rms * float(scalar_step)
 
     del X_mat
 
@@ -907,8 +924,11 @@ class Trellis2DLinear(nn.Module):
             return
 
         self.register_buffer("W_packed", packed["W_packed"].to(device), persistent=False)
-        cbs = get_universal_codebooks(device)
-        cb_u32 = cbs[self.rate].view(torch.uint32).squeeze(-1).contiguous()
+        if self.rate in RATE_SPECS:
+            cbs = get_universal_codebooks(device)
+            cb_u32 = cbs[self.rate].view(torch.uint32).squeeze(-1).contiguous()
+        else:
+            cb_u32 = torch.zeros(1, device=device, dtype=torch.uint32)
         self.register_buffer("cb_u32", cb_u32, persistent=False)
 
         if "col_scale" in packed:
@@ -1742,18 +1762,21 @@ def pack_moe_trellis2d(
     seed_offset: int = 300007,
     chunk_experts: int = 32,
 ) -> Dict[str, torch.Tensor]:
-    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate 2D Bitshift-Trellis (2.0..4.0 bpw)."""
-    assert rate in RATE_SPECS, f"pack_moe_trellis2d supports {sorted(RATE_SPECS.keys())} (got {rate})"
+    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate Trellis2D / Scalar RHT (1.5..8.0 bpw)."""
+    from water.codegen import CODEC_SPECS, pack_scalar_rht_pairs
+
+    assert rate in CODEC_SPECS and CODEC_SPECS[rate].codec in ("trellis2d", "scalar_rht"), f"Unsupported MoE rate {rate}"
     assert W_3d.ndim == 3
     E, N, K = W_3d.shape
     assert K % 128 == 0 and N % 32 == 0, f"Expected N%32==0, K%128==0, got {(E, N, K)}"
     b_k = min(largest_pow2_divisor(K), 4096)
     s1_k, s2_k = get_rht_signs(b_k, dev, seed_offset)
 
-    spec = RATE_SPECS[rate]
-    n_s, n_br = spec["n_states"], spec["n_branches"]
-    u32_per_lane = spec["u32_per_lane"]
-    cb = get_universal_codebooks(dev)[rate].float()  # (n_s, n_br, 2) float32
+    cspec = CODEC_SPECS[rate]
+    is_scalar_rht = cspec.codec == "scalar_rht"
+    n_s, n_br = cspec.n_states, cspec.n_branches
+    u32_per_lane = cspec.bits_per_pair
+    cb = None if is_scalar_rht else get_universal_codebooks(dev)[rate].float()
     lane_r, lane_c = _get_mma_lane_indices(dev)
     n_m32 = N // 32
     n_k128 = K // 128
@@ -1773,9 +1796,13 @@ def pack_moe_trellis2d(
         # Reshape to (ec * n_m32, n_k128, 2, 16, 64, 2)
         W_t = W_norm.view(ec * n_m32, 2, 16, n_k128, 64, 2).permute(0, 3, 1, 2, 4, 5).contiguous()
         W_lanes = W_t[:, :, :, lane_r, lane_c, :]  # (ec*n_m32, n_k128, 2, 32, 32, 2)
-        branches, _ = viterbi_encode_2d(W_lanes.reshape(-1, 32, 2), cb, n_s, n_br)
-        branches = branches.view(ec * n_m32, n_k128, 2, 32, 32)
-        packed = _pack_branches_to_u32(branches, rate)  # (ec*n_m32, n_k128, 2, B, 32) uint32
+        if is_scalar_rht:
+            packed, s_step = pack_scalar_rht_pairs(W_lanes, cspec.bits_per_weight)
+            row_rms = row_rms * float(s_step)
+        else:
+            branches, _ = viterbi_encode_2d(W_lanes.reshape(-1, 32, 2), cb, n_s, n_br)
+            branches = branches.view(ec * n_m32, n_k128, 2, 32, 32)
+            packed = _pack_branches_to_u32(branches, rate)
         packed = packed.view(ec, n_m32, n_k128, 2, u32_per_lane, 32)
         W_packed_chunks.append(packed.cpu())
         row_inv_chunks.append(row_rms.cpu())
@@ -1824,10 +1851,18 @@ class Trellis2DMoEExperts(nn.Module):
         self.register_buffer("dn_s2", dn_packed["s2_k"].to(device, dtype=torch.float32, non_blocking=True).contiguous())
 
         cbs = get_universal_codebooks(device)
-        gu_cb_h = cbs[self.gu_rate].to(torch.float16).contiguous()
-        dn_cb_h = cbs[self.dn_rate].to(torch.float16).contiguous()
-        self.register_buffer("gu_cb_u32", gu_cb_h.view(torch.uint32).reshape(-1), persistent=False)
-        self.register_buffer("dn_cb_u32", dn_cb_h.view(torch.uint32).reshape(-1), persistent=False)
+        gu_cb_u32 = (
+            cbs[self.gu_rate].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)
+            if self.gu_rate in RATE_SPECS
+            else torch.zeros(1, device=device, dtype=torch.uint32)
+        )
+        dn_cb_u32 = (
+            cbs[self.dn_rate].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)
+            if self.dn_rate in RATE_SPECS
+            else torch.zeros(1, device=device, dtype=torch.uint32)
+        )
+        self.register_buffer("gu_cb_u32", gu_cb_u32, persistent=False)
+        self.register_buffer("dn_cb_u32", dn_cb_u32, persistent=False)
 
         fns = _get_cuda_fns()
         self._fn_pre_p = int(fns["rht_pre_gemm_bf16"])

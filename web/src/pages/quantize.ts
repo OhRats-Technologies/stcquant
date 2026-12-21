@@ -446,6 +446,79 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
     ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}`;
 }
 
+function renderLawsHtml(pf: QuantPreflight | null): string {
+  if (!pf || pf.weight_snr_db === undefined) return "";
+  const snr = pf.weight_snr_db;
+  const gap = pf.shannon_gap_db ?? 0;
+  const gain = pf.uniform_mse_gain_pct ?? 0;
+  const kktGap = pf.kkt_moe_gap_bpw ?? 0;
+  const pts = pf.speed_curve?.filter((p) => p.snr_db !== undefined) || [];
+
+  let svgHtml = "";
+  if (pts.length >= 2) {
+    const W = 480;
+    const H = 56;
+    const padL = 6;
+    const padR = 6;
+    const padT = 8;
+    const padB = 8;
+    const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
+    const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
+    const xSpan = Math.max(1e-4, xMax - xMin);
+    const yVals = pts.map((p) => Math.min(50, p.snr_db ?? 0));
+    yVals.push(Math.min(50, snr));
+    const yMin = Math.max(0, Math.min(...yVals) - 1.5);
+    const yMax = Math.max(yMin + 2, Math.max(...yVals) + 1.5);
+    const ySpan = yMax - yMin;
+
+    const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
+    const sy = (db: number) => padT + (1 - (Math.min(50, db) - yMin) / ySpan) * (H - padT - padB);
+
+    const linePts = pts
+      .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.snr_db ?? yMin).toFixed(1)}`)
+      .join(" ");
+    const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
+    const curX = sx(pf.gpu_weights_gb ?? xMin);
+    const curY = sy(snr);
+    const loSnr = Math.min(...pts.map((p) => p.snr_db ?? 0));
+    const hiSnr = Math.max(...pts.map((p) => p.snr_db ?? 0));
+
+    svgHtml = `
+      <div style="margin-top:6px;">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:50px;display:block;border:1px solid var(--or-border-soft);background:transparent;" aria-label="Weight SNR dB versus GPU weights">
+          <polygon points="${areaPts}" fill="var(--or-positive)" fill-opacity="0.10" />
+          <polyline points="${linePts}" fill="none" stroke="var(--or-positive)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+          <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-positive)" stroke-opacity="0.35" stroke-width="1" />
+          <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.5" fill="var(--or-positive)" stroke="var(--or-bg)" stroke-width="1.2" />
+        </svg>
+        <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
+          <span>${loSnr.toFixed(1)} dB (${xMin.toFixed(1)}G)</span>
+          <span class="muted">higher SNR = lower weight error</span>
+          <span>${hiSnr >= 59 ? "Lossless" : `${hiSnr.toFixed(1)} dB`} (${xMax.toFixed(1)}G)</span>
+        </div>
+      </div>`;
+  }
+
+  return `
+    <div class="q-dist-block">
+      <div class="q-dist-head mono">
+        <span>RATE-DISTORTION LAWS ${info("Exact mathematical estimates from Water/Allocation/EnergyDensity.lean & Water/Codec/OperatingPoints.lean. Weight SNR = -10 log10(weighted MSE); Shannon Gap = dB above Gaussian 4^(-R) limit; Everett Gain = % MSE saved vs uniform allocation at the exact same byte budget.")}</span>
+        <span>${
+          pf.fisher_calibrated && pf.kl_pred !== undefined
+            ? `Pred KL: <strong>${pf.kl_pred.toFixed(4)}</strong>`
+            : `<span class="muted">Prior: E=1 (structural)</span>`
+        }</span>
+      </div>
+      <div class="q-dist-legend mono">
+        <span class="q-dist-item">Weight SNR: <strong>${snr >= 59 ? "Lossless" : `${snr.toFixed(1)} dB`}</strong></span>
+        <span class="q-dist-item">Shannon Gap: <strong>+${gap.toFixed(2)} dB</strong></span>
+        ${gain > 0.1 ? `<span class="q-dist-item">Everett vs Uniform: <strong>-${gain.toFixed(1)}% MSE</strong></span>` : ""}
+        ${kktGap > 0.05 ? `<span class="q-dist-item">KKT MoE Gap: <strong>+${kktGap.toFixed(2)} bpw</strong></span>` : ""}
+      </div>
+      ${svgHtml}
+    </div>`;
+}
+
 function renderPreflightHtml(): string {
   const pf = store.preflight;
   if (!pf) {
@@ -614,6 +687,7 @@ export function renderQuantize(): string {
 
           <div id="q-desired-ctx-slot">${renderDesiredCtxRailHtml(pf, vramTotal)}</div>
           <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
+          <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
 
           <div id="q-dist-slot">${renderRateDistHtml(pf)}</div>
           <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
@@ -841,6 +915,8 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       speedSlot.innerHTML = renderSpeedEstimateHtml(pf, s?.hardware.gpu_name || "");
       bindCalibrateBtn();
     }
+    const lawsSlot = document.getElementById("q-laws-slot");
+    if (lawsSlot) lawsSlot.innerHTML = renderLawsHtml(pf);
     const desiredCtxSlot = document.getElementById("q-desired-ctx-slot");
     const activeCtxEl = document.getElementById("q-desired-ctx");
     if (desiredCtxSlot && document.activeElement !== activeCtxEl) {

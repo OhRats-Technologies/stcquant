@@ -534,6 +534,43 @@ def solve_water_allocation(
         else 0.0
     )
 
+    # Exact Rate-Distortion & Everett Heterogeneous Gain laws (OperatingPoints.lean & EnergyDensity.lean)
+    total_energy = sum(u[4] for u in units)
+    weighted_mse = (total_dist / total_energy) if total_energy > 0.0 else 0.0
+    weight_snr_db = (-10.0 * math.log10(weighted_mse)) if weighted_mse > 1e-12 else 60.0
+    shannon_floor = 4.0 ** (-avg_quant_bpw) if avg_quant_bpw > 0.0 else 1.0
+    shannon_gap_db = (
+        max(0.0, 10.0 * math.log10(weighted_mse / shannon_floor))
+        if (weighted_mse > 1e-12 and shannon_floor > 1e-12)
+        else 0.0
+    )
+
+    # Compare against uniform rate allocation at the exact same avg_quant_bpw (heterogeneous_strictly_beats_uniform)
+    def _interp_mse(r_val: float) -> float:
+        rs_all = SUPPORTED_DENSE_RATES
+        if r_val <= rs_all[0]:
+            return RATE_MSE[rs_all[0]]
+        if r_val >= rs_all[-1]:
+            return RATE_MSE[rs_all[-1]]
+        for r0, r1 in zip(rs_all, rs_all[1:]):
+            if r0 <= r_val <= r1:
+                t = (r_val - r0) / max(1e-9, r1 - r0)
+                m0, m1 = RATE_MSE[r0], RATE_MSE[r1]
+                if m0 > 0 and m1 > 0:
+                    return math.exp((1.0 - t) * math.log(m0) + t * math.log(m1))
+                return (1.0 - t) * m0 + t * m1
+        return RATE_MSE[rs_all[0]]
+
+    uniform_mse = _interp_mse(avg_quant_bpw)
+    uniform_mse_gain_pct = (
+        max(0.0, (1.0 - weighted_mse / uniform_mse) * 100.0)
+        if (uniform_mse > 1e-12 and weighted_mse >= 0.0)
+        else 0.0
+    )
+    e_exp_cfg, k_act_cfg = read_moe_config(model_dir)
+    kkt_moe_gap_bpw = kkt_moe_dense_rate_gap(e_exp_cfg, k_act_cfg)
+    kl_pred = (0.5 * total_dist) if sens else None
+
     gpu_weights_bytes = fixed_nonquant_gpu + dense_bytes + moe_bytes
     disk_total_bytes = fixed_nonquant_disk + dense_bytes + moe_bytes
     other_gpu_bytes = router_bytes + norm_bytes
@@ -557,6 +594,13 @@ def solve_water_allocation(
         "avg_bpw": round(eff_gpu_bpw, 3),
         "min_avg_bpw": round(min_eff_bpw, 3),
         "max_avg_bpw": round(max_eff_bpw, 3),
+        "weighted_mse": round(weighted_mse, 6),
+        "weight_snr_db": round(weight_snr_db, 2),
+        "shannon_gap_db": round(shannon_gap_db, 2),
+        "uniform_mse_gain_pct": round(uniform_mse_gain_pct, 1),
+        "kkt_moe_gap_bpw": round(kkt_moe_gap_bpw, 2),
+        "fisher_calibrated": bool(sens),
+        "kl_pred": round(kl_pred, 5) if kl_pred is not None else None,
         "dense_bytes": dense_bytes,
         "moe_bytes": moe_bytes,
         "embed_bytes": embed_bytes,

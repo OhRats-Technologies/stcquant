@@ -114,6 +114,38 @@ def _snap_supported_rate(rate: float, allowed: Tuple[float, ...]) -> float:
     return min(allowed, key=lambda r: abs(r - rate))
 
 
+def _load_cached_fisher(model_dir: str) -> Optional[dict[str, float]]:
+    """Load optional cached per-tensor Fisher sensitivities (if present in model_dir or cache)."""
+    import hashlib
+    import json
+    from pathlib import Path
+
+    if not model_dir:
+        return None
+    cands = [
+        Path(model_dir) / "sensitivities.json",
+        Path(model_dir) / "fisher_sensitivities.json",
+    ]
+    key = hashlib.sha1(os.path.abspath(model_dir).encode("utf-8")).hexdigest()[:16]
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "ohrats-water" / "fisher"
+    cands.append(cache_root / f"{key}.json")
+    for p in cands:
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                src = raw.get("tensors", raw.get("units", raw)) if isinstance(raw, dict) else {}
+                out = {
+                    str(k): float(v["w_per_weight"] if isinstance(v, dict) else v)
+                    for k, v in src.items()
+                    if isinstance(v, (int, float, dict))
+                }
+                if out:
+                    return out
+            except Exception:
+                continue
+    return None
+
+
 def estimate_quant_preflight(
     cfg: QuantJobConfig,
     source_size_gb: float,
@@ -122,12 +154,14 @@ def estimate_quant_preflight(
     use_lagrangian = cfg.target_gib is not None and float(cfg.target_gib) > 0.0
     moe_rate_req = None if use_lagrangian else _snap_supported_rate(float(cfg.moe_rate), SUPPORTED_MOE_RATES)
     dense_rate = _snap_supported_rate(float(cfg.dense_rate), SUPPORTED_DENSE_RATES)
+    cached_sens = _load_cached_fisher(cfg.source_path)
     alloc = solve_water_allocation(
         cfg.source_path,
         target_gib=float(cfg.target_gib) if use_lagrangian else None,
         dense_rate_override=None if use_lagrangian else dense_rate,
         moe_rate=moe_rate_req,
         has_col_scale=(cfg.mode == "two_sided"),
+        sensitivities=cached_sens,
     )
 
     runtime_overhead_gb = RUNTIME_OVERHEAD_GB
@@ -149,6 +183,12 @@ def estimate_quant_preflight(
         avg_bpw = float(alloc["avg_bpw"])
         min_avg_bpw = float(alloc["min_avg_bpw"])
         max_avg_bpw = float(alloc["max_avg_bpw"])
+        weight_snr_db = float(alloc.get("weight_snr_db", 0.0))
+        shannon_gap_db = float(alloc.get("shannon_gap_db", 0.0))
+        uniform_mse_gain_pct = float(alloc.get("uniform_mse_gain_pct", 0.0))
+        kkt_moe_gap_bpw = float(alloc.get("kkt_moe_gap_bpw", 0.0))
+        fisher_calibrated = bool(alloc.get("fisher_calibrated", False))
+        kl_pred = float(alloc["kl_pred"]) if alloc.get("kl_pred") is not None else None
         rate_counts = dict(alloc["rate_counts"])
         rate_gib = dict(alloc["rate_gib"])
         supported_dense_rates = [float(r) for r in alloc.get("supported_dense_rates", SUPPORTED_DENSE_RATES)]
@@ -178,6 +218,12 @@ def estimate_quant_preflight(
         avg_bpw = dense_rate
         min_avg_bpw = dense_rate
         max_avg_bpw = dense_rate
+        weight_snr_db = 0.0
+        shannon_gap_db = 0.0
+        uniform_mse_gain_pct = 0.0
+        kkt_moe_gap_bpw = 0.0
+        fisher_calibrated = False
+        kl_pred = None
         rate_counts = {}
         rate_gib = {}
         supported_dense_rates = list(SUPPORTED_DENSE_RATES)
@@ -331,6 +377,7 @@ def estimate_quant_preflight(
                                             "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
                                             "bpw": round(float(al_pt["avg_bpw"]), 2),
                                             "step_ms": float(s_pt["step_ms"]),
+                                            "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
                                         }
                                     )
                 else:
@@ -356,6 +403,7 @@ def estimate_quant_preflight(
                                             "gpu_gb": round(float(al_pt["gpu_weights_gib"]), 3),
                                             "bpw": round(float(al_pt["avg_bpw"]), 2),
                                             "tok_s": float(s_pt["est_tok_s"]),
+                                            "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
                                         }
                                     )
         except Exception:
@@ -451,5 +499,11 @@ def estimate_quant_preflight(
         hbm_bw_gbs=hbm_bw_gbs,
         is_drafter=is_drafter,
         draft_step_ms=draft_step_ms,
+        weight_snr_db=weight_snr_db,
+        shannon_gap_db=shannon_gap_db,
+        uniform_mse_gain_pct=uniform_mse_gain_pct,
+        kkt_moe_gap_bpw=kkt_moe_gap_bpw,
+        fisher_calibrated=fisher_calibrated,
+        kl_pred=kl_pred,
         speed_curve=speed_curve if speed_curve else None,
     )

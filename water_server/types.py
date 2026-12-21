@@ -121,6 +121,12 @@ class QuantPreflight:
     hbm_bw_gbs: Optional[float] = None
     is_drafter: Optional[bool] = None
     draft_step_ms: Optional[float] = None
+    weight_snr_db: Optional[float] = None
+    shannon_gap_db: Optional[float] = None
+    uniform_mse_gain_pct: Optional[float] = None
+    kkt_moe_gap_bpw: Optional[float] = None
+    fisher_calibrated: Optional[bool] = None
+    kl_pred: Optional[float] = None
     speed_curve: Optional[list[object]] = None
 
     def to_dict(self) -> dict:

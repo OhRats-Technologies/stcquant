@@ -107,6 +107,12 @@ export interface QuantPreflight {
   hbm_bw_gbs?: number;
   is_drafter?: boolean;
   draft_step_ms?: number;
+  weight_snr_db?: number;
+  shannon_gap_db?: number;
+  uniform_mse_gain_pct?: number;
+  kkt_moe_gap_bpw?: number;
+  fisher_calibrated?: boolean;
+  kl_pred?: number;
   speed_curve?: unknown[];
 }
 
