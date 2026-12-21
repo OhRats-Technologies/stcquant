@@ -525,94 +525,184 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
     ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}`;
 }
 
-function renderLawsHtml(pf: QuantPreflight | null): string {
-  if (!pf || pf.weight_snr_db === undefined) return "";
-  const snr = pf.weight_snr_db;
-  const gap = pf.shannon_gap_db ?? 0;
-  const gain = pf.uniform_mse_gain_pct ?? 0;
-  const kktGap = pf.kkt_moe_gap_bpw ?? 0;
-  const pts = pf.speed_curve?.filter((p) => p.snr_db !== undefined) || [];
+function interpCurveAt(
+  pts: Array<Record<string, number>> | undefined,
+  gpuGb: number,
+  key: string
+): number | undefined {
+  if (!pts || pts.length === 0) return undefined;
+  if (gpuGb <= (pts[0].gpu_gb ?? 0)) return pts[0][key];
+  const last = pts[pts.length - 1];
+  if (gpuGb >= (last.gpu_gb ?? 0)) return last[key];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const xa = a.gpu_gb ?? 0;
+    const xb = b.gpu_gb ?? 0;
+    if (gpuGb >= xa && gpuGb <= xb) {
+      const t = xb > xa ? (gpuGb - xa) / (xb - xa) : 0;
+      const va = a[key];
+      const vb = b[key];
+      if (va === undefined || vb === undefined) return va ?? vb;
+      return va + t * (vb - va);
+    }
+  }
+  return last[key];
+}
 
-  let svgHtml = "";
-  if (pts.length >= 2) {
-    const W = 480;
-    const H = 56;
-    const padL = 6;
-    const padR = 6;
-    const padT = 8;
-    const padB = 8;
-    const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
-    const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
-    const xSpan = Math.max(1e-4, xMax - xMin);
-    const yVals = pts.map((p) => Math.min(50, p.snr_db ?? 0));
-    pts.forEach((p) => {
-      if (p.uniform_snr_db !== undefined) yVals.push(Math.min(50, p.uniform_snr_db));
-    });
-    yVals.push(Math.min(50, snr));
-    const yMin = Math.max(0, Math.min(...yVals) - 1.5);
-    const yMax = Math.max(yMin + 2, Math.max(...yVals) + 1.5);
-    const ySpan = yMax - yMin;
+function renderMiniCurveSvg(
+  pts: Array<Record<string, number>>,
+  yKey: string,
+  curXVal: number,
+  curYVal: number,
+  color: string,
+  refYVal?: number,
+  refLineKey?: string,
+  yCap?: number,
+  loLabel?: string,
+  midLabel?: string,
+  hiLabel?: string
+): string {
+  if (pts.length < 2) return "";
+  const W = 280;
+  const H = 50;
+  const padL = 4;
+  const padR = 4;
+  const padT = 7;
+  const padB = 7;
+  const clampY = (v: number) => (yCap !== undefined ? Math.min(yCap, v) : v);
+  const xMin = Math.min(...pts.map((p) => p.gpu_gb ?? 0));
+  const xMax = Math.max(...pts.map((p) => p.gpu_gb ?? 0));
+  const xSpan = Math.max(1e-4, xMax - xMin);
+  const yVals = pts.map((p) => clampY(p[yKey] ?? 0));
+  if (refLineKey) pts.forEach((p) => { if (p[refLineKey] !== undefined) yVals.push(clampY(p[refLineKey])); });
+  if (refYVal !== undefined && refYVal > 0) yVals.push(clampY(refYVal));
+  yVals.push(clampY(curYVal));
+  const yMin = Math.max(0, Math.min(...yVals) * 0.9);
+  const yMax = Math.max(yMin + 0.5, Math.max(...yVals) * 1.08);
+  const ySpan = yMax - yMin;
 
-    const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
-    const sy = (db: number) => padT + (1 - (Math.min(50, db) - yMin) / ySpan) * (H - padT - padB);
+  const sx = (gb: number) => padL + ((gb - xMin) / xSpan) * (W - padL - padR);
+  const sy = (v: number) => padT + (1 - (clampY(v) - yMin) / ySpan) * (H - padT - padB);
 
-    const linePts = pts
-      .map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.snr_db ?? yMin).toFixed(1)}`)
-      .join(" ");
-    const unifPts = pts.every((p) => p.uniform_snr_db !== undefined)
-      ? pts.map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p.uniform_snr_db ?? yMin).toFixed(1)}`).join(" ")
+  const linePts = pts.map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p[yKey] ?? yMin).toFixed(1)}`).join(" ");
+  const refPts =
+    refLineKey && pts.every((p) => p[refLineKey] !== undefined)
+      ? pts.map((p) => `${sx(p.gpu_gb ?? xMin).toFixed(1)},${sy(p[refLineKey] ?? yMin).toFixed(1)}`).join(" ")
       : "";
-    const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
-    const curX = sx(pf.gpu_weights_gb ?? xMin);
-    const curPctX = clamp(((pf.gpu_weights_gb ?? xMin) - xMin) / xSpan, 0, 1) * 100;
-    const curPctY = clamp(1 - (Math.min(50, snr) - yMin) / ySpan, 0, 1) * 100;
-    const loSnr = Math.min(...pts.map((p) => p.snr_db ?? 0));
-    const hiSnr = Math.max(...pts.map((p) => p.snr_db ?? 0));
+  const areaPts = `${sx(pts[0].gpu_gb ?? xMin).toFixed(1)},${H - padB} ${linePts} ${sx(pts[pts.length - 1].gpu_gb ?? xMax).toFixed(1)},${H - padB}`;
+  const curX = sx(curXVal);
+  const curPctX = clamp((curXVal - xMin) / xSpan, 0, 1) * 100;
+  const curPctY = clamp(1 - (clampY(curYVal) - yMin) / ySpan, 0, 1) * 100;
+  const refY = refYVal !== undefined && refYVal > 0 ? sy(refYVal) : -1;
 
-    svgHtml = `
-      <div style="margin-top:6px;">
-        <div class="q-curve-wrap">
-          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:50px;display:block;background:transparent;" aria-label="Weight SNR dB versus GPU weights">
-            ${unifPts ? `<polyline points="${unifPts}" fill="none" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1.2" vector-effect="non-scaling-stroke" />` : ""}
-            <polygon points="${areaPts}" fill="var(--or-positive)" fill-opacity="0.10" />
-            <polyline points="${linePts}" fill="none" stroke="var(--or-positive)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
-            <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="var(--or-positive)" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke" />
-          </svg>
-          <span class="q-curve-dot" style="left:${(1.25 + curPctX * 0.975).toFixed(2)}%;top:${(14.3 + curPctY * 0.714).toFixed(2)}%;background:var(--or-positive);"></span>
+  return `
+    <div style="margin-top:4px;">
+      <div class="q-curve-wrap">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:46px;display:block;background:transparent;">
+          ${refY >= padT && refY <= H - padB ? `<line x1="${padL}" y1="${refY.toFixed(1)}" x2="${W - padR}" y2="${refY.toFixed(1)}" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" />` : ""}
+          ${refPts ? `<polyline points="${refPts}" fill="none" stroke="var(--or-border)" stroke-dasharray="3 3" stroke-width="1.2" vector-effect="non-scaling-stroke" />` : ""}
+          <polygon points="${areaPts}" fill="${color}" fill-opacity="0.10" />
+          <polyline points="${linePts}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+          <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${H - padB}" stroke="${color}" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke" />
+        </svg>
+        <span class="q-curve-dot" style="left:${(1.4 + curPctX * 0.972).toFixed(2)}%;top:${(14 + curPctY * 0.72).toFixed(2)}%;background:${color};"></span>
+      </div>
+      <div class="q-rail-labels mono" style="margin-top:2px;font-size:10px;" aria-hidden="true">
+        <span>${loLabel || ""}</span>
+        ${midLabel ? `<span class="muted">${midLabel}</span>` : ""}
+        <span>${hiLabel || ""}</span>
+      </div>
+    </div>`;
+}
+
+function renderGraphsGridHtml(pf: QuantPreflight | null, gpuName: string, previewGpuGb?: number): string {
+  if (!pf) return "";
+  const pts = pf.speed_curve || [];
+  const xGb = previewGpuGb ?? pf.gpu_weights_gb ?? 0;
+
+  // 1. Speed graph
+  let speedCard = "";
+  if (_calibratingGpu) {
+    speedCard = `<div class="q-hud-sec"><div class="q-hud-sec-head"><span>SPEED</span><span class="muted">Measuring...</span></div></div>`;
+  } else if (!pf.hw_calibrated) {
+    speedCard = `
+      <div class="q-hud-sec">
+        <div class="q-hud-sec-head">
+          <span>${pf.is_drafter ? "DRAFT SPEED" : "DECODE SPEED"}</span>
+          <button type="button" class="text-action" id="btn-calibrate-gpu">Calibrate GPU (~2s)</button>
         </div>
-        <div class="q-rail-labels mono" style="margin-top:3px;" aria-hidden="true">
-          <span>${loSnr.toFixed(1)} dB (${xMin.toFixed(1)}G)</span>
-          <span class="muted">solid: Everett | dashed: Uniform</span>
-          <span>${hiSnr >= 59 ? "Lossless" : `${hiSnr.toFixed(1)} dB`} (${xMax.toFixed(1)}G)</span>
+        <div class="mono muted" style="font-size:11px;">Not calibrated on ${esc(gpuName || "GPU")}</div>
+        ${_calibrateErr ? `<div class="inline-msg err">${esc(_calibrateErr)}</div>` : ""}
+      </div>`;
+  } else if (pf.is_drafter) {
+    const curMs = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "step_ms") ?? pf.draft_step_ms ?? 1) : (pf.draft_step_ms ?? 1);
+    const curSps = curMs > 0 ? 1000.0 / curMs : 0;
+    const spsPts = pts.map((p) => ({ ...p, sps: p.step_ms && p.step_ms > 0 ? 1000.0 / p.step_ms : 0 }));
+    const hi = spsPts.length ? Math.max(...spsPts.map((p) => p.sps)) : curSps;
+    const lo = spsPts.length ? Math.min(...spsPts.map((p) => p.sps)) : curSps;
+    speedCard = `
+      <div class="q-hud-sec">
+        <div class="q-hud-sec-head">
+          <span>DRAFT SPEED ${infoRich(`<span class="tip-title">Draft Steps / Sec</span><span>Parallel speculative draft steps per second (1000 / step_ms) measured on this GPU.</span><span class="tip-links">${leanLink("Speculative/ThroughputWall.lean", "ThroughputWall.lean")}</span>`)}</span>
+          <span><strong class="q-accent-txt">~${Math.round(curSps).toLocaleString()}/s</strong> <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:4px;font-size:10px;">Recal</button></span>
         </div>
+        ${renderMiniCurveSvg(spsPts, "sps", xGb, curSps, "var(--or-accent)", pf.bf16_tok_s, undefined, undefined, `${Math.round(hi).toLocaleString()}/s`, pf.bf16_tok_s ? `BF16 ${Math.round(pf.bf16_tok_s)}` : "", `${Math.round(lo).toLocaleString()}/s`)}
+      </div>`;
+  } else {
+    const curTps = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "tok_s") ?? pf.est_tok_s ?? 0) : (pf.est_tok_s ?? 0);
+    const hi = pts.length ? Math.max(...pts.map((p) => p.tok_s ?? 0)) : curTps;
+    const lo = pts.length ? Math.min(...pts.map((p) => p.tok_s ?? 0)) : curTps;
+    speedCard = `
+      <div class="q-hud-sec">
+        <div class="q-hud-sec-head">
+          <span>DECODE SPEED ${infoRich(`<span class="tip-title">Hardware-Calibrated Decode</span><span>Greedy decode ceiling from measured HBM &amp; synthesized Water CUDA kernels (${(pf.hbm_bw_gbs ?? 0).toFixed(0)} GB/s HBM).</span><span class="tip-links">${leanLink("Speculative/ThroughputWall.lean", "ThroughputWall.lean")}</span>`)}</span>
+          <span><strong class="q-accent-txt">~${curTps.toFixed(1)} tok/s</strong> <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:4px;font-size:10px;">Recal</button></span>
+        </div>
+        ${renderMiniCurveSvg(pts, "tok_s", xGb, curTps, "var(--or-accent)", pf.bf16_tok_s, undefined, undefined, `${hi.toFixed(0)} tok/s`, pf.bf16_tok_s ? `BF16 ${pf.bf16_tok_s.toFixed(0)}` : "", `${lo.toFixed(0)} tok/s`)}
       </div>`;
   }
 
-  return `
-    <div class="q-dist-block">
-      <div class="q-dist-head mono">
-        <span>RATE-DISTORTION LAWS ${infoRich(`
-          <span class="tip-title">Formally Verified Rate-Distortion Laws</span>
-          <span class="tip-row"><strong>Weight SNR (dB)</strong>Signal-to-noise ratio of packed weights (higher = cleaner):</span>
-          <span class="tip-math">SNR = &minus;10 log<sub>10</sub>(D<sub>Everett</sub>)</span>
-          <span class="tip-row"><strong>Shannon Gap</strong>Overhead of quantized (&lt;16b) tensors above the Gaussian rate-distortion limit 4<sup>&minus;R</sup>.</span>
-          <span class="tip-row"><strong>Everett vs Uniform</strong>Exact MSE reduction from allocating bits by energy density instead of one uniform rate at the same byte budget (solid vs dashed curve).</span>
-          <span class="tip-links">${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")} ${leanLink("Codec/OperatingPoints.lean", "OperatingPoints.lean")}</span>
-        `)}</span>
-        <span>${
-          pf.fisher_calibrated && pf.kl_pred !== undefined
-            ? `Pred KL: <strong>${pf.kl_pred.toFixed(4)}</strong>`
-            : `<span class="muted">Prior: E=1 (structural)</span>`
-        }</span>
+  // 2. Weight SNR (Everett vs Uniform)
+  const curSnr = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "snr_db") ?? pf.weight_snr_db ?? 0) : (pf.weight_snr_db ?? 0);
+  const loSnr = pts.length ? Math.min(...pts.map((p) => p.snr_db ?? 0)) : curSnr;
+  const hiSnr = pts.length ? Math.max(...pts.map((p) => p.snr_db ?? 0)) : curSnr;
+  const snrCard = `
+    <div class="q-hud-sec">
+      <div class="q-hud-sec-head">
+        <span>WEIGHT SNR ${infoRich(`<span class="tip-title">Weight Signal-to-Noise Ratio</span><span class="tip-math">SNR = &minus;10 log<sub>10</sub>(D<sub>Everett</sub>)</span><span>Solid green = Everett allocation; dashed = uniform rate at the same bytes.</span><span class="tip-links">${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")}</span>`)}</span>
+        <strong style="color:var(--or-positive);">${curSnr >= 59 ? "Lossless" : `${curSnr.toFixed(1)} dB`}</strong>
       </div>
-      <div class="q-dist-legend mono">
-        <span class="q-dist-item">Weight SNR: <strong>${snr >= 59 ? "Lossless" : `${snr.toFixed(1)} dB`}</strong></span>
-        ${gap > 0.01 ? `<span class="q-dist-item">Shannon Gap: <strong>+${gap.toFixed(2)} dB</strong></span>` : ""}
-        ${gain > 0.1 ? `<span class="q-dist-item">Everett vs Uniform: <strong>-${gain.toFixed(1)}% MSE</strong></span>` : ""}
-        ${kktGap > 0.05 ? `<span class="q-dist-item">KKT MoE Gap: <strong>+${kktGap.toFixed(2)} bpw</strong></span>` : ""}
-      </div>
-      ${svgHtml}
+      ${renderMiniCurveSvg(pts, "snr_db", xGb, curSnr, "var(--or-positive)", undefined, "uniform_snr_db", 50, `${loSnr.toFixed(1)} dB`, "vs Uniform", hiSnr >= 59 ? "Lossless" : `${hiSnr.toFixed(1)} dB`)}
     </div>`;
+
+  // 3. Shannon Gap (+dB above 4^-R)
+  const curGap = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "shannon_gap_db") ?? pf.shannon_gap_db ?? 0) : (pf.shannon_gap_db ?? 0);
+  const loGap = pts.length ? Math.min(...pts.map((p) => p.shannon_gap_db ?? 0)) : curGap;
+  const hiGap = pts.length ? Math.max(...pts.map((p) => p.shannon_gap_db ?? 0)) : curGap;
+  const gapCard = `
+    <div class="q-hud-sec">
+      <div class="q-hud-sec-head">
+        <span>SHANNON GAP ${infoRich(`<span class="tip-title">Gap to Gaussian Limit</span><span class="tip-math">&Delta; = 10 log<sub>10</sub>(D / 4<sup>&minus;R</sup>)</span><span>Codec overhead of quantized (&lt;16b) weights above the theoretical Gaussian lower bound.</span><span class="tip-links">${leanLink("Codec/OperatingPoints.lean", "OperatingPoints.lean")}</span>`)}</span>
+        <strong>+${curGap.toFixed(2)} dB</strong>
+      </div>
+      ${renderMiniCurveSvg(pts, "shannon_gap_db", xGb, curGap, "#c48a3a", undefined, undefined, undefined, `+${loGap.toFixed(1)} dB`, "4^-R bound", `+${hiGap.toFixed(1)} dB`)}
+    </div>`;
+
+  // 4. Everett Gain vs Uniform (-% MSE)
+  const curGain = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "gain_pct") ?? pf.uniform_mse_gain_pct ?? 0) : (pf.uniform_mse_gain_pct ?? 0);
+  const hiGain = pts.length ? Math.max(...pts.map((p) => p.gain_pct ?? 0)) : curGain;
+  const kktSub = pf.kkt_moe_gap_bpw && pf.kkt_moe_gap_bpw > 0.05 ? `KKT +${pf.kkt_moe_gap_bpw.toFixed(1)}b` : "vs Uniform";
+  const gainCard = `
+    <div class="q-hud-sec">
+      <div class="q-hud-sec-head">
+        <span>EVERETT GAIN ${infoRich(`<span class="tip-title">Heterogeneous Gain vs Uniform</span><span>Percentage of weight MSE saved by Everett's single-multiplier allocation vs uniform rate at the exact same byte budget.</span><span class="tip-links">${leanLink("Allocation/EnergyDensity.lean", "EnergyDensity.lean")}</span>`)}</span>
+        <strong style="color:#4f94b8;">-${curGain.toFixed(1)}% MSE</strong>
+      </div>
+      ${renderMiniCurveSvg(pts, "gain_pct", xGb, curGain, "#4f94b8", undefined, undefined, undefined, "0%", kktSub, `-${hiGain.toFixed(0)}%`)}
+    </div>`;
+
+  return `<div class="q-hud-graphs">${speedCard}${snrCard}${gapCard}${gainCard}</div>`;
 }
 
 function renderPreflightHtml(): string {
@@ -821,10 +911,7 @@ export function renderQuantize(): string {
         </div>
 
         <div class="q-hud-col q-hud-col-right">
-          <div class="q-hud-graphs">
-            <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
-            <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
-          </div>
+          <div id="q-graphs-slot">${renderGraphsGridHtml(pf, s.hardware.gpu_name)}</div>
           <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
 
           <div class="q-hud-sec">
@@ -924,8 +1011,8 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       if (_calibratingGpu) return;
       _calibratingGpu = true;
       _calibrateErr = "";
-      const speedSlot = document.getElementById("q-speed-slot");
-      if (speedSlot) speedSlot.innerHTML = renderSpeedEstimateHtml(store.preflight, s?.hardware.gpu_name || "");
+      const graphsSlot = document.getElementById("q-graphs-slot");
+      if (graphsSlot) graphsSlot.innerHTML = renderGraphsGridHtml(store.preflight, s?.hardware.gpu_name || "");
       try {
         await api("/api/v1/hardware/calibrate", {
           method: "POST",
@@ -937,8 +1024,8 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       } catch (err: any) {
         _calibratingGpu = false;
         _calibrateErr = err.message || "GPU calibration failed.";
-        if (speedSlot) {
-          speedSlot.innerHTML = renderSpeedEstimateHtml(store.preflight, s?.hardware.gpu_name || "");
+        if (graphsSlot) {
+          graphsSlot.innerHTML = renderGraphsGridHtml(store.preflight, s?.hardware.gpu_name || "");
           bindCalibrateBtn();
         }
       }
@@ -957,13 +1044,11 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     if (hudStatsSlot) hudStatsSlot.innerHTML = renderHudStatsHtml(pf, vramTotal);
     const vramBarSlot = document.getElementById("q-vram-bar-slot");
     if (vramBarSlot) vramBarSlot.innerHTML = renderVramBarHtml(pf, vramTotal);
-    const speedSlot = document.getElementById("q-speed-slot");
-    if (speedSlot) {
-      speedSlot.innerHTML = renderSpeedEstimateHtml(pf, s?.hardware.gpu_name || "");
+    const graphsSlot = document.getElementById("q-graphs-slot");
+    if (graphsSlot) {
+      graphsSlot.innerHTML = renderGraphsGridHtml(pf, s?.hardware.gpu_name || "");
       bindCalibrateBtn();
     }
-    const lawsSlot = document.getElementById("q-laws-slot");
-    if (lawsSlot) lawsSlot.innerHTML = renderLawsHtml(pf);
     const desiredCtxSlot = document.getElementById("q-desired-ctx-slot");
     const activeCtxEl = document.getElementById("q-desired-ctx");
     if (desiredCtxSlot && document.activeElement !== activeCtxEl) {
@@ -1093,6 +1178,36 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       readout.textContent = estBpw !== undefined
         ? `${store.qTargetGib.toFixed(2)} GiB (~${estBpw.toFixed(2)} bpw)`
         : `${store.qTargetGib.toFixed(2)} GiB`;
+    }
+    // Seamless 60 FPS live preview across all 4 graphs + hero HUD stats while dragging
+    const graphsSlot = document.getElementById("q-graphs-slot");
+    if (graphsSlot && pf.speed_curve && pf.speed_curve.length >= 2) {
+      graphsSlot.innerHTML = renderGraphsGridHtml(pf, s?.hardware.gpu_name || "", store.qTargetGib);
+    }
+    const hudStatsSlot = document.getElementById("q-hud-stats-slot");
+    if (hudStatsSlot && pf.speed_curve && pf.speed_curve.length >= 2) {
+      const pts = pf.speed_curve;
+      const g = store.qTargetGib;
+      const estBpw = interpCurveAt(pts, g, "bpw") ?? pf.avg_bpw;
+      const estSnr = interpCurveAt(pts, g, "snr_db") ?? pf.weight_snr_db;
+      const estGain = interpCurveAt(pts, g, "gain_pct") ?? pf.uniform_mse_gain_pct;
+      const estGap = interpCurveAt(pts, g, "shannon_gap_db") ?? pf.shannon_gap_db;
+      const estTps = interpCurveAt(pts, g, "tok_s") ?? pf.est_tok_s;
+      const estMs = interpCurveAt(pts, g, "step_ms") ?? pf.draft_step_ms;
+      const deltaG = g - (pf.gpu_weights_gb ?? g);
+      const previewPf: QuantPreflight = {
+        ...pf,
+        gpu_weights_gb: g,
+        runtime_vram_gb: (pf.runtime_vram_gb ?? g) + deltaG,
+        est_output_gb: Math.max(0, (pf.est_output_gb ?? g) + deltaG),
+        avg_bpw: estBpw,
+        weight_snr_db: estSnr,
+        uniform_mse_gain_pct: estGain,
+        shannon_gap_db: estGap,
+        est_tok_s: estTps,
+        draft_step_ms: estMs,
+      };
+      hudStatsSlot.innerHTML = renderHudStatsHtml(previewPf, s?.hardware.vram_total_gb || 0);
     }
     schedulePreflight();
   }, { signal });

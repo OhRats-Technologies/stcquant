@@ -379,6 +379,8 @@ def estimate_quant_preflight(
                                             "step_ms": float(s_pt["step_ms"]),
                                             "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
                                             "uniform_snr_db": float(al_pt.get("uniform_snr_db", 0.0)),
+                                            "shannon_gap_db": float(al_pt.get("shannon_gap_db", 0.0)),
+                                            "gain_pct": float(al_pt.get("uniform_mse_gain_pct", 0.0)),
                                         }
                                     )
                 else:
@@ -406,6 +408,8 @@ def estimate_quant_preflight(
                                             "tok_s": float(s_pt["est_tok_s"]),
                                             "snr_db": float(al_pt.get("weight_snr_db", 0.0)),
                                             "uniform_snr_db": float(al_pt.get("uniform_snr_db", 0.0)),
+                                            "shannon_gap_db": float(al_pt.get("shannon_gap_db", 0.0)),
+                                            "gain_pct": float(al_pt.get("uniform_mse_gain_pct", 0.0)),
                                         }
                                     )
         except Exception:
