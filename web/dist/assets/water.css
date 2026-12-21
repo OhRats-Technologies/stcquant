@@ -203,9 +203,11 @@ html[data-sidebar="closed"] .site-shell {
 }
 .site-brand strong {
   font-family: var(--or-font-mono);
-  font-size: 14px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   transition: opacity 0.16s ease, transform var(--sidebar-ease);

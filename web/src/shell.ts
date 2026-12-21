@@ -327,7 +327,6 @@ export function mountPage(
         </button>
         <aside class="site-sidebar" aria-label="Primary navigation">
           <div class="site-brand">
-            <img src="/assets/logo.svg" alt="OhRats" />
             <strong>Water</strong>
           </div>
           <div class="sidebar-scroll">
@@ -589,7 +588,6 @@ export function mountPage(
         <div style="min-height:100vh;display:grid;place-items:center;padding:24px;">
           <div style="width:min(100%,360px);display:flex;flex-direction:column;gap:14px;">
             <div class="site-brand" style="padding:0;min-height:0;">
-              <img src="/assets/logo.svg" alt="OhRats" />
               <strong>Water</strong>
             </div>
             <div class="field"><label for="login-pw">Password</label><input id="login-pw" type="password" /></div>
