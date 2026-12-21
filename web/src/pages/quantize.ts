@@ -821,8 +821,10 @@ export function renderQuantize(): string {
         </div>
 
         <div class="q-hud-col q-hud-col-right">
-          <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
-          <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
+          <div class="q-hud-graphs">
+            <div id="q-speed-slot">${renderSpeedEstimateHtml(pf, s.hardware.gpu_name)}</div>
+            <div id="q-laws-slot">${renderLawsHtml(pf)}</div>
+          </div>
           <div id="q-ctx-disk-slot">${renderDiskFootprintHtml(pf)}</div>
 
           <div class="q-hud-sec">
