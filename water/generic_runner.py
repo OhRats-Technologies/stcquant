@@ -154,6 +154,7 @@ class GenericWaterRunner:
 
         self._flat_cfg: Optional[Dict[str, Any]] = None
         self._flat_fused: bool = False
+        self._q35_decoder: Any = None
         self._k_caches: List[torch.Tensor] = []
         self._v_caches: List[torch.Tensor] = []
         self._cos_table: Optional[torch.Tensor] = None
@@ -310,6 +311,8 @@ class GenericWaterRunner:
         for kc, vc in zip(self._k_caches, self._v_caches):
             kc.zero_()
             vc.zero_()
+        if self._q35_decoder is not None:
+            self._q35_decoder.reset_cache()
         if self._static_cache is not None:
             self._static_cache.reset()
 
@@ -479,6 +482,8 @@ class GenericWaterRunner:
     def forward_logits(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Full-sequence forward pass returning logits (B, T, V) for KLD / Top-1 / PPL eval."""
         ids = input_ids.to(self.device)
+        if self._q35_decoder is not None and ids.shape[1] <= self.max_seq_len:
+            return self._q35_decoder.forward_logits(ids)
         if self._flat_fused and self._flat_cfg is not None and ids.shape[1] <= self.max_seq_len:
             return self._flat_prefill_logits(ids)
         out = self.model(input_ids=ids, use_cache=False)
@@ -533,6 +538,25 @@ class GenericWaterRunner:
                     self._v_caches.clear()
                     self._cos_table = None
                     self._sin_table = None
+
+            try:
+                from water.qwen3_5_runner import Qwen35FastDecoder, can_use_qwen35_fast
+                if can_use_qwen35_fast(self.model, self.text_cfg):
+                    dec = Qwen35FastDecoder(
+                        self.model,
+                        self.text_cfg,
+                        max_seq_len=self.max_seq_len,
+                        device=self.device,
+                        dtype=self.dtype,
+                    )
+                    self._q35_decoder = dec
+                    if self._try_capture_graph(lambda: dec.step(self._tok_buf, self._pos0_i32)):
+                        self.decode_backend = "qwen35_fused_flash_decode_graph"
+                        return self.decode_backend
+            except Exception as exc:
+                print(f"[generic_runner] qwen35_fast fallback to static_cache_graph: {exc}", flush=True)
+                self._q35_decoder = None
+                self._graph = None
 
         try:
             if self._try_capture_graph(self._static_cache_step):

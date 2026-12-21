@@ -207,17 +207,30 @@ def _build_model_card(target: Dict[str, str]) -> str:
     this_pack = next((p for p in packs if p.get("name") == target["pack_name"]), {})
     n_tok = cal.get("n_eval_tokens", 4088)
 
+    has_dflash = any(p.get("dflash2_tree16_tok_s") for p in packs if "legacy" not in str(p.get("name", "")) and float(p.get("meas_kl_nats", 0.0)) <= 10.0)
     rows = []
     for p in packs:
         if "legacy" in str(p.get("name", "")) or float(p.get("meas_kl_nats", 0.0)) > 10.0:
             continue
         mark = " **(this repo)**" if p.get("name") == target["pack_name"] else ""
+        df_cell = f" {p['dflash2_tree16_tok_s']:.1f} tok/s (tau={p.get('dflash2_tree16_tau', 0):.2f}) |" if has_dflash and p.get("dflash2_tree16_tok_s") else (" - |" if has_dflash else "")
         rows.append(
             f"| `{p['name']}`{mark} | {p.get('disk_gib', 0):.3f} GiB | {p.get('avg_dense_bpw', 0):.3f} bpw | "
             f"{p.get('meas_kl_nats', 0):.4f} nats | {p.get('top1_pct', 0):.2f}% | "
-            f"{p.get('ppl', 0):.3f} | {p.get('meas_tok_s', 0):.1f} tok/s |"
+            f"{p.get('ppl', 0):.3f} | {p.get('meas_tok_s', 0):.1f} tok/s |{df_cell}"
         )
     table = "\n".join(rows)
+    df_hdr = " DFlash-2 TREE16 |" if has_dflash else ""
+    df_sep = "---:|" if has_dflash else ""
+    df_bullet = ""
+    if this_pack.get("dflash2_tree16_tok_s"):
+        df_bullet = (
+            f"\n- **DFlash-2 Speculative Decode (TREE16, median of 3 prompts):** "
+            f"`{this_pack['dflash2_tree16_tok_s']:.1f} tok/s` "
+            f"(tau=`{this_pack.get('dflash2_tree16_tau', 0):.2f}`, "
+            f"step=`{this_pack.get('dflash2_tree16_step_ms', 0):.2f} ms`, "
+            f"trials=`{this_pack.get('dflash2_tree16_trials_tok_s', [])}`)"
+        )
 
     return f"""---
 base_model: {target['base_model']}
@@ -240,12 +253,12 @@ Fisher-calibrated **Water Trellis2D (mode=4)** quantization of `{target['base_mo
 - **Held-Out KL(BF16 || Water):** `{this_pack.get('meas_kl_nats', 0):.4f} nats` (Fisher-predicted: `{this_pack.get('pred_kl_nats', 0):.4f} nats`)
 - **Top-1 Token Agreement:** `{this_pack.get('top1_pct', 0):.2f}%`
 - **Held-Out Perplexity:** `{this_pack.get('ppl', 0):.3f}` (BF16 reference: `{bf16.get('ppl', 0):.3f}`)
-- **CUDA-Graphed Decode Speed (RTX 3090):** `{this_pack.get('meas_tok_s', 0):.1f} tok/s`
+- **CUDA-Graphed Decode Speed (RTX 3090):** `{this_pack.get('meas_tok_s', 0):.1f} tok/s`{df_bullet}
 
 ### Full Pareto Sweep on `{target['base_model']}`
 
-| Checkpoint | Disk Size | Avg Rate | Held-Out KL | Top-1 | PPL | RTX 3090 Decode |
-|---|---:|---:|---:|---:|---:|---:|
+| Checkpoint | Disk Size | Avg Rate | Held-Out KL | Top-1 | PPL | RTX 3090 Decode |{df_hdr}
+|---|---:|---:|---:|---:|---:|---:|{df_sep}
 {table}
 
 ## Running with Water
