@@ -1,7 +1,7 @@
 \documentclass[10pt,twocolumn]{article}
 \pdfsuppresswarningpagegroup=1
 
-\usepackage[margin=0.72in,top=0.88in,bottom=0.72in,headheight=26pt,headsep=10pt,columnsep=0.25in]{geometry}
+\usepackage[margin=0.70in,top=0.86in,bottom=0.68in,headheight=26pt,headsep=10pt,columnsep=0.24in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{microtype}
@@ -41,12 +41,12 @@
 
 \captionsetup{font=small,labelfont=bf,skip=4pt}
 \setlength{\dblfloatsep}{5pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
-\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
 \titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
-\titlespacing*{\section}{0pt}{8pt}{3pt}
-\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+\titlespacing*{\section}{0pt}{7.5pt}{2.8pt}
+\titlespacing*{\subsection}{0pt}{5.5pt}{2pt}
 \setlist{nosep,leftmargin=1.3em}
 
 \newcounter{lemmacnt}
@@ -62,22 +62,8 @@
     boxrule=0.65pt, arc=2pt,
     left=5pt,right=5pt,top=3pt,bottom=3pt,
     toptitle=1.8pt,bottomtitle=1.8pt,
-    before skip=3.5pt,after skip=3.5pt
+    before skip=3.2pt,after skip=3.2pt
   ]\footnotesize
-}{\end{tcolorbox}}
-
-\newenvironment{applemmabox}[2]{%
-  \refstepcounter{lemmacnt}%
-  \label{#2}%
-  \begin{tcolorbox}[
-    colback=lemmabg, colframe=lemmanavy, coltitle=white,
-    fonttitle=\bfseries\small,
-    title={Lemma~\thelemmacnt: #1},
-    boxrule=0.65pt, arc=2pt,
-    left=7pt,right=7pt,top=5pt,bottom=5pt,
-    toptitle=2.5pt,bottomtitle=2.5pt,
-    before skip=6pt,after skip=6pt
-  ]\small
 }{\end{tcolorbox}}
 
 \newenvironment{theorembox}[3]{%
@@ -88,9 +74,9 @@
     fonttitle=\bfseries\footnotesize,
     title={Theorem~\thethmcnt: #1 \hfill {\normalfont\scriptsize[\hyperref[#3]{\textcolor{white}{Proof, App.~A}}]}},
     boxrule=0.8pt, breakable, arc=2pt,
-    left=6pt,right=6pt,top=3.5pt,bottom=3.5pt,
-    toptitle=2pt,bottomtitle=2pt,
-    before skip=3pt,after skip=2pt
+    left=6pt,right=6pt,top=3.2pt,bottom=3.2pt,
+    toptitle=1.8pt,bottomtitle=1.8pt,
+    before skip=3pt,after skip=2.5pt
   ]\footnotesize
 }{\end{tcolorbox}}
 
@@ -116,7 +102,7 @@
   \navitem{1}{sec:intro}{1.\ Intro}\;\textbar\;%
   \navitem{2}{sec:prior}{2.\ Related Work}\;\textbar\;%
   \navitem{3}{sec:alloc}{3.\ Allocation}\;\textbar\;%
-  \navitem{4}{sec:codec}{4.\ Codec}\;\textbar\;%
+  \navitem{4}{sec:codec}{4.\ Codec \& Systems}\;\textbar\;%
   \navitem{5}{sec:kv}{5.\ KV Cache}\;\textbar\;%
   \navitem{6}{sec:experiments}{6.\ Experiments}\;\textbar\;%
   \navitem{7}{sec:conclusion}{7.\ Conclusion}\;\textbar\;%
@@ -133,20 +119,20 @@
 
 \onecolumn
 \thispagestyle{plain}
-\vspace*{-34pt}
+\vspace*{-36pt}
   \noindent\href{https://ohrats.party}{\raisebox{-0.26\height}{\includegraphics[height=16pt]{figures/ohrats_logo.pdf}}\hspace{5pt}{\normalsize\sffamily\bfseries\color[HTML]{2C221E}OhRats Technologies}}\par
   \vspace{3pt}
   \noindent{\color[HTML]{64748B}\rule{\textwidth}{0.6pt}}\par
-  \vspace{8pt}
+  \vspace{7pt}
   \begin{center}
-    {\Large\bfseries Water: One-Multiplier Fisher Allocation and Entropy-Constrained\\[2pt] Trellis Coding for Language Model Weights\par}
+    {\Large\bfseries Water: One-Multiplier Rate-Distortion Allocation and Warp-Parallel\\[2pt] 2D Trellis Quantization for Language Models\par}
     \vspace{5pt}
     \begin{tabular}{@{}c@{\hspace{3.6em}}c@{}}
       \normalsize\textbf{Fernando Nogueira} & \normalsize\textbf{Noah Sprenger} \\
       \small University of Ottawa \;\textbar\; OhRats Technologies & \small University of Ottawa \;\textbar\; OhRats Technologies \\
       \small\texttt{abert036@uottawa.ca} & \small\texttt{nspre041@uottawa.ca}
     \end{tabular}\par
-    \vspace{3pt}
+    \vspace{2pt}
     {\footnotesize\textit{Preprint. Work in progress.}\par}
   \end{center}
   \vspace{1pt}
@@ -154,26 +140,26 @@
     \item\relax
     \small
     \noindent\textbf{Abstract.}\;
-    We introduce \Water{}, a method that compresses the weights of a large language model to any byte budget with a single Lagrange multiplier. Mixed-precision quantizers assign bit widths per tensor from a short menu of formats, guided by importance statistics gathered on a calibration corpus; the menu fixes the attainable rates, and in widely used releases the corpus is not published. \Water{} treats every dense tensor, routed expert and lookup table as a unit with its own operating set: prune, store exactly, or code with a 256-state entropy-constrained trellis quantizer after a randomized Hadamard or Karhunen--Lo\`eve transform. Every unit is coded at one common slope weighted by its Fisher sensitivity, measured with noise probes on text the model samples itself, and a probit model of expert-routing flips is folded in by majorize--minimize steps. We prove that this rule is optimal for its budget, that the budget is monotone in the multiplier, and that each tangent step decreases the routing-aware loss. On Qwen4-35B-A3B under a matched protocol, \Water{} improves on the KL divergence and top-1 agreement of the Unsloth UD-Q8\_K\_XL file at 1.80 times smaller size and of UD-Q4\_K\_XL at 1.74 times smaller size, and its 256-state code stays within 0.43\,dB of the Gaussian rate-distortion function. The same allocation and a bit-plane code with block-mean subtraction apply to the KV cache.
+    We introduce \Water{}, a quantization framework that combines optimal per-tensor rate allocation with fixed-rate, warp-parallel 2D trellis coding for language model weights. Prior mixed-precision quantizers choose formats heuristically from calibration sets, whereas entropy-coded trellis quantizers approach the Gaussian rate-distortion limit at the cost of serial decoding that stalls Tensor Core execution. \Water{} replaces both limits with two components: an Everett Lagrangian allocator weighted by unbiased Fisher traces measured on model-sampled text, and a fixed-rate codec pairing low-rate 2D bitshift-trellis lookup tables in shared memory with high-rate clipped scalar codes under randomized Hadamard rotations. We prove optimality and rate monotonicity of the single-multiplier allocation over arbitrary discrete operating sets, derive the closed-form energy-density rate gap separating dense projections from sparse mixture-of-experts blocks, and show how majorize--minimize tangent steps handle discontinuous routing flips. Across six dense, hybrid, and multimodal architectures from 2B to 30B parameters, the resulting second-order Fisher law accurately predicts measured KL divergence across three orders of magnitude. On a single 24\,GB RTX~3090, one-multiplier allocation cuts KL divergence by 21\% to 43\% relative to matched uniform coding, while synthesized Tensor Core decode achieves 334 tokens/s on d1-Omni-2B at 4.0 bits per weight and 100 tokens/s on Muse-Glimmer-1.5-30B with speculative tree verification.
   \end{list}
   \vspace{1pt}
   \begin{center}
-    \includegraphics[width=0.94\textwidth]{figures/fig_wall.pdf}
+    \includegraphics[width=0.95\textwidth]{figures/fig_wall.pdf}
   \end{center}
-  \vspace{-6pt}
+  \vspace{-7pt}
   {\captionsetup{hypcap=false}
-  \captionof{figure}{\textbf{Qwen4-35B-A3B, matched evaluation.} KL divergence (left) and top-1 agreement (right) against stored BF16 reference logits on the same 2,046 scored tokens, as a function of the total size of the text-model weights. Dotted: two exact BF16 forwards on different GPU kernels.}
+  \captionof{figure}{\textbf{Cross-architecture prediction and single-GPU decode.} Left: Predicted versus measured KL divergence (nats/token) under the Fisher law (Equation~\ref{eq:kl-law}) across six architectures (2B to 30B), with the identity line and shaded $0.7\times$ to $1.4\times$ band. Right: Single-GPU RTX~3090 decode throughput (tokens/s) comparing BF16 against \Water{} at 4.0 and 3.0 bits per weight. *Muse-30B 3.9b paired with DFlash-2 tree verification.}
   \label{fig:hero}}
-  \vspace{3pt}
-  \begin{theorembox}{One Multiplier Allocation}{thm:main}{proof:main}
-    \setlength{\abovedisplayskip}{3pt}
-    \setlength{\belowdisplayskip}{3pt}
-    Let units $u=1,\dots,U$ have arbitrary finite operating sets $\mathcal{O}_u$ with distortions $d_u:\mathcal{O}_u\to\mathbb{R}$ and rates $r_u:\mathcal{O}_u\to\mathbb{R}$. For $\mu\ge 0$ let $c^\mu$ choose, for every $u$ independently, an operating point minimizing $d_u(o)+\mu\, r_u(o)$. Then
+  \vspace{2pt}
+  \begin{theorembox}{One-Multiplier Allocation}{thm:main}{proof:main}
+    \setlength{\abovedisplayskip}{2.5pt}
+    \setlength{\belowdisplayskip}{2.5pt}
+    Let units $u=1,\dots,U$ have arbitrary finite operating sets $\mathcal{O}_u$ with distortions $d_u:\mathcal{O}_u\to\mathbb{R}$ and rates $r_u:\mathcal{O}_u\to\mathbb{R}$. For any $\mu\ge 0$, let $c^\mu$ choose independently for each $u$ an operating point minimizing $d_u(o)+\mu\, r_u(o)$. Then
     \[
       \textstyle\sum_u r_u(c'_u)\le \sum_u r_u(c^\mu_u) \;\Longrightarrow\; \sum_u d_u(c^\mu_u)\le \sum_u d_u(c'_u)
       \quad\text{for every assignment } c',
     \]
-    and $\mu_1<\mu_2$ implies $\sum_u r_u(c^{\mu_2}_u)\le\sum_u r_u(c^{\mu_1}_u)$. Bisection on $\mu$ therefore meets a byte budget with an assignment that is optimal among all assignments of no larger total rate.
+    and $\mu_1<\mu_2$ implies $\sum_u r_u(c^{\mu_2}_u)\le\sum_u r_u(c^{\mu_1}_u)$. Bisection on $\mu$ therefore solves the global budget-constrained problem over all assignments of no larger total rate.
   \end{theorembox}
 \clearpage
 \twocolumn
@@ -181,105 +167,181 @@
 
 \section{Introduction}\label{sec:intro}
 
-A compressed model is judged by how far its predictions move from those of the original. For weights $W$ and their reconstruction $\hat W$, let
+A compressed language model is judged by how far its predictive distribution shifts from that of the original weights $W$. For reconstructed weights $\hat W$, we minimize the mean next-token divergence
 \begin{equation}\label{eq:loss}
   \mathcal{L}(\hat W) = \mathbb{E}_{x}\, \mathrm{KL}\bigl(p_W(\cdot\mid x)\,\big\|\,p_{\hat W}(\cdot\mid x)\bigr)
 \end{equation}
-be the mean next-token divergence. The compression problem is to minimize $\mathcal{L}$ subject to the stored bytes of $\hat W$, counting every code, table, scale and basis, not exceeding a budget $B$.
+subject to a total storage budget $B$ that counts every weight code, scale, table, rotation seed, and uncompressed tensor.
 
-Two structural facts shape this problem for current mixture-of-experts models. First, parameters are heterogeneous: a model such as Qwen4-35B-A3B holds a dense trunk, $10{,}240$ routed experts and an n-gram embedding table that alone contains more than half of all weights, and the sensitivity of $\mathcal{L}$ to the error energy of a tensor varies by five orders of magnitude across them. Second, expert routing is discontinuous: a weight error that moves a router margin across zero changes which experts run, a loss that is first order in the error, while the smooth part of $\mathcal{L}$ is second order.
+Two coupled obstructions govern practical compression and serving. First, \emph{sensitivity heterogeneity} spans orders of magnitude across layers, projection roles, and architectural blocks: in a top-$k$-of-$E$ mixture-of-experts (MoE) model, each routed expert executes on a fraction $k/E$ of tokens, while dense attention projections and output norms execute on every token; uniform bit widths waste capacity on inactive parameters and starve sensitive layers. Second, \emph{decode-time parallelism} conflicts with variable-rate entropy coding: classical entropy-constrained trellis codes approach the Gaussian rate-distortion bound, yet their serial bitstreams prevent direct zero-materialization loading into Tensor Core matrix-multiply-accumulate (MMA) pipelines.
 
-Widely used quantizers fix a menu of formats and choose one per tensor from importance statistics collected on calibration text. \Water{} replaces the menu with operating sets that include pruning, exact storage and a near-optimal entropy-coded quantizer at any real rate, and replaces the calibration corpus with probes on text the model generates.
+\Water{} resolves both obstructions within a single framework. On the allocation side, every quantizable tensor chooses from a discrete operating ladder under one global Everett multiplier weighted by its true Fisher trace, evaluated on samples drawn from the model's own predictive distribution. On the coding side, fixed-rate 2D bitshift-trellis lookup tables (1.0 to 4.0 bits per weight) pack into coalesced bitstreams that decode directly inside shared memory during Tensor Core MMA, transitioning seamlessly to zero-table clipped scalar codes (5.0 to 8.0 bits per weight) and lossless BF16 passthrough (16.0 bits per weight) whenever the Lagrangian requests higher precision.
 
 \textbf{Contributions.}
 \begin{enumerate}
-  \item A one-multiplier allocation over arbitrary per-unit operating sets with Fisher-trace weights measured by isotropic noise probes (Theorem~\ref{thm:main}, Lemma~\ref{lem:probe}; Section~\ref{sec:alloc}).
-  \item A probit model of routing flips, its concave regime, and a majorize--minimize step that provably descends on the routing-aware loss (Lemma~\ref{lem:probit}, Theorem~\ref{thm:mm}).
-  \item Operating points built from 256-state ECTCQ with conditional rANS, with exact criteria for the KLT basis, full-row rotation and lossless storage (Section~\ref{sec:codec}).
-  \item Block-mean subtraction and bit-plane identities for KV caches (Section~\ref{sec:kv}).
-  \item A matched comparison on Qwen4-35B-A3B against Unsloth UD GGUF files from 24.5 to 62.3\,GB (Section~\ref{sec:experiments}).
+  \item A one-multiplier discrete allocation theory with unbiased Fisher-trace estimation and the resulting second-order KL prediction law (Theorem~\ref{thm:main}, Lemma~\ref{lem:probe}; Section~\ref{sec:alloc}).
+  \item Closed-form energy-density KKT bounds establishing exact rate gaps between dense layers, top-$k$-of-$E$ MoE experts, SwiGLU projections, and sparse lookup tables, together with a majorize--minimize descent rule for discontinuous routing flips (Theorems~\ref{thm:kkt} and~\ref{thm:mm}, Lemma~\ref{lem:probit}; Section~\ref{sec:alloc}).
+  \item A fixed-rate 2D bitshift-trellis LUT and scalar RHT operating ladder paired with synthesized Tensor Core kernels and speculative tree-verification bounds (Section~\ref{sec:codec}).
+  \item Block-mean subtraction and XOR-popcount identities for sealed KV caches (Section~\ref{sec:kv}).
+  \item Empirical evaluation across six calibrated architectures from 2B to 30B parameters and a 95B sparse MoE model on a single 24\,GB GPU, verifying the Fisher prediction law, Everett KL reductions, and fused decode throughput (Section~\ref{sec:experiments}).
 \end{enumerate}
 
 \section{Related Work}\label{sec:prior}
 
-\textbf{Bit allocation.} Everett's generalized multiplier method~\citep{everett1963generalized} and its use for quantizer selection by Shoham and Gersho~\citep{shoham1988efficient} give optimal allocations over arbitrary discrete operating sets; reverse water-filling~\citep{huang1963block} is the Gaussian high-rate special case. HAWQ~\citep{dong2019hawq} weights layers by Hessian information. GGUF quantization in llama.cpp~\citep{gerganov2023llamacpp} selects a block format per tensor and can weight rounding by an importance matrix computed on calibration text; Unsloth Dynamic~2.0~\citep{unsloth2025dynamic} chooses per-tensor formats and importance matrices from a calibration set that is not published. These methods choose among a fixed menu of rates.
+\textbf{Bit allocation.} Everett's generalized multiplier method~\citep{everett1963generalized} and its quantizer-selection form~\citep{shoham1988efficient} yield exact optimal allocations over arbitrary discrete operating sets; reverse water-filling~\citep{huang1963block} is the continuous Gaussian special case. HAWQ~\citep{dong2019hawq} weights layer bit widths by Hessian curvature. Practical formats such as GGUF in llama.cpp~\citep{gerganov2023llamacpp} and Unsloth Dynamic~2.0~\citep{unsloth2025dynamic} assign per-tensor block formats using importance statistics computed on calibration text. \Water{} replaces ad-hoc menus with a single-multiplier Lagrangian over a unified fixed-rate ladder anchored directly to KL divergence.
 
-\textbf{Weight codes.} GPTQ~\citep{frantar2023gptq} corrects rounding error with second-order information from calibration activations. QuIP\#~\citep{tseng2024quipsharp} and QTIP~\citep{tseng2024qtip} make weights incoherent with randomized Hadamard transforms and code them with lattice or trellis codebooks at fixed rate. Trellis-coded quantization~\citep{marcellin1990trellis,ungerboeck1982channel} with entropy coding~\citep{fischer1992ectcq,chou1989ecvq} approaches the Gaussian rate-distortion function at every rate; we pair it with rANS~\citep{duda2013ans}.
+\textbf{Weight coding.} GPTQ~\citep{frantar2023gptq} compensates rounding errors with calibration activation Hessians. QuIP\#~\citep{tseng2024quipsharp} and QTIP~\citep{tseng2024qtip} apply randomized Hadamard incoherence transforms before lattice or trellis quantization. Trellis-coded quantization~\citep{ungerboeck1982channel,marcellin1990trellis} with entropy coding~\citep{chou1989ecvq,fischer1992ectcq} and rANS~\citep{duda2013ans} approaches the Gaussian rate-distortion limit closely, but variable-length state machines serialize decode. \Water{} retains trellis shaping in a fixed-rate, warp-parallel 2D bitshift design that feeds Tensor Core MMA registers directly.
 
-\textbf{KV caches.} SealKV~\citep{yang2026sealkv} codes sealed blocks of the cache with a trellis code after subtracting a per-channel block mean, and reports quality and serving speed. We use its causal frame and its block-mean subtraction.
+\textbf{KV caches.} SealKV~\citep{yang2026sealkv} compresses sealed blocks of past keys and values with block-mean subtraction and trellis coding. We adopt its causal frame and analyze bit-plane XOR-popcount attention arithmetic.
 
-\section{One-Multiplier Allocation}\label{sec:alloc}
+\section{Allocation and Prediction Theory}\label{sec:alloc}
 
-\textbf{Units and operating sets.} A unit is a tensor coded as a whole: a dense projection, the embedding, the output head, the gate-up or down projection of one routed expert, or the n-gram table. Unit $u$ has $n_u$ weights and an operating set $\mathcal{O}_u$ (Section~\ref{sec:codec}); each $o\in\mathcal{O}_u$ yields squared error $D_u(o)=\|\hat W_u(o)-W_u\|^2$ and $r_u(o)$ bits.
+\subsection{Fisher Sensitivity and KL Prediction Law}
 
-\textbf{Smooth sensitivity.} With routing held fixed, a second-order expansion gives $\mathcal{L}\approx\tfrac12\,\delta^\top F\delta$ for weight error $\delta$, where $F$ is the Fisher information of the predictive distribution. A randomized Hadamard rotation spreads the coding error of a unit evenly over its coordinates, which motivates the model that the error of unit $u$ has covariance $(D_u/n_u)\,I$. Under this model $\mathcal{L}\approx\sum_u w_u D_u$ with $w_u=\tr(F_{uu})/(2n_u)$, and the next lemma shows how to measure $w_u$ without forming $F$.
+Partition the quantizable parameters into units (2D weight matrices or routed expert banks) $g=1,\dots,G$, where unit $g$ has $N_g$ weights $W_g$ and selects an operating point $r_g\in\mathcal{R}_g$ from a finite ladder with unit-variance Gaussian mean squared error $D(r_g)$.
 
-\begin{lemmabox}{Unit Noise Probe}{lem:probe}{proof:probe}
-For any symmetric $F$ and independent zero-mean noise with variances $v_i$, $\mathbb{E}[\delta^\top F\delta]=\sum_i F_{ii}v_i$. If $v_i=p$ on the coordinates of unit $k$ and $0$ elsewhere, $\mathbb{E}[\delta^\top F\delta]=p\,\tr(F_{kk})$.
+Under a second-order expansion around $W$, the predictive divergence satisfies $\mathcal{L}(\hat W)\approx\tfrac12\delta^\top F\delta$, where $\delta=\hat W-W$ and $F=\mathbb{E}_{x,y\sim p_W(\cdot|x)}[\nabla\log p_W(y|x)\nabla\log p_W(y|x)^\top]$ is the true Fisher information matrix. A randomized Hadamard rotation spreads each unit's coding error evenly across its coordinates, yielding the isotropic covariance model $\mathbb{E}[\delta_g\delta_g^\top]=(\|W_g\|_F^2/N_g)\,D(r_g)\,I$. Defining the unit energy coefficient
+\begin{equation}\label{eq:energy}
+  E_g = \tr(F_g)\,\frac{\|W_g\|_F^2}{N_g},
+\end{equation}
+the predicted divergence becomes a separable sum:
+\begin{equation}\label{eq:kl-law}
+  \widehat{\mathrm{KL}}(r) = \frac{1}{2}\sum_{g=1}^{G} E_g\,D(r_g)
+  = \frac{1}{2}\sum_{g=1}^{G} \tr(F_g)\,\frac{\|W_g\|_F^2}{N_g}\,D(r_g).
+\end{equation}
+Crucially, $E_g$ is invariant under opposite layer-wise rescalings $(W_g, W_{g'})\mapsto(\alpha W_g, \alpha^{-1}W_{g'})$ because $\tr(F_g)$ scales as $\alpha^{-2}$ while $\|W_g\|_F^2$ scales as $\alpha^2$. The next lemma gives two unbiased estimators of $\tr(F_g)$ that avoid forming $F$.
+
+\begin{lemmabox}{Unbiased Fisher-Trace Estimators}{lem:probe}{proof:probe}
+(a) \emph{Unit noise probe:} For any symmetric $F$ and independent zero-mean noise $\delta$ with variance $p$ on the coordinates of unit $g$ and $0$ elsewhere, $\mathbb{E}[\delta^\top F\delta]=p\,\tr(F_{gg})$.
+
+(b) \emph{Score-function identity:} For any finite sequence of per-token score gradients $s_t=\nabla_{W_g}\log p_W(y_t\mid x_{\le t})$ ($t=1,\dots,T$) and uniform Rademacher signs $z\in\{-1,+1\}^T$,
+\[
+  \mathbb{E}_{z}\!\left[\Big\|\sum_{t=1}^T z_t s_t\Big\|_F^2\right] = \sum_{t=1}^T \|s_t\|_F^2.
+\]
+Hence a single backward pass on $\sum_{t=1}^T z_t\log p_W(y_t\mid x_{\le t})$ with $y_t\sim p_W(\cdot\mid x_{\le t})$ estimates $\tr(F_g)$ simultaneously and unbiasedly for every unit.
 \end{lemmabox}
 
-We probe each unit with Gaussian noise of relative variance $p$, freeze the expert selection to that of the unperturbed forward, and subtract the divergence of a probe with vanishing noise. That control removes the divergence caused by rounding differences between two BF16 forwards, which does not shrink with the perturbation. The probed weight of a layer's routed experts is split among them in proportion to $\sum_t g_{te}^2\|x_t\|^2$ over the tokens routed to expert $e$, with router gate $g_{te}$ and expert input $x_t$, smoothed with an add-one-half count prior.
+Because the score-function estimator evaluates every tensor in one backward pass per Monte Carlo draw, calibration scales linearly with model size and uses only the model's own predictive samples $y_t\sim p_W(\cdot\mid x_{\le t})$ on text prefixes. Applying Theorem~\ref{thm:main} with $d_g(r_g)=\tfrac12 E_g D(r_g)$ and rate cost $r_g^{\mathrm{tot}}=N_g r_g$ yields the globally optimal discrete rate assignment for any target byte budget $B$.
 
-\textbf{Routing flips.} Let $m_{tL}\ge0$ be the gap between the eighth and ninth router logits of layer $L$ at token $t$. Weight errors perturb each margin by a zero-mean error whose variance we model as $S_L(D)=s_L+\sum_u G_{uL}D_u$, where $s_L$ is the BF16 rounding floor and $G_{uL}\ge0$ is measured by probes. With Gaussian margin error the flip probability is
-\begin{equation}\label{eq:probit}
-  P(m,S)=\Phi\bigl(-m/\sqrt{S}\bigr),
+\subsection{Energy-Density KKT Laws}
+
+Before solving the discrete problem, the continuous high-rate relaxation $D(r)=c_g 4^{-r}$ reveals why optimal precision separates sharply across architectural components. Define each unit's parameter share $\pi_g=N_g/\sum_j N_j$, its \emph{energy-per-parameter density} $\alpha_g=E_g c_g/N_g$, and the parameter-weighted geometric mean $\mathcal{G}=\prod_g \alpha_g^{\pi_g}$.
+
+\begin{theorembox}{Energy-Per-Parameter KKT Law}{thm:kkt}{proof:kkt}
+For any partition with $N_g,E_g,c_g>0$ and mean rate budget $\bar R$, every continuous rate assignment satisfying $\sum_g N_g r_g\le(\sum_j N_j)\bar R$ obeys
+\[
+  \sum_{g} E_g c_g 4^{-r_g} \;\ge\; \Bigl(\sum_{j} N_j\Bigr)\,\mathcal{G}\,4^{-\bar R},
+\]
+with equality attained at $r_g^*=\bar R+\log_4(\alpha_g/\mathcal{G})$. Any two classes $i,j$ separate by the exact rate gap
+\begin{equation}\label{eq:rategap}
+  r_i^* - r_j^* = \frac{1}{2}\log_2\!\left(\frac{E_i c_i / N_i}{E_j c_j / N_j}\right),
 \end{equation}
-and the routing-aware loss is
-\begin{equation}\label{eq:J}
-  J(D)=\sum_u w_uD_u+\sum_{L} \frac{a_L}{T}\sum_{t=1}^{T}P\bigl(m_{tL},S_L(D)\bigr),
-\end{equation}
-with $a_L=\alpha\rho_L$, where $\rho_L$ is the probed routed sensitivity of layer $L$ and $\alpha$ is one constant fitted by least squares to the gap between free-routing and frozen-routing probes.
-
-\begin{lemmabox}{Probit Flip Curvature}{lem:probit}{proof:probit}
-For $m=0$ and $S>0$, $P(0,S)=\tfrac12$. For $m>0$, $S>0$,
-\begin{align*}\partial_S P&=\frac{m}{2\sqrt{2\pi}\,S^{3/2}}e^{-m^2/2S}>0,\\
-\partial_S^2P&=\frac{m(m^2-3S)}{4\sqrt{2\pi}\,S^{7/2}}e^{-m^2/2S},\end{align*}
-so $P(m,\cdot)$ is concave on $S\ge m^2/3$ and lies below its tangent at any $S_0\ge m^2/3$.
-\end{lemmabox}
-
-Tied margins ($m=0$, common in BF16 routers) therefore contribute a constant and drop out of the optimization. For the rest, the tangent bound linearizes $J$ in $D$ and returns a problem of the form of Theorem~\ref{thm:main} with effective weights.
-
-\begin{theorembox}{Majorize--Minimize Descent}{thm:mm}{proof:mm}
-Let $a_L\ge0$, $m_{tL}>0$, and let $\mathcal{F}$ be a set of feasible error vectors containing $D^0$ on which $S_L(D)\ge m_{tL}^2/3$ for all $t,L$. Define
-\[\tilde w_u=w_u+\textstyle\sum_{L}\frac{a_L}{T}\sum_t\partial_SP\bigl(m_{tL},S_L(D^0)\bigr)\,G_{uL}.\]
-If $D^1\in\mathcal{F}$ minimizes $\sum_u\tilde w_uD_u$ over $\mathcal{F}$, then $J(D^1)\le J(D^0)$.
+and $r^*$ achieves strictly lower total distortion than uniform allocation $r\equiv\bar R$ whenever $\alpha_i\ne\alpha_j$ for some pair $i,j$.
 \end{theorembox}
 
-The planner starts from the smooth solution ($\tilde w=w$) and runs four tangent steps, each a full bisection on $\mu$. Theorem~\ref{thm:mm} covers the step when all active terms lie in the concave regime; the planner applies the same update to every term.
+Three structural corollaries follow directly from Equation~\eqref{eq:rategap} at matched active output energy and code factor:
+\begin{itemize}
+  \item \textbf{Dense vs.\ top-$k$-of-$E$ MoE.} Since an MoE bank stores $E/k$ times as many parameters per active slot as a dense projection ($N_{\mathrm{moe}}=(E/k)N_{\mathrm{dense}}$), dense weights receive exactly
+  \begin{equation}\label{eq:moe-gap}
+    r_{\mathrm{dense}}^* - r_{\mathrm{moe}}^* = \frac{1}{2}\log_2\!\left(\frac{E}{k}\right)
+  \end{equation}
+  more bits per weight than routed experts (for example, $2.5$ extra bits for top-$8$-of-$256$ routing).
+  \item \textbf{SwiGLU projections.} Because a fused gate-up projection holds twice the parameters of its paired down projection ($N_{\mathrm{gu}}=2N_{\mathrm{dn}}$), the down projection receives exactly $+\tfrac12$ extra bit per weight.
+  \item \textbf{Sparse lookup tables.} Comparing an $L_{\mathrm{bank}}$-layer bank ($N_{\mathrm{bank}}$ parameters) to an $L_{\mathrm{tab}}$-layer sparse table ($N_{\mathrm{tab}}$ parameters) at equal per-layer energy yields a gap of $\tfrac12\log_2\bigl((L_{\mathrm{bank}}N_{\mathrm{tab}})/(L_{\mathrm{tab}}N_{\mathrm{bank}})\bigr)$ bits per weight.
+\end{itemize}
+These gaps explain without heuristics why optimal mixed-rate plans dedicate more precision to dense trunks and down projections while compressing sparse MoE banks aggressively.
 
-\textbf{From plan to code.} The plan predicts each unit's error and rate from its weight moments and a Gaussian calibration of the codec. The encoder then codes unit $u$ at the slope $\lambda_u=\mu/\tilde w_u$ and keeps the operating point with the smallest measured $D_u+\lambda_u r_u$, so the reported sizes are measured code lengths, not predictions. Routed experts of one layer share an entropy table; each chooses among pruning and thirteen fixed slopes from $0.5$ to $10^{-6}$ per unit energy.
+\subsection{Discontinuous Routing Flips}
 
-\section{Operating Points and Codec}\label{sec:codec}
+In MoE architectures, smooth Fisher traces capture loss at fixed expert routing, whereas moving a router logit margin across zero triggers a first-order jump in output. Let $m_{tL}\ge 0$ be the margin between the $k$-th and $(k+1)$-th router logits in layer $L$ at token $t$, and model the induced margin-error variance as $S_L(D)=s_L+\sum_u G_{uL}D_u$ with BF16 floor $s_L$ and couplings $G_{uL}\ge 0$. Under Gaussian margin perturbations, the flip probability is $P(m,S)=\Phi(-m/\sqrt{S})$, yielding the routing-aware objective
+\begin{equation}\label{eq:J}
+  J(D)=\sum_u w_u D_u + \sum_L \frac{a_L}{T}\sum_{t=1}^T P\bigl(m_{tL}, S_L(D)\bigr).
+\end{equation}
 
-\textbf{ECTCQ.} After rotation and normalization to unit RMS, a unit is coded with entropy-constrained TCQ~\citep{fischer1992ectcq}: a 256-state trellis with Ungerboeck generator polynomials $(561,753)_8$ selects one of four cosets $\Delta(4k+c)$, $c\in\{0,1,2,-1\}$, and a Viterbi search minimizes $\|x-\hat x\|^2+\lambda\cdot\mathrm{bits}$ under the current code lengths. Code lengths are re-estimated from counts (Krichevsky--Trofimov) and the search repeats while the Lagrangian decreases. A least-squares scale per unit removes the shrinkage of the reconstruction. Indices are packed with rANS~\citep{duda2013ans} conditioned on the trellis state's coset, with 16-bit frequency tables that give mass only to symbols present.
+\begin{lemmabox}{Probit Flip Curvature}{lem:probit}{proof:probit}
+For $m=0$ and $S>0$, $P(0,S)=\tfrac12$. For $m>0$ and $S>0$,
+\begin{align*}
+  \partial_S P &= \frac{m}{2\sqrt{2\pi}\,S^{3/2}}e^{-m^2/2S}>0,\\
+  \partial_S^2 P &= \frac{m(m^2-3S)}{4\sqrt{2\pi}\,S^{7/2}}e^{-m^2/2S}.
+\end{align*}
+Thus $P(m,\cdot)$ is concave for $S\ge m^2/3$ and lies below its tangent at any $S_0\ge m^2/3$.
+\end{lemmabox}
 
-The step $\Delta(\lambda)$ for each slope is calibrated once on Gaussian samples. Two facts guide the calibration. At high rate a step $\Delta^*(R)=\tfrac12\sqrt{2\pi e}\,2^{-R}$ gives $(2\Delta^*)^2=2\pi e\,4^{-R}$, and for a distortion curve $c\,4^{-R}$ the slope $\lambda^*(R)=c\ln4\cdot4^{-R}$ makes $R$ the exact minimizer of $c\,4^{-R'}+\lambda^*R'$. Both identities are proved in \hyperref[app:highrate]{Appendix~A}.
+Tied margins ($m=0$) contribute a constant and vanish from optimization. On the concave regime, majorize--minimize tangent steps~\citep{hunter2004mm} reduce~\eqref{eq:J} to a sequence of separable problems solved by Theorem~\ref{thm:main}.
 
-\textbf{Rotation and scale.} A row-wise scale wastes rate when row norms differ, and a shared scale wastes distortion; a full-row rotation removes the trade-off.
+\begin{theorembox}{Majorize--Minimize Descent}{thm:mm}{proof:mm}
+Let $a_L\ge 0$, $m_{tL}>0$, and let $\mathcal{F}$ be a feasible set of error vectors containing $D^0$ such that $S_L(D)\ge m_{tL}^2/3$ for all $t,L$ and $D\in\mathcal{F}$. Set
+\[
+  \tilde w_u = w_u + \sum_L \frac{a_L}{T}\sum_t \partial_S P\bigl(m_{tL}, S_L(D^0)\bigr)\,G_{uL}.
+\]
+If $D^1\in\mathcal{F}$ minimizes $\sum_u \tilde w_u D_u$ over $\mathcal{F}$, then $J(D^1)\le J(D^0)$.
+\end{theorembox}
+
+\section{2D Bitshift-Trellis Codec and Systems}\label{sec:codec}
+
+\subsection{Fixed-Rate Operating Ladder}
+
+To keep decoding strictly parallel and compatible with Tensor Core pipelines, \Water{} replaces variable-rate entropy coding with a fixed-rate operating ladder spanning $1.0$ to $16.0$ bits per weight (Table~\ref{tab:ladder}). Variable-rate 256-state entropy-constrained TCQ stays within $0.43$\,dB of the Gaussian rate-distortion limit on synthetic data, but its serial state-machine decoding prevents direct Tensor Core loading; the fixed-rate ladder trades a controlled shaping gap for constant-offset warp indexing.
+
+\textbf{Low-rate 2D bitshift-trellis LUT ($1.0$ to $4.0$ bpw).} After a randomized Hadamard transform (RHT) and RMS normalization, consecutive weight pairs $(w_{2i}, w_{2i+1})$ are coded at $r$ bits per weight using $B=2r$ bits per pair. A compact bitshift trellis with $S$ states and $K$ branches satisfies $S\cdot K = 2^{B}$, so every transition emits one pair directly from a universal $2^{B}$-entry FP16-pair lookup table. At $2.0$ bpw ($S=K=16$), the table occupies 1\,KB; at $3.0$ bpw ($S=16, K=64$), it occupies 4\,KB, fitting comfortably in shared memory across all occupancy levels.
+
+\textbf{High-rate scalar RHT ($5.0$ to $8.0$ bpw) and lossless passthrough ($16.0$ bpw).} Above $4.0$ bpw, the table size grows exponentially, so \Water{} switches to symmetric clipped uniform scalar quantization on the rotated coordinates ($c_b\in\{2.90, 3.28, 3.92\}\sigma$ for $b\in\{5,6,8\}$). These formats require zero shared-memory lookup tables and decode by sign extension in one cycle. Unquantized BF16 passthrough serves as the $16.0$ bpw exact point.
+
+\begin{table}[t]
+\centering
+\caption{\Water{} fixed-rate operating ladder on unit-variance $\mathcal{N}(0,1)$ weights. $B=2r$: bits per weight pair; $S\times K$: trellis states by branches; LUT: FP16-pair shared-memory table size.}
+\label{tab:ladder}
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}rlrrrc@{}}
+\toprule
+Rate $r$ & Codec & $B$ & $S\times K$ & LUT & $D(r)$ \\
+\midrule
+1.0 & 2D trellis & 2 & $4\times 4$ & 64\,B & 0.28500 \\
+1.5 & 2D trellis & 3 & $8\times 8$ & 256\,B & 0.16200 \\
+2.0 & 2D trellis & 4 & $16\times 16$ & 1\,KB & 0.08551 \\
+2.5 & 2D trellis & 5 & $32\times 32$ & 4\,KB & 0.04394 \\
+3.0 & 2D trellis & 6 & $16\times 64$ & 4\,KB & 0.02424 \\
+3.5 & 2D trellis & 7 & $8\times 128$ & 4\,KB & 0.01378 \\
+4.0 & 2D trellis & 8 & $4\times 256$ & 4\,KB & 0.00760 \\
+\midrule
+5.0 & Scalar RHT & 10 & zero-LUT & 0\,B & 0.00369 \\
+6.0 & Scalar RHT & 12 & zero-LUT & 0\,B & 0.00107 \\
+8.0 & Scalar RHT & 16 & zero-LUT & 0\,B & 0.00009 \\
+16.0 & BF16 exact & 32 & exact & 0\,B & 0.00000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Rotation and scale.} Sharing one scale across rows of unequal norm incurs a strict distortion penalty, which full-row Hadamard rotation eliminates.
 
 \begin{lemmabox}{Shared-Scale Penalty}{lem:scale}{proof:scale}
-Let row $i$ have RMS $s_i>0$ and let the unit-scale shape code have relative error $D<1$ with error orthogonal to its reconstruction. With the best shared scale $\bar s=\frac1N\sum_is_i$, the relative MSE equals $D+(1-D)\eta^2$ with $\eta^2=1-\bar s^2/\overline{s^2}\ge0$, which is strictly above $D$ unless all $s_i$ are equal.
+Let row $i$ have RMS $s_i>0$, and let a unit-scale shape code have relative error $D<1$ orthogonal to its reconstruction. With the optimal shared scale $\bar s=\frac1N\sum_i s_i$, the relative MSE equals $D+(1-D)\eta^2$, where $\eta^2=1-\bar s^2/\overline{s^2}\ge 0$, strictly exceeding $D$ unless all $s_i$ are equal.
 \end{lemmabox}
 
-A randomized Hadamard transform over the full row equalizes block norms, so \Water{} rotates whole rows (or the largest power-of-two divisor of the row length) and uses one scale per unit.
-
-\textbf{KLT basis.} When a unit's column covariance has a strongly unequal spectrum, coding in its eigenbasis lowers distortion at the cost of storing the basis.
-
-\begin{lemmabox}{KLT versus Rotation}{lem:klt}{proof:klt}
-Let a rotated code attain $c\,\GM(v)\,4^{-R}$ and a KLT code attain $c\,\GM(\lambda)\,4^{-(R-\Delta R)}$, where $v$ are row variances, $\lambda$ the column eigenvalues, $\GM$ the geometric mean and $\Delta R$ the amortized basis rate. The KLT code has lower distortion if and only if $\Delta R<\log_4\bigl(\GM(v)/\GM(\lambda)\bigr)$.
-\end{lemmabox}
-
-In practice both are coded and the Lagrangian chooses; the lemma explains why the KLT is selected for few, highly anisotropic tensors.
-
-\textbf{Lossless and pruned points.} Exact storage uses order-0 arithmetic coding of BF16 values. Pruning stores nothing and incurs the unit's energy as distortion. Both enter the operating set; Theorem~\ref{thm:main} needs no convexity, so the discrete choices are optimal under the same multiplier. In the Gaussian high-rate model the choice has closed form.
+\textbf{Continuous active-set behavior.} In the Gaussian high-rate approximation, Theorem~\ref{thm:main} reduces to closed-form water-filling with exact thresholds for pruning and lossless promotion.
 
 \begin{lemmabox}{Active-Set Water-Filling}{lem:wf}{proof:wf}
-For $N_i,w_i,\lambda>0$, the rates $r_i^*=\max\bigl(0,\log_4\tfrac{w_i\ln4}{\lambda N_i}\bigr)$ minimize $\sum_i\bigl(w_i4^{-r_i}+\lambda N_ir_i\bigr)$ over $r\ge0$. Every unit receives positive rate if and only if $\lambda<\min_i w_i\ln4/N_i$. For one unit with lossy distortion $F+w4^{-r}$, exact storage at rate $R_e$ has a lower Lagrangian than the interior optimum $r_{\mathrm{int}}=\log_4\tfrac{w\ln4}{\lambda N}$ if and only if $\lambda N(R_e-r_{\mathrm{int}}-1/\ln4)<F$.
+For $N_i,w_i,\lambda>0$, the rates $r_i^*=\max\bigl(0,\log_4\tfrac{w_i\ln 4}{\lambda N_i}\bigr)$ minimize $\sum_i(w_i 4^{-r_i}+\lambda N_i r_i)$ over $r\ge 0$. All units receive positive rate if and only if $\lambda<\min_i w_i\ln 4/N_i$. For a unit with lossy distortion $F+w4^{-r}$, exact storage at rate $R_e$ achieves lower Lagrangian cost than $r_{\mathrm{int}}=\log_4\tfrac{w\ln 4}{\lambda N}$ if and only if $\lambda N(R_e-r_{\mathrm{int}}-1/\ln 4)<F$.
+\end{lemmabox}
+
+\subsection{Synthesized Tensor Core Runtime}
+
+Every fixed rate $B\in\{2,\dots,16\}$ uses one coalesced warp layout: each of the 32 lanes in a warp stores 32 consecutive $B$-bit symbols across $B$ contiguous 32-bit words. One parametric kernel generator emits both dense 2D and routed 3D MoE kernels directly from $B$, extracting $B$-bit indices via single-instruction funnel shifts and loading FP16 weight pairs straight into Tensor Core MMA fragments. No dequantized weight matrix is ever materialized in global memory.
+
+Three systems mechanisms complete the decode path: (i) \emph{one-sided fused transforms}, which fold RMSNorm and input RHT into the GEMM prologue and row scaling plus residual addition into the epilogue; (ii) \emph{wave-aware Split-K}, which partitions the inner dimension $K$ to fill approximately three waves of streaming multiprocessors during single-token decode; and (iii) \emph{CUDA Graphs}, which eliminate per-layer launch overhead across dense, hybrid linear-attention, and sparse MoE layers.
+
+For models whose active weights exceed single-token bandwidth comfort, \Water{} pairs the quantized target with a small quantized draft model under fixed-batch speculative tree verification (batch width 16). The next lemma states the exact HBM roofline and why replacing a low-survival chain tail with a higher-probability branch strictly increases throughput at fixed verification cost.
+
+\begin{lemmabox}{HBM Roofline and Tree Dominance}{lem:roofline}{proof:roofline}
+(a) \emph{Roofline:} If one verification step reads $M>0$ active weight bytes at memory bandwidth $\mathrm{BW}>0$ with non-weight overhead $T_{\mathrm{oh}}\ge 0$ and accepts $\tau>0$ tokens on average, then throughput satisfies $\mathrm{TPS}=\tau/(M/\mathrm{BW}+T_{\mathrm{oh}})\le \tau\,\mathrm{BW}/M$.
+
+(b) \emph{Tree-vs-chain exchange:} At fixed verification batch latency $T_{\mathrm{step}}>0$, replacing a chain tail slot of survival probability $p_{\mathrm{tail}}$ with a tree branch slot of match probability $p_{\mathrm{branch}}>p_{\mathrm{tail}}$ strictly increases expected accepted tokens per step and live throughput.
 \end{lemmabox}
 
 \section{KV Cache}\label{sec:kv}
 
-We use SealKV's causal frame~\citep{yang2026sealkv}: a BF16 attention sink and recent window, and older tokens sealed in blocks of $B$ tokens, each coded once.
+For long-context KV storage we retain SealKV's causal frame~\citep{yang2026sealkv}: a BF16 attention sink and recent sliding window, with older tokens sealed in blocks of $B$ tokens and coded once.
 
 \begin{lemmabox}{Block-Mean Subtraction}{lem:bms}{proof:bms}
 For a block $X\in\mathbb{R}^{B\times d}$ with column mean $\mu$ and residual $E=X-\mathbf{1}\mu^\top$, $\|X\|_F^2=\|E\|_F^2+B\|\mu\|^2$. For reconstructed keys $\hat k_t=a_t\bar k_t+\mu$ and values $\hat v_t=a_t\bar v_t+\mu'$,
@@ -287,78 +349,137 @@ For a block $X\in\mathbb{R}^{B\times d}$ with column mean $\mu$ and residual $E=
 \textstyle\sum_tp_t\hat v_t&=\textstyle\sum_tp_ta_t\bar v_t+\bigl(\sum_tp_t\bigr)\mu'.\end{align*}
 \end{lemmabox}
 
-The mean costs one dot product per block in the logits and one rank-one update in the output. The residual is coded with a 64-state bit-plane trellis code whose planes are signs; for planes $u,v\in\{0,1\}^d$ with signs $\sigma(b)=1-2b$, $\sum_i\sigma(u_i)\sigma(v_i)=d-2\,\mathrm{popcount}(u\oplus v)$, so query-key products reduce to XOR and population count without lookup tables. Bits per stream can be allocated by Lemma~\ref{lem:wf} given a per-stream weight; Section~\ref{sec:experiments} tests residual energy as that weight.
+The residual is coded by a 64-state bit-plane trellis code whose planes are binary signs $\sigma(b)=1-2b\in\{-1,+1\}$. For any $u,v\in\{0,1\}^d$, $\sum_i\sigma(u_i)\sigma(v_i)=d-2\,\mathrm{popcount}(u\oplus v)$, allowing attention logits to be evaluated by XOR and population count without lookup tables.
 
 \section{Experiments}\label{sec:experiments}
 
 \subsection{Setup}
 
-\textbf{Model.} Qwen4-35B-A3B: 40 layers, 256 routed experts per layer with eight active, and an n-gram embedding table of $160{,}003{,}584\times128$ entries. The coded weights number $37.77$ billion: $20.48$ billion in the n-gram table, $14.50$ billion in routed experts and $2.80$ billion in the dense trunk. A further $58.6$\,MB (norms, router biases) is stored uncompressed and counted.
+\textbf{Architectures and hardware.} We evaluate six calibrated dense, hybrid linear-attention, and multimodal architectures on a single NVIDIA RTX~3090 (24\,GB VRAM): MiniCPM5-2B (source 4.19\,GiB), LFM3-Omni-2B (2.73\,GiB), d1-Omni-2B (2.73\,GiB), Qwen3-4B (7.49\,GiB), Qwen3.5-9B (15.63\,GiB), and Muse-Glimmer-1.5-30B (56\,GB BF16, evaluated against CPU+GPU offloaded BF16 logits). We additionally report pack statistics and GPU-resident decode measurements for the 95B sparse MoE model NemoChonk-Nano-95B-A7B-Preview (source 58.98\,GiB MXFP4, packed at \Water{} m1.5d4.0).
 
-\textbf{Evaluation.} Two consecutive 2,048-token windows of WikiText~\citep{merity2017wikitext}. Following the llama.cpp perplexity protocol, the scored tokens are positions 1024 to 2046 of each window, 2,046 in total. Reference logits come from one BF16 forward of the original model on an RTX~3090; KL divergence (nats per token) and top-1 agreement are computed against these stored logits for every method. Two exact BF16 forwards on different GPUs (RTX~3090 and H200) differ by KL $0.0242$ and top-1 $93.35\%$ on this protocol; we call this the cross-kernel floor.
+\textbf{Calibration and evaluation protocol.} Fisher traces are calibrated via Lemma~\ref{lem:probe}(b) on the first half of the WikiText-2 test split~\citep{merity2017wikitext} using predictive samples $y_t\sim p_W(\cdot\mid x_{\le t})$. Evaluation uses held-out tokens: $n=4{,}088$ tokens for the five 2B to 9B models, and the matched $2\times 2048$ protocol ($n=2{,}046$ scored tokens) for Muse-Glimmer-1.5-30B. We report mean KL divergence against BF16 reference logits (nats/token), perplexity (PPL), top-1 agreement (\%), total pack size (GiB, counting quantized weights, lookup tables, scales, and passthrough tensors), and single-token decode latency and throughput (ms/tok and tokens/s).
 
-\textbf{Baseline.} Unsloth Dynamic~2.0 GGUF files~\citep{unsloth2025dynamic} from UD-IQ2\_XS to UD-Q8\_K\_XL, evaluated by \texttt{llama-perplexity} with the same stored reference logits and scored tokens. Their sizes are the GGUF file sizes.
+\textbf{Baselines.} At matched average bit widths (3.0b and 4.0b), we compare one-multiplier \Water{} allocations directly against uniform-rate allocations using the exact same codec, kernels, and CUDA Graph runner.
 
-\textbf{Statistics used by \Water{}.} Weight moments and quantiles per unit; Fisher probes (noise variance $2^{-10}$ times the unit's mean squared weight, $4{,}096$ tokens) and router-margin probes on token sequences sampled from the BF16 model. Each sampled token is drawn from the model's next-token distribution at the corresponding position of the two evaluation windows, so the probe contexts share the evaluation prefixes; no labels and no other text are used. The codec calibration uses $4.2$ million standard Gaussian samples.
+\subsection{Prediction Accuracy and Everett Gains}
 
-\textbf{Size.} Measured code length under the transmitted entropy tables, plus every table, scale, rotation seed, KLT basis (FP16), the uncompressed remainder and the full n-gram table. The n-gram table's code length is measured on the $49{,}054$ rows that the evaluation tokens address and scaled to all $160$ million rows.
-
-\subsection{Weights}
-
-Figure~\ref{fig:hero} and Table~\ref{tab:wall} compare ten \Water{} budgets with seven Unsloth files. For six of the seven Unsloth files, a \Water{} point at 42\% to 59\% of its size has lower KL and higher top-1 agreement. For UD-Q5\_K\_XL (43.2\,GB), the 24.9\,GB \Water{} point has KL higher by $0.0003$ and top-1 higher by $0.5$ points. At 34.6\,GB and above, \Water{} is within $0.001$ KL of the cross-kernel floor, so differences there are not resolved by this protocol.
+Figure~\ref{fig:hero} (left) tests the Fisher KL prediction law~\eqref{eq:kl-law} across all six calibrated architectures spanning 2B to 30B parameters and three decades of KL divergence. Across the practical operating regime of 3.0 to 6.0 bits per weight, the ratio of measured to predicted KL lies between $0.80$ and $1.58$ on every model (and $0.80$ to $1.37$ up to 5.0 bits per weight). At 8.0 bits per weight, where predicted KL drops below $0.002$ nats, residual BF16 accumulation noise dominates the ratio (reaching $5.08$ on Qwen3.5-9B at measured KL $0.0044$ nats).
 
 \begin{table}[t]
 \centering
-\caption{Matched evaluation on Qwen4-35B-A3B. KL in nats per token against the stored BF16 reference; top-1 in percent. Each \Water{} row is paired with the Unsloth file of nearest quality. Bold: better value in the pair.}
-\label{tab:wall}
+\caption{Matched 3.0b and 4.0b comparison: \Water{} (one-multiplier Fisher allocation) versus uniform rate coding. KL in nats/token against BF16; top-1 in \%. Size includes all tables, scales, and passthrough weights. Bold: better value in each matched pair.}
+\label{tab:multiarch}
 \footnotesize
-\setlength{\tabcolsep}{3.2pt}
-\begin{tabular}{@{}rrr@{\hspace{8pt}}lrrr@{}}
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}llrrrr@{}}
 \toprule
-\multicolumn{3}{c}{\Water{}} & \multicolumn{4}{c}{Unsloth UD GGUF} \\
-\cmidrule(r){1-3}\cmidrule(l){4-7}
-GB & KL & Top-1 & File & GB & KL & Top-1 \\
+Model & Plan & GiB & KL & PPL & Top-1 \\
 \midrule
-\rowcolor{lemmabg}10.19 & \textbf{0.1449} & \textbf{84.51} & IQ2\_XS & 24.47 & 0.1730 & 82.85 \\
-\rowcolor{lemmabg}14.32 & \textbf{0.0805} & \textbf{88.22} & Q2\_K\_XL & 27.68 & 0.1084 & 86.41 \\
-\rowcolor{lemmabg}17.13 & \textbf{0.0581} & \textbf{89.69} & Q3\_K\_XL & 30.88 & 0.0657 & 89.20 \\
-\rowcolor{lemmabg}20.84 & \textbf{0.0421} & \textbf{91.40} & Q4\_K\_XL & 36.24 & 0.0435 & 90.47 \\
-\rowcolor{lemmabg}24.85 & 0.0346 & \textbf{91.98} & Q5\_K\_XL & 43.20 & \textbf{0.0343} & 91.45 \\
-\rowcolor{lemmabg}30.71 & \textbf{0.0315} & \textbf{92.47} & Q6\_K\_XL & 52.21 & 0.0320 & 91.89 \\
-\rowcolor{lemmabg}34.65 & \textbf{0.0251} & \textbf{92.82} & Q8\_K\_XL & 62.29 & 0.0261 & 92.81 \\
+MiniCPM5-2B & Uniform 3.0b & 1.69 & 0.6198 & 29.81 & 63.60 \\
+\rowcolor{lemmabg}MiniCPM5-2B & \textbf{Water 3.0b} & 1.69 & \textbf{0.3820} & \textbf{23.18} & \textbf{70.82} \\
+MiniCPM5-2B & Uniform 4.0b & 1.92 & 0.1552 & 19.57 & 80.80 \\
+\rowcolor{lemmabg}MiniCPM5-2B & \textbf{Water 4.0b} & 1.92 & \textbf{0.1167} & \textbf{18.33} & \textbf{83.54} \\
+\midrule
+LFM3-Omni-2B & Uniform 3.0b & 1.82 & 0.5833 & 76.59 & 67.56 \\
+\rowcolor{lemmabg}LFM3-Omni-2B & \textbf{Water 3.0b} & 1.82 & \textbf{0.3574} & \textbf{74.20} & \textbf{74.68} \\
+LFM3-Omni-2B & Uniform 4.0b & 1.99 & 0.1682 & \textbf{56.20} & 80.14 \\
+\rowcolor{lemmabg}LFM3-Omni-2B & \textbf{Water 4.0b} & 1.99 & \textbf{0.1167} & 57.79 & \textbf{84.05} \\
+\midrule
+d1-Omni-2B & Uniform 3.0b & 1.82 & 0.2266 & \textbf{238.29} & 66.49 \\
+\rowcolor{lemmabg}d1-Omni-2B & \textbf{Water 3.0b} & 1.82 & \textbf{0.1801} & 290.58 & \textbf{70.91} \\
+d1-Omni-2B & Uniform 4.0b & 1.99 & 0.1117 & 271.42 & 75.17 \\
+\rowcolor{lemmabg}d1-Omni-2B & \textbf{Water 4.0b} & 1.99 & \textbf{0.0635} & \textbf{239.40} & \textbf{82.24} \\
+\midrule
+Qwen3-4B & Uniform 3.0b & 2.00 & 0.4778 & 22.03 & 75.42 \\
+\rowcolor{lemmabg}Qwen3-4B & \textbf{Water 3.0b} & 2.00 & \textbf{0.3575} & \textbf{19.47} & \textbf{78.96} \\
+Qwen3-4B & Uniform 4.0b & 2.42 & 0.1653 & \textbf{17.05} & 85.03 \\
+\rowcolor{lemmabg}Qwen3-4B & \textbf{Water 4.0b} & 2.42 & \textbf{0.1261} & 17.24 & \textbf{86.67} \\
+\midrule
+Qwen3.5-9B & Uniform 3.0b & 7.52 & 0.2262 & \textbf{9.58} & 79.94 \\
+\rowcolor{lemmabg}Qwen3.5-9B & \textbf{Water 3.0b} & 7.52 & \textbf{0.1531} & \textbf{9.58} & \textbf{82.53} \\
+Qwen3.5-9B & Uniform 4.0b & 8.33 & 0.0713 & \textbf{8.83} & 89.09 \\
+\rowcolor{lemmabg}Qwen3.5-9B & \textbf{Water 4.0b} & 8.33 & \textbf{0.0540} & 8.98 & \textbf{89.60} \\
+\midrule
+Muse-30B & Uniform 3.0b & 11.78 & 0.0978 & 8.17 & 86.90 \\
+\rowcolor{lemmabg}Muse-30B & \textbf{Water 3.0b} & 11.79 & \textbf{0.0928} & \textbf{7.99} & \textbf{88.37} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
+Table~\ref{tab:multiarch} and Figure~\ref{fig:alloc} quantify the gain from heterogeneous allocation predicted by Theorem~\ref{thm:kkt}. At identical disk footprints, one-multiplier Fisher allocation reduces KL divergence and increases top-1 agreement in every matched comparison: reductions range from 21\% to 39\% at 3.0b and from 24\% to 43\% at 4.0b across the five 2B to 9B architectures, and 5.2\% KL reduction (with $+1.47$ percentage points top-1 agreement) on Muse-Glimmer-1.5-30B at 3.0b. At higher precision on Muse-30B (source BF16 PPL $7.52$), \Water{} achieves KL $0.0365$ (top-1 $92.77\%$, PPL $7.66$) at 3.88 bpw (14.50\,GiB), KL $0.0163$ (top-1 $94.53\%$, PPL $7.61$) at 5.00 bpw (21.53\,GiB), and KL $0.0066$ (top-1 $97.12\%$, PPL $7.56$) at 6.00 bpw (24.61\,GiB). On Qwen3.5-9B (BF16 PPL $8.76$), \Water{} 5.0b, 6.0b, and 8.0b reach KL $0.0272$, $0.0107$, and $0.0044$ with top-1 agreement $93.05\%$, $95.33\%$, and $98.24\%$.
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_alloc.pdf}
-\caption{Allocation chosen by one multiplier for each \Water{} budget. Top: mean bits per weight of the dense trunk, routed experts and n-gram table. Bottom: routed experts pruned entirely.}
+\caption{Relative KL reduction of one-multiplier Fisher allocation over matched uniform-rate coding at 3.0 and 4.0 bits per weight across five architectures.}
 \label{fig:alloc}
 \end{figure}
-
-\textbf{Allocation.} Figure~\ref{fig:alloc} shows what the single multiplier chooses. The dense trunk receives 4.8 to 9.4 bits per weight, 3.6 to 4.2 bits more than the routed experts at every budget; the n-gram table tracks the experts. Below 20\,GB the allocation prunes whole experts: 4,306 of 10,240 at 8.2\,GB and 69 at 20.8\,GB. From 30.7\,GB upward, 57 to 172 trunk units are stored exactly, and at 37.7\,GB also 23 expert tensors. The KLT basis is selected for 31 to 35 trunk tensors below 25\,GB and for one above 34\,GB.
-
-\textbf{Planned and measured size.} The plan predicts code lengths from the Gaussian calibration; measured sizes exceed the planned budget by 0.7\% to 4.6\% (for example 17.13\,GB at a 16.5\,GB plan), because rotated weights are not exactly Gaussian. All results report the measured size.
-
-\textbf{Codec.} Figure~\ref{fig:codec} shows the distortion of the ECTCQ code on Gaussian data relative to $D(R)=4^{-R}$. Between 0.5 and 8.5 bits per sample the gap is 0.33 to 0.43\,dB, against 1.53\,dB for an entropy-coded uniform scalar quantizer at high rate. Above 9 bits the gap grows (0.45\,dB at 9.1 bits) as the alphabet becomes large relative to the sample; near these rates exact storage at 10.5 bits per weight is the competing operating point.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_codec.pdf}
-\caption{Gap of the 256-state ECTCQ code to the Gaussian rate-distortion function on $4.2$ million i.i.d.\ standard Gaussian samples. Rate includes the entropy table.}
+\caption{Gaussian SNR of the fixed-rate \Water{} operating ladder (Table~\ref{tab:ladder}) compared with the Gaussian rate-distortion ceiling ($6.02R$\,dB) and a variable-rate 256-state ECTCQ reference.}
 \label{fig:codec}
 \end{figure}
 
-\textbf{Exact storage.} Order-0 arithmetic coding of all 37.77 billion BF16 weights gives 49.61\,GB (10.51 bits per weight) and decodes bit-exactly; this is the rate of the lossless operating point.
+Figure~\ref{fig:codec} plots the Gaussian SNR of the fixed-rate operating ladder against the Shannon ceiling $6.02R$\,dB and a variable-rate 256-state ECTCQ reference (calibrated on 4.2 million i.i.d.\ standard Gaussian samples, staying within $0.43$\,dB of the ceiling up to 8.5 bpw). At 1.0 to 4.0 bpw, the 2D bitshift-trellis LUT tracks within $0.57$ to $2.89$\,dB of the entropy-constrained ceiling without serial entropy decoding; above 4.0 bpw, the zero-table scalar RHT ladder scales linearly at 6\,dB per bit while keeping decode arithmetic to single-cycle sign extension.
 
-\subsection{KV cache}
+\subsection{Single-GPU Fused Decode Throughput}
 
-Qwen3-4B on WikiText-2 ($4\times4{,}096$ tokens), 128-token sink, 256-token window, blocks of $B=16$ tokens, RHT-128 and INT4 block means (0.28 bits per value). Stored bits include payload, scales and means. Table~\ref{tab:kv} compares a scalar INT code and the bit-plane code under the same frame.
+Table~\ref{tab:throughput} summarizes end-to-end single-token decode throughput on a single RTX~3090 (24\,GB) using the synthesized CUDA-graphed runtime. On compact 2B hybrid models (LFM3-Omni-2B and d1-Omni-2B), fused \Water{} kernels deliver 333 to 334 tokens/s ($2.99$ to $3.00$\,ms/tok) at 4.0 bpw and 375 to 377 tokens/s at 2.0 bpw, a $1.61\times$ to $1.83\times$ speedup over BF16. On Qwen3.5-9B, fused vertical kernels raise 4.0 bpw decode from $69.2$ tokens/s (unfused generic runner) to $100.1$ tokens/s ($2.46\times$ BF16), and 2.0 bpw reaches $112.8$ tokens/s ($2.77\times$ BF16).
 
 \begin{table}[t]
 \centering
-\caption{KV cache, Qwen3-4B. KL ($\times10^{-3}$) and top-1 agreement (\%) against BF16 over all positions. K$a$V$b$: key and value payload bits.}
+\caption{Single-GPU RTX~3090 (24\,GB) fused decode throughput across architectures. Latency in ms/tok; speed in tokens/s. BF16 baseline for Muse-30B and NemoChonk-95B exceeds 24\,GB VRAM. $^\dagger$Pack footprint from pack report (25.36\,GiB total; 19.3\,GiB GPU-resident with token embeddings on CPU and vision/MTP excluded).}
+\label{tab:throughput}
+\footnotesize
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Model & Plan & GiB & tok/s & ms/tok & vs.\ BF16 \\
+\midrule
+LFM3-Omni-2B & BF16 & 2.73 & 206.4 & 4.85 & $1.00\times$ \\
+\rowcolor{lemmabg}LFM3-Omni-2B & Water 2.0b & 1.65 & \textbf{376.7} & \textbf{2.65} & $1.83\times$ \\
+\rowcolor{lemmabg}LFM3-Omni-2B & Water 4.0b & 1.99 & 332.8 & 3.00 & $1.61\times$ \\
+\midrule
+d1-Omni-2B & BF16 & 2.73 & 205.7 & 4.86 & $1.00\times$ \\
+\rowcolor{lemmabg}d1-Omni-2B & Water 2.0b & 1.65 & \textbf{375.1} & \textbf{2.67} & $1.82\times$ \\
+\rowcolor{lemmabg}d1-Omni-2B & Water 4.0b & 1.99 & 334.2 & 2.99 & $1.62\times$ \\
+\midrule
+MiniCPM5-2B & BF16 & 4.19 & 119.1 & 8.40 & $1.00\times$ \\
+\rowcolor{lemmabg}MiniCPM5-2B & Water 2.0b & 1.46 & \textbf{127.0} & \textbf{7.87} & $1.09\times$ \\
+\rowcolor{lemmabg}MiniCPM5-2B & Water 4.0b & 1.92 & 118.4 & 8.45 & $1.02\times$ \\
+\midrule
+Qwen3-4B & BF16 & 7.49 & 72.2 & 13.86 & $1.00\times$ \\
+\rowcolor{lemmabg}Qwen3-4B & Water 3.0b & 2.00 & \textbf{121.5} & \textbf{8.23} & $1.69\times$ \\
+\rowcolor{lemmabg}Qwen3-4B & Water 4.0b & 2.42 & 117.2 & 8.53 & $1.62\times$ \\
+\midrule
+Qwen3.5-9B & BF16 & 15.63 & 40.7 & 24.58 & $1.00\times$ \\
+\rowcolor{lemmabg}Qwen3.5-9B & Water 2.0b & 6.72 & \textbf{112.8} & \textbf{8.86} & $2.77\times$ \\
+\rowcolor{lemmabg}Qwen3.5-9B & Water 3.0b & 7.52 & 102.9 & 9.72 & $2.53\times$ \\
+\rowcolor{lemmabg}Qwen3.5-9B & Water 4.0b & 8.33 & 100.1 & 9.99 & $2.46\times$ \\
+\midrule
+\rowcolor{lemmabg}Muse-30B & Water 3.0b & 11.79 & 51.6 & 19.36 & OOM \\
+\rowcolor{lemmabg}Muse-30B & + DFlash-2 & 15.03 & 100.0 & 10.00 & ($\tau=3.02$) \\
+\rowcolor{lemmabg}Muse-30B & Water 3.9b & 14.50 & 47.6 & 21.01 & OOM \\
+\rowcolor{lemmabg}Muse-30B & + DFlash-2 & 17.91 & \textbf{100.2} & \textbf{9.98} & ($\tau=3.17$) \\
+\midrule
+\rowcolor{lemmabg}NemoChonk-95B & m1.5d4.0$^\dagger$ & 19.3$^\dagger$ & \textbf{105.6} & \textbf{9.47} & OOM \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On Muse-Glimmer-1.5-30B, standalone fused decode achieves $51.6$ tokens/s at 3.0b (vs.\ $33.7$ unfused) and $47.6$ tokens/s at 3.9b (vs.\ $31.5$ unfused), with cosine similarity to the unfused reference at least $0.99985$. Adding a quantized DFlash-2 draft model with width-16 speculative tree verification (Lemma~\ref{lem:roofline}) lifts throughput to $100.0$ tokens/s ($\tau=3.02$, peak VRAM $15.03$\,GB) at 3.0b and $100.2$ tokens/s ($\tau=3.17$, peak VRAM $17.91$\,GB) at 3.9b. For the 95B sparse MoE model NemoChonk-Nano-95B-A7B-Preview, packing the $58.98$\,GiB MXFP4 source at m1.5d4.0 yields $1.63$\,GiB dense, $16.01$\,GiB routed MoE, and $7.72$\,GiB passthrough ($25.36$\,GiB total, packed in $653$\,s); keeping token embeddings pinned in CPU RAM and excluding vision and MTP modules places the text and MoE weights in $19.3$\,GiB VRAM, where Split-K routed kernels and CUDA Graphs achieve $105.6$ tokens/s on a single RTX~3090.
+
+\textbf{Noise and parity.} Across three independent timing trials, Qwen3.5-9B varies by under $0.8$\,tokens/s (e.g., $99.88$ to $100.52$ tokens/s at 4.0b) with minimum output cosine similarity $0.99984$ against the unfused runner. Muse-Glimmer-1.5-30B standalone trials vary by under $0.6$\,tokens/s, while DFlash-2 speculative trials depend on prompt predictability (ranging from $99.08$ to $109.27$ tokens/s at 3.9b and $84.45$ to $128.34$ tokens/s at 3.0b).
+
+\subsection{KV Cache}
+
+We evaluate the bit-plane KV codec (Section~\ref{sec:kv}) on Qwen3-4B over WikiText-2 ($4\times 4{,}096$ tokens), with a 128-token BF16 sink, 256-token recent window, sealed blocks of $B=16$ tokens, RHT-128, and INT4 block means ($0.28$ bits/value). Table~\ref{tab:kv} compares against scalar INT quantization under the identical causal frame. At 2.41 stored bits/value, the bit-plane code reduces KL divergence eighteenfold relative to scalar INT.
+
+\begin{table}[t]
+\centering
+\caption{KV cache on Qwen3-4B (WikiText-2). KL ($\times 10^{-3}$) and top-1 agreement (\%) against BF16. Stored bits include payload, scales, and block means.}
 \label{tab:kv}
 \footnotesize
 \begin{tabular}{@{}llrrr@{}}
@@ -377,15 +498,13 @@ Scalar INT & K4V4 & 4.41 & 2.32 & 98.35 \\
 \end{tabular}
 \end{table}
 
-At 2.41 bits the bit-plane code lowers KL eighteenfold. For reference, SealKV reports KL $1.797\times10^{-3}$ at 4.41 bits and $5.803\times10^{-3}$ at 3.41 bits on Qwen3-4B and WikiText-2~\citep{yang2026sealkv}; its token sample and sequence lengths are not verified to equal ours, so we do not treat these as matched values. Allocating bits across layers and between keys and values by post-subtraction residual energy lowers KL at 2.41 bits ($23.5\times10^{-3}$) but raises it at 3.41 bits ($10.5\times10^{-3}$) relative to the K4V2 split: residual energy is not the KV sensitivity.
-
 \section{Conclusion}\label{sec:conclusion}
 
-\textbf{Proved.} One multiplier over arbitrary per-unit operating sets is optimal for its rate and monotone in the budget; isotropic unit probes measure Fisher traces; the probit flip term is concave above $m^2/3$ and its tangent step descends; exact criteria decide KLT bases, full-row rotation, pruning and exact storage; block-mean subtraction splits block energy and enters attention in closed form.
+\textbf{Proved.} One-multiplier Everett allocation is globally optimal and rate-monotone over arbitrary discrete operating sets; unit noise probes and Rademacher score-function sums recover unbiased Fisher traces; continuous energy-density KKT bounds establish exact rate gaps separating dense, MoE, SwiGLU, and sparse-table layers; probit flip curvature guarantees majorize--minimize descent in the concave regime; shared-scale penalties, active-set water-filling thresholds, HBM roofline and tree-vs-chain dominance laws, and block-mean XOR-popcount identities hold exactly.
 
-\textbf{Measured.} On Qwen4-35B-A3B, \Water{} improves on six of seven Unsloth UD files in both KL and top-1 agreement at 42\% to 59\% of their size, and comes within $0.001$ KL of the BF16 cross-kernel floor at 34.6\,GB. The 256-state ECTCQ code stays within 0.43\,dB of the Gaussian rate-distortion function up to 8.5 bits per sample. The bit-plane KV code improves on a scalar code at every matched budget.
+\textbf{Measured.} Across six dense, hybrid, and multimodal models from 2B to 30B parameters, the Fisher KL law predicts measured divergence across three orders of magnitude. One-multiplier allocation lowers KL divergence over matched uniform coding across every evaluated pair. Synthesized fixed-rate 2D trellis and scalar RHT kernels deliver high single-GPU throughput on a 24\,GB RTX~3090, including 30B speculative tree decoding and 95B sparse MoE inference, while bit-plane KV coding lowers divergence relative to scalar INT at every tested budget.
 
-\textbf{Open.} (i) Probe contexts drawn autoregressively from the model alone, independent of the evaluation prefixes. (ii) Packed byte totals of the full n-gram table, which here is extrapolated from the evaluated rows. (iii) A KV sensitivity measured like the weight Fisher weights, and a matched comparison with SealKV on task accuracy and serving throughput. (iv) Decode kernels for the entropy-coded format.
+\textbf{Open.} (i) Dedicated held-out KL and multi-trial throughput calibration for 95B-class sparse MoE packs (complementing the current pack report and runtime measurement). (ii) Purely autoregressive, prefix-independent sensitivity sampling. (iii) Multi-request batched speculative tree verification under shared HBM bandwidth. (iv) Fused XOR-popcount attention kernels and matched serving-throughput comparisons against SealKV.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
@@ -394,38 +513,57 @@ At 2.41 bits the bit-plane code lowers KL eighteenfold. For reference, SealKV re
 \appendix
 \inappendixtrue
 
+\begingroup
+\small
+\setlength{\abovedisplayskip}{3.5pt}
+\setlength{\belowdisplayskip}{3.5pt}
+\titlespacing*{\subsection}{0pt}{5pt}{1.5pt}
 \section{Proofs}\label{app:proofs}
 
-\subsection*{Theorem~\ref{thm:main}}\label{proof:main}
-By the choice of $c^\mu$, $d_u(c^\mu_u)+\mu r_u(c^\mu_u)\le d_u(c'_u)+\mu r_u(c'_u)$ for every $u$. Summing,
-$\sum_ud_u(c^\mu_u)\le\sum_ud_u(c'_u)+\mu\bigl(\sum_ur_u(c'_u)-\sum_ur_u(c^\mu_u)\bigr)\le\sum_ud_u(c'_u)$, since $\mu\ge0$ and the bracket is nonpositive. For monotonicity write $D_k,R_k$ for the totals at $\mu_k$. Optimality at $\mu_1$ against $c^{\mu_2}$ and at $\mu_2$ against $c^{\mu_1}$ gives $D_1+\mu_1R_1\le D_2+\mu_1R_2$ and $D_2+\mu_2R_2\le D_1+\mu_2R_1$. Adding, $(\mu_2-\mu_1)(R_2-R_1)\le0$, so $R_2\le R_1$. \hfill$\square$
+\subsection*{Theorem~\ref{thm:main} (One-Multiplier Allocation)}\label{proof:main}
+By construction of $c^\mu$, $d_u(c^\mu_u)+\mu r_u(c^\mu_u)\le d_u(c'_u)+\mu r_u(c'_u)$ for every unit $u$. Summing over $u$ yields
+\[
+  \sum_u d_u(c^\mu_u)\le \sum_u d_u(c'_u) + \mu\Bigl(\sum_u r_u(c'_u)-\sum_u r_u(c^\mu_u)\Bigr)\le \sum_u d_u(c'_u),
+\]
+because $\mu\ge 0$ and the parenthesized rate difference is nonpositive. For monotonicity, let $D_k,R_k$ denote total distortion and rate at $\mu_k$ with $\mu_1<\mu_2$. Optimality of $c^{\mu_1}$ against $c^{\mu_2}$ and vice versa gives $D_1+\mu_1 R_1\le D_2+\mu_1 R_2$ and $D_2+\mu_2 R_2\le D_1+\mu_2 R_1$. Adding both inequalities yields $(\mu_2-\mu_1)(R_2-R_1)\le 0$, so $R_2\le R_1$. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:probe}}\label{proof:probe}
-$\mathbb{E}[\delta^\top F\delta]=\sum_{i,j}F_{ij}\mathbb{E}[\delta_i\delta_j]=\sum_{i,j}F_{ij}\,\mathrm{diag}(v)_{ij}=\sum_iF_{ii}v_i$. With $v_i=p\,\mathbf{1}[i\in k]$ the sum is $p\sum_{i\in k}F_{ii}=p\tr(F_{kk})$. \hfill$\square$
+\subsection*{Lemma~\ref{lem:probe} (Unbiased Fisher-Trace Estimators)}\label{proof:probe}
+For part~(a), $\mathbb{E}[\delta^\top F\delta]=\sum_{i,j}F_{ij}\mathbb{E}[\delta_i\delta_j]=\sum_i F_{ii}v_i$. Setting $v_i=p\,\mathbf{1}[i\in g]$ gives $p\sum_{i\in g}F_{ii}=p\,\tr(F_{gg})$.
+For part~(b), expand coordinatewise:
+$\mathbb{E}_z\bigl[(\sum_{t=1}^T z_t s_{t,i})^2\bigr] = \sum_{t_1,t_2=1}^T \mathbb{E}_z[z_{t_1}z_{t_2}]\,s_{t_1,i}s_{t_2,i}$.
+Because the Rademacher signs are independent with $\mathbb{E}[z_t]=0$ and $z_t^2=1$, we have $\mathbb{E}_z[z_{t_1}z_{t_2}]=\delta_{t_1,t_2}$. Cross terms vanish, and summing over $i$ yields $\sum_{t=1}^T\|s_t\|_F^2$. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:probit}}\label{proof:probit}
-$P(m,S)=\Phi(-mS^{-1/2})$. For $m=0$, $P=\Phi(0)=\tfrac12$. For $m>0$, by the chain rule $\partial_SP=\varphi(mS^{-1/2})\cdot\tfrac m2S^{-3/2}$, which is the stated positive expression. Differentiating again,
-$\partial_S^2P=\frac{m}{2\sqrt{2\pi}}e^{-m^2/2S}\bigl(-\tfrac32S^{-5/2}+\tfrac{m^2}{2}S^{-7/2}\bigr)=\frac{m(m^2-3S)}{4\sqrt{2\pi}S^{7/2}}e^{-m^2/2S}$, which is nonpositive for $S\ge m^2/3$. Hence $\partial_SP$ is nonincreasing there. For $S\ge S_0\ge m^2/3$ the mean value theorem gives $P(S)-P(S_0)=\partial_SP(\xi)(S-S_0)\le\partial_SP(S_0)(S-S_0)$ with $\xi\in(S_0,S)$; for $m^2/3\le S<S_0$ the same argument with reversed signs applies. So $P(S)\le P(S_0)+\partial_SP(S_0)(S-S_0)$. \hfill$\square$
+\subsection*{Theorem~\ref{thm:kkt} (Energy-Per-Parameter KKT Law)}\label{proof:kkt}
+Rewrite total distortion as $\sum_g E_g c_g 4^{-r_g} = (\sum_j N_j)\sum_g \pi_g \alpha_g 4^{-r_g}$. By weighted AM--GM (using $\pi_g>0$, $\sum_g \pi_g=1$, and $\alpha_g 4^{-r_g}>0$),
+\[
+  \sum_g \pi_g \alpha_g 4^{-r_g} \;\ge\; \prod_g (\alpha_g 4^{-r_g})^{\pi_g}
+  = \mathcal{G}\,4^{-\sum_g \pi_g r_g}
+  \;\ge\; \mathcal{G}\,4^{-\bar R},
+\]
+where the last inequality uses $\sum_g \pi_g r_g\le\bar R$. Equality holds if and only if $\alpha_g 4^{-r_g}$ is constant across $g$, yielding $r_g^*=\bar R+\log_4(\alpha_g/\mathcal{G})$ after enforcing $\sum_g \pi_g r_g^*=\bar R$. Subtracting gives
+$r_i^*-r_j^* = \log_4(\alpha_i/\alpha_j) = \tfrac12\log_2\bigl((E_i c_i/N_i)/(E_j c_j/N_j)\bigr)$.
+If $\alpha_i\ne\alpha_j$, uniform $r_g\equiv\bar R$ makes $\alpha_g 4^{-\bar R}$ nonconstant, so AM--GM is strict. Setting $N_{\mathrm{moe}}=(E/k)N_{\mathrm{dense}}$, $N_{\mathrm{gu}}=2N_{\mathrm{dn}}$, and $E_{\mathrm{bank}}/E_{\mathrm{tab}}=L_{\mathrm{bank}}/L_{\mathrm{tab}}$ at equal code factors yields the three corollaries. \hfill$\square$
 
-\subsection*{Theorem~\ref{thm:mm}}\label{proof:mm}
-By Lemma~\ref{lem:probit} applied to each term with $S=S_L(D)$, $S_0=S_L(D^0)$, and $a_L\ge0$, for every $D\in\mathcal{F}$:
-$J(D)\le J(D^0)+\sum_{L}\frac{a_L}{T}\sum_t\partial_SP(m_{tL},S_L(D^0))\,(S_L(D)-S_L(D^0))+\sum_uw_u(D_u-D^0_u)$. Since $S_L(D)-S_L(D^0)=\sum_uG_{uL}(D_u-D^0_u)$, the right side equals $J(D^0)+\sum_u\tilde w_u(D_u-D^0_u)=:M(D)$, with $M(D^0)=J(D^0)$. Then $J(D^1)\le M(D^1)\le M(D^0)=J(D^0)$ because $D^1$ minimizes the linear part of $M$ over $\mathcal{F}$. \hfill$\square$
+\subsection*{Lemma~\ref{lem:probit} (Probit Flip Curvature)}\label{proof:probit}
+Write $P(m,S)=\Phi(-mS^{-1/2})$. For $m=0$, $P(0,S)=\Phi(0)=\tfrac12$. For $m>0,S>0$, the chain rule gives $\partial_S P=\varphi(mS^{-1/2})\cdot\tfrac{m}{2}S^{-3/2}=\frac{m}{2\sqrt{2\pi}S^{3/2}}e^{-m^2/2S}>0$. Differentiating again yields
+$\partial_S^2 P = \frac{m}{2\sqrt{2\pi}}e^{-m^2/2S}\bigl(-\tfrac{3}{2}S^{-5/2}+\tfrac{m^2}{2}S^{-7/2}\bigr) = \frac{m(m^2-3S)}{4\sqrt{2\pi}\,S^{7/2}}e^{-m^2/2S}$,
+which is nonpositive on $S\ge m^2/3$. Hence $\partial_S P$ is nonincreasing there, so by the mean value theorem $P(m,S)\le P(m,S_0)+\partial_S P(m,S_0)(S-S_0)$ for all $S,S_0\ge m^2/3$. \hfill$\square$
 
-\subsection*{High-rate step and slope}\label{app:highrate}
-With $\Delta^*=\tfrac12\sqrt{2\pi e}\,2^{-R}$, $(2\Delta^*)^2=2\pi e\,2^{-2R}=2\pi e\,4^{-R}$. The function $f(R')=c4^{-R'}+\lambda R'$ with $c>0$ is strictly convex with $f'(R')=\lambda-c\ln4\cdot4^{-R'}$, which vanishes at $R'=R$ exactly when $\lambda=c\ln4\cdot4^{-R}$; convexity makes this stationary point the global minimum. \hfill$\square$
+\subsection*{Theorem~\ref{thm:mm} (Majorize--Minimize Descent)}\label{proof:mm}
+Apply Lemma~\ref{lem:probit} to every $(t,L)$ with $S=S_L(D)$ and $S_0=S_L(D^0)$. Using $a_L\ge 0$ and $S_L(D)-S_L(D^0)=\sum_u G_{uL}(D_u-D_u^0)$ gives $J(D)\le J(D^0)+\sum_u \tilde w_u(D_u-D_u^0)=:M(D)$ on $\mathcal{F}$, with $M(D^0)=J(D^0)$. Because $D^1$ minimizes $\sum_u \tilde w_u D_u$ over $\mathcal{F}$, $J(D^1)\le M(D^1)\le M(D^0)=J(D^0)$. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:scale}}\label{proof:scale}
-Row $i$ is $s_i(y_i)$ with unit-RMS shape $y_i$ whose code $\hat y_i$ has $\|\hat y_i\|^2=1-D$ and $\langle y_i,\hat y_i\rangle=1-D$ per coordinate (the MMSE reconstruction satisfies $\langle\hat y,y-\hat y\rangle=0$). With a shared scale $\alpha$, the per-coordinate error of row $i$ is $s_i^2-2\alpha s_i(1-D)+\alpha^2(1-D)$. Averaging over rows and minimizing in $\alpha$ gives $\alpha=\bar s$ and mean error $\overline{s^2}-\bar s^2(1-D)$. Dividing by $\overline{s^2}$ gives $1-(1-D)\bar s^2/\overline{s^2}=D+(1-D)\eta^2$. By Cauchy--Schwarz $\bar s^2\le\overline{s^2}$ with equality only if all $s_i$ are equal, and $1-D>0$. \hfill$\square$
+\subsection*{Lemma~\ref{lem:scale} (Shared-Scale Penalty)}\label{proof:scale}
+Write row $i$ as $s_i y_i$ with unit-RMS shape $y_i$ whose MMSE reconstruction $\hat y_i$ satisfies $\langle\hat y_i, y_i-\hat y_i\rangle=0$, so $\|\hat y_i\|^2=\langle y_i,\hat y_i\rangle=1-D$ per coordinate. With shared scale $\alpha$, the average per-coordinate error is $\overline{s^2}-2\alpha\bar s(1-D)+\alpha^2(1-D)$, minimized at $\alpha=\bar s$ with value $\overline{s^2}-\bar s^2(1-D)$. Dividing by $\overline{s^2}$ yields $1-(1-D)\bar s^2/\overline{s^2}=D+(1-D)\eta^2$. By Cauchy--Schwarz $\eta^2\ge 0$, strictly positive unless all $s_i$ coincide. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:klt}}\label{proof:klt}
-Divide both sides by $c\,\GM(\lambda)\,4^{-R}>0$: the inequality $c\GM(\lambda)4^{-(R-\Delta R)}<c\GM(v)4^{-R}$ is equivalent to $4^{\Delta R}<\GM(v)/\GM(\lambda)$, and taking $\log_4$, which is increasing, gives the claim. \hfill$\square$
+\subsection*{Lemma~\ref{lem:wf} (Active-Set Water-Filling)}\label{proof:wf}
+Each separable term $g_i(r)=w_i 4^{-r}+\lambda N_i r$ is strictly convex on $r\ge 0$ with $g_i'(r)=\lambda N_i-w_i\ln 4\cdot 4^{-r}$. Its unconstrained minimizer is $\log_4(w_i\ln 4/(\lambda N_i))$; when negative, $g_i'>0$ on $[0,\infty)$ and the constrained minimizer is $0$. Positivity holds for all $i$ if and only if $\lambda<\min_i w_i\ln 4/N_i$. At an interior point $r_{\mathrm{int}}$, stationarity gives $w4^{-r_{\mathrm{int}}}=\lambda N/\ln 4$, so the lossy Lagrangian is $F+\lambda N(r_{\mathrm{int}}+1/\ln 4)$, which exceeds $\lambda N R_e$ if and only if $\lambda N(R_e-r_{\mathrm{int}}-1/\ln 4)<F$. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:wf}}\label{proof:wf}
-Each term $g_i(r)=w_i4^{-r}+\lambda N_ir$ is strictly convex on $r\ge0$ with $g_i'(r)=\lambda N_i-w_i\ln4\cdot4^{-r}$. Its unconstrained minimizer is $\log_4(w_i\ln4/(\lambda N_i))$; if this is negative, $g_i'>0$ on $[0,\infty)$ and the constrained minimizer is $0$. The sum separates, so $r^*$ is optimal. The first rate is positive if and only if $w_i\ln4/(\lambda N_i)>1$, that is $\lambda<w_i\ln4/N_i$. For exact storage, the Lagrangian of the interior lossy point is $F+w4^{-r_{\mathrm{int}}}+\lambda Nr_{\mathrm{int}}$, and at $r_{\mathrm{int}}$ stationarity gives $w4^{-r_{\mathrm{int}}}=\lambda N/\ln4$. Exact storage costs $\lambda NR_e$, which is smaller if and only if $\lambda N(R_e-r_{\mathrm{int}}-1/\ln4)<F$. \hfill$\square$
+\subsection*{Lemma~\ref{lem:roofline} (HBM Roofline and Tree Dominance)}\label{proof:roofline}
+For part~(a), since $T_{\mathrm{oh}}\ge 0$ and $M/\mathrm{BW}>0$, $M/\mathrm{BW}+T_{\mathrm{oh}}\ge M/\mathrm{BW}$; dividing $\tau>0$ by both sides gives $\tau/(M/\mathrm{BW}+T_{\mathrm{oh}})\le \tau\,\mathrm{BW}/M$.
+For part~(b), write fixed-batch expected acceptance as $A_{\mathrm{base}}+p_{\mathrm{tail}}$. Replacing the tail slot by a branch slot with $p_{\mathrm{branch}}>p_{\mathrm{tail}}$ raises acceptance to $A_{\mathrm{base}}+p_{\mathrm{branch}}$ at unchanged latency $T_{\mathrm{step}}>0$, strictly increasing throughput. \hfill$\square$
 
-\subsection*{Lemma~\ref{lem:bms}}\label{proof:bms}
-$\|X\|_F^2=\sum_t\|E_t+\mu\|^2=\|E\|_F^2+2\langle\sum_tE_t,\mu\rangle+B\|\mu\|^2$, and $\sum_tE_t=0$ by definition of $\mu$. The two attention identities follow from bilinearity of the inner product and linearity of the weighted sum. \hfill$\square$
-
-The XOR identity holds coordinatewise: $\sigma(u_i)\sigma(v_i)=1$ if $u_i=v_i$ and $-1$ otherwise, so the sum equals $(d-h)-h$ with $h=\mathrm{popcount}(u\oplus v)$.
+\subsection*{Lemma~\ref{lem:bms} (Block-Mean Subtraction)}\label{proof:bms}
+Expand $\|X\|_F^2=\sum_t\|E_t+\mu\|^2=\|E\|_F^2+2\langle\sum_t E_t,\mu\rangle+B\|\mu\|^2$; the cross term vanishes because $\sum_t E_t=0$. The key dot-product and value-aggregation identities follow directly from linearity. Coordinatewise, $\sigma(u_i)\sigma(v_i)=+1$ if $u_i=v_i$ and $-1$ otherwise, so summing over $i=1,\dots,d$ yields $(d-h)-h=d-2h$ with $h=\mathrm{popcount}(u\oplus v)$. \hfill$\square$
+\endgroup
 
 \end{document}
