@@ -40,9 +40,9 @@
 }
 
 \captionsetup{font=small,labelfont=bf,skip=4pt}
-\setlength{\dblfloatsep}{5pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{6pt plus 2pt minus 2pt}
-\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{4pt plus 1.5pt minus 1.5pt}
+\setlength{\dbltextfloatsep}{5pt plus 1.5pt minus 1.5pt}
+\setlength{\textfloatsep}{5pt plus 1.5pt minus 1.5pt}
 \titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
 \titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
 \titlespacing*{\section}{0pt}{7.5pt}{2.8pt}
@@ -292,6 +292,7 @@ To keep decoding strictly parallel and compatible with Tensor Core pipelines, \W
 \caption{\Water{} fixed-rate operating ladder on unit-variance $\mathcal{N}(0,1)$ weights. $B=2r$: bits per weight pair; $S\times K$: trellis states by branches; LUT: FP16-pair shared-memory table size.}
 \label{tab:ladder}
 \footnotesize
+\renewcommand{\arraystretch}{0.92}
 \setlength{\tabcolsep}{4.0pt}
 \begin{tabular}{@{}rlrrrc@{}}
 \toprule
@@ -370,6 +371,7 @@ Figure~\ref{fig:hero} (left) tests the Fisher KL prediction law~\eqref{eq:kl-law
 \caption{Matched 3.0b and 4.0b comparison: \Water{} (one-multiplier Fisher allocation) versus uniform rate coding. KL in nats/token against BF16; top-1 in \%. Size includes all tables, scales, and passthrough weights. Bold: better value in each matched pair.}
 \label{tab:multiarch}
 \footnotesize
+\renewcommand{\arraystretch}{0.92}
 \setlength{\tabcolsep}{3.0pt}
 \begin{tabular}{@{}llrrrr@{}}
 \toprule
@@ -406,18 +408,25 @@ Muse-30B & Uniform 3.0b & 11.78 & 0.0978 & 8.17 & 86.90 \\
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:multiarch} and Figure~\ref{fig:alloc} quantify the gain from heterogeneous allocation predicted by Theorem~\ref{thm:kkt}. At identical disk footprints, one-multiplier Fisher allocation reduces KL divergence and increases top-1 agreement in every matched comparison: reductions range from 21\% to 39\% at 3.0b and from 24\% to 43\% at 4.0b across the five 2B to 9B architectures, and 5.2\% KL reduction (with $+1.47$ percentage points top-1 agreement) on Muse-Glimmer-1.5-30B at 3.0b. At higher precision on Muse-30B (source BF16 PPL $7.52$), \Water{} achieves KL $0.0365$ (top-1 $92.77\%$, PPL $7.66$) at 3.88 bpw (14.50\,GiB), KL $0.0163$ (top-1 $94.53\%$, PPL $7.61$) at 5.00 bpw (21.53\,GiB), and KL $0.0066$ (top-1 $97.12\%$, PPL $7.56$) at 6.00 bpw (24.61\,GiB). On Qwen3.5-9B (BF16 PPL $8.76$), \Water{} 5.0b, 6.0b, and 8.0b reach KL $0.0272$, $0.0107$, and $0.0044$ with top-1 agreement $93.05\%$, $95.33\%$, and $98.24\%$.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figures/fig_pareto.pdf}
+\caption{Multi-model Pareto frontiers across six architectures (2B to 30B): total pack size (GiB, log scale) versus KL divergence (left, log scale) and top-1 agreement (right). Solid markers trace one-multiplier \Water{} allocations; hollow markers show matched uniform 3.0b and 4.0b allocations.}
+\label{fig:pareto}
+\end{figure*}
+
+Table~\ref{tab:multiarch}, Figure~\ref{fig:pareto}, and Figure~\ref{fig:alloc} quantify the gain from heterogeneous allocation predicted by Theorem~\ref{thm:kkt}. At identical disk footprints, one-multiplier Fisher allocation reduces KL divergence and increases top-1 agreement in every matched comparison: reductions range from 21\% to 39\% at 3.0b and from 24\% to 43\% at 4.0b across the five 2B to 9B architectures, and 5.2\% KL reduction (with $+1.47$ percentage points top-1 agreement) on Muse-Glimmer-1.5-30B at 3.0b. At higher precision on Muse-30B (source BF16 PPL $7.52$), \Water{} achieves KL $0.0365$ (top-1 $92.77\%$, PPL $7.66$) at 3.88 bpw (14.50\,GiB), KL $0.0163$ (top-1 $94.53\%$, PPL $7.61$) at 5.00 bpw (21.53\,GiB), and KL $0.0066$ (top-1 $97.12\%$, PPL $7.56$) at 6.00 bpw (24.61\,GiB). On Qwen3.5-9B (BF16 PPL $8.76$), \Water{} 5.0b, 6.0b, and 8.0b reach KL $0.0272$, $0.0107$, and $0.0044$ with top-1 agreement $93.05\%$, $95.33\%$, and $98.24\%$.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{figures/fig_alloc.pdf}
+\includegraphics[width=0.90\columnwidth]{figures/fig_alloc.pdf}
 \caption{Relative KL reduction of one-multiplier Fisher allocation over matched uniform-rate coding at 3.0 and 4.0 bits per weight across five architectures.}
 \label{fig:alloc}
 \end{figure}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{figures/fig_codec.pdf}
+\includegraphics[width=0.90\columnwidth]{figures/fig_codec.pdf}
 \caption{Gaussian SNR of the fixed-rate \Water{} operating ladder (Table~\ref{tab:ladder}) compared with the Gaussian rate-distortion ceiling ($6.02R$\,dB) and a variable-rate 256-state ECTCQ reference.}
 \label{fig:codec}
 \end{figure}
@@ -433,6 +442,7 @@ Table~\ref{tab:throughput} summarizes end-to-end single-token decode throughput 
 \caption{Single-GPU RTX~3090 (24\,GB) fused decode throughput across architectures. Latency in ms/tok; speed in tokens/s. BF16 baseline for Muse-30B and NemoChonk-95B exceeds 24\,GB VRAM. $^\dagger$Pack footprint from pack report (25.36\,GiB total; 19.3\,GiB GPU-resident with token embeddings on CPU and vision/MTP excluded).}
 \label{tab:throughput}
 \footnotesize
+\renewcommand{\arraystretch}{0.92}
 \setlength{\tabcolsep}{2.9pt}
 \begin{tabular}{@{}llrrrr@{}}
 \toprule
@@ -475,13 +485,21 @@ On Muse-Glimmer-1.5-30B, standalone fused decode achieves $51.6$ tokens/s at 3.0
 
 \subsection{KV Cache}
 
-We evaluate the bit-plane KV codec (Section~\ref{sec:kv}) on Qwen3-4B over WikiText-2 ($4\times 4{,}096$ tokens), with a 128-token BF16 sink, 256-token recent window, sealed blocks of $B=16$ tokens, RHT-128, and INT4 block means ($0.28$ bits/value). Table~\ref{tab:kv} compares against scalar INT quantization under the identical causal frame. At 2.41 stored bits/value, the bit-plane code reduces KL divergence eighteenfold relative to scalar INT.
+We evaluate the bit-plane KV codec (Section~\ref{sec:kv}) on Qwen3-4B over WikiText-2 ($4\times 4{,}096$ tokens), with a 128-token BF16 sink, 256-token recent window, sealed blocks of $B=16$ tokens, RHT-128, and INT4 block means ($0.28$ bits/value), which remove $72.0\%$ of key energy and $26.2\%$ of value energy on average. Table~\ref{tab:kv} and Figure~\ref{fig:kv} compare against scalar INT quantization under the identical causal frame. At 2.41 stored bits/value, the bit-plane code reduces KL divergence $17.8\times$ relative to scalar INT, and the intermediate K3V2 split (2.91 stored bits/value) reaches KL $6.55\times 10^{-3}$ and $97.25\%$ top-1 agreement.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\columnwidth]{figures/fig_kv.pdf}
+\caption{KV cache quantization on Qwen3-4B (WikiText-2, identical causal frame with INT4 block means). KL divergence ($\times 10^{-3}$ nats, top, log scale) and top-1 agreement (\%, bottom) versus stored bits per value.}
+\label{fig:kv}
+\end{figure}
 
 \begin{table}[t]
 \centering
 \caption{KV cache on Qwen3-4B (WikiText-2). KL ($\times 10^{-3}$) and top-1 agreement (\%) against BF16. Stored bits include payload, scales, and block means.}
 \label{tab:kv}
 \footnotesize
+\renewcommand{\arraystretch}{0.92}
 \begin{tabular}{@{}llrrr@{}}
 \toprule
 Code & Split & Bits & KL & Top-1 \\
@@ -506,8 +524,11 @@ Scalar INT & K4V4 & 4.41 & 2.32 & 98.35 \\
 
 \textbf{Open.} (i) Dedicated held-out KL and multi-trial throughput calibration for 95B-class sparse MoE packs (complementing the current pack report and runtime measurement). (ii) Purely autoregressive, prefix-independent sensitivity sampling. (iii) Multi-request batched speculative tree verification under shared HBM bandwidth. (iv) Fused XOR-popcount attention kernels and matched serving-throughput comparisons against SealKV.
 
+{\scriptsize
+\setlength{\bibsep}{0pt}
 \bibliographystyle{plainnat}
 \bibliography{references}
+}
 
 \onecolumn
 \appendix

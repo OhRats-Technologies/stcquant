@@ -229,9 +229,118 @@ def fig_codec():
     plt.close(fig)
 
 
+def fig_pareto():
+    """Multi-model Pareto curves: Pack size (GiB) vs KL and Top-1 across six models."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.05, 2.26))
+
+    def is_uniform_pack(model_name, pack):
+        nm = pack["name"]
+        if model_name == "Muse-30B":
+            return nm == "muse-1.5-u3.0"
+        return "-u3.0" in nm or "-u4.0" in nm
+
+    for fname, label, color, marker in MODELS:
+        d = load(fname)
+        epts = sorted([p for p in d["packs"] if is_everett_pack(label, p)], key=lambda p: p["disk_gib"])
+        upts = sorted([p for p in d["packs"] if is_uniform_pack(label, p)], key=lambda p: p["disk_gib"])
+
+        gx = [p["disk_gib"] for p in epts]
+        kl = [p["meas_kl_nats"] for p in epts]
+        t1 = [p["top1_pct"] for p in epts]
+
+        ax1.plot(gx, kl, "-", color=color, lw=1.25, zorder=3)
+        ax1.scatter(gx, kl, s=22, color=color, marker=marker, zorder=4,
+                    edgecolors="white", linewidths=0.35, label=label)
+        ax2.plot(gx, t1, "-", color=color, lw=1.25, zorder=3)
+        ax2.scatter(gx, t1, s=22, color=color, marker=marker, zorder=4,
+                    edgecolors="white", linewidths=0.35)
+
+        if upts:
+            ax1.scatter([p["disk_gib"] for p in upts], [p["meas_kl_nats"] for p in upts],
+                        s=18, facecolors="none", edgecolors=color, marker=marker, linewidths=0.75, zorder=2)
+            ax2.scatter([p["disk_gib"] for p in upts], [p["top1_pct"] for p in upts],
+                        s=18, facecolors="none", edgecolors=color, marker=marker, linewidths=0.75, zorder=2)
+
+    # One legend handle hint for hollow uniform markers
+    ax1.scatter([], [], s=18, facecolors="none", edgecolors=GRAY, marker="o", linewidths=0.75, label="Uniform 3/4b")
+
+    for ax in (ax1, ax2):
+        ax.set_xscale("log")
+        ax.set_xlim(1.32, 28.0)
+        ax.set_xticks([1.5, 2, 3, 4, 6, 8, 12, 16, 24])
+        ax.get_xaxis().set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
+        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        ax.set_xlabel("Total pack size (GiB, log scale)")
+
+    ax1.set_yscale("log")
+    ax1.set_ylim(1.5e-3, 3.2)
+    ax1.set_ylabel("KL to BF16 (nats/token)")
+
+    ax2.set_ylim(36, 101)
+    ax2.set_ylabel("Top-1 agreement (%)")
+
+    handles, labels = ax1.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 1.07),
+               ncol=7, frameon=False, fontsize=6.0, handletextpad=0.25, columnspacing=0.9)
+
+    fig.tight_layout(w_pad=1.5, rect=[0, 0, 1, 0.96])
+    fig.savefig(os.path.join(OUT, "fig_pareto.pdf"), bbox_inches="tight")
+    plt.close(fig)
+
+
+def fig_kv():
+    """KV cache quantization on Qwen3-4B: bit-plane vs scalar INT (KL & Top-1)."""
+    d = load("qwen3_4b_kv_bitplane.json")
+    by = {r["name"]: r for r in d["results"]}
+
+    bp_keys = ["Bitplane-K2V2-BMS", "Bitplane-K3V2-BMS", "Bitplane-K4V2-BMS", "Bitplane-K4V4-BMS"]
+    in_keys = ["INT-K2V2-BMS", "INT-K4V2-BMS", "INT-K4V4-BMS"]
+
+    bp_x = [by[k]["stored_bits_per_val"] for k in bp_keys]
+    bp_kl = [by[k]["kl_all_x1e3"] for k in bp_keys]
+    bp_t1 = [by[k]["top1_all_pct"] for k in bp_keys]
+
+    in_x = [by[k]["stored_bits_per_val"] for k in in_keys]
+    in_kl = [by[k]["kl_all_x1e3"] for k in in_keys]
+    in_t1 = [by[k]["top1_all_pct"] for k in in_keys]
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(3.35, 2.65), sharex=True,
+                                   gridspec_kw={"height_ratios": [1.08, 1.0]})
+
+    ax1.plot(in_x, in_kl, "--s", color=ORANGE, ms=3.8, lw=1.25, label="Scalar INT")
+    ax1.plot(bp_x, bp_kl, "-o", color=BLUE, ms=3.8, lw=1.35, label="Water bit-plane")
+    ax1.set_yscale("log")
+    ax1.set_ylim(0.85, 950)
+    ax1.set_yticks([1, 3, 10, 30, 100, 400])
+    ax1.get_yaxis().set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
+    ax1.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax1.set_ylabel(r"KL ($\times 10^{-3}$ nats)")
+    ax1.legend(loc="upper right", frameon=False, fontsize=6.1)
+
+    ax1.annotate("", xy=(2.33, bp_kl[0]), xytext=(2.33, in_kl[0]),
+                 arrowprops=dict(arrowstyle="<->", color=NAVY, lw=0.75))
+    ax1.text(2.29, math.sqrt(bp_kl[0] * in_kl[0]), r"17.8$\times$",
+             fontsize=5.6, color=NAVY, ha="right", va="center", rotation=90)
+
+    ax2.plot(in_x, in_t1, "--s", color=ORANGE, ms=3.8, lw=1.25)
+    ax2.plot(bp_x, bp_t1, "-o", color=BLUE, ms=3.8, lw=1.35)
+    ax2.set_ylim(74, 102)
+    ax2.set_ylabel("Top-1 (%)")
+    ax2.set_xlim(2.14, 4.62)
+    ax2.set_xticks([2.4062, 2.9062, 3.4062, 4.4062])
+    ax2.set_xticklabels(["2.41\n(K2V2)", "2.91\n(K3V2)", "3.41\n(K4V2)", "4.41\n(K4V4)"], fontsize=6.1)
+    ax2.set_xlabel("Stored bits per value (incl. scales & means)")
+
+    fig.tight_layout(h_pad=0.6)
+    fig.savefig(os.path.join(OUT, "fig_kv.pdf"), bbox_inches="tight")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     fig_wall()
     fig_alloc()
     fig_codec()
+    fig_pareto()
+    fig_kv()
     print("wrote", ", ".join(sorted(f for f in os.listdir(OUT) if f.startswith("fig_"))))
