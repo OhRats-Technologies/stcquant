@@ -3,21 +3,21 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>STCQuant | Exact spherical trellis quantization</title>
-    <meta name="description" content="Lookup-table-free spherical quantization for high-dimensional embeddings and LLM KV caches. Up to 7.1x smaller KV caches, 1.6x faster decode than FP16, 0.19 dB from the Shannon limit.">
-    <link rel="canonical" href="https://stcquant.ohrats.party/">
+    <title>Water | Exact mixed-precision LLM compression</title>
+    <meta name="description" content="Compress any LLM to an exact GPU memory budget with one Lagrange multiplier, 2D Bitshift-Trellis LUT Tensor Core kernels, and 147 Lean 4 proofs.">
+    <link rel="canonical" href="https://water.ohrats.party/">
 
-    <meta property="og:site_name" content="STCQuant">
+    <meta property="og:site_name" content="Water">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="STCQuant | Exact Quantization with Spherical Tail-Biting Trellis Codes">
-    <meta property="og:description" content="Up to 7.1x smaller KV caches, 1.6x faster decode than FP16, and 0.19 dB from the Shannon limit. Formally verified in Lean 4.">
-    <meta property="og:url" content="https://stcquant.ohrats.party/">
-    <meta property="og:image" content="https://stcquant.ohrats.party/assets/og-card.png">
+    <meta property="og:title" content="Water | Exact mixed-precision LLM compression">
+    <meta property="og:description" content="Single-multiplier Everett allocation, fused 2D Trellis Tensor Core kernels, 100 to 334 tok/s on a single RTX 3090, and 147 verified Lean 4 theorems.">
+    <meta property="og:url" content="https://water.ohrats.party/">
+    <meta property="og:image" content="https://water.ohrats.party/assets/water_banner.png">
 
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="STCQuant | Exact Quantization with Spherical Tail-Biting Trellis Codes">
-    <meta name="twitter:description" content="Up to 7.1x smaller KV caches, 1.6x faster decode than FP16, and 0.19 dB from the Shannon limit.">
-    <meta name="twitter:image" content="https://stcquant.ohrats.party/assets/og-card.png">
+    <meta name="twitter:title" content="Water | Exact mixed-precision LLM compression">
+    <meta name="twitter:description" content="Single-multiplier Everett allocation, fused 2D Trellis Tensor Core kernels, 100 to 334 tok/s on a single RTX 3090, and 147 verified Lean 4 theorems.">
+    <meta name="twitter:image" content="https://water.ohrats.party/assets/water_banner.png">
 
     <link rel="icon" type="image/svg+xml" href="https://assets.ohrats.party/v1/logo.svg">
     <script src="https://assets.ohrats.party/v1/theme.js"></script>
@@ -37,18 +37,16 @@
             width: 100%;
         }
 
-        .hero-video-frame {
+        .hero-chart-frame {
             position: relative;
-            aspect-ratio: 16 / 9;
             overflow: hidden;
-            background: var(--or-surface);
+            background: #0d0d0f;
         }
 
-        .hero-video-frame video {
+        .hero-chart-frame img {
             display: block;
             width: 100%;
-            height: 100%;
-            object-fit: cover;
+            height: auto;
         }
 
         .hero-links {
@@ -78,18 +76,18 @@
     <nav class="site-nav">
         <div class="nav-container">
             <div class="nav-left">
-                <a class="logo" href="/" aria-label="STCQuant home">
+                <a class="logo" href="/" aria-label="Water home">
                     <img class="logo-image" src="https://assets.ohrats.party/v1/logo.svg" alt="OhRats">
-                    <span class="logo-text">STCQuant</span>
+                    <span class="logo-text">Water</span>
                 </a>
             </div>
 
             <div class="cta-buttons">
                 <button class="theme-toggle" data-theme-toggle aria-label="Toggle theme"></button>
-                <a class="github-link" href="https://github.com/OhRats-Technologies/stcquant" aria-label="GitHub">
+                <a class="github-link" href="https://github.com/OhRats-Technologies/water" aria-label="GitHub">
                     <span class="github-icon" aria-hidden="true"></span>
                 </a>
-                <a class="or-button" href="https://github.com/OhRats-Technologies/stcquant/blob/main/paper/main.pdf">Preprint</a>
+                <a class="or-button" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
             </div>
 
             <button class="mobile-menu-btn" data-menu-toggle aria-controls="mobile-menu" aria-expanded="false" aria-label="Open menu">
@@ -102,9 +100,10 @@
         </div>
 
         <div class="mobile-menu" id="mobile-menu">
-            <a class="mobile-menu-link" href="https://ohrats.party/blog/stcquant">Blog</a>
-            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/stcquant/blob/main/paper/main.pdf">Preprint</a>
-            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/stcquant">GitHub</a>
+            <a class="mobile-menu-link" href="https://ohrats.party/blog/water">Blog</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
+            <a class="mobile-menu-link" href="https://huggingface.co/OhRats">Models</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water">GitHub</a>
             <div class="mobile-divider"></div>
             <div class="mobile-theme-row">
                 <span class="mobile-theme-label">Theme</span>
@@ -117,34 +116,32 @@
         <div class="ohrats-grid"></div>
         <div class="or-hero-inner">
             <div class="or-hero-copy">
-                <h1>Water: exact model &amp; KV-cache compression.</h1>
-                <p class="or-hero-lede">STCQuant has evolved into Water: single-multiplier Everett Lagrangian quantization with synthesized Tensor Core Trellis2D kernels and Lean 4 proofs. Previous weight checkpoints are temporarily offline during our schema and kernel update; see the GitHub README for current status.</p>
+                <h1>Water: fit any model to the GPU you have.</h1>
+                <p class="or-hero-lede">Water compresses dense and MoE LLMs to an exact VRAM budget with one Lagrange multiplier, Fisher-weighted mixed precision, and zero-materialization 2D Bitshift-Trellis LUT Tensor Core kernels. On a single RTX 3090, it runs 2B to 95B models at 100 to 334 tok/s, including NemoChonk-Nano-95B at 105.6 tok/s in 19.3 GiB VRAM.</p>
 
                 <div class="or-install-row">
-                    <a class="or-button primary-cta" href="https://github.com/OhRats-Technologies/stcquant#readme">
-                        View Current Status on GitHub
+                    <a class="or-button primary-cta" href="https://ohrats.party/blog/water">
+                        Read the Writeup
                     </a>
-                    <div class="or-copy-field" title="git clone https://github.com/OhRats-Technologies/stcquant.git">
+                    <div class="or-copy-field" title="git clone https://github.com/OhRats-Technologies/water.git">
                         <span class="or-copy-prefix">$</span>
-                        <code id="clone-command">git clone https://github.com/OhRats-Technologies/stcquant.git</code>
+                        <code id="clone-command">git clone https://github.com/OhRats-Technologies/water.git</code>
                         <button class="or-copy-button" id="copy-clone" aria-label="Copy git clone command"><span class="or-copy-icon" aria-hidden="true"></span></button>
                     </div>
                 </div>
-                <p class="or-hero-meta">Open source, Triton/CUDA kernels, formally verified in Lean 4</p>
+                <p class="or-hero-meta">Apache-2.0, NVRTC CUDA kernels, 147 verified Lean 4 theorems</p>
                 <div class="hero-links">
-                    <a href="https://github.com/OhRats-Technologies/stcquant/blob/main/paper/main.pdf">Preprint (PDF)</a>
-                    <a href="https://huggingface.co/spaces/seofer/halo-stcquant-writeup">Halo Writeup</a>
-                    <a href="https://github.com/OhRats-Technologies/stcquant">GitHub</a>
-                    <a href="https://x.com/ohratsparty/status/2132345210877473048">Announcement (X)</a>
+                    <a href="https://huggingface.co/OhRats">Hugging Face (OhRats/*-Water)</a>
+                    <a href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint (PDF)</a>
+                    <a href="https://ohrats.party/blog/water">Blog Post</a>
+                    <a href="https://github.com/OhRats-Technologies/water">GitHub</a>
                 </div>
             </div>
 
-            <div class="or-hero-visual" aria-label="60-second overview video of STCQuant">
+            <div class="or-hero-visual" aria-label="Water RTX 3090 decode throughput and held-out KL reduction versus uniform quantization">
                 <div class="or-mock-frame">
-                    <div class="hero-video-frame">
-                        <video controls playsinline preload="metadata" poster="/assets/banner.png">
-                            <source src="/assets/stcquant_60s.mp4" type="video/mp4">
-                        </video>
+                    <div class="hero-chart-frame">
+                        <img src="/assets/water_benchmarks.png" alt="Water single-GPU RTX 3090 decode throughput (2B to 95B) and held-out KL reduction versus matched uniform quantization">
                     </div>
                 </div>
             </div>

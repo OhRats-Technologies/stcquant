@@ -32,8 +32,8 @@ Water compresses any LLM to an exact GPU memory budget using one Lagrange multip
 Install the package from source (Python 3.10+ with CUDA and PyTorch):
 
 ```bash
-git clone https://github.com/OhRats-Technologies/stcquant.git
-cd stcquant
+git clone https://github.com/OhRats-Technologies/water.git
+cd water
 pip install -e .
 ```
 
