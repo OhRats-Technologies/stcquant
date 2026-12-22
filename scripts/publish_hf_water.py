@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Tuple
 
 from huggingface_hub import HfApi
 
+from water.kv_math import RUNTIME_OVERHEAD_GB, read_model_kv_spec, static_kv_bytes
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 UNIFIED_REPOS: List[Dict[str, Any]] = [
@@ -471,18 +473,48 @@ def build_model_card(repo_cfg: Dict[str, Any]) -> str:
     default_q = repo_cfg["default_quant"]
     local_slug = model_name.lower()
 
+    # Compute exact Water K4V2 KV cache at native max context via water/kv_math.py
+    kv_k4v2_gib = 0.0
+    ctx_label = ""
+    kv_dir = repo_cfg["variants"][0]["local_dir"] if repo_cfg.get("variants") else ""
+    if not (kv_dir and Path(kv_dir, "config.json").is_file()):
+        kv_dir = str(cal.get("bf16_dir") or "")
+    if kv_dir and Path(kv_dir, "config.json").is_file():
+        spec = read_model_kv_spec(kv_dir)
+        native_ctx = int(spec["max_position_embeddings"])
+        kv_bytes = static_kv_bytes(
+            native_ctx,
+            spec["num_kv_heads"],
+            spec["head_dim"],
+            spec["layer_types"],
+            spec["sliding_window"],
+            quant_bits_k=4,
+            quant_bits_v=2,
+        )
+        kv_k4v2_gib = kv_bytes / float(1024 ** 3)
+        ctx_label = f"{native_ctx // 1048576}M" if native_ctx >= 1048576 else f"{native_ctx // 1024}K"
+
     rows = []
     dflash_notes = []
     for p in published:
         q = str(p["_quant"])
-        size = f"{float(p['disk_gib']):.1f} GiB"
+        w_gib = float(p["disk_gib"])
+        size = f"{w_gib:.1f} GiB"
+        vram_max = f"{(w_gib + RUNTIME_OVERHEAD_GB + kv_k4v2_gib):.1f} GiB"
         top1 = f"{float(p['top1_pct']):.1f}%"
         kl = f"{float(p['meas_kl_nats']):.3f}"
         tok_s = f"{round(float(p['meas_tok_s']))} tok/s"
-        rows.append(f"| `{q}` | {size} | {top1} | {kl} | {tok_s} |")
+        if ctx_label:
+            rows.append(f"| `{q}` | {size} | {vram_max} | {top1} | {kl} | {tok_s} |")
+        else:
+            rows.append(f"| `{q}` | {size} | {top1} | {kl} | {tok_s} |")
         if p.get("dflash2_tree16_tok_s"):
             dflash_notes.append(f"`{q}`: {round(float(p['dflash2_tree16_tok_s']))} tok/s")
     table = "\n".join(rows)
+    if ctx_label:
+        table_header = f"| Quant | Size | VRAM @ {ctx_label} (K4V2) | Top-1 | KL | RTX 3090 |\n|---|---:|---:|---:|---:|---:|"
+    else:
+        table_header = "| Quant | Size | Top-1 | KL | RTX 3090 |\n|---|---:|---:|---:|---:|"
 
     bf16_clause = f" from {float(source_gib):.1f} GiB BF16" if source_gib is not None else ""
     intro = repo_cfg["description"].format(n_tok=n_tok) if repo_cfg.get("description") else (
@@ -509,8 +541,7 @@ library_name: water
 
 ![Pareto Frontier](pareto.png)
 
-| Quant | Size | Top-1 | KL | RTX 3090 |
-|---|---:|---:|---:|---:|
+{table_header}
 {table}
 {dflash_line}
 ## Download and Run
