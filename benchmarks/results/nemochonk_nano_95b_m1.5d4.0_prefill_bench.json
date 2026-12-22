@@ -1,0 +1,55 @@
+{
+  "model": "NemoChonk-Nano-95B-Water/m1.5d4.0",
+  "model_dir": "/models/NemoChonk-Nano-95B-Water-m1.5d4.0",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "chunk_size": 1024,
+  "parity_64tok": {
+    "logits_cos": 0.998141,
+    "gdp_state_cos": 0.99912,
+    "dsa_kv_cos": 0.998944,
+    "top1_match": true,
+    "top1_token": 47227
+  },
+  "decode_check": {
+    "prompt_tokens": 21,
+    "generated_tokens": 128,
+    "prefill_s": 0.034,
+    "decode_s": 1.233,
+    "decode_tok_s": 103.83,
+    "peak_vram_gib": 19.44,
+    "backend": "cuda_graph"
+  },
+  "prefill": {
+    "512": {
+      "prompt_tokens": 512,
+      "median_prefill_tok_s": 3099.1,
+      "median_ms": 165.21,
+      "trials_prefill_tok_s": [
+        3084.1,
+        3106.6,
+        3099.1
+      ]
+    },
+    "1024": {
+      "prompt_tokens": 1024,
+      "median_prefill_tok_s": 3467.2,
+      "median_ms": 295.34,
+      "trials_prefill_tok_s": [
+        3461.2,
+        3479.5,
+        3467.2
+      ]
+    },
+    "2048": {
+      "prompt_tokens": 2048,
+      "median_prefill_tok_s": 3429.8,
+      "median_ms": 597.11,
+      "trials_prefill_tok_s": [
+        3429.8,
+        3431.4,
+        3373.0
+      ]
+    }
+  },
+  "peak_vram_gib": 19.91
+}

@@ -962,6 +962,21 @@ def pack_tensor_trellis2d(
     return out
 
 
+_FP16_MATMUL_CONFIGURED = False
+
+
+def enable_fast_fp16_matmul() -> None:
+    """Enable 107.7 TFLOPS FP16 Tensor Core accumulation for batched prefill across all Water runners."""
+    global _FP16_MATMUL_CONFIGURED
+    if _FP16_MATMUL_CONFIGURED:
+        return
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = True
+        if hasattr(torch.backends.cuda.matmul, "allow_fp16_accumulation"):
+            torch.backends.cuda.matmul.allow_fp16_accumulation = True
+    _FP16_MATMUL_CONFIGURED = True
+
+
 class Trellis2DLinear(nn.Module):
     """Zero-materialization 2D Bitshift-Trellis LUT linear layer for Tensor Core inference."""
 
@@ -973,6 +988,7 @@ class Trellis2DLinear(nn.Module):
         device: torch.device,
     ):
         super().__init__()
+        enable_fast_fp16_matmul()
         self.dtype = dtype
         self.dev = device
         self.mode = int(packed["mode"].item())

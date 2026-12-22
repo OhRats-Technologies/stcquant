@@ -1,0 +1,45 @@
+{
+  "model": "NemoChonk-Nano-95B-Water/m1.5d4.0",
+  "model_dir": "/models/NemoChonk-Nano-95B-Water-m1.5d4.0",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "load_s": 5.06,
+  "backend": "cuda_graph",
+  "peak_vram_gib": 19.22,
+  "median_decode_tok_s": 102.9,
+  "trials_decode_tok_s": [
+    103.9,
+    102.9,
+    102.78
+  ],
+  "trials": [
+    {
+      "prompt_tokens": 21,
+      "generated_tokens": 128,
+      "prefill_s": 0.197,
+      "decode_s": 1.232,
+      "decode_tok_s": 103.9,
+      "peak_vram_gib": 19.22,
+      "backend": "cuda_graph"
+    },
+    {
+      "prompt_tokens": 21,
+      "generated_tokens": 128,
+      "prefill_s": 0.2,
+      "decode_s": 1.244,
+      "decode_tok_s": 102.9,
+      "peak_vram_gib": 19.22,
+      "backend": "cuda_graph"
+    },
+    {
+      "prompt_tokens": 21,
+      "generated_tokens": 128,
+      "prefill_s": 0.2,
+      "decode_s": 1.245,
+      "decode_tok_s": 102.78,
+      "peak_vram_gib": 19.22,
+      "backend": "cuda_graph"
+    }
+  ],
+  "prompt": "[INST] Explain why Lagrange multipliers make mixed-precision LLM quantization exact in three concise sentences. [/INST]",
+  "sample_output": "I need respond to user: \" Explain why Lagrange multipliers make mixed-precision LLM quantization exact in three concise sentences.  \" Need interpret. User wants three concise sentences explaining why Lagrange multipliers make mixed-precision LLM quantization exact. Should be careful: likely trick? Should understand context. Lagrange multipliers? Perhaps \"Lagrange\" typo? Could be \"Lagrange multipliers\" in context of LLM quantization? Should formulate concise 3 sentences. Should not overclaim. Should explain mathematical concept: mixed-precision quantization exact when Lagrange multipliers? I'll think.\n\nPerhaps user is testing instruction following, wants exactly three concise sentences"
+}

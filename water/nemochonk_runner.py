@@ -49,6 +49,7 @@ class NemoChonkConfig:
     moe_routed_scale: float
     moe_latent_dim: int
     moe_expert_hidden_dim: int
+    max_position_embeddings: int = 1048576
 
     @classmethod
     def from_params(cls, path: str) -> "NemoChonkConfig":
@@ -74,6 +75,12 @@ class NemoChonkConfig:
             moe_routed_scale=float(m["routed_scale"]),
             moe_latent_dim=int(m["expert_latent_dim"]),
             moe_expert_hidden_dim=int(m["expert_hidden_dim"]),
+            max_position_embeddings=int(
+                p.get("max_position_embeddings")
+                or p.get("max_seq_len")
+                or (p.get("yarn") or {}).get("max_position_embeddings")
+                or 1048576
+            ),
         )
 
 
@@ -150,6 +157,9 @@ class NemoChonkRunner:
         self.model_dir = model_dir
         self.dev = torch.device(device)
         self.cpu_embed = bool(cpu_embed)
+        torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = True
+        if hasattr(torch.backends.cuda.matmul, "allow_fp16_accumulation"):
+            torch.backends.cuda.matmul.allow_fp16_accumulation = True
 
         self.cfg = NemoChonkConfig.from_params(os.path.join(model_dir, "params.json"))
         self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
@@ -601,6 +611,246 @@ class NemoChonkRunner:
         return self._run_decode_body()
 
     @torch.no_grad()
+    def _prefill_chunk(
+        self,
+        chunk_ids: List[int],
+        pos0: int,
+        return_last_logits: bool,
+    ) -> Optional[torch.Tensor]:
+        T = len(chunk_ids)
+        c = self.cfg
+        H = c.dim
+        k = self._nk
+        st = torch.cuda.current_stream(self.dev).cuda_stream
+
+        if self.tok_embeddings_cpu is not None:
+            idx_cpu = torch.tensor(chunk_ids, dtype=torch.long)
+            emb = self.tok_embeddings_cpu[idx_cpu].to(self.dev, non_blocking=True).contiguous()
+        else:
+            idx_gpu = torch.tensor(chunk_ids, dtype=torch.long, device=self.dev)
+            emb = self.tok_embeddings_gpu[idx_gpu].contiguous()  # type: ignore[index]
+
+        res = torch.empty((T, 3, H), device=self.dev, dtype=torch.float32)
+        x = torch.empty((T, H), device=self.dev, dtype=torch.bfloat16)
+        routed_in = torch.empty((T, H), device=self.dev, dtype=torch.bfloat16)
+        xf = torch.empty((T, H), device=self.dev, dtype=torch.bfloat16)
+        gdp_out = torch.empty((T, c.gdp_n_heads * c.gdp_v_dim), device=self.dev, dtype=torch.bfloat16)
+
+        P = T * c.moe_top_k
+        e_ids = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.int32)
+        e_wts = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.float32)
+        xp_w1 = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.float16)
+        h_sorted = torch.empty((P, c.moe_expert_hidden_dim), device=self.dev, dtype=torch.bfloat16)
+        xp_w2 = torch.empty((P, c.moe_expert_hidden_dim), device=self.dev, dtype=torch.float16)
+        p_out = torch.empty((P, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
+        lat_sum = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
+        tok_base = torch.arange(T, device=self.dev, dtype=torch.int32).repeat_interleave(c.moe_top_k)
+        offsets_buf = torch.zeros((c.moe_num_experts + 1,), device=self.dev, dtype=torch.int32)
+
+        dsa_mask: Optional[torch.Tensor] = None
+        if pos0 > 0:
+            total_len = pos0 + T
+            q_pos = torch.arange(pos0, total_len, device=self.dev)[:, None]
+            k_pos = torch.arange(total_len, device=self.dev)[None, :]
+            dsa_mask = k_pos <= q_pos
+
+        nk.launch(k["wide_init_bf16"], ((H + 255) // 256, T, 1), (256, 1, 1), (emb, res, T, H), stream=st)
+
+        pending: Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]] = None
+        for blk in self.blocks:
+            pw, pret, pupd, pext = pending if pending is not None else (None, None, None, None)
+            has_w = 1 if pending is not None else 0
+
+            if blk.has_moe:
+                nk.launch(
+                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    (res, pw, pret, pupd, pext,
+                     blk.shortcut_read, blk.shortcut_pre_norm, routed_in,
+                     blk.attn_read, blk.attn_norm, x,
+                     has_w, 2, T, H),
+                    stream=st,
+                )
+                if blk.gate_down is not None:
+                    gd = blk.gate_down(routed_in)
+                    r_logits = gd[..., :c.moe_num_experts].contiguous()
+                    down_in = gd[..., c.moe_num_experts:].contiguous()
+                else:
+                    r_logits = blk.gate_lin(routed_in)  # type: ignore[misc]
+                    down_in = blk.down_lin(routed_in)  # type: ignore[misc]
+                nk.launch(
+                    k["route_norm_sigmoid_top10"], (T, 1, 1), (512, 1, 1),
+                    (r_logits, blk.router_bias, e_ids, e_wts, T, c.moe_routed_scale),
+                    stream=st,
+                )
+            elif blk.kind == "-":
+                nk.launch(
+                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    (res, pw, pret, pupd, pext,
+                     blk.ffn_read, blk.ffn_norm, x, None, None, None,
+                     has_w, 1, T, H),
+                    stream=st,
+                )
+            else:
+                nk.launch(
+                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    (res, pw, pret, pupd, pext,
+                     blk.attn_read, blk.attn_norm, x, None, None, None,
+                     has_w, 1, T, H),
+                    stream=st,
+                )
+
+            if blk.kind == "M":
+                if blk.qkvg is not None:
+                    qkvg = blk.qkvg(x)
+                    q = qkvg[:, :3072].contiguous()
+                    kk = qkvg[:, 3072:12288].contiguous()
+                    v = qkvg[:, 12288:16896].contiguous()
+                    g = qkvg[:, 16896:].contiguous()
+                else:
+                    q = blk.wq(x)  # type: ignore[misc]
+                    kk = blk.wk(x)  # type: ignore[misc]
+                    v = blk.wv(x)  # type: ignore[misc]
+                    g = blk.wo_gate(x)  # type: ignore[misc]
+                bd = F.linear(x, blk.wb_wd)  # (T, 96)
+                beta_raw = bd[:, :72].contiguous()
+                decay_raw = bd[:, 72:].contiguous()
+
+                si = blk.state_idx
+                nk.launch(
+                    k["causal_conv1d_qkv_silu_prefill_bf16"], (66, 1, 1), (256, 1, 1),
+                    (q, blk.q_conv, self._gdp_conv_q[si],
+                     kk, blk.k_conv, self._gdp_conv_k[si],
+                     v, blk.v_conv, self._gdp_conv_v[si], T),
+                    stream=st,
+                )
+                nk.launch(
+                    k["gdp_step_bf16"], (c.gdp_v_dim // 8, c.gdp_n_heads, 1), (256, 1, 1),
+                    (q, kk, v, beta_raw, decay_raw, blk.a_log, blk.dt_bias, self._gdp_state[si], gdp_out, T, c.gdp_n_heads, c.gdp_v_dim),
+                    stream=st,
+                )
+                nk.launch(
+                    k["mamba2_gate_rmsnorm_bf16"], (T * c.gdp_n_heads, 1, 1), (c.gdp_v_dim, 1, 1),
+                    (gdp_out, g, blk.o_norm, T, c.gdp_n_heads, c.gdp_v_dim),
+                    stream=st,
+                )
+                y_mix = blk.wo(gdp_out)  # type: ignore[misc]
+                pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
+            elif blk.kind == "*":
+                if blk.qkv is not None:
+                    qkv = blk.qkv(x)
+                    q = qkv[:, :4096].contiguous()
+                    kk = qkv[:, 4096:4352].contiguous()
+                    v = qkv[:, 4352:].contiguous()
+                else:
+                    q = blk.wq(x)  # type: ignore[misc]
+                    kk = blk.wk(x)  # type: ignore[misc]
+                    v = blk.wv(x)  # type: ignore[misc]
+                si = blk.state_idx
+                total_len = pos0 + T
+                self._dsa_kv[si, pos0:total_len, :256].copy_(kk)
+                self._dsa_kv[si, pos0:total_len, 256:512].copy_(v)
+                q_4d = q.view(1, T, 16, 256).transpose(1, 2)
+                k_4d = self._dsa_kv[si, :total_len, :256].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
+                v_4d = self._dsa_kv[si, :total_len, 256:512].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
+                if pos0 == 0:
+                    attn_out = F.scaled_dot_product_attention(q_4d, k_4d, v_4d, is_causal=True, scale=0.0625)
+                else:
+                    attn_out = F.scaled_dot_product_attention(q_4d, k_4d, v_4d, attn_mask=dsa_mask, scale=0.0625)
+                y_mix = blk.wo(attn_out.transpose(1, 2).reshape(T, 4096))  # type: ignore[misc]
+                pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
+            else:
+                h_ffn = blk.ffn_w1(x)  # type: ignore[misc]
+                nk.launch(k["relu2_clamp_bf16"], ((h_ffn.numel() + 255) // 256, 1, 1), (256, 1, 1), (h_ffn, h_ffn.numel()), stream=st)
+                y_ffn = blk.ffn_w2(h_ffn)  # type: ignore[misc]
+                pending = (blk.ffn_write, blk.ffn_ret, y_ffn, None)  # type: ignore[assignment]
+
+            if blk.has_moe:
+                pw, pret, pupd, pext = pending  # type: ignore[misc]
+                nk.launch(
+                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    (res, pw, pret, pupd, pext,
+                     blk.ffn_read, blk.ffn_norm, xf, None, None, None,
+                     1, 1, T, H),
+                    stream=st,
+                )
+                sh_h = blk.shared_w1(xf)  # type: ignore[misc]
+                nk.launch(k["relu2_clamp_bf16"], ((sh_h.numel() + 255) // 256, 1, 1), (256, 1, 1), (sh_h, sh_h.numel()), stream=st)
+                y_shared = blk.shared_w2(sh_h)  # type: ignore[misc]
+
+                # Grouped 1.5 bpw Tensor Core MoE: sort token-expert pairs by expert_id
+                m1, m2 = blk.w1_meta, blk.w2_meta  # type: ignore[assignment]
+                e_flat = e_ids.reshape(-1)
+                sorted_e, perm = torch.sort(e_flat)
+                perm_i32 = perm.to(torch.int32)
+                sorted_tok = tok_base[perm]
+                counts = torch.bincount(sorted_e, minlength=c.moe_num_experts)
+                offsets_buf[1:].copy_(torch.cumsum(counts, dim=0, dtype=torch.int32))
+
+                n_blks_k1 = m1[2] // m1[3]  # type: ignore[index]
+                nt_k1 = max(32, min(256, m1[3] // 2))  # type: ignore[index]
+                nk.launch(
+                    self._t2d_fns["rht_pre_gemm_bf16"], (T * n_blks_k1, 1, 1), (nt_k1, 1, 1),
+                    (down_in, None, None, blk.w1_s1, blk.w1_s2, xp_w1, T, m1[2], m1[2], m1[3]),  # type: ignore[index]
+                    smem=m1[3] * 4, stream=st,  # type: ignore[index]
+                )
+                n_m_blks_1 = (((m1[1] + 31) // 32) + 3) // 4  # type: ignore[index]
+                nk.launch(
+                    k["water_moe_r15_grouped_tc_bf16"], (n_m_blks_1, c.moe_num_experts, 1), (128, 1, 1),
+                    (blk.w1_W, self._moe_cb_u32, blk.w1_rs, xp_w1, sorted_tok, None, offsets_buf, h_sorted,
+                     m1[1], m1[2], c.moe_num_experts),  # type: ignore[index]
+                    stream=st,
+                )
+                nk.launch(
+                    k["expert_relu2_rht_bf16"], (P, 1, 1), (256, 1, 1),
+                    (h_sorted, blk.w2_s1, blk.w2_s2, xp_w2, P, m2[2], m2[3]),  # type: ignore[index]
+                    smem=m2[3] * 4, stream=st,  # type: ignore[index]
+                )
+                n_m_blks_2 = (((m2[1] + 31) // 32) + 3) // 4  # type: ignore[index]
+                nk.launch(
+                    k["water_moe_r15_grouped_tc_bf16"], (n_m_blks_2, c.moe_num_experts, 1), (128, 1, 1),
+                    (blk.w2_W, self._moe_cb_u32, blk.w2_rs, xp_w2, None, perm_i32, offsets_buf, p_out,
+                     m2[1], m2[2], c.moe_num_experts),  # type: ignore[index]
+                    stream=st,
+                )
+                nk.launch(
+                    k["combine_latent_rmsnorm_bf16"], (T, 1, 1), (256, 1, 1),
+                    (p_out, e_wts, blk.latent_norm, lat_sum, T, c.moe_top_k, c.moe_latent_dim),
+                    stream=st,
+                )
+                y_routed = blk.up_proj(lat_sum)  # type: ignore[misc]
+                pending = (blk.ffn_write, blk.ffn_ret, y_shared, y_routed)  # type: ignore[assignment]
+
+        if not return_last_logits:
+            return None
+        pw, pret, pupd, pext = pending  # type: ignore[misc]
+        nk.launch(
+            k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+            (res, pw, pret, pupd, pext,
+             self.readout_logit, self.final_norm, x, None, None, None,
+             1, 1, T, H),
+            stream=st,
+        )
+        return F.linear(x[-1:], self.output_weight)  # (1, vocab_size) BF16
+
+    @torch.no_grad()
+    def prefill(self, ids: List[int], pos0: int = 0, chunk_size: int = 1024) -> torch.Tensor:
+        if len(ids) == 0:
+            raise ValueError("prefill requires at least 1 token")
+        if len(ids) == 1:
+            return self.decode_step(ids[0], pos0)
+        logits: Optional[torch.Tensor] = None
+        n = len(ids)
+        off = 0
+        while off < n:
+            end = min(n, off + chunk_size)
+            is_last = (end == n)
+            logits = self._prefill_chunk(ids[off:end], pos0 + off, return_last_logits=is_last)
+            off = end
+        self._pos_buf.fill_(pos0 + n - 1)
+        assert logits is not None
+        return logits
+
+    @torch.no_grad()
     def generate(
         self,
         prompt: str,
@@ -610,9 +860,10 @@ class NemoChonkRunner:
         ids = self.tokenizer.encode(prompt, add_bos=True)
         self.reset_state()
         t_pre0 = time.perf_counter()
-        logits = None
-        for pos, tid in enumerate(ids):
-            logits = self.decode_step(tid, pos)
+        if len(ids) > 1:
+            logits = self.prefill(ids)
+        else:
+            logits = self.decode_step(ids[0], 0)
         torch.cuda.synchronize(self.dev)
         t_pre = time.perf_counter() - t_pre0
 

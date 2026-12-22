@@ -48,6 +48,28 @@ static __device__ __forceinline__ float expert_relu2_fast(float x) {
     float a = bf16_f(f_bf16(16.0f * t));
     return a * a;
 }
+static __device__ __forceinline__ void mma_m16n8k16_f16_f16(
+    uint32_t &d0, uint32_t &d1,
+    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+    uint32_t b0, uint32_t b1,
+    uint32_t c0, uint32_t c1
+) {
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 "
+        "{%0, %1}, {%2, %3, %4, %5}, {%6, %7}, {%8, %9};\n"
+        : "=r"(d0), "=r"(d1)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "r"(c0), "r"(c1)
+    );
+}
+static __device__ __forceinline__ void cp_async_cg_16(void* smem_ptr, const void* gmem_ptr) {
+    uint32_t smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(smem_addr), "l"(gmem_ptr));
+}
+static __device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n"); }
+static __device__ __forceinline__ void cp_async_wait_1() { asm volatile("cp.async.wait_group 1;\n"); }
+static __device__ __forceinline__ void cp_async_wait_0() { asm volatile("cp.async.wait_group 0;\n"); }
 static __device__ __forceinline__ uint32_t funnel_extract(uint32_t lo, uint32_t hi, int bo, uint32_t mask) {
     return __funnelshift_r(lo, hi, bo) & mask;
 }
@@ -510,6 +532,231 @@ extern "C" __global__ void combine_latent_rmsnorm_bf16(
     }
 }
 
+// Fused multi-token causal conv1d (k=4) + SiLU for Q(3072), K(9216), V(4608). Grid: (66,1,1), Block: (256,1,1).
+extern "C" __global__ void causal_conv1d_qkv_silu_prefill_bf16(
+    B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp,
+    B* __restrict__ k, const B* __restrict__ kw, B* __restrict__ kp,
+    B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp,
+    int T
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    B* x; const B* w; B* p; int dim, c;
+    if (idx < 3072) { x = q; w = qw; p = qp; dim = 3072; c = idx; }
+    else if (idx < 12288) { x = k; w = kw; p = kp; dim = 9216; c = idx - 3072; }
+    else if (idx < 16896) { x = v; w = vw; p = vp; dim = 4608; c = idx - 12288; }
+    else return;
+    float w0 = bf16_f(w[4 * c]), w1 = bf16_f(w[4 * c + 1]), w2 = bf16_f(w[4 * c + 2]), w3 = bf16_f(w[4 * c + 3]);
+    float u = bf16_f(p[c]), vv = bf16_f(p[c + dim]), z0 = bf16_f(p[c + 2 * dim]);
+    for (int t = 0; t < T; ++t) {
+        size_t off = (size_t)t * dim + c;
+        float cur = bf16_f(x[off]);
+        float s = w0 * u + w1 * vv + w2 * z0 + w3 * cur;
+        x[off] = f_bf16(s * sigm(s));
+        u = vv; vv = z0; z0 = cur;
+    }
+    p[c] = f_bf16(u); p[c + dim] = f_bf16(vv); p[c + 2 * dim] = f_bf16(z0);
+}
+
+// Grouped 1.5 bpw Tensor Core (mma.sync.m16n8k16 f16->f16->f32) MoE GEMM for batched prefill.
+// Grid: (n_m_blks, E, 1), Block: (128, 1, 1). Reads W_packed[e] once per 32-token tile.
+extern "C" __global__ void water_moe_r15_grouped_tc_bf16(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb_u32,
+    const float* __restrict__ row_scale,
+    const half* __restrict__ X_h,
+    const int* __restrict__ sorted_tok_ids,
+    const int* __restrict__ sorted_out_ids,
+    const int* __restrict__ expert_offsets,
+    B* __restrict__ Y_out,
+    int N, int K, int E
+) {
+    int e = blockIdx.y;
+    if (e >= E) return;
+    int start = expert_offsets[e];
+    int end = expert_offsets[e + 1];
+    int count = end - start;
+    if (count <= 0) return;
+
+    __shared__ uint32_t s_cb[64];
+    __shared__ half s_X[2][32][136];
+    int tid = threadIdx.x;
+    if (tid < 64) s_cb[tid] = cb_u32[tid];
+    __syncthreads();
+
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int tid_g = lane & 3;
+    int n_m32 = (N + 31) >> 5;
+    int m32 = (blockIdx.x << 2) + wid;
+    bool valid_warp = (m32 < n_m32);
+    int n_k128 = K >> 7;
+    size_t expert_stride = (size_t)n_m32 * (size_t)n_k128 * 192u;
+    const uint32_t* w_base = valid_warp
+        ? (W_packed + (size_t)e * expert_stride + (size_t)m32 * (size_t)n_k128 * 192u + lane)
+        : nullptr;
+    const float* rs = row_scale + (size_t)e * N;
+    int m0 = m32 << 5;
+    int r0 = m0 + group_id, r1 = r0 + 8;
+    int r2 = m0 + 16 + group_id, r3 = r2 + 8;
+    float s0 = (valid_warp && r0 < N) ? rs[r0] : 0.0f;
+    float s1 = (valid_warp && r1 < N) ? rs[r1] : 0.0f;
+    float s2 = (valid_warp && r2 < N) ? rs[r2] : 0.0f;
+    float s3 = (valid_warp && r3 < N) ? rs[r3] : 0.0f;
+
+    for (int t_off = 0; t_off < count; t_off += 32) {
+        int n_act = count - t_off;
+        if (n_act > 32) n_act = 32;
+
+        // Preload kt = 0 into s_X[0]
+        #pragma unroll
+        for (int idx = tid; idx < 512; idx += 128) {
+            int tok = idx >> 4;
+            int vec = idx & 15;
+            if (tok < n_act) {
+                int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                cp_async_cg_16(&s_X[0][tok][vec << 3], X_h + (size_t)src * K + (vec << 3));
+            } else {
+                *reinterpret_cast<uint4*>(&s_X[0][tok][vec << 3]) = make_uint4(0u, 0u, 0u, 0u);
+            }
+        }
+        cp_async_commit();
+
+        float f0[4] = {0.f, 0.f, 0.f, 0.f}, f1[4] = {0.f, 0.f, 0.f, 0.f};
+        float g0[4] = {0.f, 0.f, 0.f, 0.f}, g1[4] = {0.f, 0.f, 0.f, 0.f};
+        float h0[4] = {0.f, 0.f, 0.f, 0.f}, h1[4] = {0.f, 0.f, 0.f, 0.f};
+        float p0[4] = {0.f, 0.f, 0.f, 0.f}, p1[4] = {0.f, 0.f, 0.f, 0.f};
+
+        int buf = 0;
+        for (int kt = 0; kt < n_k128; ++kt) {
+            int next_buf = buf ^ 1;
+            if (kt + 1 < n_k128) {
+                int col_base = (kt + 1) << 7;
+                #pragma unroll
+                for (int idx = tid; idx < 512; idx += 128) {
+                    int tok = idx >> 4;
+                    int vec = idx & 15;
+                    if (tok < n_act) {
+                        int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                        cp_async_cg_16(&s_X[next_buf][tok][vec << 3], X_h + (size_t)src * K + col_base + (vec << 3));
+                    } else {
+                        *reinterpret_cast<uint4*>(&s_X[next_buf][tok][vec << 3]) = make_uint4(0u, 0u, 0u, 0u);
+                    }
+                }
+                cp_async_commit();
+                cp_async_wait_1();
+            } else {
+                cp_async_wait_0();
+            }
+            __syncthreads();
+
+            if (valid_warp) {
+                const uint32_t* wp = w_base + (size_t)kt * 192u;
+                uint32_t m0w0 = __ldg(wp + 0),  m0w1 = __ldg(wp + 32),  m0w2 = __ldg(wp + 64);
+                uint32_t m1w0 = __ldg(wp + 96), m1w1 = __ldg(wp + 128), m1w2 = __ldg(wp + 160);
+                uint32_t c0_0 = 0u, c0_1 = 0u, c1_0 = 0u, c1_1 = 0u;
+                uint32_t d0_0 = 0u, d0_1 = 0u, d1_0 = 0u, d1_1 = 0u;
+                uint32_t u0_0 = 0u, u0_1 = 0u, u1_0 = 0u, u1_1 = 0u;
+                uint32_t v0_0 = 0u, v0_1 = 0u, v1_0 = 0u, v1_1 = 0u;
+                uint32_t prev0 = 0u, prev1 = 0u;
+
+                #define TC_SUB_R15(CH0, CH1, S) { \
+                    int off = ((S) << 4) + (tid_g << 1); \
+                    uint32_t ch0 = (CH0); \
+                    uint32_t x0 = ch0 & 7u, x1 = (ch0 >> 3) & 7u, x2 = (ch0 >> 6) & 7u, x3 = (ch0 >> 9) & 7u; \
+                    uint32_t a0 = s_cb[((prev0 & 7u) << 3) | x0]; \
+                    uint32_t a1 = s_cb[(x0 << 3) | x1]; \
+                    uint32_t a2 = s_cb[(x1 << 3) | x2]; \
+                    uint32_t a3 = s_cb[(x2 << 3) | x3]; \
+                    prev0 = x3; \
+                    uint32_t ch1 = (CH1); \
+                    uint32_t y0 = ch1 & 7u, y1 = (ch1 >> 3) & 7u, y2 = (ch1 >> 6) & 7u, y3 = (ch1 >> 9) & 7u; \
+                    uint32_t e0 = s_cb[((prev1 & 7u) << 3) | y0]; \
+                    uint32_t e1 = s_cb[(y0 << 3) | y1]; \
+                    uint32_t e2 = s_cb[(y1 << 3) | y2]; \
+                    uint32_t e3 = s_cb[(y2 << 3) | y3]; \
+                    prev1 = y3; \
+                    uint32_t b0 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off]); \
+                    uint32_t b1 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off + 8]); \
+                    mma_m16n8k16_f16_f16(c0_0, c0_1, a0, a1, a2, a3, b0, b1, c0_0, c0_1); \
+                    mma_m16n8k16_f16_f16(c1_0, c1_1, e0, e1, e2, e3, b0, b1, c1_0, c1_1); \
+                    if (n_act > 8) { \
+                        uint32_t b2 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off]); \
+                        uint32_t b3 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off + 8]); \
+                        mma_m16n8k16_f16_f16(d0_0, d0_1, a0, a1, a2, a3, b2, b3, d0_0, d0_1); \
+                        mma_m16n8k16_f16_f16(d1_0, d1_1, e0, e1, e2, e3, b2, b3, d1_0, d1_1); \
+                    } \
+                    if (n_act > 16) { \
+                        uint32_t b4 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 16][off]); \
+                        uint32_t b5 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 16][off + 8]); \
+                        mma_m16n8k16_f16_f16(u0_0, u0_1, a0, a1, a2, a3, b4, b5, u0_0, u0_1); \
+                        mma_m16n8k16_f16_f16(u1_0, u1_1, e0, e1, e2, e3, b4, b5, u1_0, u1_1); \
+                    } \
+                    if (n_act > 24) { \
+                        uint32_t b6 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 24][off]); \
+                        uint32_t b7 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 24][off + 8]); \
+                        mma_m16n8k16_f16_f16(v0_0, v0_1, a0, a1, a2, a3, b6, b7, v0_0, v0_1); \
+                        mma_m16n8k16_f16_f16(v1_0, v1_1, e0, e1, e2, e3, b6, b7, v1_0, v1_1); \
+                    } \
+                }
+                TC_SUB_R15(m0w0 & 4095u, m1w0 & 4095u, 0)
+                TC_SUB_R15(funnel_extract(m0w0, m0w1, 12, 4095u), funnel_extract(m1w0, m1w1, 12, 4095u), 1)
+                TC_SUB_R15(funnel_extract(m0w0, m0w1, 24, 4095u), funnel_extract(m1w0, m1w1, 24, 4095u), 2)
+                TC_SUB_R15(funnel_extract(m0w1, m0w2, 4, 4095u),  funnel_extract(m1w1, m1w2, 4, 4095u),  3)
+                TC_SUB_R15(funnel_extract(m0w1, m0w2, 16, 4095u), funnel_extract(m1w1, m1w2, 16, 4095u), 4)
+                TC_SUB_R15(funnel_extract(m0w1, m0w2, 28, 4095u), funnel_extract(m1w1, m1w2, 28, 4095u), 5)
+                TC_SUB_R15(funnel_extract(m0w2, 0u, 8, 4095u),    funnel_extract(m1w2, 0u, 8, 4095u),    6)
+                TC_SUB_R15(funnel_extract(m0w2, 0u, 20, 4095u),   funnel_extract(m1w2, 0u, 20, 4095u),   7)
+                #undef TC_SUB_R15
+
+                #define FLUSH_H2(C0, C1, D0, D1, A0, A1) { \
+                    float2 _a = __half22float2(*reinterpret_cast<const __half2*>(&(C0))); \
+                    float2 _b = __half22float2(*reinterpret_cast<const __half2*>(&(C1))); \
+                    float2 _c = __half22float2(*reinterpret_cast<const __half2*>(&(D0))); \
+                    float2 _d = __half22float2(*reinterpret_cast<const __half2*>(&(D1))); \
+                    (A0)[0] += _a.x; (A0)[1] += _a.y; (A0)[2] += _b.x; (A0)[3] += _b.y; \
+                    (A1)[0] += _c.x; (A1)[1] += _c.y; (A1)[2] += _d.x; (A1)[3] += _d.y; \
+                }
+                FLUSH_H2(c0_0, c0_1, c1_0, c1_1, f0, f1);
+                if (n_act > 8)  FLUSH_H2(d0_0, d0_1, d1_0, d1_1, g0, g1);
+                if (n_act > 16) FLUSH_H2(u0_0, u0_1, u1_0, u1_1, h0, h1);
+                if (n_act > 24) FLUSH_H2(v0_0, v0_1, v1_0, v1_1, p0, p1);
+                #undef FLUSH_H2
+            }
+            __syncthreads();
+            buf = next_buf;
+        }
+
+        if (valid_warp) {
+            int t0 = tid_g << 1;
+            #define STORE_PAIR(TB, A0, A1) { \
+                if ((TB) < n_act) { \
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB)] : (start + t_off + (TB)); \
+                    size_t base = (size_t)out_r * N; \
+                    if (r0 < N) Y_out[base + r0] = f_bf16((A0)[0] * s0); \
+                    if (r1 < N) Y_out[base + r1] = f_bf16((A0)[2] * s1); \
+                    if (r2 < N) Y_out[base + r2] = f_bf16((A1)[0] * s2); \
+                    if (r3 < N) Y_out[base + r3] = f_bf16((A1)[2] * s3); \
+                } \
+                if ((TB) + 1 < n_act) { \
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB) + 1] : (start + t_off + (TB) + 1); \
+                    size_t base = (size_t)out_r * N; \
+                    if (r0 < N) Y_out[base + r0] = f_bf16((A0)[1] * s0); \
+                    if (r1 < N) Y_out[base + r1] = f_bf16((A0)[3] * s1); \
+                    if (r2 < N) Y_out[base + r2] = f_bf16((A1)[1] * s2); \
+                    if (r3 < N) Y_out[base + r3] = f_bf16((A1)[3] * s3); \
+                } \
+            }
+            STORE_PAIR(t0,      f0, f1);
+            STORE_PAIR(t0 + 8,  g0, g1);
+            STORE_PAIR(t0 + 16, h0, h1);
+            STORE_PAIR(t0 + 24, p0, p1);
+            #undef STORE_PAIR
+        }
+        __syncthreads();
+    }
+}
+
 // Fused single-token causal conv1d (k=4) + SiLU for Q(3072), K(9216), V(4608). Grid: (66,1,1), Block: (256,1,1).
 extern "C" __global__ void causal_conv1d_qkv_silu_t1_bf16(
     B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp,
@@ -646,6 +893,7 @@ _KERNEL_NAMES = (
     "water_moe_r15_splitk_f32",
     "combine_latent_rmsnorm_f32_bf16",
     "route_norm_sigmoid_top10", "combine_latent_rmsnorm_bf16",
+    "causal_conv1d_qkv_silu_prefill_bf16", "water_moe_r15_grouped_tc_bf16",
     "causal_conv1d_qkv_silu_t1_bf16", "gdp_step_bf16",
     "mamba2_gate_rmsnorm_bf16", "dsa_store_kv_bf16", "dsa_decode_full_bf16",
 )
