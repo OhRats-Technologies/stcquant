@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Water Launch Video | OhRats Technologies</title>
+  <meta name="description" content="Dynamic 60 FPS launch film explaining Water: single-multiplier Everett allocation, 147 Lean 4 theorems, 2D Bitshift-Trellis LUT Tensor Core kernels, and 105.6 tok/s 95B inference on one RTX 3090.">
+  <link rel="icon" type="image/svg+xml" href="./ohrats_logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./water-launch.css">
+</head>
+<body>
+  <div class="wl-shell">
+    <header class="wl-topbar">
+      <a class="wl-brand" href="/">
+        <img src="./ohrats_logo.svg" alt="OhRats">
+        <span>Water / Launch Film (2:30)</span>
+      </a>
+      <nav class="wl-topbar-links">
+        <a href="https://github.com/OhRats-Technologies/water" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://huggingface.co/OhRats" target="_blank" rel="noopener">Hugging Face</a>
+        <a href="https://water.ohrats.party" target="_blank" rel="noopener">water.ohrats.party</a>
+      </nav>
+    </header>
+
+    <div class="wl-stage-wrap is-paused" id="wl-stage-wrap">
+      <canvas id="wl-canvas" width="1920" height="1080"></canvas>
+      <div class="wl-center-play" aria-hidden="true">
+        <div class="wl-center-play-btn">&#9654;</div>
+      </div>
+    </div>
+
+    <div class="wl-controls">
+      <div class="wl-scrub-wrap" id="wl-scrub-wrap" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="150" aria-valuenow="0">
+        <div class="wl-scrub-track" id="wl-scrub-track">
+          <div class="wl-scrub-fill" id="wl-scrub-fill"></div>
+          <div class="wl-scrub-head" id="wl-scrub-head"></div>
+        </div>
+        <div class="wl-tooltip" id="wl-tooltip">0:00</div>
+      </div>
+
+      <div class="wl-row">
+        <div class="wl-btn-group">
+          <button class="wl-btn primary" id="wl-play-btn" type="button">Play</button>
+          <button class="wl-btn" id="wl-restart-btn" type="button">Restart</button>
+          <button class="wl-btn" id="wl-audio-btn" type="button">Sound: Off</button>
+          <button class="wl-btn" id="wl-speed-btn" type="button">1.0x</button>
+          <button class="wl-btn" id="wl-fs-btn" type="button">Fullscreen</button>
+          <span class="wl-time" id="wl-time">0:00 / 2:30</span>
+        </div>
+        <div class="wl-chapters" id="wl-chapters"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./water-launch-data.js"></script>
+  <script src="./water-launch-scenes.js"></script>
+  <script src="./water-launch-scenes-results.js"></script>
+  <script src="./water-launch.js"></script>
+</body>
+</html>
