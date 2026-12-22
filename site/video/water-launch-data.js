@@ -1,6 +1,4 @@
-/* Verified data, palette, and 150-second timeline for the Water launch animation.
- * All benchmark values come directly from benchmarks/results/*.json and paper/main.tex.
- */
+/* Verified data, palette, and 150-second timeline for the Water launch animation. */
 (function () {
   'use strict';
 
@@ -32,27 +30,27 @@
   const FONTS = {
     sans: '"Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif',
     mono: '"Space Mono", "JetBrains Mono", ui-monospace, Menlo, monospace',
+    math: '"STIX Two Text", "Noto Serif", "DejaVu Serif", "Liberation Serif", Georgia, serif',
   };
 
   // Exact 150.0s timeline (4500 frames @ 30fps)
   const CHAPTERS = [
     { id: 'act1-title', act: 1, title: 'Water', label: 'Intro', start: 0, end: 8 },
-    { id: 'act1-sphere', act: 1, title: 'Cube Grids Waste Everything', label: 'Sphere vs Cube', start: 8, end: 20 },
-    { id: 'act1-spread', act: 1, title: '962x Sensitivity Spread', label: 'Sensitivity', start: 20, end: 32 },
-    { id: 'act2-everett', act: 2, title: 'One Lagrange Multiplier', label: 'Everett', start: 32, end: 46 },
-    { id: 'act2-proofs', act: 2, title: '147 Lean 4 Theorems', label: 'Proofs', start: 46, end: 58 },
-    { id: 'act2-gap', act: 2, title: 'The Exact MoE Rate Gap', label: 'MoE Gap', start: 58, end: 70 },
-    { id: 'act3-rans', act: 3, title: 'The rANS Serial Wall', label: 'rANS Wall', start: 70, end: 82 },
-    { id: 'act3-hadamard', act: 3, title: 'Hadamard Rotation', label: 'Hadamard', start: 82, end: 94 },
-    { id: 'act3-trellis', act: 3, title: '2D Trellis LUT in Core', label: 'Trellis LUT', start: 94, end: 106 },
-    { id: 'act4-kl', act: 4, title: '21% to 43% Lower KL', label: 'KL Gains', start: 106, end: 118 },
-    { id: 'act4-speed', act: 4, title: 'RTX 3090 Throughput', label: 'Decode tok/s', start: 118, end: 132 },
-    { id: 'act4-hero95b', act: 4, title: '95B on One 24 GB GPU', label: '95B Hero', start: 132, end: 140 },
-    { id: 'act5-outro', act: 5, title: 'Get Water', label: 'Links', start: 140, end: 150 },
+    { id: 'act1-sphere', act: 1, title: 'Cube Grids', label: 'Sphere', start: 8, end: 20 },
+    { id: 'act1-spread', act: 1, title: '962x Spread', label: 'Spread', start: 20, end: 32 },
+    { id: 'act2-everett', act: 2, title: 'One Multiplier', label: 'Everett', start: 32, end: 46 },
+    { id: 'act2-proofs', act: 2, title: '147 Theorems', label: 'Proofs', start: 46, end: 58 },
+    { id: 'act2-gap', act: 2, title: 'MoE Rate Gap', label: 'MoE Gap', start: 58, end: 70 },
+    { id: 'act3-rans', act: 3, title: 'rANS Stall', label: 'rANS', start: 70, end: 82 },
+    { id: 'act3-hadamard', act: 3, title: 'Hadamard', label: 'Hadamard', start: 82, end: 94 },
+    { id: 'act3-trellis', act: 3, title: '2D Trellis', label: 'Trellis', start: 94, end: 106 },
+    { id: 'act4-kl', act: 4, title: 'Lower KL', label: 'KL Gains', start: 106, end: 118 },
+    { id: 'act4-speed', act: 4, title: 'RTX 3090', label: 'Speed', start: 118, end: 132 },
+    { id: 'act4-hero95b', act: 4, title: '95B on 24 GB', label: '95B', start: 132, end: 140 },
+    { id: 'act5-outro', act: 5, title: 'Water', label: 'Links', start: 140, end: 150 },
   ];
 
   // Real Qwen4-35B 40-layer Fisher sensitivity profile (trunk vs routed, w_per_weight)
-  // Source: benchmarks/results/qwen4_fisher_sensitivity.json
   const QWEN4_SENSITIVITY = [
     [0, 0.0005915, 0.0000667], [1, 0.0004417, 0.0000600], [2, 0.0004077, 0.0000549],
     [3, 0.0003837, 0.0000517], [4, 0.0003003, 0.0000496], [5, 0.0003198, 0.0000457],
@@ -70,37 +68,34 @@
     [39, 0.0000410, 0.0000006],
   ];
 
-  // Operating ladder (paper/main.tex Table 1)
+  // Compact operating ladder for display (paper Table 1)
   const LADDER = [
-    { rate: '1.0', codec: '2D trellis', sk: '4 x 4', lut: '64 B', mse: '0.2850' },
-    { rate: '1.5', codec: '2D trellis', sk: '8 x 8', lut: '256 B', mse: '0.1620' },
-    { rate: '2.0', codec: '2D trellis', sk: '16 x 16', lut: '1 KB', mse: '0.0855' },
-    { rate: '2.5', codec: '2D trellis', sk: '32 x 32', lut: '4 KB', mse: '0.0439' },
-    { rate: '3.0', codec: '2D trellis', sk: '16 x 64', lut: '4 KB', mse: '0.0242' },
-    { rate: '3.5', codec: '2D trellis', sk: '8 x 128', lut: '4 KB', mse: '0.0138' },
-    { rate: '4.0', codec: '2D trellis', sk: '4 x 256', lut: '4 KB', mse: '0.0076' },
-    { rate: '5-8', codec: 'Scalar RHT', sk: 'zero-LUT', lut: '0 B', mse: '0.0037-0.0001' },
-    { rate: '16.0', codec: 'BF16 exact', sk: 'passthrough', lut: '0 B', mse: '0.0000' },
+    { rate: '1.0', codec: '2D trellis', sk: '4 × 4', lut: '64 B' },
+    { rate: '2.0', codec: '2D trellis', sk: '16 × 16', lut: '1 KB' },
+    { rate: '3.0', codec: '2D trellis', sk: '16 × 64', lut: '4 KB' },
+    { rate: '4.0', codec: '2D trellis', sk: '4 × 256', lut: '4 KB' },
+    { rate: '5-8', codec: 'Scalar RHT', sk: 'direct', lut: '0 B' },
+    { rate: '16', codec: 'BF16', sk: 'exact', lut: '0 B' },
   ];
 
-  // Verified held-out KL reductions vs matched Uniform (benchmarks/results/*_calibration.json)
+  // Verified held-out KL reductions vs matched Uniform
   const KL_GAINS = [
-    { model: 'd1-Omni-2B', r3: 20.5, r4: 43.1, kl3u: '0.2266', kl3w: '0.1801', kl4u: '0.1117', kl4w: '0.0635' },
-    { model: 'LFM3-Omni-2B', r3: 38.7, r4: 30.6, kl3u: '0.5833', kl3w: '0.3574', kl4u: '0.1682', kl4w: '0.1167' },
-    { model: 'MiniCPM5-2B', r3: 38.4, r4: 24.8, kl3u: '0.6198', kl3w: '0.3820', kl4u: '0.1552', kl4w: '0.1167' },
-    { model: 'Qwen3-4B', r3: 25.2, r4: 23.7, kl3u: '0.4778', kl3w: '0.3574', kl4u: '0.1653', kl4w: '0.1261' },
-    { model: 'Qwen3.5-9B', r3: 32.3, r4: 24.2, kl3u: '0.2262', kl3w: '0.1530', kl4u: '0.0712', kl4w: '0.0540' },
+    { model: 'd1-Omni', r3: 20.5, r4: 43.1 },
+    { model: 'LFM3-Omni', r3: 38.7, r4: 30.6 },
+    { model: 'MiniCPM5', r3: 38.4, r4: 24.8 },
+    { model: 'Qwen3-4B', r3: 25.2, r4: 23.7 },
+    { model: 'Qwen3.5-9B', r3: 32.3, r4: 24.2 },
   ];
 
-  // Verified single-GPU RTX 3090 (24 GB) decode throughput (paper/main.tex Table 3)
+  // Verified single-GPU RTX 3090 (24 GB) decode throughput
   const SPEED_ROWS = [
-    { model: 'd1-Omni-2B', bf16: 205.7, water: 334.2, waterLabel: '4.0b', extra: 375.1, extraLabel: '2.0b', note: '1.62x' },
-    { model: 'LFM3-Omni-2B', bf16: 206.4, water: 332.8, waterLabel: '4.0b', extra: 376.7, extraLabel: '2.0b', note: '1.61x' },
-    { model: 'MiniCPM5-2B', bf16: 119.1, water: 118.4, waterLabel: '4.0b', extra: 127.0, extraLabel: '2.0b', note: '2.0b: 127' },
-    { model: 'Qwen3-4B', bf16: 72.2, water: 117.2, waterLabel: '4.0b', extra: 121.5, extraLabel: '3.0b', note: '1.62x' },
-    { model: 'Qwen3.5-9B', bf16: 40.7, water: 100.1, waterLabel: '4.0b', extra: 112.8, extraLabel: '2.0b', note: '2.46x' },
-    { model: 'Muse-30B (3.9b)', bf16: 0, water: 47.6, waterLabel: 'fused', extra: 100.2, extraLabel: 'DFlash-2', oom: '56 GB OOM', note: 'tau=3.17' },
-    { model: 'NemoChonk-95B', bf16: 0, water: 105.6, waterLabel: 'm1.5d4.0', extra: 0, extraLabel: '', oom: '59 GB OOM', note: '19.3 GiB' },
+    { model: 'd1-Omni-2B', bf16: 205.7, water: 334.2, waterLabel: '4.0b', extra: 375.1, note: '1.6×' },
+    { model: 'LFM3-Omni-2B', bf16: 206.4, water: 332.8, waterLabel: '4.0b', extra: 376.7, note: '1.6×' },
+    { model: 'MiniCPM5-2B', bf16: 119.1, water: 118.4, waterLabel: '4.0b', extra: 127.0, note: '4.0b' },
+    { model: 'Qwen3-4B', bf16: 72.2, water: 117.2, waterLabel: '4.0b', extra: 121.5, note: '1.6×' },
+    { model: 'Qwen3.5-9B', bf16: 40.7, water: 100.1, waterLabel: '4.0b', extra: 112.8, note: '2.5×' },
+    { model: 'Muse-30B', bf16: 0, water: 47.6, waterLabel: '3.9b', extra: 100.2, oom: 'OOM', note: 'τ = 3.17' },
+    { model: 'NemoChonk-95B', bf16: 0, water: 105.6, waterLabel: 'm1.5d4.0', extra: 0, oom: 'OOM', note: '19.3 GiB' },
   ];
 
   // Hadamard 8x8 outlier matrix (inspired by STCQuant visual, exact norm preservation)
