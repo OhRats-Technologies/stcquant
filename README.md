@@ -22,7 +22,7 @@ Water compresses any LLM to an exact GPU memory budget using one Lagrange multip
 | [OhRats/Qwen3.5-9B-Water](https://huggingface.co/OhRats/Qwen3.5-9B-Water) | `3.0b` to `8.0b` | **100 tok/s** (`4.0b`) |
 | [OhRats/Muse-Glimmer-1.5-30B-Water](https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water) | `3.0b` to `6.0b` | **100 tok/s** (`3.9b`, DFlash-2) |
 | [OhRats/Qwen4-35B-A3B-Water](https://huggingface.co/OhRats/Qwen4-35B-A3B-Water) | `m1.5d4.0` to `m4.0d4.0` | **49 tok/s** (`m3.0d4.0`) |
-| `NemoChonk-Nano-95B` (512-expert MoE) | `m1.5d4.0` (19.3 GiB VRAM) | **106 tok/s** |
+| [OhRats/NemoChonk-Nano-95B-Water](https://huggingface.co/OhRats/NemoChonk-Nano-95B-Water) | `m1.5d4.0` to `m4.0d4.0` | **106 tok/s** (`m1.5d4.0`) |
 
 ## Quick Start
 
