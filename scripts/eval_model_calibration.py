@@ -324,9 +324,11 @@ def main() -> None:
         )
         pf = estimate_quant_preflight(cfg, src_gib, hw)
 
+        pred_tok_s_val = float(pf.est_tok_s) if pf.est_tok_s is not None else None
+        pred_tok_s_str = f"{pred_tok_s_val:.1f}" if pred_tok_s_val is not None else "n/a"
         print(
             f"\n[eval] Loading {name} (disk={actual_disk_gib:.3f} GiB, pred_kl={pred_kl:.4f} "
-            f"[{n_matched_sens}/{len(q_entries)} sens], pred_tok_s={pf.est_tok_s:.1f})...",
+            f"[{n_matched_sens}/{len(q_entries)} sens], pred_tok_s={pred_tok_s_str})...",
             flush=True,
         )
         runner = make_runner(pdir)
@@ -373,7 +375,7 @@ def main() -> None:
             "top1_pct": round(top1_pct, 2),
             "top5_pct": round(top5_pct, 2),
             "pinsker_top1_lb_pct": round(pinsker_lb, 2),
-            "pred_tok_s": round(pf.est_tok_s, 1),
+            "pred_tok_s": round(pred_tok_s_val, 1) if pred_tok_s_val is not None else None,
             "meas_tok_s": round(tok_s, 1),
             "speedup_vs_bf16": round(tok_s / bf16_tok_s, 2) if bf16_tok_s > 0 else 0.0,
             "ms_per_tok": round(ms_tok, 3),
@@ -384,7 +386,7 @@ def main() -> None:
         print(
             f"[eval] {name}: KL meas={kl_meas:.4f} vs pred={pred_kl:.4f} (ratio={row['kl_ratio_meas_over_pred']:.2f}x) | "
             f"Top1={top1_pct:.1f}% (Pinsker>={pinsker_lb:.1f}%) | PPL={ppl_meas:.3f} | "
-            f"Decode={tok_s:.1f} tok/s vs pred={pf.est_tok_s:.1f} ({row['speedup_vs_bf16']:.2f}x BF16) | NaN={has_nan}",
+            f"Decode={tok_s:.1f} tok/s vs pred={pred_tok_s_str} ({row['speedup_vs_bf16']:.2f}x BF16) | NaN={has_nan}",
             flush=True,
         )
 

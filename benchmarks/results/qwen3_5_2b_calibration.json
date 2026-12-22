@@ -1,0 +1,112 @@
+{
+  "model": "Qwen3.5-2B",
+  "bf16_dir": "/home/fer/models/Qwen3.5-2B",
+  "runner": "generic",
+  "decode_mode": "qwen35_fused_flash_decode_graph",
+  "source_gib": 4.2358,
+  "n_eval_tokens": 4088,
+  "bf16": {
+    "ppl": 12.5688,
+    "tok_s": 183.21,
+    "ms_per_tok": 5.458
+  },
+  "packs": [
+    {
+      "name": "Qwen3.5-2B-Water-4.0b",
+      "avg_dense_bpw": 3.998,
+      "disk_gib": 2.237,
+      "rate_counts": {
+        "3.0": 5,
+        "3.5": 29,
+        "4.0": 105,
+        "5.0": 5,
+        "6.0": 13,
+        "8.0": 1
+      },
+      "pred_kl_nats": 0.0573,
+      "meas_kl_nats": 0.05544,
+      "kl_ratio_meas_over_pred": 0.967,
+      "ppl": 13.3525,
+      "top1_pct": 87.96,
+      "top5_pct": 99.58,
+      "pinsker_top1_lb_pct": 83.35,
+      "pred_tok_s": null,
+      "meas_tok_s": 272.7,
+      "speedup_vs_bf16": 1.49,
+      "ms_per_tok": 3.667,
+      "decode_backend": "qwen35_fused_flash_decode_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "Qwen3.5-2B-Water-5.0b",
+      "avg_dense_bpw": 5.0,
+      "disk_gib": 2.4039,
+      "rate_counts": {
+        "4.0": 43,
+        "5.0": 52,
+        "6.0": 57,
+        "8.0": 6
+      },
+      "pred_kl_nats": 0.02385,
+      "meas_kl_nats": 0.0222,
+      "kl_ratio_meas_over_pred": 0.931,
+      "ppl": 12.7382,
+      "top1_pct": 91.61,
+      "top5_pct": 99.9,
+      "pinsker_top1_lb_pct": 89.46,
+      "pred_tok_s": null,
+      "meas_tok_s": 255.6,
+      "speedup_vs_bf16": 1.4,
+      "ms_per_tok": 3.912,
+      "decode_backend": "qwen35_fused_flash_decode_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "Qwen3.5-2B-Water-6.0b",
+      "avg_dense_bpw": 5.997,
+      "disk_gib": 2.5702,
+      "rate_counts": {
+        "4.0": 2,
+        "5.0": 13,
+        "6.0": 127,
+        "8.0": 16
+      },
+      "pred_kl_nats": 0.00829,
+      "meas_kl_nats": 0.00801,
+      "kl_ratio_meas_over_pred": 0.967,
+      "ppl": 12.6922,
+      "top1_pct": 94.96,
+      "top5_pct": 100.0,
+      "pinsker_top1_lb_pct": 93.67,
+      "pred_tok_s": null,
+      "meas_tok_s": 242.4,
+      "speedup_vs_bf16": 1.32,
+      "ms_per_tok": 4.125,
+      "decode_backend": "qwen35_fused_flash_decode_graph",
+      "has_nan_or_inf": false
+    },
+    {
+      "name": "Qwen3.5-2B-Water-8.0b",
+      "avg_dense_bpw": 7.988,
+      "disk_gib": 2.9022,
+      "rate_counts": {
+        "6.0": 2,
+        "8.0": 155
+      },
+      "pred_kl_nats": 0.00083,
+      "meas_kl_nats": 0.00143,
+      "kl_ratio_meas_over_pred": 1.721,
+      "ppl": 12.5976,
+      "top1_pct": 97.92,
+      "top5_pct": 100.0,
+      "pinsker_top1_lb_pct": 97.33,
+      "pred_tok_s": null,
+      "meas_tok_s": 230.4,
+      "speedup_vs_bf16": 1.26,
+      "ms_per_tok": 4.34,
+      "decode_backend": "qwen35_fused_flash_decode_graph",
+      "has_nan_or_inf": false
+    }
+  ],
+  "parity_min_cos_bf16_ref": 0.999061
+}

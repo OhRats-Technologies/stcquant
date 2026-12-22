@@ -20,40 +20,86 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 UNIFIED_REPOS: List[Dict[str, Any]] = [
     {
-        "repo_id": "OhRats/Qwen3-4B-Water",
-        "base_model": "Qwen/Qwen3-4B",
-        "cal_json": str(REPO_ROOT / "benchmarks/results/qwen3_4b_calibration.json"),
+        "repo_id": "OhRats/Qwen3.5-0.8B-Water",
+        "base_model": "Qwen/Qwen3.5-0.8B",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/qwen3_5_0.8b_calibration.json"),
         "default_quant": "4.0b",
         "variants": [
             {
-                "quant": "3.0b",
-                "local_dir": "/home/fer/water_qwen3_out/qwen3-4b-everett-fisher-2.0g",
-                "pack_name": "qwen3-4b-everett-fisher-2.0g",
-                "old_repo": "OhRats/Qwen3-4B-Water-3bpw",
-            },
-            {
                 "quant": "4.0b",
-                "local_dir": "/home/fer/water_qwen3_out/qwen3-4b-everett-fisher-2.42g",
-                "pack_name": "qwen3-4b-everett-fisher-2.42g",
-                "old_repo": "OhRats/Qwen3-4B-Water-4bpw",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_0.8b/Qwen3.5-0.8B-Water-4.0b",
+                "pack_name": "Qwen3.5-0.8B-Water-4.0b",
             },
             {
                 "quant": "5.0b",
-                "local_dir": "/home/fer/water_qwen3_out/qwen3-4b-everett-fisher-2.84g",
-                "pack_name": "qwen3-4b-everett-fisher-2.84g",
-                "old_repo": "OhRats/Qwen3-4B-Water-5bpw",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_0.8b/Qwen3.5-0.8B-Water-5.0b",
+                "pack_name": "Qwen3.5-0.8B-Water-5.0b",
             },
             {
                 "quant": "6.0b",
-                "local_dir": "/home/fer/water_qwen3_out/qwen3-4b-everett-fisher-3.27g",
-                "pack_name": "qwen3-4b-everett-fisher-3.27g",
-                "old_repo": "OhRats/Qwen3-4B-Water-6bpw",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_0.8b/Qwen3.5-0.8B-Water-6.0b",
+                "pack_name": "Qwen3.5-0.8B-Water-6.0b",
             },
             {
                 "quant": "8.0b",
-                "local_dir": "/home/fer/water_qwen3_out/qwen3-4b-everett-fisher-4.11g",
-                "pack_name": "qwen3-4b-everett-fisher-4.11g",
-                "old_repo": "OhRats/Qwen3-4B-Water-8bpw",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_0.8b/Qwen3.5-0.8B-Water-8.0b",
+                "pack_name": "Qwen3.5-0.8B-Water-8.0b",
+            },
+        ],
+    },
+    {
+        "repo_id": "OhRats/Qwen3.5-2B-Water",
+        "base_model": "Qwen/Qwen3.5-2B",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/qwen3_5_2b_calibration.json"),
+        "default_quant": "4.0b",
+        "variants": [
+            {
+                "quant": "4.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_2b/Qwen3.5-2B-Water-4.0b",
+                "pack_name": "Qwen3.5-2B-Water-4.0b",
+            },
+            {
+                "quant": "5.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_2b/Qwen3.5-2B-Water-5.0b",
+                "pack_name": "Qwen3.5-2B-Water-5.0b",
+            },
+            {
+                "quant": "6.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_2b/Qwen3.5-2B-Water-6.0b",
+                "pack_name": "Qwen3.5-2B-Water-6.0b",
+            },
+            {
+                "quant": "8.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_2b/Qwen3.5-2B-Water-8.0b",
+                "pack_name": "Qwen3.5-2B-Water-8.0b",
+            },
+        ],
+    },
+    {
+        "repo_id": "OhRats/Qwen3.5-4B-Water",
+        "base_model": "Qwen/Qwen3.5-4B",
+        "cal_json": str(REPO_ROOT / "benchmarks/results/qwen3_5_4b_calibration.json"),
+        "default_quant": "4.0b",
+        "variants": [
+            {
+                "quant": "4.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_4b/Qwen3.5-4B-Water-4.0b",
+                "pack_name": "Qwen3.5-4B-Water-4.0b",
+            },
+            {
+                "quant": "5.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_4b/Qwen3.5-4B-Water-5.0b",
+                "pack_name": "Qwen3.5-4B-Water-5.0b",
+            },
+            {
+                "quant": "6.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_4b/Qwen3.5-4B-Water-6.0b",
+                "pack_name": "Qwen3.5-4B-Water-6.0b",
+            },
+            {
+                "quant": "8.0b",
+                "local_dir": "/home/fer/water_cal_out/qwen3_5_4b/Qwen3.5-4B-Water-8.0b",
+                "pack_name": "Qwen3.5-4B-Water-8.0b",
             },
         ],
     },
@@ -514,7 +560,7 @@ def main() -> None:
     ap.add_argument("--render-only", action="store_true", help="Generate pareto.png and README.md locally without uploading")
     ap.add_argument("--skip-upload-variants", action="store_true", help="Upload only pareto.png and README.md")
     ap.add_argument("--verify", action="store_true", help="Verify all selected unified repos on Hugging Face")
-    ap.add_argument("--cleanup-old", action="store_true", help="Verify all 6 unified repos, then delete the 26 legacy repos")
+    ap.add_argument("--cleanup-old", action="store_true", help="Verify all unified repos, then delete legacy repos")
     ap.add_argument("--stage-dir", default="/tmp/water_hf_stage", help="Directory for generated README.md and pareto.png")
     ap.add_argument("--only", nargs="*", default=None)
     args = ap.parse_args()
@@ -541,7 +587,7 @@ def main() -> None:
 
     if args.cleanup_old:
         if args.only:
-            raise SystemExit("Refusing --cleanup-old with --only; all 6 unified repos must be verified first.")
+            raise SystemExit("Refusing --cleanup-old with --only; all unified repos must be verified first.")
         all_issues = []
         for repo_cfg in UNIFIED_REPOS:
             issues = _verify_unified_repo(api, repo_cfg)

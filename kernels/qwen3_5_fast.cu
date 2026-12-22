@@ -1,19 +1,14 @@
-// Fast fused CUDA C++ kernels for Qwen3.5-9B (hybrid GatedDeltaNet + gated GQA).
-// Targets single-token decode (T=1) and small verify blocks cleanly without
-// touching Qwen4 kernel ABIs.
+// Fast fused CUDA C++ kernels for Qwen3.5 (hybrid GatedDeltaNet + gated GQA).
+// Supports all Qwen3.5 dense geometries (0.8B, 2B, 4B, 9B, ...) sharing head dims
+// (GDN D=128, conv W=4, Attn D=256, partial RoPE=64).
 
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include <stdint.h>
 
-static constexpr int Q35_GDN_C = 8192;
-static constexpr int Q35_GDN_KD = 2048;
-static constexpr int Q35_GDN_HV = 32;
 static constexpr int Q35_GDN_D = 128;
 static constexpr int Q35_GDN_CONV_W = 4;
 
-static constexpr int Q35_ATTN_H = 16;
-static constexpr int Q35_ATTN_HKV = 4;
 static constexpr int Q35_ATTN_D = 256;
 static constexpr int Q35_ROPE_D = 64;
 
@@ -22,19 +17,20 @@ __device__ __forceinline__ float q35_bf16_r(float x) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. Fused in_proj_[a, b] GEMV: (1, 4096) x (64, 4096)^T -> (1, 64) BF16
-//    Grid: 32 blocks, 64 threads (2 warps per block, 1 output col per warp).
+// 1. Fused in_proj_[a, b] GEMV: (1, K) x (out_cols, K)^T -> (1, out_cols) BF16
+//    Grid: (out_cols + 1) / 2 blocks, 64 threads (2 warps per block, 1 output col per warp).
 // ----------------------------------------------------------------------------
 __global__ void qwen35_gdn_ab_proj_kernel(
     const __nv_bfloat16* __restrict__ X,
     const __nv_bfloat16* __restrict__ W,
     __nv_bfloat16* __restrict__ OUT,
-    int K)
+    int K,
+    int out_cols)
 {
     const int wid = threadIdx.x >> 5;
     const int lane = threadIdx.x & 31;
     const int col = (blockIdx.x << 1) + wid;
-    if (col >= 64) return;
+    if (col >= out_cols) return;
 
     const __nv_bfloat162* x2 = reinterpret_cast<const __nv_bfloat162*>(X);
     const __nv_bfloat162* w2 = reinterpret_cast<const __nv_bfloat162*>(W + (size_t)col * K);
@@ -53,7 +49,7 @@ __global__ void qwen35_gdn_ab_proj_kernel(
 
 // ----------------------------------------------------------------------------
 // 2. Fused 1-step GDN causal conv1d (W=4) + SiLU + beta/g gate computation
-//    Grid: (8192 / 256 + 1) = 33 blocks, 256 threads.
+//    Grid: (ceil(gdn_c / 256) + 1) blocks, 256 threads.
 // ----------------------------------------------------------------------------
 __global__ void qwen35_gdn_conv_gate_kernel(
     const __nv_bfloat16* __restrict__ QKV,
@@ -66,14 +62,19 @@ __global__ void qwen35_gdn_conv_gate_kernel(
     const float* __restrict__ A_log,
     const float* __restrict__ dt_bias,
     __nv_bfloat16* __restrict__ beta_out,
-    float* __restrict__ g_out)
+    float* __restrict__ g_out,
+    int gdn_hk,
+    int gdn_hv)
 {
-    constexpr int cblocks = Q35_GDN_C / 256;
+    const int gdn_kd = gdn_hk * Q35_GDN_D;
+    const int gdn_vd = gdn_hv * Q35_GDN_D;
+    const int gdn_c = 2 * gdn_kd + gdn_vd;
+    const int cblocks = (gdn_c + 255) >> 8;
     if (blockIdx.x == cblocks) {
         const int h = threadIdx.x;
-        if (h < Q35_GDN_HV) {
+        if (h < gdn_hv) {
             const float av = __bfloat162float(AB[h]);
-            const float bv = __bfloat162float(AB[Q35_GDN_HV + h]);
+            const float bv = __bfloat162float(AB[gdn_hv + h]);
             beta_out[h] = __float2bfloat16(1.0f / (1.0f + expf(-bv)));
             const float x = av + dt_bias[h];
             const float sp = (x > 20.0f) ? x : log1pf(expf(x));
@@ -83,7 +84,7 @@ __global__ void qwen35_gdn_conv_gate_kernel(
     }
 
     const int c = blockIdx.x * 256 + threadIdx.x;
-    if (c >= Q35_GDN_C) return;
+    if (c >= gdn_c) return;
 
     __nv_bfloat16* cs = conv_state + (size_t)c * Q35_GDN_CONV_W;
     const __nv_bfloat16 w0 = cs[1];
@@ -104,19 +105,19 @@ __global__ void qwen35_gdn_conv_gate_kernel(
     acc = acc / (1.0f + expf(-acc));
     const __nv_bfloat16 outv = __float2bfloat16(acc);
 
-    if (c < Q35_GDN_KD) {
+    if (c < gdn_kd) {
         Q_out[c] = outv;
-    } else if (c < 2 * Q35_GDN_KD) {
-        K_out[c - Q35_GDN_KD] = outv;
+    } else if (c < 2 * gdn_kd) {
+        K_out[c - gdn_kd] = outv;
     } else {
-        V_out[c - 2 * Q35_GDN_KD] = outv;
+        V_out[c - 2 * gdn_kd] = outv;
     }
 }
 
 // ----------------------------------------------------------------------------
 // 3. Register-resident 1-step GDN recurrence + fused SiLU-gated RMSNorm
 //    Matches Qwen3_5GatedDeltaNet + Qwen3_5RMSNormGated (activation="silu").
-//    Grid: 32 blocks (1 per HV head), 256 threads (2 halves of 64 K-rows).
+//    Grid: gdn_hv blocks (1 per HV head), 256 threads (2 halves of 64 K-rows).
 // ----------------------------------------------------------------------------
 __global__ void qwen35_gdn_recurrent_silu_norm_kernel(
     const __nv_bfloat16* __restrict__ Q,
@@ -129,11 +130,14 @@ __global__ void qwen35_gdn_recurrent_silu_norm_kernel(
     const float* __restrict__ NW,
     float norm_eps,
     __nv_bfloat16* __restrict__ O_out,
-    float q_scale)
+    float q_scale,
+    int gdn_hk,
+    int gdn_hv)
 {
     const int i_hv = blockIdx.x;
-    if (i_hv >= Q35_GDN_HV) return;
-    const int i_h = i_hv >> 1;
+    if (i_hv >= gdn_hv) return;
+    const int g_ratio = gdn_hv / gdn_hk;
+    const int i_h = i_hv / g_ratio;
     const int tid = threadIdx.x;
     const int v_col = tid & 127;
     const int kw = tid >> 7;
@@ -233,8 +237,8 @@ __global__ void qwen35_gdn_recurrent_silu_norm_kernel(
 
 // ----------------------------------------------------------------------------
 // 4. Full-attention QKV prep: zero-centered QK RMSNorm + partial RoPE (64)
-//    + gate extract + direct KV cache scatter (H_q=16, H_kv=4, D=256).
-//    Grid: 24 blocks (0..15 Q+gate, 16..19 K, 20..23 V), 256 threads.
+//    + gate extract + direct KV cache scatter (H_q=attn_h, H_kv=attn_hkv, D=256).
+//    Grid: (attn_h + 2 * attn_hkv) blocks, 256 threads.
 // ----------------------------------------------------------------------------
 __global__ void qwen35_attn_qkv_prep_kernel(
     const __nv_bfloat16* __restrict__ QG_in,
@@ -250,7 +254,9 @@ __global__ void qwen35_attn_qkv_prep_kernel(
     __nv_bfloat16* __restrict__ K_cache,
     __nv_bfloat16* __restrict__ V_cache,
     float eps,
-    int max_seq)
+    int max_seq,
+    int attn_h,
+    int attn_hkv)
 {
     const int bid = blockIdx.x;
     const int d = threadIdx.x;
@@ -260,7 +266,7 @@ __global__ void qwen35_attn_qkv_prep_kernel(
     __shared__ float sm[8];
     __shared__ float s_rope[Q35_ROPE_D];
 
-    if (bid < Q35_ATTN_H) {
+    if (bid < attn_h) {
         const __nv_bfloat16* q_src = QG_in + (size_t)bid * 512;
         const __nv_bfloat16* g_src = q_src + Q35_ATTN_D;
         gate_out[(size_t)bid * Q35_ATTN_D + d] = g_src[d];
@@ -286,8 +292,8 @@ __global__ void qwen35_attn_qkv_prep_kernel(
             qn = qn * c + rot * s;
         }
         Q_out[(size_t)bid * Q35_ATTN_D + d] = __float2bfloat16(qn);
-    } else if (bid < Q35_ATTN_H + Q35_ATTN_HKV) {
-        const int kvh = bid - Q35_ATTN_H;
+    } else if (bid < attn_h + attn_hkv) {
+        const int kvh = bid - attn_h;
         const __nv_bfloat16* k_src = K_in + (size_t)kvh * Q35_ATTN_D;
         float v = __bfloat162float(k_src[d]);
         float ss = v * v;
@@ -311,7 +317,7 @@ __global__ void qwen35_attn_qkv_prep_kernel(
         }
         K_cache[((size_t)kvh * max_seq + pos) * Q35_ATTN_D + d] = __float2bfloat16(kn);
     } else {
-        const int kvh = bid - (Q35_ATTN_H + Q35_ATTN_HKV);
+        const int kvh = bid - (attn_h + attn_hkv);
         V_cache[((size_t)kvh * max_seq + pos) * Q35_ATTN_D + d] = V_in[(size_t)kvh * Q35_ATTN_D + d];
     }
 }
@@ -319,36 +325,40 @@ __global__ void qwen35_attn_qkv_prep_kernel(
 extern "C" {
 
 void launch_qwen35_gdn_ab_proj(
-    const void* X, const void* W, void* OUT, int K, void* stream)
+    const void* X, const void* W, void* OUT, int K, int out_cols, void* stream)
 {
-    qwen35_gdn_ab_proj_kernel<<<32, 64, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)X, (const __nv_bfloat16*)W, (__nv_bfloat16*)OUT, K);
+    const int grid = (out_cols + 1) >> 1;
+    qwen35_gdn_ab_proj_kernel<<<grid, 64, 0, (cudaStream_t)stream>>>(
+        (const __nv_bfloat16*)X, (const __nv_bfloat16*)W, (__nv_bfloat16*)OUT, K, out_cols);
 }
 
 void launch_qwen35_gdn_conv_gate(
     const void* QKV, const void* AB, void* conv_state, const void* weight,
     void* Q_out, void* K_out, void* V_out,
     const void* A_log, const void* dt_bias, void* beta_out, void* g_out,
-    void* stream)
+    int gdn_hk, int gdn_hv, void* stream)
 {
-    qwen35_gdn_conv_gate_kernel<<<33, 256, 0, (cudaStream_t)stream>>>(
+    const int gdn_c = (2 * gdn_hk + gdn_hv) * Q35_GDN_D;
+    const int cblocks = (gdn_c + 255) >> 8;
+    qwen35_gdn_conv_gate_kernel<<<cblocks + 1, 256, 0, (cudaStream_t)stream>>>(
         (const __nv_bfloat16*)QKV, (const __nv_bfloat16*)AB,
         (__nv_bfloat16*)conv_state, (const __nv_bfloat16*)weight,
         (__nv_bfloat16*)Q_out, (__nv_bfloat16*)K_out, (__nv_bfloat16*)V_out,
         (const float*)A_log, (const float*)dt_bias,
-        (__nv_bfloat16*)beta_out, (float*)g_out);
+        (__nv_bfloat16*)beta_out, (float*)g_out, gdn_hk, gdn_hv);
 }
 
 void launch_qwen35_gdn_recurrent_silu_norm(
     const void* Q, const void* K_cur, const void* V_cur, const void* Z_cur,
     const void* G_cur, const void* B_cur, void* S, const void* NW,
-    float norm_eps, void* O_out, float q_scale, void* stream)
+    float norm_eps, void* O_out, float q_scale, int gdn_hk, int gdn_hv, void* stream)
 {
-    qwen35_gdn_recurrent_silu_norm_kernel<<<Q35_GDN_HV, 256, 0, (cudaStream_t)stream>>>(
+    qwen35_gdn_recurrent_silu_norm_kernel<<<gdn_hv, 256, 0, (cudaStream_t)stream>>>(
         (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K_cur,
         (const __nv_bfloat16*)V_cur, (const __nv_bfloat16*)Z_cur,
         (const float*)G_cur, (const __nv_bfloat16*)B_cur,
-        (float*)S, (const float*)NW, norm_eps, (__nv_bfloat16*)O_out, q_scale);
+        (float*)S, (const float*)NW, norm_eps, (__nv_bfloat16*)O_out, q_scale,
+        gdn_hk, gdn_hv);
 }
 
 void launch_qwen35_attn_qkv_prep(
@@ -357,16 +367,16 @@ void launch_qwen35_attn_qkv_prep(
     const void* cos_table, const void* sin_table,
     const void* past_ptr,
     void* Q_out, void* gate_out, void* K_cache, void* V_cache,
-    float eps, int max_seq, void* stream)
+    float eps, int max_seq, int attn_h, int attn_hkv, void* stream)
 {
-    qwen35_attn_qkv_prep_kernel<<<Q35_ATTN_H + 2 * Q35_ATTN_HKV, 256, 0, (cudaStream_t)stream>>>(
+    qwen35_attn_qkv_prep_kernel<<<attn_h + 2 * attn_hkv, 256, 0, (cudaStream_t)stream>>>(
         (const __nv_bfloat16*)QG_in, (const __nv_bfloat16*)K_in, (const __nv_bfloat16*)V_in,
         (const float*)q_norm_w, (const float*)k_norm_w,
         (const float*)cos_table, (const float*)sin_table,
         (const int32_t*)past_ptr,
         (__nv_bfloat16*)Q_out, (__nv_bfloat16*)gate_out,
         (__nv_bfloat16*)K_cache, (__nv_bfloat16*)V_cache,
-        eps, max_seq);
+        eps, max_seq, attn_h, attn_hkv);
 }
 
 }  // extern "C"
