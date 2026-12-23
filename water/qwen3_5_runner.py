@@ -131,7 +131,11 @@ class Qwen35FastDecoder:
         self.layer_types = list(text_cfg.layer_types)
         self.attn_scale = 1.0 / math.sqrt(256.0)
         self.gdn_q_scale = 1.0 / math.sqrt(128.0)
-        self.lib = get_qwen35_lib()
+        try:
+            self.lib: Optional[ctypes.CDLL] = get_qwen35_lib()
+        except Exception as exc:
+            print(f"[qwen35-fast] nvcc unavailable ({exc}); using PyTorch CUDA-graph step fallback", flush=True)
+            self.lib = None
 
         self.gdn_layers = [i for i, t in enumerate(self.layer_types) if t == "linear_attention"]
         self.attn_layers = [i for i, t in enumerate(self.layer_types) if t != "linear_attention"]
@@ -277,27 +281,59 @@ class Qwen35FastDecoder:
                     qkv = gdn.in_proj_qkv(hn)
                     z = gdn.in_proj_z(hn)
 
-                lib.launch_qwen35_gdn_ab_proj(
-                    hn.data_ptr(), self.gdn_ab_w[li].data_ptr(), self.ws_ab.data_ptr(),
-                    self.hidden_size, 2 * self.gdn_hv, stream,
-                )
-                lib.launch_qwen35_gdn_conv_gate(
-                    qkv.data_ptr(), self.ws_ab.data_ptr(),
-                    self.gdn_conv_state[gi].data_ptr(), self.gdn_conv_w[li].data_ptr(),
-                    self.ws_gdn_q.data_ptr(), self.ws_gdn_k.data_ptr(), self.ws_gdn_v.data_ptr(),
-                    self.gdn_A_log[li].data_ptr(), self.gdn_dt_bias[li].data_ptr(),
-                    self.ws_gdn_b.data_ptr(), self.ws_gdn_g.data_ptr(),
-                    self.gdn_hk, self.gdn_hv, stream,
-                )
-                lib.launch_qwen35_gdn_recurrent_silu_norm(
-                    self.ws_gdn_q.data_ptr(), self.ws_gdn_k.data_ptr(),
-                    self.ws_gdn_v.data_ptr(), z.data_ptr(),
-                    self.ws_gdn_g.data_ptr(), self.ws_gdn_b.data_ptr(),
-                    self.gdn_rec_state[gi].data_ptr(), self.gdn_norm_w[li].data_ptr(),
-                    self.eps, self.ws_gdn_o.data_ptr(), self.gdn_q_scale,
-                    self.gdn_hk, self.gdn_hv, stream,
-                )
-                attn_out = gdn.out_proj(self.ws_gdn_o.view(1, 1, self.gdn_vd))
+                if lib is not None:
+                    lib.launch_qwen35_gdn_ab_proj(
+                        hn.data_ptr(), self.gdn_ab_w[li].data_ptr(), self.ws_ab.data_ptr(),
+                        self.hidden_size, 2 * self.gdn_hv, stream,
+                    )
+                    lib.launch_qwen35_gdn_conv_gate(
+                        qkv.data_ptr(), self.ws_ab.data_ptr(),
+                        self.gdn_conv_state[gi].data_ptr(), self.gdn_conv_w[li].data_ptr(),
+                        self.ws_gdn_q.data_ptr(), self.ws_gdn_k.data_ptr(), self.ws_gdn_v.data_ptr(),
+                        self.gdn_A_log[li].data_ptr(), self.gdn_dt_bias[li].data_ptr(),
+                        self.ws_gdn_b.data_ptr(), self.ws_gdn_g.data_ptr(),
+                        self.gdn_hk, self.gdn_hv, stream,
+                    )
+                    lib.launch_qwen35_gdn_recurrent_silu_norm(
+                        self.ws_gdn_q.data_ptr(), self.ws_gdn_k.data_ptr(),
+                        self.ws_gdn_v.data_ptr(), z.data_ptr(),
+                        self.ws_gdn_g.data_ptr(), self.ws_gdn_b.data_ptr(),
+                        self.gdn_rec_state[gi].data_ptr(), self.gdn_norm_w[li].data_ptr(),
+                        self.eps, self.ws_gdn_o.data_ptr(), self.gdn_q_scale,
+                        self.gdn_hk, self.gdn_hv, stream,
+                    )
+                    attn_out = gdn.out_proj(self.ws_gdn_o.view(1, 1, self.gdn_vd))
+                else:
+                    import torch.nn.functional as F
+
+                    ab = F.linear(hn.view(1, self.hidden_size), self.gdn_ab_w[li])
+                    a_val = ab[:, : self.gdn_hv].float()
+                    b_val = torch.sigmoid(ab[:, self.gdn_hv :].float())
+                    g_val = -self.gdn_A_log[li].exp() * F.softplus(a_val + self.gdn_dt_bias[li])
+
+                    cs = self.gdn_conv_state[gi]
+                    cs[:, :3].copy_(cs[:, 1:].clone())
+                    cs[:, 3].copy_(qkv.view(self.gdn_c))
+                    conv_out = F.silu((cs.float() * self.gdn_conv_w[li].float()).sum(dim=-1))
+
+                    q_vec, k_vec, v_vec = torch.split(conv_out, [self.gdn_kd, self.gdn_kd, self.gdn_vd], dim=0)
+                    q_h = F.normalize(q_vec.view(self.gdn_hk, 128), p=2, dim=-1, eps=1e-6) * self.gdn_q_scale
+                    k_h = F.normalize(k_vec.view(self.gdn_hk, 128), p=2, dim=-1, eps=1e-6)
+                    if self.gdn_hv != self.gdn_hk:
+                        rep = self.gdn_hv // self.gdn_hk
+                        q_h = q_h.repeat_interleave(rep, dim=0)
+                        k_h = k_h.repeat_interleave(rep, dim=0)
+                    v_h = v_vec.view(self.gdn_hv, 128)
+
+                    rec = self.gdn_rec_state[gi]
+                    rec.mul_(g_val.view(self.gdn_hv, 1, 1).exp())
+                    kv_mem = torch.einsum("hij,hi->hj", rec, k_h)
+                    delta = (v_h - kv_mem) * b_val.view(self.gdn_hv, 1)
+                    rec.add_(torch.einsum("hi,hj->hij", k_h, delta))
+                    o_h = torch.einsum("hij,hi->hj", rec, q_h)
+                    rms = torch.rsqrt(o_h.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+                    o_h = (o_h * rms * self.gdn_norm_w[li].view(1, 128)) * F.silu(z.view(self.gdn_hv, 128).float())
+                    attn_out = gdn.out_proj(o_h.to(self.dtype).view(1, 1, self.gdn_vd))
             else:
                 attn = layer.self_attn
                 ai = self.attn_idx[li]
@@ -314,22 +350,57 @@ class Qwen35FastDecoder:
 
                 kc = self.k_caches[ai]
                 vc = self.v_caches[ai]
-                lib.launch_qwen35_attn_qkv_prep(
-                    qg_p, k_p, v_p,
-                    self.attn_q_norm[li].data_ptr(), self.attn_k_norm[li].data_ptr(),
-                    self.cos_table.data_ptr(), self.sin_table.data_ptr(),
-                    pos0_i32.data_ptr(),
-                    self.ws_attn_q.data_ptr(), self.ws_attn_gate.data_ptr(),
-                    kc.data_ptr(), vc.data_ptr(),
-                    self.eps, self.max_seq_len, self.attn_h, self.attn_hkv, stream,
-                )
-                ao = flash_decode_bf16(
-                    self.ws_attn_q, kc, vc,
-                    pos0_i32, self._q_pos_i32, self._tree_mask_u8,
-                    self.attn_scale, sliding_window=0, is_ring=False, num_splits=16,
-                )
-                ao_flat = ao.transpose(1, 2).reshape(1, 1, self.attn_qd)
-                attn_out = attn.o_proj(fused_sigmoid_mul_bf16(ao_flat, self.ws_attn_gate))
+                if lib is not None:
+                    lib.launch_qwen35_attn_qkv_prep(
+                        qg_p, k_p, v_p,
+                        self.attn_q_norm[li].data_ptr(), self.attn_k_norm[li].data_ptr(),
+                        self.cos_table.data_ptr(), self.sin_table.data_ptr(),
+                        pos0_i32.data_ptr(),
+                        self.ws_attn_q.data_ptr(), self.ws_attn_gate.data_ptr(),
+                        kc.data_ptr(), vc.data_ptr(),
+                        self.eps, self.max_seq_len, self.attn_h, self.attn_hkv, stream,
+                    )
+                    ao = flash_decode_bf16(
+                        self.ws_attn_q, kc, vc,
+                        pos0_i32, self._q_pos_i32, self._tree_mask_u8,
+                        self.attn_scale, sliding_window=0, is_ring=False, num_splits=16,
+                    )
+                    ao_flat = ao.transpose(1, 2).reshape(1, 1, self.attn_qd)
+                    attn_out = attn.o_proj(fused_sigmoid_mul_bf16(ao_flat, self.ws_attn_gate))
+                else:
+                    if hasattr(attn, "qkv_proj"):
+                        qg_t, k_t, v_t = torch.split(qkv, [2 * self.attn_qd, self.attn_kvd, self.attn_kvd], dim=-1)
+                    else:
+                        qg_t = qg
+                    q_r, gate_t = torch.chunk(qg_t.view(1, 1, self.attn_h, 512), 2, dim=-1)
+                    gate_t = gate_t.reshape(1, 1, self.attn_qd)
+                    q_f = q_r.float()
+                    q_f = q_f * torch.rsqrt(q_f.pow(2).mean(dim=-1, keepdim=True) + self.eps) * self.attn_q_norm[li].view(1, 1, 1, 256)
+                    k_f = k_t.view(1, 1, self.attn_hkv, 256).float()
+                    k_f = k_f * torch.rsqrt(k_f.pow(2).mean(dim=-1, keepdim=True) + self.eps) * self.attn_k_norm[li].view(1, 1, 1, 256)
+
+                    p_idx = pos0_i32.long()
+                    cos_p = self.cos_table.index_select(0, p_idx).view(1, 1, 1, 64)
+                    sin_p = self.sin_table.index_select(0, p_idx).view(1, 1, 1, 64)
+
+                    def _rot64(t_in: torch.Tensor) -> torch.Tensor:
+                        rot = t_in[..., :64]
+                        r1, r2 = rot[..., :32], rot[..., 32:]
+                        rot_out = torch.cat([r1 * cos_p[..., :32] - r2 * sin_p[..., :32], r2 * cos_p[..., 32:] + r1 * sin_p[..., 32:]], dim=-1)
+                        return torch.cat([rot_out, t_in[..., 64:]], dim=-1)
+
+                    q_out = _rot64(q_f).to(self.dtype).transpose(1, 2)  # (1, H, 1, 256)
+                    k_out = _rot64(k_f).to(self.dtype).transpose(1, 2)  # (1, Hkv, 1, 256)
+                    v_out = v_t.view(1, 1, self.attn_hkv, 256).transpose(1, 2)
+                    kc.index_copy_(2, p_idx, k_out)
+                    vc.index_copy_(2, p_idx, v_out)
+                    ao = flash_decode_bf16(
+                        q_out, kc, vc,
+                        pos0_i32, self._q_pos_i32, self._tree_mask_u8,
+                        self.attn_scale, sliding_window=0, is_ring=False, num_splits=16,
+                    )
+                    ao_flat = ao.transpose(1, 2).reshape(1, 1, self.attn_qd)
+                    attn_out = attn.o_proj(fused_sigmoid_mul_bf16(ao_flat, gate_t))
 
             h = res + attn_out
             res2 = h

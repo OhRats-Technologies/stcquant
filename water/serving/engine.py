@@ -197,6 +197,9 @@ class WaterEngine:
 
         if self.model_type not in ("muse_glimmer", "qwen4_moe"):
             from water.generic_runner import GenericWaterRunner
+            if max_seq_len <= 0:
+                max_seq_len = 8192
+            self.max_seq_len = int(max_seq_len)
             eos = getattr(cfg, "eos_token_id", None)
             if eos is None and hasattr(cfg, "text_config"):
                 eos = getattr(cfg.text_config, "eos_token_id", None)
