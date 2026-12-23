@@ -297,8 +297,8 @@ extern "C" void trellis2d_fused_fast_bf16(
     ensure_cuda_syms();
     CUstream st = (CUstream)stream;
     void* pre_args[7] = {&x_in, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &K};
-    if (b_k == 512) {
-        unsigned n_warps = (unsigned)(B * (K >> 9));
+    if (b_k == 512 || b_k == 1024) {
+        unsigned n_warps = (unsigned)(B * (K / b_k));
         unsigned grid = (n_warps + 3u) >> 2;
         g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
     } else if (b_k == 2048) {
@@ -578,7 +578,7 @@ def _get_cuda_fns():
         "row_scale_to_bf16", "row_scale_add_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r35_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
-        "rht_pre_fast_512", "rht_pre_fast_2048", "rht_pre_fast_4096",
+        "rht_pre_fast_512", "rht_pre_fast_1024", "rht_pre_fast_2048", "rht_pre_fast_4096",
         "rmsnorm_rht_pre_fast_bf16", "rmsnorm_rht_pre_fast_512", "rmsnorm_rht_pre_fast_2048", "rmsnorm_rht_pre_fast_4096",
         "silu_mul_rht_fast_512", "silu_mul_rht_fast_2048", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
         "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r35_i8", "trellis2d_dequant_r4_i8",
@@ -1178,7 +1178,7 @@ class Trellis2DLinear(nn.Module):
             self._use_fused_rht
             and self.mode == 4
             and self.K == self.K_pad
-            and self.b_k in (512, 2048, 4096)
+            and self.b_k in (512, 1024, 2048, 4096)
         )
         if self._use_fast_rht:
             n_rep = self.K // self.b_k
@@ -1199,11 +1199,7 @@ class Trellis2DLinear(nn.Module):
                 self._perm_k32_p = 0
             self._pre_scale_p = self._pre_scale.data_ptr()
             self._s2_scaled_p = self._s2_scaled.data_ptr()
-            self._fn_pre_fast = (
-                fns["rht_pre_fast_512"]
-                if self.b_k == 512
-                else (fns["rht_pre_fast_2048"] if self.b_k == 2048 else fns["rht_pre_fast_4096"])
-            )
+            self._fn_pre_fast = fns[f"rht_pre_fast_{self.b_k}"]
             self._fn_pre_fast_p = int(self._fn_pre_fast)
             if self.b_k == 512 and self.K <= 4096:
                 self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_512"]
@@ -1215,7 +1211,7 @@ class Trellis2DLinear(nn.Module):
                 self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_bf16"]
             self._fn_rmsnorm_rht_fast_p = int(self._fn_rmsnorm_rht_fast)
             self._can_rmsnorm_rht_fast = (
-                self.K <= 8192 and (self.b_k != 4096 or self.K == 4096) and self.bias is None
+                self.K <= 8192 and self.b_k != 1024 and (self.b_k != 4096 or self.K == 4096) and self.bias is None
             )
             self._fn_silu_rht_fast = (
                 fns["silu_mul_rht_fast_2048"] if self.b_k == 2048 else fns["silu_mul_rht_fast_512"]
@@ -1385,8 +1381,8 @@ class Trellis2DLinear(nn.Module):
                         ctypes.c_int32(self.K),
                     ]
                     ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
-                    if self.b_k == 512:
-                        grid_pre, nt_pre = (B * (self.K >> 9) + 3) >> 2, 128
+                    if self.b_k in (512, 1024):
+                        grid_pre, nt_pre = (B * (self.K // self.b_k) + 3) >> 2, 128
                     elif self.b_k == 2048:
                         grid_pre, nt_pre = B * (self.K >> 11), 128
                     else:
