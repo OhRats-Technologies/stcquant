@@ -427,6 +427,7 @@ class NemoChonkRunner:
         ew = c.moe_expert_hidden_dim
 
         self._aux_stream = torch.cuda.Stream(device=d)
+        self._side_stream = torch.cuda.Stream(device=d)
         self._gdp_state = torch.zeros((self._n_gdp, c.gdp_n_heads, c.gdp_v_dim, c.gdp_qk_dim), device=d, dtype=torch.float32)
         self._gdp_conv_q = torch.zeros((self._n_gdp, 3, 3072), device=d, dtype=torch.bfloat16)
         self._gdp_conv_k = torch.zeros((self._n_gdp, 3, 9216), device=d, dtype=torch.bfloat16)
@@ -525,7 +526,7 @@ class NemoChonkRunner:
         c = self.cfg
         H = c.dim
         k = self._nk
-        main, aux = torch.cuda.current_stream(self.dev), self._aux_stream
+        main, aux, side = torch.cuda.current_stream(self.dev), self._aux_stream, self._side_stream
         st = main.cuda_stream
         res = self._g_res
         nk.launch(k["wide_init_bf16"], ((H + 255) // 256, 1, 1), (256, 1, 1), (self._g_emb, res, 1, H), stream=st)
@@ -566,6 +567,9 @@ class NemoChonkRunner:
                 )
 
             if blk.kind == "M":
+                side.wait_stream(main)
+                with torch.cuda.stream(side):
+                    bd = F.linear(self._g_x, blk.wb_wd)  # (1, 96)
                 if blk.qkvg is not None:
                     qkvg = blk.qkvg(self._g_x)
                     q = qkvg[:, :3072].contiguous()
@@ -577,7 +581,6 @@ class NemoChonkRunner:
                     kk = blk.wk(self._g_x)  # type: ignore[misc]
                     v = blk.wv(self._g_x)  # type: ignore[misc]
                     g = blk.wo_gate(self._g_x)  # type: ignore[misc]
-                bd = F.linear(self._g_x, blk.wb_wd)  # (1, 96)
                 beta_raw = bd[:, :72].contiguous()
                 decay_raw = bd[:, 72:].contiguous()
 
@@ -590,6 +593,7 @@ class NemoChonkRunner:
                     stream=st,
                 )
                 gdp_out = self._g_gdp_out
+                main.wait_stream(side)
                 nk.launch(
                     k["gdp_step_bf16"], (c.gdp_v_dim // 8, c.gdp_n_heads, 1), (256, 1, 1),
                     (q, kk, v, beta_raw, decay_raw, blk.a_log, blk.dt_bias, self._gdp_state[si], gdp_out, 1, c.gdp_n_heads, c.gdp_v_dim),
@@ -599,6 +603,10 @@ class NemoChonkRunner:
                 y_mix = blk.wo(gdp_out)  # type: ignore[misc]
                 pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
             elif blk.kind == "*":
+                side.wait_stream(main)
+                with torch.cuda.stream(side):
+                    idx_k = blk.indexer.keys(self._g_x)
+                    idx_q, idx_w = blk.indexer.queries(self._g_x)
                 if blk.qkv is not None:
                     qkv = blk.qkv(self._g_x)
                     q = qkv[:, :4096].contiguous()
@@ -609,13 +617,14 @@ class NemoChonkRunner:
                     kk = blk.wk(self._g_x)  # type: ignore[misc]
                     v = blk.wv(self._g_x)  # type: ignore[misc]
                 si = blk.state_idx
+                main.wait_stream(side)
                 nk.launch(
                     k["dsa_store_kv_bf16"], (1, 1, 1), (256, 1, 1),
-                    (kk, v, blk.indexer.keys(self._g_x), self._dsa_kv[si], self._pos_buf, 0, self.max_seq_len, self._kv_w),
+                    (kk, v, idx_k, self._dsa_kv[si], self._pos_buf, 0, self.max_seq_len, self._kv_w),
                     stream=st,
                 )
                 decode_selected(
-                    k, q, *blk.indexer.queries(self._g_x), self._dsa_kv[si],
+                    k, q, idx_q, idx_w, self._dsa_kv[si],
                     self._pos_buf, self._g_scores, self._g_sel, self._g_attn_out, st,
                 )
                 y_mix = blk.wo(self._g_attn_out.view(1, 4096))  # type: ignore[misc]
