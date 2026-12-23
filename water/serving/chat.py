@@ -290,20 +290,34 @@ def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body
     kwargs: dict = {}
     if tools:
         kwargs["tools"] = tools
+    raw_eff = body.get("reasoning_effort")
+    if isinstance(raw_eff, str) and raw_eff.strip().lower() in ("none", "off"):
+        kwargs["enable_thinking"] = False
     effort = extract_reasoning_effort(body)
     if effort is not None:
         kwargs["reasoning_effort"] = effort
+    ctk = body.get("chat_template_kwargs")
+    if isinstance(ctk, dict):
+        kwargs.update(ctk)
     try:
         return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
+    except TypeError:
+        kwargs.pop("enable_thinking", None)
+        kwargs.pop("reasoning_effort", None)
+        try:
+            return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
+        except Exception:
+            pass
     except Exception:
-        parts = []
-        for m in messages:
-            c = m.get("content")
-            if isinstance(c, list):
-                c = "\n".join(str(p.get("text", "")) for p in c if isinstance(p, dict))
-            if c:
-                parts.append(str(c))
-        return "\n".join(parts)
+        pass
+    parts = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            c = "\n".join(str(p.get("text", "")) for p in c if isinstance(p, dict))
+        if c:
+            parts.append(str(c))
+    return "\n".join(parts)
 
 
 def _has_response_parser(tokenizer) -> bool:
