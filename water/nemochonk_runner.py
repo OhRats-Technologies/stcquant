@@ -29,7 +29,7 @@ from water.codegen import (
 )
 from water.tekken import TekkenTokenizer
 from water.kv_math import HEADROOM_BYTES, max_context_for_budget, read_model_kv_spec
-from water.nemochonk_dsa import SparseIndexer, attend_selected_prefill, decode_selected
+from water.nemochonk_dsa import PART_FLOATS, SparseIndexer, attend_selected_prefill, decode_selected
 from water.nemochonk_fast import quantize_head
 from water.trellis2d import (
     Trellis2DLinear,
@@ -199,9 +199,9 @@ class NemoChonkRunner:
         with open(os.path.join(model_dir, "trellis2d_manifest.json"), "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
-        # Disk reads run beside the tokenizer build and the GPU uploads.
+        # Disk reads and the tokenizer build run beside the GPU uploads.
         shards = [os.path.join(model_dir, fn) for fn in sorted(os.listdir(model_dir)) if fn.endswith(".safetensors")]
-        loader = ThreadPoolExecutor(max_workers=max(1, len(shards)), thread_name_prefix="nemochonk-load")
+        loader = ThreadPoolExecutor(max_workers=len(shards) + 1, thread_name_prefix="nemochonk-load")
         for path in shards:
             loader.submit(_read_ahead, path)
         self._handles: Dict[str, object] = {}
@@ -212,7 +212,7 @@ class NemoChonkRunner:
             self._handles[fn] = h
             for k in h.keys():
                 self._key_to_shard[k] = fn
-        self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
+        tok_future = loader.submit(TekkenTokenizer, os.path.join(model_dir, "tekken.json"))
         self._nk = nk.get_kernels(self.dev)
         self._t2d_fns = _get_cuda_fns()
         self._dispatch = _get_dispatch_lib()
@@ -229,6 +229,7 @@ class NemoChonkRunner:
         self._moe_cb_i8_u16, self._moe_cb_scale = quantize_codebook_i8(self._moe_cb_u32)
 
         self._load_weights(manifest, verbose=verbose)
+        self.tokenizer = tok_future.result()
         loader.shutdown(wait=False, cancel_futures=True)
         self._handles.clear()
         self.max_seq_len = self._context_capacity(int(max_seq_len or 0))
@@ -436,6 +437,7 @@ class NemoChonkRunner:
         self._kv_w = 2 * c.n_kv_heads * c.head_dim + c.dsa_index_dim
         self._dsa_kv = torch.zeros((self._n_dsa, self.max_seq_len, self._kv_w), device=d, dtype=torch.bfloat16)
         self._g_scores = torch.empty((-(-self.max_seq_len // 4) * 4,), device=d, dtype=torch.float32)
+        self._g_part = torch.empty((PART_FLOATS,), device=d, dtype=torch.float32)
         self._g_sel = torch.empty((c.dsa_top_k,), device=d, dtype=torch.int32)
         self._pos_buf = torch.zeros((1,), device=d, dtype=torch.int32)
 
@@ -625,7 +627,7 @@ class NemoChonkRunner:
                 )
                 decode_selected(
                     k, q, idx_q, idx_w, self._dsa_kv[si],
-                    self._pos_buf, self._g_scores, self._g_sel, self._g_attn_out, st,
+                    self._pos_buf, self._g_scores, self._g_sel, self._g_part, self._g_attn_out, st,
                 )
                 y_mix = blk.wo(self._g_attn_out.view(1, 4096))  # type: ignore[misc]
                 pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import torch
 
-from water.nemochonk_dsa import attend_selected_prefill, select_topk
+from water.nemochonk_dsa import PART_FLOATS, SELECT_THREADS, attend_selected, attend_selected_prefill, select_topk
 from water.nemochonk_kernels import get_kernels, launch
 
 DEV = torch.device("cuda:0")
@@ -51,6 +51,7 @@ def test_attention(nk) -> None:
     sel = torch.empty(TOP_K, device=DEV, dtype=torch.int32)
     out = torch.empty((16, 256), device=DEV, dtype=torch.bfloat16)
     pos = torch.zeros(1, device=DEV, dtype=torch.int32)
+    part = torch.empty(PART_FLOATS, device=DEV)
     for r in range(t):
         n = pos0 + r + 1
         f = kv[:n].float()
@@ -60,8 +61,8 @@ def test_attention(nk) -> None:
         want = p @ rows[:, 256:512]
         pos.fill_(n - 1)
         launch(nk["dsa_index_score_bf16"], (16, 1, 1), (256, 1, 1), (iq[r], iw[r], kv, pos, scores, 640, TOP_K, 512 ** -0.5), stream=stream)
-        launch(nk["dsa_select_topk"], (1, 1, 1), (512, 1, 1), (scores, pos, sel, cap, TOP_K), stream=stream)
-        launch(nk["dsa_attend_selected_bf16"], (16, 1, 1), (1024, 1, 1), (q[r], kv, sel, pos, out, 640, TOP_K), stream=stream)
+        launch(nk["dsa_select_topk"], (1, 1, 1), (SELECT_THREADS, 1, 1), (scores, pos, sel, cap, TOP_K), stream=stream)
+        attend_selected(nk, q[r], kv, sel, pos, part, out, stream)
         for name, got in (("decode", out.float()), ("prefill", batched[r].float().view(16, 256))):
             err = ((got - want).norm() / want.norm()).item()
             assert err < 0.02, (name, r, err)

@@ -52,6 +52,28 @@ __device__ __forceinline__ unsigned dsa_key(float s) {
     return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
 }
 
+// Highest bin b of hist[0, nb) whose suffix count reaches `need`, and what is still needed inside it.
+__device__ __forceinline__ void dsa_find_bin(
+    const unsigned* hist, unsigned* coarse, int nb, unsigned need, unsigned* out_bin, unsigned* out_need, int tid
+) {
+    int w = tid >> 5;
+    if (w < (nb >> 5)) {
+        unsigned c = hist[tid];
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) c += __shfl_xor_sync(0xffffffffu, c, o);
+        if ((tid & 31) == 0) coarse[w] = c;
+    }
+    __syncthreads();
+    if (tid == 0) {
+        int g = (nb >> 5) - 1;
+        while (g > 0 && coarse[g] < need) { need -= coarse[g]; --g; }
+        int b = g * 32 + 31;
+        while (b > g * 32 && hist[b] < need) { need -= hist[b]; --b; }
+        *out_bin = b; *out_need = need;
+    }
+    __syncthreads();
+}
+
 // Exact top-k positions of row t (candidates 0..pos+t) in ascending order, one block a row.
 // A linear histogram isolates the bin of the k-th score; radix passes over that bin find it.
 extern "C" __global__ void dsa_select_topk(
@@ -66,7 +88,7 @@ extern "C" __global__ void dsa_select_topk(
         return;
     }
     const float4* row = (const float4*)(scores + (size_t)t * stride);
-    __shared__ unsigned hist[1024];
+    __shared__ unsigned hist[1024], coarse[32];
     __shared__ float slo[32], shi[32];
     __shared__ unsigned cand[4096], n_cand;
     __shared__ unsigned s_bin, s_need;
@@ -100,12 +122,7 @@ extern "C" __global__ void dsa_select_topk(
         for (int j = 0; j < 4; ++j) if (i * 4 + j < n) atomicAdd(&hist[DSA_BIN(v[j])], 1u);
     }
     __syncthreads();
-    if (tid == 0) {
-        unsigned need = top_k; int b = 1023;
-        while (b > 0 && hist[b] < need) { need -= hist[b]; --b; }
-        s_bin = b; s_need = need;
-    }
-    __syncthreads();
+    dsa_find_bin(hist, coarse, 1024, top_k, &s_bin, &s_need, tid);
     unsigned bin = s_bin, prefix = 0;
     // The bin usually fits in shared memory, and then the radix passes need not read the row again.
     bool fits = hist[bin] <= 4096u;
@@ -140,12 +157,7 @@ extern "C" __global__ void dsa_select_topk(
             }
         }
         __syncthreads();
-        if (tid == 0) {
-            unsigned need = s_need; int b = 255;
-            while (b > 0 && hist[b] < need) { need -= hist[b]; --b; }
-            s_bin = b; s_need = need;
-        }
-        __syncthreads();
+        dsa_find_bin(hist, coarse, 256, s_need, &s_bin, &s_need, tid);
         prefix = (prefix << 8) | s_bin;
     }
     int ties = (int)s_need, base_eq = 0, base_sel = 0, nw = nt >> 5;
@@ -197,21 +209,21 @@ extern "C" __global__ void dsa_select_topk(
     #undef DSA_BIN
 }
 
-// One query, 16 heads sharing one key/value head, over the selected positions. One block a head,
-// 32 warps, two rows in flight for each warp.
+// One query, 16 heads sharing one key/value head, over the selected positions. Grid (parts, 16):
+// each block reduces every parts-th row to FP32 [max, weight sum, 256 sums]; dsa_attend_merge_bf16 joins them.
 extern "C" __global__ void dsa_attend_selected_bf16(
     const B* __restrict__ q, const B* __restrict__ cache, const int* __restrict__ sel,
-    const int* __restrict__ pos_buf, B* __restrict__ out, int cache_w, int top_k
+    const int* __restrict__ pos_buf, float* __restrict__ part, int cache_w, int top_k
 ) {
-    int h = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    int h = blockIdx.y, np = gridDim.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     int n = pos_buf[0] + 1;
     if (n > top_k) n = top_k;
     uint4 qb = *(const uint4*)(q + h * 256 + lane * 8);
     float m = -1e38f, l = 0.0f, acc[8] = {0,0,0,0,0,0,0,0};
-    for (int s = warp; s < n; s += 64) {
-        bool two = s + 32 < n;
+    for (int s = blockIdx.x * 32 + warp; s < n; s += 64 * np) {
+        bool two = s + 32 * np < n;
         const B* ra = cache + (size_t)sel[s] * cache_w + lane * 8;
-        const B* rb = two ? cache + (size_t)sel[s + 32] * cache_w + lane * 8 : ra;
+        const B* rb = two ? cache + (size_t)sel[s + 32 * np] * cache_w + lane * 8 : ra;
         uint4 ka = *(const uint4*)ra, kb = *(const uint4*)rb;
         uint4 va = *(const uint4*)(ra + 256), vb = *(const uint4*)(rb + 256);
         float da = 0.0f, db = 0.0f;
@@ -245,6 +257,20 @@ extern "C" __global__ void dsa_attend_selected_bf16(
     for (int x = 0; x < 32; ++x) {
         float a = expf(sm[x] - gm);
         den += sl[x] * a; num += sacc[x][tid] * a;
+    }
+    part += (size_t)(h * np + blockIdx.x) * 258;
+    if (tid == 0) { part[0] = gm; part[1] = den; }
+    part[2 + tid] = num;
+}
+
+extern "C" __global__ void dsa_attend_merge_bf16(const float* __restrict__ part, B* __restrict__ out, int np) {
+    int h = blockIdx.x, tid = threadIdx.x;
+    part += (size_t)h * np * 258;
+    float gm = -1e38f, den = 0.0f, num = 0.0f;
+    for (int x = 0; x < np; ++x) gm = fmaxf(gm, part[x * 258]);
+    for (int x = 0; x < np; ++x) {
+        float a = expf(part[x * 258] - gm);
+        den += part[x * 258 + 1] * a; num += part[x * 258 + 2 + tid] * a;
     }
     out[h * 256 + tid] = f_bf16(num / fmaxf(den, 1e-38f));
 }
@@ -356,7 +382,8 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
 }
 """
 
-DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_select_topk", "dsa_attend_selected_bf16", "dsa_attend_prefill_bf16")
+DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_select_topk", "dsa_attend_selected_bf16", "dsa_attend_merge_bf16",
+                    "dsa_attend_prefill_bf16")
 
 SELECT_THREADS = 1024
 # Work tensors of one selected-attention micro-batch. Fewer rows per batch, same result.
@@ -388,6 +415,18 @@ class SparseIndexer:
         return self.wq(self._norm(x, self.q_norm)), F.linear(x, self.head_weights)
 
 
+ATTEND_PARTS = 4
+PART_FLOATS = 16 * ATTEND_PARTS * 258
+
+
+def attend_selected(nk, q, kv, sel, pos_buf, part, out, stream: int) -> None:
+    """One query over the rows in `sel`. `part` is FP32 scratch of PART_FLOATS."""
+    from water.nemochonk_kernels import launch
+
+    launch(nk["dsa_attend_selected_bf16"], (ATTEND_PARTS, 16, 1), (1024, 1, 1), (q, kv, sel, pos_buf, part, kv.shape[1], sel.shape[0]), stream=stream)
+    launch(nk["dsa_attend_merge_bf16"], (16, 1, 1), (256, 1, 1), (part, out, ATTEND_PARTS), stream=stream)
+
+
 def decode_selected(
     nk: Dict[str, object],
     q: torch.Tensor,
@@ -397,6 +436,7 @@ def decode_selected(
     pos_buf: torch.Tensor,
     scores: torch.Tensor,
     sel: torch.Tensor,
+    part: torch.Tensor,
     out: torch.Tensor,
     stream: int,
 ) -> None:
@@ -407,7 +447,7 @@ def decode_selected(
     scale = idx_q.shape[-1] ** -0.5
     launch(nk["dsa_index_score_bf16"], (164, 1, 1), (256, 1, 1), (idx_q, idx_w, kv, pos_buf, scores, w, top_k, scale), stream=stream)
     launch(nk["dsa_select_topk"], (1, 1, 1), (SELECT_THREADS, 1, 1), (scores, pos_buf, sel, scores.shape[0], top_k), stream=stream)
-    launch(nk["dsa_attend_selected_bf16"], (16, 1, 1), (1024, 1, 1), (q, kv, sel, pos_buf, out, w, top_k), stream=stream)
+    attend_selected(nk, q, kv, sel, pos_buf, part, out, stream)
 
 
 def select_topk(nk: Dict[str, object], scores: torch.Tensor, pos_buf: torch.Tensor, top_k: int, stream: int) -> torch.Tensor:
