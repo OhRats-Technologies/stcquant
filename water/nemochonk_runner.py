@@ -801,9 +801,7 @@ class NemoChonkRunner:
             if blk.kind == "M":
                 if blk.qkvg is not None:
                     qkvg = blk.qkvg(x)
-                    q = qkvg[:, :3072].contiguous()
-                    kk = qkvg[:, 3072:12288].contiguous()
-                    v = qkvg[:, 12288:16896].contiguous()
+                    q, kk, v = qkvg[:, :3072], qkvg[:, 3072:12288], qkvg[:, 12288:16896]
                     g = qkvg[:, 16896:].contiguous()
                 else:
                     q = blk.wq(x)  # type: ignore[misc]
@@ -816,11 +814,12 @@ class NemoChonkRunner:
 
                 si = blk.state_idx
                 qi, ki, vi = q, kk, v
-                q, kk, v = torch.empty_like(qi), torch.empty_like(ki), torch.empty_like(vi)
+                stride = 0 if blk.qkvg is None else qkvg.shape[1]
+                q, kk, v = (torch.empty(t.shape, device=self.dev, dtype=torch.bfloat16) for t in (qi, ki, vi))
                 hist = (self._gdp_conv_q[si], self._gdp_conv_k[si], self._gdp_conv_v[si])
                 nk.launch(
                     k["conv_qkv_prefill_bf16"], (66, (T + 15) // 16, 1), (256, 1, 1),
-                    (qi, blk.q_conv, hist[0], q, ki, blk.k_conv, hist[1], kk, vi, blk.v_conv, hist[2], v, T),
+                    (qi, blk.q_conv, hist[0], q, ki, blk.k_conv, hist[1], kk, vi, blk.v_conv, hist[2], v, T, stride),
                     stream=st,
                 )
                 for h_prev, src in zip(hist, (qi, ki, vi)):

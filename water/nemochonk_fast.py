@@ -120,11 +120,12 @@ extern "C" __global__ void wide_step_h3072_bf16(
 }
 
 // Causal conv (k = 4) and SiLU for Q(3072), K(9216), V(4608), out of place. The filter only looks
-// back three inputs, so blocks split time into segments of 16 tokens. Grid (66, ceil(T / 16)).
+// back three inputs, so blocks split time into segments of 16 tokens. Input rows are `stride` apart
+// (0: dense), so slices of a fused projection need no copy. Grid (66, ceil(T / 16)).
 extern "C" __global__ void conv_qkv_prefill_bf16(
     const B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp, B* __restrict__ qo,
     const B* __restrict__ k, const B* __restrict__ kw, B* __restrict__ kp, B* __restrict__ ko,
-    const B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp, B* __restrict__ vo, int T
+    const B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp, B* __restrict__ vo, int T, int stride
 ) {
     int c = blockIdx.x * 256 + threadIdx.x, t0 = blockIdx.y * 16, dim;
     const B* x; const B* w; const B* p; B* o;
@@ -132,6 +133,7 @@ extern "C" __global__ void conv_qkv_prefill_bf16(
     else if (c < 12288) { x = k; w = kw; p = kp; o = ko; dim = 9216; c -= 3072; }
     else if (c < 16896) { x = v; w = vw; p = vp; o = vo; dim = 4608; c -= 12288; }
     else return;
+    size_t sx = stride ? stride : dim;
     uint2 wb = ((const uint2*)w)[c];
     float wf[4], in[19];
     #pragma unroll
@@ -139,7 +141,7 @@ extern "C" __global__ void conv_qkv_prefill_bf16(
     #pragma unroll
     for (int i = 0; i < 19; ++i) {
         int t = t0 + i - 3;
-        in[i] = t >= T ? 0.0f : bf16_f(t < 0 ? p[(size_t)(t + 3) * dim + c] : x[(size_t)t * dim + c]);
+        in[i] = t >= T ? 0.0f : bf16_f(t < 0 ? p[(size_t)(t + 3) * dim + c] : x[(size_t)t * sx + c]);
     }
     #pragma unroll
     for (int i = 0; i < 16; ++i) if (t0 + i < T) {
