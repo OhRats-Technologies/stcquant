@@ -161,6 +161,10 @@ class _Block:
     w2_meta: Optional[List[int]] = None
 
 
+# 2048-token chunks need this much scratch and allocator slack beyond the shared headroom.
+PREFILL_RESERVE = 512 << 20
+
+
 def _read_ahead(path: str) -> None:
     """Ask the kernel to bring the file into the page cache."""
     fd = os.open(path, os.O_RDONLY)
@@ -249,13 +253,13 @@ class NemoChonkRunner:
         native = int(self.cfg.max_position_embeddings)
         limit = min(requested, native) if requested > 0 else native
         tokens, _ = max_context_for_budget(
-            limit, int(free_b) - HEADROOM_BYTES,
+            limit, int(free_b) - HEADROOM_BYTES - PREFILL_RESERVE,
             spec["num_kv_heads"], spec["head_dim"], spec["layer_types"], spec["sliding_window"],
         )
         if tokens <= 0:
             raise RuntimeError(
                 f"No VRAM left for the KV cache: {free_b / 1024 ** 3:.2f} GiB free after loading the weights, "
-                f"{HEADROOM_BYTES / 1024 ** 3:.2f} GiB needed for prefill and decode scratch"
+                f"{(HEADROOM_BYTES + PREFILL_RESERVE) / 1024 ** 3:.2f} GiB needed for prefill and decode scratch"
             )
         if requested > tokens:
             print(f"[nemochonk] context {requested} requested, {tokens} fits in {free_b / 1024 ** 3:.2f} GiB of free VRAM")
@@ -422,6 +426,7 @@ class NemoChonkRunner:
         lat = c.moe_latent_dim
         ew = c.moe_expert_hidden_dim
 
+        self._aux_stream = torch.cuda.Stream(device=d)
         self._gdp_state = torch.zeros((self._n_gdp, c.gdp_n_heads, c.gdp_v_dim, c.gdp_qk_dim), device=d, dtype=torch.float32)
         self._gdp_conv_q = torch.zeros((self._n_gdp, 3, 3072), device=d, dtype=torch.bfloat16)
         self._gdp_conv_k = torch.zeros((self._n_gdp, 3, 9216), device=d, dtype=torch.bfloat16)
@@ -471,11 +476,57 @@ class NemoChonkRunner:
         self._pos_buf.zero_()
         self._z_f32.zero_()
 
+    def _routed_branch(self, blk: _Block) -> torch.Tensor:
+        """Router, routed experts and up-projection of one token, on the current stream."""
+        c, k = self.cfg, self._nk
+        st = torch.cuda.current_stream(self.dev).cuda_stream
+        if blk.gate_down is not None:
+            gd = blk.gate_down(self._g_routed_in)
+            r_logits = gd[..., :c.moe_num_experts].contiguous()
+            down_in = gd[..., c.moe_num_experts:].contiguous()
+        else:
+            r_logits = blk.gate_lin(self._g_routed_in)  # type: ignore[misc]
+            down_in = blk.down_lin(self._g_routed_in)  # type: ignore[misc]
+        nk.launch(
+            k["route_norm_sigmoid_top10"], (1, 1, 1), (512, 1, 1),
+            (r_logits, blk.router_bias, self._e_ids, self._e_wts, 1, c.moe_routed_scale),
+            stream=st,
+        )
+        # 3D routed experts (1.5 bpw water_moe_r15_bf16 + fused exact expert_relu2_rht_bf16)
+        m1, m2 = blk.w1_meta, blk.w2_meta  # type: ignore[assignment]
+        self._dispatch.water_moe_r3_bf16(
+            self._fn_pre_p, self._fn_moe_r15_p,
+            down_in.data_ptr(), blk.w1_s1.data_ptr(), blk.w1_s2.data_ptr(), self._xp_w1.data_ptr(),  # type: ignore[union-attr]
+            blk.w1_W.data_ptr(), self._moe_cb_p, blk.w1_rs.data_ptr(),  # type: ignore[union-attr]
+            self._e_ids.data_ptr(), self._t_ids.data_ptr(), self._h_out.data_ptr(),
+            1, c.moe_top_k, m1[1], m1[2], m1[3], st,  # type: ignore[index]
+        )
+        nk.launch(
+            k["expert_relu2_rht_bf16"], (c.moe_top_k, 1, 1), (256, 1, 1),
+            (self._h_out, blk.w2_s1, blk.w2_s2, self._xp_w2, c.moe_top_k, m2[2], m2[3]),
+            smem=m2[3] * 4, stream=st,
+        )
+        nk.launch(
+            k["water_moe_r15_splitk_f32"], self._w2_grid, (128, 1, 1),
+            (blk.w2_W, self._moe_cb_u32, blk.w2_rs, self._xp_w2,
+             self._e_ids, self._e_wts, self._z_f32,
+             c.moe_top_k, m2[1], m2[2], self._w2_k_splits),
+            stream=st,
+        )
+        nk.launch(
+            k["combine_latent_rmsnorm_f32_bf16"], (1, 1, 1), (256, 1, 1),
+            (self._z_f32, blk.latent_norm, self._lat_sum, c.moe_latent_dim),
+            stream=st,
+        )
+        y_routed = blk.up_proj(self._lat_sum)  # type: ignore[misc]
+        return y_routed
+
     def _run_decode_body(self) -> torch.Tensor:
         c = self.cfg
         H = c.dim
         k = self._nk
-        st = torch.cuda.current_stream(self.dev).cuda_stream
+        main, aux = torch.cuda.current_stream(self.dev), self._aux_stream
+        st = main.cuda_stream
         res = self._g_res
         nk.launch(k["wide_init_bf16"], ((H + 255) // 256, 1, 1), (256, 1, 1), (self._g_emb, res, 1, H), stream=st)
 
@@ -493,18 +544,10 @@ class NemoChonkRunner:
                      has_w, 2, 1, H),
                     stream=st,
                 )
-                if blk.gate_down is not None:
-                    gd = blk.gate_down(self._g_routed_in)
-                    r_logits = gd[..., :c.moe_num_experts].contiguous()
-                    down_in = gd[..., c.moe_num_experts:].contiguous()
-                else:
-                    r_logits = blk.gate_lin(self._g_routed_in)  # type: ignore[misc]
-                    down_in = blk.down_lin(self._g_routed_in)  # type: ignore[misc]
-                nk.launch(
-                    k["route_norm_sigmoid_top10"], (1, 1, 1), (512, 1, 1),
-                    (r_logits, blk.router_bias, self._e_ids, self._e_wts, 1, c.moe_routed_scale),
-                    stream=st,
-                )
+                # The routed branch reads only `_g_routed_in`, so it overlaps the mixer and the shared experts.
+                aux.wait_stream(main)
+                with torch.cuda.stream(aux):
+                    y_routed = self._routed_branch(blk)
             elif blk.kind == "-":
                 nk.launch(
                     k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
@@ -596,33 +639,7 @@ class NemoChonkRunner:
                 nk.launch(k["relu2_clamp_bf16"], ((sh_h.numel() + 255) // 256, 1, 1), (256, 1, 1), (sh_h, sh_h.numel()), stream=st)
                 y_shared = blk.shared_w2(sh_h)  # type: ignore[misc]
 
-                # 3D routed experts (1.5 bpw water_moe_r15_bf16 + fused exact expert_relu2_rht_bf16)
-                m1, m2 = blk.w1_meta, blk.w2_meta  # type: ignore[assignment]
-                self._dispatch.water_moe_r3_bf16(
-                    self._fn_pre_p, self._fn_moe_r15_p,
-                    down_in.data_ptr(), blk.w1_s1.data_ptr(), blk.w1_s2.data_ptr(), self._xp_w1.data_ptr(),  # type: ignore[union-attr]
-                    blk.w1_W.data_ptr(), self._moe_cb_p, blk.w1_rs.data_ptr(),  # type: ignore[union-attr]
-                    self._e_ids.data_ptr(), self._t_ids.data_ptr(), self._h_out.data_ptr(),
-                    1, c.moe_top_k, m1[1], m1[2], m1[3], st,  # type: ignore[index]
-                )
-                nk.launch(
-                    k["expert_relu2_rht_bf16"], (c.moe_top_k, 1, 1), (256, 1, 1),
-                    (self._h_out, blk.w2_s1, blk.w2_s2, self._xp_w2, c.moe_top_k, m2[2], m2[3]),
-                    smem=m2[3] * 4, stream=st,
-                )
-                nk.launch(
-                    k["water_moe_r15_splitk_f32"], self._w2_grid, (128, 1, 1),
-                    (blk.w2_W, self._moe_cb_u32, blk.w2_rs, self._xp_w2,
-                     self._e_ids, self._e_wts, self._z_f32,
-                     c.moe_top_k, m2[1], m2[2], self._w2_k_splits),
-                    stream=st,
-                )
-                nk.launch(
-                    k["combine_latent_rmsnorm_f32_bf16"], (1, 1, 1), (256, 1, 1),
-                    (self._z_f32, blk.latent_norm, self._lat_sum, c.moe_latent_dim),
-                    stream=st,
-                )
-                y_routed = blk.up_proj(self._lat_sum)  # type: ignore[misc]
+                main.wait_stream(aux)
                 pending = (blk.ffn_write, blk.ffn_ret, y_shared, y_routed)  # type: ignore[assignment]
 
         pw, pret, pupd, pext = pending  # type: ignore[misc]

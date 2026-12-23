@@ -250,9 +250,7 @@ static inline void _launch_mode4_gemm_and_post(
     uint64_t xp_scratch, uint64_t yf_scratch, uint64_t res_ptr, uint64_t y_out,
     int B, int N, int K, int blocks, int k_splits, CUstream st
 ) {
-    if (k_splits > 1) {
-        g_memset32(yf_scratch, 0u, (size_t)B * (size_t)N, st);
-    }
+    // yf_scratch is zero here: _get_scratch(clean=True) starts it at zero and fn_post clears what it reads.
     int fused_res_gemm = (k_splits == 1 && res_ptr != 0ULL && fn_gemm8_res != nullptr);
     int off = 0;
     while (off < B) {
@@ -503,27 +501,31 @@ def _get_dispatch_lib():
     return lib
 
 
-def _get_scratch(dev: torch.device, need_xp: int, need_yf: int) -> Tuple[torch.Tensor, torch.Tensor]:
+def _get_scratch(
+    dev: torch.device, need_xp: int, need_yf: int, clean: bool = False
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Scratch for one stream. With `clean`, the FP32 accumulator holds zeros and its users must restore them."""
     # Permanently pinned B<=16 scratch buffers so CUDA Graphs NEVER dangle after large prefills!
     CAP_XP = 16 * 65536
     CAP_YF = 16 * 262144
     if need_xp <= CAP_XP and need_yf <= CAP_YF:
-        key = str(dev)
+        # Streams run concurrently, so each one owns its buffers.
+        key = f"{dev}/{torch.cuda.current_stream(dev).cuda_stream}"
         xp = _SCRATCH_XP.get(key)
         if xp is None:
             xp = torch.empty(CAP_XP, device=dev, dtype=torch.float16)
             _SCRATCH_XP[key] = xp
-        yf = _SCRATCH_YF.get(key)
+        ykey = f"{key}/clean" if clean else key
+        yf = _SCRATCH_YF.get(ykey)
         if yf is None:
-            yf = torch.empty(CAP_YF, device=dev, dtype=torch.float32)
-            _SCRATCH_YF[key] = yf
+            yf = torch.zeros(CAP_YF, device=dev, dtype=torch.float32)
+            _SCRATCH_YF[ykey] = yf
         return xp, yf
     # Large prefill (B > 16): temporary tensors so pinned graph buffers are untouched
     return (
         torch.empty(need_xp, device=dev, dtype=torch.float16),
-        torch.empty(need_yf, device=dev, dtype=torch.float32),
+        (torch.zeros if clean else torch.empty)(need_yf, device=dev, dtype=torch.float32),
     )
-
 
 
 def _get_cuda_fns():
@@ -1442,7 +1444,7 @@ class Trellis2DLinear(nn.Module):
                 if residual is not None:
                     y = y + residual.reshape(B, self.N).to(y.dtype)
                 return y.view(*orig_shape[:-1], self.N)
-            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N, clean=self._use_fast_rht)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
             res_p = 0
@@ -1540,7 +1542,7 @@ class Trellis2DLinear(nn.Module):
             if norm_weight is not None:
                 nwc = norm_weight if norm_weight.is_contiguous() else norm_weight.contiguous()
                 nw_p = nwc.data_ptr()
-            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N, clean=True)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
             self._dispatch.trellis2d_rmsnorm_fused_fast_bf16(
@@ -1582,7 +1584,7 @@ class Trellis2DLinear(nn.Module):
         if B >= 32:
             return self.forward(fused_silu_mul_bf16(guc), residual=residual)
 
-        xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+        xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N, clean=True)
         y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
         res_p = 0
         res_fallback = False
@@ -1661,7 +1663,7 @@ class Trellis2DLinear(nn.Module):
             y = torch.nn.functional.linear(xp_buf, w_fp16).to(self.dtype)
             return y.view(1, L, self.N)
 
-        xp_buf, yf_buf = _get_scratch(self.dev, L * self.K, L * self.N)
+        xp_buf, yf_buf = _get_scratch(self.dev, L * self.K, L * self.N, clean=True)
         y = torch.empty((L, self.N), device=self.dev, dtype=torch.bfloat16)
         self._dispatch.trellis2d_sigmoid_mul_trans_fused_bf16(
             self._fn_sig_trans_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,

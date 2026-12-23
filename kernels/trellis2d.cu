@@ -235,7 +235,7 @@ static __device__ __forceinline__ void store_accum_rowsc(
 }
 
 extern "C" __global__ void row_scale_to_bf16(
-    const float* __restrict__ Y_fp32,
+    float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     __nv_bfloat16* __restrict__ Y_bf16,
@@ -247,11 +247,12 @@ extern "C" __global__ void row_scale_to_bf16(
     int col = (int)(idx % (size_t)N);
     float v = Y_fp32[idx] * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
+    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
 extern "C" __global__ void row_scale_add_bf16(
-    const float* __restrict__ Y_fp32,
+    float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     const __nv_bfloat16* __restrict__ residual,
@@ -265,6 +266,7 @@ extern "C" __global__ void row_scale_add_bf16(
     float v = Y_fp32[idx] * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
     if (residual != nullptr) v += __bfloat162float(residual[idx]);
+    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
