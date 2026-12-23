@@ -18,7 +18,7 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
   `forward_from_rmsnorm` prologue, and `residual=` epilogue), plus first-party fused runners
   for `Qwen3.5` (`water/qwen3_5_runner.py`), `LFM3/d1-Omni` (`water/lfm3_runner.py`),
   `Muse-Glimmer-1.5` (`water/serving/muse.py`), `Qwen4-35B-A3B` (`water/qwen4_runner.py`),
-  and `NemoChonk-Nano-95B` (`water/nemochonk_runner.py`, `131 tok/s` decode at short context, `120 tok/s` at 16k).
+  and `NemoChonk-Nano-95B` (`water/nemochonk_runner.py`, about 165 decode steps/s at short context, 155 at 16k).
 - **Published unified Hugging Face repos (`OhRats/*-Water`):** `MiniCPM5-2B-Water`,
   `LFM3-Omni-2B-Water`, `d1-Omni-2B-Water`, `Qwen3.5-9B-Water`, `Muse-Glimmer-1.5-30B-Water`,
   `Qwen4-35B-A3B-Water` (with `Qwen3.5-{0.8B,2B,4B}-Water` onboarding).
@@ -38,6 +38,9 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
    Record a matched held-out KL/Top-1 JSON beyond 2048 tokens against the MXFP4 reference.
 4. **Muse-Glimmer-1.5-30B `2.5b` (12 GB tier).** Pack and publish `2.5b` (`~7.6 GiB` GPU
    weights with `--cpu-embed`) for 12 GiB cards.
+
+5. **NemoChonk kernels.** Ranked next steps and the hardcoded constants to remove are in
+   [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
 
 ## Required Checks
 

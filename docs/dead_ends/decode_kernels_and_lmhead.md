@@ -278,3 +278,12 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
 - **Pinned host embedding.** `pin_memory()` took 1.0 to 1.2 s for 1.5 GiB and stalled the main thread when run in a
   worker. Decode copies 6 KB rows, and step time without pinning stayed within noise.
 - **32-bit index division in `i32_dequant_to_bf16` and `row_scale_to_bf16`.** No measurable change.
+
+## 82. Fusing the 1024-point RHT prologue into the NemoChonk wide residual step
+
+- **Attempt.** `wide_step_h3072_bf16` also computed the RHT input of the projection that each output feeds. That
+  removed about 100 launches of `rht_pre_fast_1024` a token. Outputs matched (maximum KL 1.5e-6).
+- **Result.** Slower in both old/new pairs: 6.80 and 6.96 ms against 6.05 and 6.08 ms at position 500, and 7.72 and
+  7.25 ms against 6.42 and 6.49 ms at position 16000.
+- **Likely cause, not profiled.** The transform ran on 3 to 6 of the block's 24 warps, and the router had to wait for
+  the mixer's transform. With separate launches the two transforms overlap on different streams.
