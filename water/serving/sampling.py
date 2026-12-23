@@ -8,6 +8,7 @@ small surviving candidate set instead of sorting the full 200K+ vocabulary.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -222,6 +223,14 @@ def sample_token(
         lf = logits_1d.float().clone()
         apply_penalties_inplace(lf, token_counts, params)
         return int(lf.argmax().item())
+    if params.top_p >= 1.0 and params.top_k <= 0 and not params.has_penalties:
+        # Gumbel-max: argmax(logits / T - log E), E ~ Exp(1), has the softmax distribution without
+        # normalizing it. min_p compares p with p_max, so it is a threshold on the logits.
+        lf = logits_1d.float() / params.temperature
+        noisy = lf - torch.empty_like(lf).exponential_(generator=generator).log_()
+        if params.min_p > 0.0:
+            noisy.masked_fill_(lf < lf.max() + math.log(params.min_p), float("-inf"))
+        return int(noisy.argmax().item())
     probs, cand_idx = _logits_to_sparse_or_dense(logits_1d, params, token_counts=token_counts)
     pick = int(torch.multinomial(probs, 1, generator=generator).item())
     if cand_idx is not None:
