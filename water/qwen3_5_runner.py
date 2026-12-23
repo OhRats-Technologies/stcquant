@@ -423,3 +423,119 @@ class Qwen35FastDecoder:
             h = res2 + mlp_out
 
         return self.lm_head(fused_rmsnorm_bf16(h, self.final_norm, self.eps))
+
+    @torch.no_grad()
+    def prefill_embeds(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
+        """Batched prefill from embeddings `(1, T, H)` populating KV and GDN decode caches.
+
+        Returns the last-token logits `(1, 1, V)` so subsequent tokens can run directly
+        on the CUDA-graphed single-token `step()`.
+        """
+        import torch.nn.functional as F
+        from transformers.models.qwen3_5.modeling_qwen3_5 import (
+            apply_rotary_pos_emb,
+            causal_conv1d_fn,
+            torch_chunk_gated_delta_rule,
+        )
+
+        B, T, _ = inputs_embeds.shape
+        if B != 1:
+            raise ValueError(f"Qwen35FastDecoder.prefill_embeds requires batch size 1, got {B}")
+        if T <= 0 or T > self.max_seq_len:
+            raise ValueError(f"Prefill length {T} out of bounds [1, {self.max_seq_len}]")
+
+        self.reset_cache()
+        h = inputs_embeds.to(device=self.device, dtype=self.dtype)
+        pos = torch.arange(T, device=self.device, dtype=torch.long)
+        cos = self.cos_table.index_select(0, pos).to(h.dtype).unsqueeze(0)
+        sin = self.sin_table.index_select(0, pos).to(h.dtype).unsqueeze(0)
+
+        for li, layer in enumerate(self.layers):
+            res = h
+            hn = fused_rmsnorm_bf16(h, self.in_norms[li], self.eps)
+            if self.layer_types[li] == "linear_attention":
+                gdn = layer.linear_attn
+                gi = self.gdn_idx[li]
+                if hasattr(gdn, "qkvz_proj"):
+                    qkvz = gdn.qkvz_proj(hn)
+                    qkv = qkvz[:, :, : self.gdn_c]
+                    z = qkvz[:, :, self.gdn_c :]
+                else:
+                    qkv = gdn.in_proj_qkv(hn)
+                    z = gdn.in_proj_z(hn)
+                b = gdn.in_proj_b(hn)
+                a = gdn.in_proj_a(hn)
+
+                qkv_ct = qkv[0].transpose(0, 1).contiguous()
+                if T >= 4:
+                    self.gdn_conv_state[gi].copy_(qkv_ct[:, -4:])
+                else:
+                    self.gdn_conv_state[gi].zero_()
+                    self.gdn_conv_state[gi][:, 4 - T :].copy_(qkv_ct)
+
+                qkv = causal_conv1d_fn(
+                    qkv.transpose(1, 2),
+                    gdn.conv1d.weight.squeeze(1),
+                    gdn.conv1d.bias,
+                    activation=gdn.activation,
+                ).transpose(1, 2)
+                q, k, v = torch.split(qkv, [self.gdn_kd, self.gdn_kd, self.gdn_vd], dim=-1)
+                q = q.reshape(B, T, self.gdn_hk, 128)
+                k = k.reshape(B, T, self.gdn_hk, 128)
+                v = v.reshape(B, T, self.gdn_hv, 128)
+                beta = b.sigmoid()
+                g = -self.gdn_A_log[li].exp() * F.softplus(a.float() + self.gdn_dt_bias[li])
+                core, last_state = torch_chunk_gated_delta_rule(
+                    q,
+                    k,
+                    v,
+                    g=g,
+                    beta=beta,
+                    output_final_state=True,
+                    use_qk_l2norm_in_kernel=True,
+                )
+                if last_state is not None:
+                    self.gdn_rec_state[gi].copy_(last_state[0].to(dtype=torch.float32))
+                core = gdn.norm(core.reshape(-1, 128), z.reshape(-1, 128)).reshape(B, T, self.gdn_vd)
+                attn_out = gdn.out_proj(core)
+            else:
+                attn = layer.self_attn
+                ai = self.attn_idx[li]
+                if hasattr(attn, "qkv_proj"):
+                    qkv = attn.qkv_proj(hn)
+                    qg, k, v = torch.split(qkv, [2 * self.attn_qd, self.attn_kvd, self.attn_kvd], dim=-1)
+                else:
+                    qg, k, v = attn.q_proj(hn), attn.k_proj(hn), attn.v_proj(hn)
+                q, gate = torch.chunk(qg.view(B, T, self.attn_h, 512), 2, dim=-1)
+                gate = gate.reshape(B, T, self.attn_qd)
+                q = attn.q_norm(q).transpose(1, 2)
+                k = attn.k_norm(k.view(B, T, self.attn_hkv, 256)).transpose(1, 2)
+                v = v.view(B, T, self.attn_hkv, 256).transpose(1, 2)
+                q, k = apply_rotary_pos_emb(q, k, cos, sin)
+                self.k_caches[ai][:, :, :T, :].copy_(k)
+                self.v_caches[ai][:, :, :T, :].copy_(v)
+                ao = F.scaled_dot_product_attention(
+                    q, k, v, is_causal=True, scale=self.attn_scale, enable_gqa=True
+                )
+                ao = ao.transpose(1, 2).reshape(B, T, self.attn_qd)
+                attn_out = attn.o_proj(fused_sigmoid_mul_bf16(ao, gate))
+
+            h = res + attn_out
+            res2 = h
+            hn2 = fused_rmsnorm_bf16(h, self.post_norms[li], self.eps)
+            mlp = layer.mlp
+            if hasattr(mlp, "gu_proj"):
+                gu = mlp.gu_proj(hn2)
+                mlp_out = mlp.down_proj(fused_silu_mul_bf16(gu))
+            else:
+                mlp_out = mlp.down_proj(F.silu(mlp.gate_proj(hn2)) * mlp.up_proj(hn2))
+            h = res2 + mlp_out
+
+        last_h = fused_rmsnorm_bf16(h[:, -1:, :], self.final_norm, self.eps)
+        return self.lm_head(last_h)
+
+    @torch.no_grad()
+    def prefill(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Batched prefill from token IDs `(1, T)` populating KV and GDN decode caches."""
+        h = self.lm.embed_tokens(input_ids.to(self.device))
+        return self.prefill_embeds(h)

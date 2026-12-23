@@ -102,7 +102,18 @@ def _prepare_chat_inputs(
                 f"Model {getattr(engine, 'model_type', 'unknown')!r} does not have vision weights loaded."
             )
         image_embeds, token_counts = engine.prepare_images(image_urls)
-        prompt_text = expand_image_placeholders(prompt_text, token_counts)
+        start_tok, patch_tok, end_tok = getattr(
+            engine,
+            "image_placeholder_tokens",
+            ("<|image_start|>", "<|patch|>", "<|image_end|>"),
+        )
+        prompt_text = expand_image_placeholders(
+            prompt_text,
+            token_counts,
+            start_tok=start_tok,
+            patch_tok=patch_tok,
+            end_tok=end_tok,
+        )
     if video_urls:
         if not getattr(engine, "supports_vision", False):
             raise ValueError(
@@ -496,9 +507,16 @@ def _make_handler(
         def do_GET(self):
             if self.path == "/health":
                 loaded = manager.active_id if manager is not None else single_model_name
+                active_eng = manager.active_engine if manager is not None else single_engine
+                gen_runner = getattr(active_eng, "generic_runner", None) if active_eng is not None else None
                 self._send_json(200, {
                     "status": "ok",
+                    "server": "water",
                     "loaded_model": loaded,
+                    "model_type": getattr(active_eng, "model_type", None) if active_eng is not None else None,
+                    "decode_backend": getattr(gen_runner, "decode_backend", None) if gen_runner is not None else None,
+                    "max_seq_len": getattr(active_eng, "max_seq_len", None) if active_eng is not None else None,
+                    "vision": bool(getattr(active_eng, "supports_vision", False)) if active_eng is not None else False,
                     "queue_depth": (
                         manager.active_scheduler.depth
                         if (manager is not None and manager.active_scheduler is not None)
@@ -508,33 +526,42 @@ def _make_handler(
                 })
             elif self.path in ("/v1/models", "/api/v1/models"):
                 if manager is not None:
+                    active_eng = manager.active_engine
+                    active_gen = getattr(active_eng, "generic_runner", None) if active_eng is not None else None
                     data = [
                         {
                             "id": mid,
                             "object": "model",
                             "owned_by": "water",
                             "loaded": (mid == manager.active_id),
+                            "model_type": getattr(active_eng, "model_type", None) if mid == manager.active_id and active_eng is not None else None,
+                            "decode_backend": getattr(active_gen, "decode_backend", None) if mid == manager.active_id and active_gen is not None else None,
+                            "max_seq_len": getattr(active_eng, "max_seq_len", None) if mid == manager.active_id and active_eng is not None else None,
                             "capabilities": {
-                                "vision": bool(getattr(manager.active_engine, "supports_vision", False))
-                                if mid == manager.active_id and manager.active_engine is not None
+                                "vision": bool(getattr(active_eng, "supports_vision", False))
+                                if mid == manager.active_id and active_eng is not None
                                 else None,
-                                "video": bool(getattr(manager.active_engine, "supports_vision", False))
-                                if mid == manager.active_id and manager.active_engine is not None
+                                "video": bool(getattr(active_eng, "supports_video", getattr(active_eng, "supports_vision", False)))
+                                if mid == manager.active_id and active_eng is not None
                                 else None,
                             },
                         }
                         for mid in manager.registry.keys()
                     ]
                 else:
+                    single_gen = getattr(single_engine, "generic_runner", None)
                     data = [
                         {
                             "id": single_model_name,
                             "object": "model",
                             "owned_by": "water",
                             "loaded": True,
+                            "model_type": getattr(single_engine, "model_type", None),
+                            "decode_backend": getattr(single_gen, "decode_backend", None) if single_gen is not None else None,
+                            "max_seq_len": getattr(single_engine, "max_seq_len", None),
                             "capabilities": {
                                 "vision": bool(getattr(single_engine, "supports_vision", False)),
-                                "video": bool(getattr(single_engine, "supports_vision", False)),
+                                "video": bool(getattr(single_engine, "supports_video", getattr(single_engine, "supports_vision", False))),
                             },
                         }
                     ]

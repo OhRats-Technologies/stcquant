@@ -127,7 +127,7 @@ def expand_image_placeholders(
     patch_tok: str = "<|patch|>",
     end_tok: str = "<|image_end|>",
 ) -> str:
-    """Replace each single `<|patch|>` emitted by the chat template with the full token run."""
+    """Replace each single image placeholder emitted by the chat template with the full token run."""
     if not image_token_counts:
         return prompt_text
     parts = prompt_text.split(patch_tok)
@@ -138,9 +138,11 @@ def expand_image_placeholders(
         )
     out = [parts[0]]
     for count, tail in zip(image_token_counts, parts[1:]):
-        out.append(start_tok)
+        if start_tok and not out[-1].endswith(start_tok):
+            out.append(start_tok)
         out.append(patch_tok * int(count))
-        out.append(end_tok)
+        if end_tok and not tail.startswith(end_tok):
+            out.append(end_tok)
         out.append(tail)
     return "".join(out)
 

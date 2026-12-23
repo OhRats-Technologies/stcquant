@@ -657,3 +657,240 @@ class MuseVisionEncoder(nn.Module):
                 return torch.cat(out_parts, dim=0).contiguous()
             finally:
                 torch.cuda.empty_cache()
+
+
+def find_qwen35_vision_source(model_dir: str) -> Optional[str]:
+    """Return the directory containing Qwen3.5 vision weights (`model.visual.*`), or None."""
+    candidates = [model_dir]
+    for meta_name in ("trellis2d_manifest.json", "water_meta.json"):
+        meta_path = os.path.join(model_dir, meta_name)
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as f:
+                    src = json.load(f).get("source_model")
+                if isinstance(src, str) and src and os.path.isdir(src) and src not in candidates:
+                    candidates.append(src)
+            except Exception:
+                pass
+    for cand in candidates:
+        idx_path = os.path.join(cand, "model.safetensors.index.json")
+        if os.path.isfile(idx_path):
+            try:
+                with open(idx_path, "r", encoding="utf-8") as f:
+                    wm = json.load(f).get("weight_map", {})
+                if any(k.startswith(("model.visual.", "visual.")) for k in wm):
+                    return cand
+            except Exception:
+                continue
+        single_path = os.path.join(cand, "model.safetensors")
+        if os.path.isfile(single_path):
+            try:
+                with open(single_path, "rb") as f:
+                    hlen = struct.unpack("<Q", f.read(8))[0]
+                    hdr = json.loads(f.read(hlen))
+                if any(k.startswith(("model.visual.", "visual.")) for k in hdr):
+                    return cand
+            except Exception:
+                continue
+    return None
+
+
+def preprocess_qwen35_images(
+    images: List[Image.Image],
+    proc_cfg: Optional[dict] = None,
+) -> Tuple[torch.Tensor, torch.LongTensor, List[int]]:
+    """Preprocess PIL images into Qwen3.5 VL `(pixel_values, image_grid_thw, num_image_tokens)`.
+
+    Pure PIL + NumPy + PyTorch implementation matching Qwen2VLImageProcessor patch ordering
+    (including 2x2 spatial merge grouping) without requiring torchvision.
+    """
+    ip_cfg = (proc_cfg or {}).get("image_processor", proc_cfg or {})
+    patch_size = int(ip_cfg.get("patch_size", 16))
+    temporal_patch_size = int(ip_cfg.get("temporal_patch_size", 2))
+    merge_size = int(ip_cfg.get("merge_size", 2))
+    factor = patch_size * merge_size
+    min_pixels = int(ip_cfg.get("min_pixels", 65536))
+    max_pixels = int(ip_cfg.get("max_pixels", 1048576))
+    size_cfg = ip_cfg.get("size")
+    if isinstance(size_cfg, dict):
+        if "shortest_edge" in size_cfg:
+            min_pixels = int(size_cfg["shortest_edge"])
+        if "longest_edge" in size_cfg:
+            max_pixels = int(size_cfg["longest_edge"])
+    rescale_factor = float(ip_cfg.get("rescale_factor", 1.0 / 255.0))
+    mean = np.asarray(ip_cfg.get("image_mean", [0.5, 0.5, 0.5]), dtype=np.float32).reshape(3, 1, 1)
+    std = np.asarray(ip_cfg.get("image_std", [0.5, 0.5, 0.5]), dtype=np.float32).reshape(3, 1, 1)
+    merge_sq = merge_size * merge_size
+
+    all_patches: List[torch.Tensor] = []
+    grids: List[List[int]] = []
+    token_counts: List[int] = []
+
+    for img in images:
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        h_bar = max(factor, round(h / factor) * factor)
+        w_bar = max(factor, round(w / factor) * factor)
+        if h_bar * w_bar > max_pixels:
+            beta = math.sqrt((h * w) / max_pixels)
+            h_bar = max(factor, math.floor(h / beta / factor) * factor)
+            w_bar = max(factor, math.floor(w / beta / factor) * factor)
+        elif h_bar * w_bar < min_pixels:
+            beta = math.sqrt(min_pixels / max(1, h * w))
+            h_bar = max(factor, math.ceil(h * beta / factor) * factor)
+            w_bar = max(factor, math.ceil(w * beta / factor) * factor)
+
+        if (w_bar, h_bar) != (w, h):
+            rgb = rgb.resize((w_bar, h_bar), resample=Image.Resampling.BICUBIC)
+
+        arr = np.asarray(rgb, dtype=np.float32) * rescale_factor
+        arr = np.transpose(arr, (2, 0, 1))
+        arr = (arr - mean) / std
+        t = torch.from_numpy(arr.copy())  # (3, H, W)
+        t = t.unsqueeze(0).expand(temporal_patch_size, -1, -1, -1)  # (tp, 3, H, W)
+
+        grid_h = h_bar // patch_size
+        grid_w = w_bar // patch_size
+        # Qwen VL spatial-merge patch ordering:
+        # (grid_t=1, tp, C, gh//m, m, ph, gw//m, m, pw) -> (gh//m, gw//m, m, m, C, tp, ph, pw)
+        patches = t.reshape(
+            1,
+            temporal_patch_size,
+            3,
+            grid_h // merge_size,
+            merge_size,
+            patch_size,
+            grid_w // merge_size,
+            merge_size,
+            patch_size,
+        )
+        patches = patches.permute(0, 3, 6, 4, 7, 2, 1, 5, 8).contiguous()
+        flat = patches.reshape(
+            grid_h * grid_w,
+            3 * temporal_patch_size * patch_size * patch_size,
+        )
+        all_patches.append(flat)
+        grids.append([1, grid_h, grid_w])
+        token_counts.append((grid_h * grid_w) // merge_sq)
+
+    pixel_values = torch.cat(all_patches, dim=0)
+    image_grid_thw = torch.tensor(grids, dtype=torch.long)
+    return pixel_values, image_grid_thw, token_counts
+
+
+class Qwen35VisionEncoder(nn.Module):
+    """Lazy CPU-resident Qwen3.5 vision encoder (`model.visual`) with zero idle VRAM."""
+
+    def __init__(self, source_dir: str, config, dtype: torch.dtype = torch.bfloat16):
+        super().__init__()
+        from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionModel
+
+        self.source_dir = source_dir
+        self.config = config
+        self.dtype = dtype
+        self.vision_config = config.vision_config
+        self.merge_size = int(getattr(self.vision_config, "spatial_merge_size", 2))
+        self.image_token_id = int(getattr(config, "image_token_id", 248056))
+        self._lock = threading.Lock()
+
+        proc_cfg: dict = {}
+        for fname in ("preprocessor_config.json", "processor_config.json"):
+            p = os.path.join(source_dir, fname)
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    proc_cfg = json.load(f)
+                break
+        if not proc_cfg:
+            proc_cfg = {
+                "patch_size": int(getattr(self.vision_config, "patch_size", 16)),
+                "temporal_patch_size": int(getattr(self.vision_config, "temporal_patch_size", 2)),
+                "merge_size": self.merge_size,
+                "min_pixels": 65536,
+                "max_pixels": 1048576,
+                "rescale_factor": 1.0 / 255.0,
+                "image_mean": [0.5, 0.5, 0.5],
+                "image_std": [0.5, 0.5, 0.5],
+            }
+        self.proc_cfg = proc_cfg
+
+        t0 = time.time()
+        with torch.device("meta"):
+            self.visual = Qwen3_5VisionModel(self.vision_config)
+        self._load_weights_cpu(source_dir, dtype)
+        self.eval()
+        self.weight_bytes = sum(
+            p.numel() * p.element_size() for p in self.parameters()
+        ) + sum(b.numel() * b.element_size() for b in self.buffers())
+        print(
+            f"[vision] Loaded Qwen3.5 vision encoder on CPU in {time.time() - t0:.1f}s "
+            f"({self.weight_bytes / 1e9:.2f} GB BF16, 0 GB idle VRAM) from {source_dir}",
+            flush=True,
+        )
+
+    def _load_weights_cpu(self, source_dir: str, dtype: torch.dtype) -> None:
+        idx_path = os.path.join(source_dir, "model.safetensors.index.json")
+        if os.path.isfile(idx_path):
+            with open(idx_path, "r", encoding="utf-8") as f:
+                wm = json.load(f)["weight_map"]
+            shard_to_keys: Dict[str, List[str]] = {}
+            for k, shard in wm.items():
+                if k.startswith(("model.visual.", "visual.")):
+                    shard_to_keys.setdefault(shard, []).append(k)
+        else:
+            shard_to_keys = {"model.safetensors": []}
+
+        loaded: Dict[str, torch.Tensor] = {}
+        for shard, keys in shard_to_keys.items():
+            path = os.path.join(source_dir, shard)
+            with safe_open(path, framework="pt", device="cpu") as sf:
+                target_keys = keys if keys else [
+                    k for k in sf.keys() if k.startswith(("model.visual.", "visual."))
+                ]
+                for k in target_keys:
+                    t = sf.get_tensor(k)
+                    if t.is_floating_point():
+                        t = t.to(dtype=dtype)
+                    rel = k[len("model.visual."):] if k.startswith("model.visual.") else k[len("visual."):]
+                    loaded[rel] = t
+
+        def _assign(mod: nn.Module, prefix: str) -> None:
+            for name, _ in mod.named_parameters(recurse=False):
+                full_k = f"{prefix}.{name}" if prefix else name
+                if full_k in loaded:
+                    mod._parameters[name] = nn.Parameter(loaded[full_k], requires_grad=False)
+            for name, buf in mod.named_buffers(recurse=False):
+                full_k = f"{prefix}.{name}" if prefix else name
+                if full_k in loaded:
+                    mod._buffers[name] = loaded[full_k]
+                elif buf is not None and buf.is_meta:
+                    mod._buffers[name] = torch.zeros(buf.shape, dtype=buf.dtype, device="cpu")
+            for cname, child in mod.named_children():
+                sub = f"{prefix}.{cname}" if prefix else cname
+                _assign(child, sub)
+
+        _assign(self.visual, "")
+        if hasattr(self.visual, "rotary_pos_emb"):
+            from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionRotaryEmbedding
+            head_dim = self.vision_config.hidden_size // self.vision_config.num_heads
+            self.visual.rotary_pos_emb = Qwen3_5VisionRotaryEmbedding(head_dim // 2)
+
+    @torch.no_grad()
+    def encode(
+        self,
+        pixel_values: torch.Tensor,
+        image_grid_thw: torch.LongTensor,
+        target_device: torch.device,
+        target_dtype: torch.dtype,
+    ) -> torch.Tensor:
+        """Encode preprocessed image patches into concatenated LLM embeddings `[total_tokens, hidden]`."""
+        with self._lock:
+            self.visual.to(target_device)
+            try:
+                pv = pixel_values.to(device=target_device, dtype=self.dtype)
+                gthw = image_grid_thw.to(device=target_device)
+                out = self.visual(pv, grid_thw=gthw)
+                feats = out[0] if isinstance(out, tuple) else getattr(out, "pooler_output", getattr(out, "last_hidden_state", out))
+                return feats.to(device=target_device, dtype=target_dtype).contiguous()
+            finally:
+                self.visual.to("cpu")
+                torch.cuda.empty_cache()

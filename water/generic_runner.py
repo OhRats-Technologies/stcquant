@@ -627,6 +627,45 @@ class GenericWaterRunner:
         self.decode_backend = "static_cache_eager"
         return self.decode_backend
 
+    def reset_state(self) -> None:
+        """Public reset hook called by WaterEngine before each request."""
+        self._reset_cache()
+
+    @torch.no_grad()
+    def embed_tokens(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Embed token IDs `(B, T)` on the runner device."""
+        ids = input_ids.to(self.device)
+        if self._q35_decoder is not None:
+            return self._q35_decoder.lm.embed_tokens(ids)
+        emb = self.model.get_input_embeddings()
+        return emb(ids)
+
+    @torch.no_grad()
+    def prefill_embeds(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
+        """Batched prefill from embeddings `(1, T, H)` when supported by the active backend."""
+        if self.decode_backend == "uninitialized":
+            self.capture_decode_graph()
+        if self._q35_decoder is not None:
+            return self._q35_decoder.prefill_embeds(inputs_embeds)
+        raise RuntimeError(
+            f"Batched embedding prefill is not supported for backend {self.decode_backend!r}"
+        )
+
+    @torch.no_grad()
+    def prefill_tokens(self, prompt_ids: List[int]) -> torch.Tensor:
+        """Prefill `prompt_ids` using batched prefill when available, else sequential decode_step."""
+        if self.decode_backend == "uninitialized":
+            self.capture_decode_graph()
+        if self._q35_decoder is not None:
+            ids = torch.tensor([prompt_ids], device=self.device, dtype=torch.long)
+            return self._q35_decoder.prefill(ids)
+        self._reset_cache()
+        logits = None
+        for pos, tid in enumerate(prompt_ids):
+            logits = self.decode_step(int(tid), pos)
+        assert logits is not None
+        return logits
+
     @torch.no_grad()
     def decode_step(self, token_id: int, pos: int) -> torch.Tensor:
         """Run one decode step at absolute position `pos` on the active backend."""

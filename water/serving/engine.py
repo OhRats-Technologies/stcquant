@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -25,10 +25,13 @@ from water.serving.loaders import OnDemandNgramEmbedding
 from water.serving.muse import MuseTextCausalLM
 from water.serving.vision import (
     MuseVisionEncoder,
+    Qwen35VisionEncoder,
     find_muse_vision_source,
+    find_qwen35_vision_source,
     load_image_source,
     preprocess_muse_images,
     preprocess_muse_videos,
+    preprocess_qwen35_images,
 )
 from water.serving.sampling import (
     SamplingParams,
@@ -142,10 +145,11 @@ class WaterEngine:
         self._cached_ids: List[int] = []
         self._active_session_id: Optional[str] = None
         self._kv_has_images: bool = False
+        self._is_qwen35_vl: bool = False
         self._kv_snapshots: List[Tuple[Optional[str], List[int], Dict[str, object]]] = []
         self._prefill_chunk: int = 2048
         self._vision_source: Optional[str] = None
-        self._vision_encoder: Optional[MuseVisionEncoder] = None
+        self._vision_encoder: Optional[Union[MuseVisionEncoder, Qwen35VisionEncoder]] = None
         self._config = None
         self._image_token_id: int = -1
         self._video_token_id: int = -1
@@ -208,6 +212,15 @@ class WaterEngine:
             self.q4_runner = None
             self.drafter = None
             self.kv = None
+            if self.model_type in ("qwen3_5", "qwen3_5_text") and getattr(cfg, "vision_config", None) is not None:
+                self._image_token_id = int(getattr(cfg, "image_token_id", 248056))
+                self._vision_source = find_qwen35_vision_source(model_dir)
+                if self._vision_source is not None:
+                    self._is_qwen35_vl = True
+                    print(
+                        f"[engine] Qwen3.5 vision support enabled (lazy CPU-resident encoder from {self._vision_source})",
+                        flush=True,
+                    )
             self.generic_runner.capture_decode_graph()
             print(
                 f"[engine] GenericWaterRunner ready for {self.model_type!r} "
@@ -597,15 +610,30 @@ class WaterEngine:
 
     @property
     def supports_vision(self) -> bool:
+        return (self._is_muse or self._is_qwen35_vl) and self._vision_source is not None
+
+    @property
+    def supports_video(self) -> bool:
         return self._is_muse and self._vision_source is not None
 
-    def _get_vision_encoder(self) -> MuseVisionEncoder:
+    @property
+    def image_placeholder_tokens(self) -> Tuple[str, str, str]:
+        if self._is_qwen35_vl:
+            return ("<|vision_start|>", "<|image_pad|>", "<|vision_end|>")
+        return ("<|image_start|>", "<|patch|>", "<|image_end|>")
+
+    def _get_vision_encoder(self) -> Union[MuseVisionEncoder, Qwen35VisionEncoder]:
         if not self.supports_vision:
             raise RuntimeError(f"Model {self.model_type!r} does not have vision weights available.")
         if self._vision_encoder is None:
-            self._vision_encoder = MuseVisionEncoder(
-                self._vision_source, self._config, dtype=self.dtype
-            )
+            if self._is_qwen35_vl:
+                self._vision_encoder = Qwen35VisionEncoder(
+                    self._vision_source, self._config, dtype=self.dtype
+                )
+            else:
+                self._vision_encoder = MuseVisionEncoder(
+                    self._vision_source, self._config, dtype=self.dtype
+                )
         return self._vision_encoder
 
     def _image_cache_key(self, src: str) -> str:
@@ -656,7 +684,10 @@ class WaterEngine:
                 miss_images.append(load_image_source(src))
 
         if miss_images:
-            pixel_values, image_grid_thw, miss_counts = preprocess_muse_images(miss_images, enc.proc_cfg)
+            if self._is_qwen35_vl:
+                pixel_values, image_grid_thw, miss_counts = preprocess_qwen35_images(miss_images, enc.proc_cfg)
+            else:
+                pixel_values, image_grid_thw, miss_counts = preprocess_muse_images(miss_images, enc.proc_cfg)
             with self._lock:
                 encoded = enc.encode(
                     pixel_values, image_grid_thw, target_device=self.device, target_dtype=self.dtype
@@ -804,7 +835,9 @@ class WaterEngine:
                 raise ValueError(
                     f"Prompt has {len(prompt_ids)} tokens, exceeding server context limit {self.max_seq_len}."
                 )
-            if has_media and not self._is_muse:
+            if has_videos and not self.supports_video:
+                raise ValueError(f"Video inputs are not supported for model_type {self.model_type!r}.")
+            if has_images and not self.supports_vision:
                 raise ValueError(f"Multimodal inputs are not supported for model_type {self.model_type!r}.")
             if max_new_tokens is None or int(max_new_tokens) <= 0:
                 max_new_tokens = max(1, self.max_seq_len - len(prompt_ids))
@@ -815,12 +848,21 @@ class WaterEngine:
                     self.generic_runner.reset_state()
                 t_start = time.perf_counter()
                 gen_tokens: List[int] = []
-                # Prefill prompt via generic_runner.decode_step so static KV cache is populated
-                logits = None
-                for pos, tid in enumerate(prompt_ids):
-                    if cancel_event is not None and cancel_event.is_set():
-                        return
-                    logits = self.generic_runner.decode_step(int(tid), pos)
+                if has_images:
+                    ids_t = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
+                    inputs_embeds = self.generic_runner.embed_tokens(ids_t)
+                    img_mask = ids_t[0] == self._image_token_id
+                    n_slots = int(img_mask.sum().item())
+                    if n_slots != int(image_embeds.shape[0]):
+                        raise ValueError(
+                            f"Image token count mismatch: prompt has {n_slots} slots for token "
+                            f"{self._image_token_id}, but vision encoder produced {int(image_embeds.shape[0])}."
+                        )
+                    inputs_embeds = inputs_embeds.clone()
+                    inputs_embeds[0, img_mask] = image_embeds.to(device=dev, dtype=inputs_embeds.dtype)
+                    logits = self.generic_runner.prefill_embeds(inputs_embeds)
+                else:
+                    logits = self.generic_runner.prefill_tokens(prompt_ids)
                 t_prefill = time.perf_counter() - t_start
                 cur_pos = len(prompt_ids)
                 for _step in range(int(max_new_tokens)):
