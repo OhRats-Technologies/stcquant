@@ -18,6 +18,7 @@ physical analogies are hypotheses, never premises or evidence.
    - Theory and bounds: [predictive-bounds](.agents/skills/predictive-bounds/SKILL.md)
    - Benchmarks, codecs, and rate accounting: [compression-evidence](.agents/skills/compression-evidence/SKILL.md)
    - GPU prefill/decode kernels (CUDA/NVRTC, Triton, Trellis2D, wave/roofline): [decode-kernels](.agents/skills/decode-kernels/SKILL.md)
+   - Metal backend, multi-target interface, running on a Mac: [metal-backend](.agents/skills/metal-backend/SKILL.md)
    - Fast runners, static buffers, CUDA Graphs, and JIT serving daemon: [cuda-graphs-and-serving](.agents/skills/cuda-graphs-and-serving/SKILL.md)
    - Speculative decoding (DFlash-2, MTP, TREE16, tap/mask/rollback contracts): [speculative-decoding](.agents/skills/speculative-decoding/SKILL.md)
    - Hybrid SSM/GDN, 3D MoE, Hyper-Connections, PLE, and QSA fusion: [ssm-moe-fusion](.agents/skills/ssm-moe-fusion/SKILL.md)

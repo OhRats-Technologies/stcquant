@@ -6,6 +6,9 @@ description: Synthesize, optimize, and regression-test parametric Water CUDA ker
 # Kernel Codegen and Auto-Diagnostics
 
 Use this workflow whenever modifying `water/codegen.py`, `water/hw_bench.py`, `water/trellis2d.py`, or adding new bit-rate codecs.
+`water/codegen.py` only re-exports: the CUDA synthesizer is `water/targets/cuda_synth.py`, compile and load are in
+`water/targets/cuda_load.py`, and the codec ladder is `water/codec_emit.py`. `scripts/test_targets.py` pins the
+generated source; update its hashes only for an intended CUDA change.
 
 ## 1. Non-Negotiable Invariants
 
