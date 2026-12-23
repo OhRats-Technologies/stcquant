@@ -33,9 +33,9 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
 2. **Async pinned-host DMA staging ring for >VRAM models.** Extend `--cpu-embed` with a
    4-slot asynchronous pinned-host DMA ring to stage spilled cold projections or routed
    experts on 12-16 GB GPUs without stalling decode.
-3. **NemoChonk-95B long-context DSA indexer & KL eval.** Wire the 4-head sparse indexer
-   for `> 2048` sparse attention and record a matched held-out KL/Top-1 JSON against the
-   MXFP4 reference.
+3. **NemoChonk-95B long-context KL eval.** The 4-head sparse indexer now runs past 2048
+   tokens (`water/nemochonk_dsa.py`, activations in BF16 where the reference rounds to FP8).
+   Record a matched held-out KL/Top-1 JSON beyond 2048 tokens against the MXFP4 reference.
 4. **Muse-Glimmer-1.5-30B `2.5b` (12 GB tier).** Pack and publish `2.5b` (`~7.6 GiB` GPU
    weights with `--cpu-embed`) for 12 GiB cards.
 

@@ -13,7 +13,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -27,6 +27,8 @@ from water.codegen import (
     quantize_codebook_i8,
 )
 from water.tekken import TekkenTokenizer
+from water.kv_math import HEADROOM_BYTES, max_context_for_budget, read_model_kv_spec
+from water.nemochonk_dsa import SparseIndexer, attend_selected_prefill, decode_selected
 from water.trellis2d import (
     Trellis2DLinear,
     _get_cuda_fns,
@@ -54,6 +56,10 @@ class NemoChonkConfig:
     moe_routed_scale: float
     moe_latent_dim: int
     moe_expert_hidden_dim: int
+    dsa_top_k: int
+    dsa_index_heads: int
+    dsa_index_dim: int
+    dsa_norm_eps: float
     max_position_embeddings: int = 1048576
 
     @classmethod
@@ -62,6 +68,7 @@ class NemoChonkConfig:
             p = json.load(f)
         g = p["gdp"]
         m = p["moe"]
+        a = p["dsa"]
         return cls(
             dim=int(p["dim"]),
             n_heads=int(p["n_heads"]),
@@ -80,6 +87,10 @@ class NemoChonkConfig:
             moe_routed_scale=float(m["routed_scale"]),
             moe_latent_dim=int(m["expert_latent_dim"]),
             moe_expert_hidden_dim=int(m["expert_hidden_dim"]),
+            dsa_top_k=int(a["topk"]),
+            dsa_index_heads=int(a["n_heads"]),
+            dsa_index_dim=int(a["head_dim"]),
+            dsa_norm_eps=float(a["norm_eps"]),
             max_position_embeddings=int(
                 p.get("max_position_embeddings")
                 or p.get("max_seq_len")
@@ -120,6 +131,7 @@ class _Block:
     o_norm: Optional[torch.Tensor] = None
     # DSA mixer
     qkv: Optional[Trellis2DLinear] = None
+    indexer: Optional[SparseIndexer] = None
     # Dense FFN
     ffn_w1: Optional[Trellis2DLinear] = None
     ffn_w2: Optional[Trellis2DLinear] = None
@@ -168,16 +180,6 @@ class NemoChonkRunner:
 
         self.cfg = NemoChonkConfig.from_params(os.path.join(model_dir, "params.json"))
         self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
-        native_max = int(self.cfg.max_position_embeddings)
-        if max_seq_len and int(max_seq_len) > 0:
-            self.max_seq_len = min(int(max_seq_len), native_max)
-        else:
-            # Derive exact KV capacity from params.json (8 DSA layers * n_kv_heads * head_dim * 2 * 2B)
-            # leaving headroom on live GPU after 19.22 GiB resident weights.
-            _free_b, total_b = torch.cuda.mem_get_info(self.dev)
-            kv_budget_b = max(16 * 1024 * 1024, int(total_b) - int(20.8 * (1024 ** 3)))
-            bytes_per_tok = max(1, 8 * self.cfg.n_kv_heads * self.cfg.head_dim * 2 * 2)
-            self.max_seq_len = min(native_max, max(2048, (kv_budget_b // bytes_per_tok // 1024) * 1024))
         with open(os.path.join(model_dir, "trellis2d_manifest.json"), "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
@@ -206,6 +208,7 @@ class NemoChonkRunner:
 
         self._load_weights(manifest, verbose=verbose)
         self._handles.clear()
+        self.max_seq_len = self._context_capacity(int(max_seq_len or 0))
         self._alloc_state_and_scratch()
         self._graph: Optional[torch.cuda.CUDAGraph] = None
         self._graph_logits: Optional[torch.Tensor] = None
@@ -216,8 +219,28 @@ class NemoChonkRunner:
             print(
                 f"[nemochonk] Loaded {len(self.blocks)} fused blocks "
                 f"({self._n_gdp} GDP, {self._n_dsa} DSA, {self._n_moe} MoE) "
-                f"in {time.time() - t0:.1f}s | GPU alloc: {alloc_gib:.2f} GiB"
+                f"in {time.time() - t0:.1f}s | GPU alloc: {alloc_gib:.2f} GiB | context: {self.max_seq_len} tokens"
             )
+
+    def _context_capacity(self, requested: int) -> int:
+        """Largest context the model and the VRAM left after the weights allow, up to `requested` if positive."""
+        spec = read_model_kv_spec(self.model_dir)
+        torch.cuda.empty_cache()
+        free_b, _total_b = torch.cuda.mem_get_info(self.dev)
+        native = int(self.cfg.max_position_embeddings)
+        limit = min(requested, native) if requested > 0 else native
+        tokens, _ = max_context_for_budget(
+            limit, int(free_b) - HEADROOM_BYTES,
+            spec["num_kv_heads"], spec["head_dim"], spec["layer_types"], spec["sliding_window"],
+        )
+        if tokens <= 0:
+            raise RuntimeError(
+                f"No VRAM left for the KV cache: {free_b / 1024 ** 3:.2f} GiB free after loading the weights, "
+                f"{HEADROOM_BYTES / 1024 ** 3:.2f} GiB needed for prefill and decode scratch"
+            )
+        if requested > tokens:
+            print(f"[nemochonk] context {requested} requested, {tokens} fits in {free_b / 1024 ** 3:.2f} GiB of free VRAM")
+        return tokens
 
     def _get_tensor(self, shard: str, key: str) -> torch.Tensor:
         actual = self._key_to_shard.get(key, shard)
@@ -334,6 +357,17 @@ class NemoChonkRunner:
                 else:
                     blk.wq, blk.wk, blk.wv = wq, wk, wv
                 blk.wo = self._load_dense(manifest, f"{p}.attention.wo.weight")
+                ix = f"{p}.attention.indexer"
+                blk.indexer = SparseIndexer(
+                    wk=self._load_dense(manifest, f"{ix}.wk.weight"),
+                    wq=self._load_dense(manifest, f"{ix}.wq_b.weight"),
+                    head_weights=self._load_pass(manifest, f"{ix}.weights_proj.weight", torch.bfloat16),
+                    k_norm=(self._load_pass(manifest, f"{ix}.k_norm.weight", torch.float32),
+                            self._load_pass(manifest, f"{ix}.k_norm.bias", torch.float32)),
+                    q_norm=(self._load_pass(manifest, f"{ix}.q_input_norm.weight", torch.float32),
+                            self._load_pass(manifest, f"{ix}.q_input_norm.bias", torch.float32)),
+                    eps=self.cfg.dsa_norm_eps,
+                )
 
             if i + 1 < len(pat) and pat[i + 1] == "E":
                 blk.has_moe = True
@@ -377,7 +411,11 @@ class NemoChonkRunner:
         self._gdp_conv_q = torch.zeros((self._n_gdp, 3, 3072), device=d, dtype=torch.bfloat16)
         self._gdp_conv_k = torch.zeros((self._n_gdp, 3, 9216), device=d, dtype=torch.bfloat16)
         self._gdp_conv_v = torch.zeros((self._n_gdp, 3, 4608), device=d, dtype=torch.bfloat16)
-        self._dsa_kv = torch.zeros((self._n_dsa, self.max_seq_len, 512), device=d, dtype=torch.bfloat16)
+        # Row: key 256, value 256, index key 128. Rows at or past the current position are never read.
+        self._kv_w = 2 * c.n_kv_heads * c.head_dim + c.dsa_index_dim
+        self._dsa_kv = torch.zeros((self._n_dsa, self.max_seq_len, self._kv_w), device=d, dtype=torch.bfloat16)
+        self._g_scores = torch.empty((-(-self.max_seq_len // 4) * 4,), device=d, dtype=torch.float32)
+        self._g_sel = torch.empty((c.dsa_top_k,), device=d, dtype=torch.int32)
         self._pos_buf = torch.zeros((1,), device=d, dtype=torch.int32)
 
         # Static single-token decode buffers (100% CUDA-Graph-safe)
@@ -415,7 +453,6 @@ class NemoChonkRunner:
         self._gdp_conv_q.zero_()
         self._gdp_conv_k.zero_()
         self._gdp_conv_v.zero_()
-        self._dsa_kv.zero_()
         self._pos_buf.zero_()
         self._z_f32.zero_()
 
@@ -516,13 +553,12 @@ class NemoChonkRunner:
                 si = blk.state_idx
                 nk.launch(
                     k["dsa_store_kv_bf16"], (1, 1, 1), (256, 1, 1),
-                    (kk, v, None, self._dsa_kv[si], self._pos_buf, 0, self.max_seq_len, 512),
+                    (kk, v, blk.indexer.keys(self._g_x), self._dsa_kv[si], self._pos_buf, 0, self.max_seq_len, self._kv_w),
                     stream=st,
                 )
-                nk.launch(
-                    k["dsa_decode_full_bf16"], (16, 1, 1), (128, 1, 1),
-                    (q, self._dsa_kv[si], self._pos_buf, self._g_attn_out, 512),
-                    stream=st,
+                decode_selected(
+                    k, q, *blk.indexer.queries(self._g_x), self._dsa_kv[si],
+                    self._pos_buf, self._g_scores, self._g_sel, self._g_attn_out, st,
                 )
                 y_mix = blk.wo(self._g_attn_out.view(1, 4096))  # type: ignore[misc]
                 pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
@@ -659,8 +695,9 @@ class NemoChonkRunner:
         offsets_buf = torch.zeros((c.moe_num_experts + 1,), device=self.dev, dtype=torch.int32)
 
         dsa_mask: Optional[torch.Tensor] = None
-        if pos0 > 0:
-            total_len = pos0 + T
+        total_len = pos0 + T
+        sparse = total_len > c.dsa_top_k
+        if pos0 > 0 and not sparse:
             q_pos = torch.arange(pos0, total_len, device=self.dev)[:, None]
             k_pos = torch.arange(total_len, device=self.dev)[None, :]
             dsa_mask = k_pos <= q_pos
@@ -757,17 +794,21 @@ class NemoChonkRunner:
                     kk = blk.wk(x)  # type: ignore[misc]
                     v = blk.wv(x)  # type: ignore[misc]
                 si = blk.state_idx
-                total_len = pos0 + T
                 self._dsa_kv[si, pos0:total_len, :256].copy_(kk)
                 self._dsa_kv[si, pos0:total_len, 256:512].copy_(v)
-                q_4d = q.view(1, T, 16, 256).transpose(1, 2)
-                k_4d = self._dsa_kv[si, :total_len, :256].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
-                v_4d = self._dsa_kv[si, :total_len, 256:512].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
-                if pos0 == 0:
-                    attn_out = F.scaled_dot_product_attention(q_4d, k_4d, v_4d, is_causal=True, scale=0.0625)
+                self._dsa_kv[si, pos0:total_len, 512:].copy_(blk.indexer.keys(x))
+                if sparse:
+                    attn_out = attend_selected_prefill(
+                        k, q, *blk.indexer.queries(x), self._dsa_kv[si], pos0, c.dsa_top_k, st
+                    )
                 else:
-                    attn_out = F.scaled_dot_product_attention(q_4d, k_4d, v_4d, attn_mask=dsa_mask, scale=0.0625)
-                y_mix = blk.wo(attn_out.transpose(1, 2).reshape(T, 4096))  # type: ignore[misc]
+                    q_4d = q.view(1, T, 16, 256).transpose(1, 2)
+                    k_4d = self._dsa_kv[si, :total_len, :256].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
+                    v_4d = self._dsa_kv[si, :total_len, 256:512].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
+                    attn_out = F.scaled_dot_product_attention(
+                        q_4d, k_4d, v_4d, attn_mask=dsa_mask, is_causal=dsa_mask is None, scale=0.0625
+                    ).transpose(1, 2).reshape(T, 4096)
+                y_mix = blk.wo(attn_out)  # type: ignore[misc]
                 pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
             else:
                 h_ffn = blk.ffn_w1(x)  # type: ignore[misc]
@@ -851,22 +892,38 @@ class NemoChonkRunner:
         return F.linear(x[-1:], self.output_weight)  # (1, vocab_size) BF16
 
     @torch.no_grad()
-    def prefill(self, ids: List[int], pos0: int = 0, chunk_size: int = 1024) -> torch.Tensor:
+    def prefill(
+        self,
+        ids: List[int],
+        pos0: int = 0,
+        chunk_size: int = 1024,
+        on_chunk: Optional[Callable[[int], bool]] = None,
+    ) -> Optional[torch.Tensor]:
+        """Logits after `ids`. `on_chunk(end)` runs after each chunk; False stops and returns None."""
         if len(ids) == 0:
             raise ValueError("prefill requires at least 1 token")
+        end_all = pos0 + len(ids)
+        if end_all > self.max_seq_len:
+            raise ValueError(f"{end_all} tokens exceed the {self.max_seq_len}-token KV capacity")
         if len(ids) == 1:
             return self.decode_step(ids[0], pos0)
         logits: Optional[torch.Tensor] = None
-        n = len(ids)
-        off = 0
-        while off < n:
-            end = min(n, off + chunk_size)
-            is_last = (end == n)
-            logits = self._prefill_chunk(ids[off:end], pos0 + off, return_last_logits=is_last)
-            off = end
-        self._pos_buf.fill_(pos0 + n - 1)
-        assert logits is not None
+        pos = pos0
+        while pos < end_all:
+            end = min(end_all, pos + chunk_size)
+            # Dense attention holds up to top_k keys and selection starts after them.
+            if pos < self.cfg.dsa_top_k < end:
+                end = self.cfg.dsa_top_k
+            logits = self._prefill_chunk(ids[pos - pos0:end - pos0], pos, return_last_logits=end == end_all)
+            pos = end
+            if on_chunk is not None and not on_chunk(pos):
+                return None
+        self._pos_buf.fill_(end_all - 1)
         return logits
+
+    def recurrent_state(self) -> Tuple[torch.Tensor, ...]:
+        """State that cannot be rolled back by position. The attention cache is append-only."""
+        return self._gdp_state, self._gdp_conv_q, self._gdp_conv_k, self._gdp_conv_v
 
     @torch.no_grad()
     def generate(

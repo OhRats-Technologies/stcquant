@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import uuid
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 from urllib.parse import unquote
 
 
@@ -277,20 +277,30 @@ def extract_reasoning_effort(body: dict) -> Optional[str]:
     if not isinstance(raw, str):
         return None
     eff = raw.strip().lower()
-    if eff in ("low", "medium", "high", "xhigh"):
+    if eff in ("low", "medium", "high", "xhigh", "max"):
         return eff
     if eff in ("none", "minimal", "off"):
         return "low"
     return None
 
 
-def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body: dict) -> str:
+def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body: dict) -> Union[str, List[int]]:
+    """Render the chat as text, or as token ids for a tokenizer that sets `chat_as_ids`."""
     kwargs: dict = {}
     if tools:
         kwargs["tools"] = tools
     effort = extract_reasoning_effort(body)
+    if effort == "max" and "max" not in getattr(tokenizer, "reasoning_efforts", ()):
+        effort = "xhigh"
     if effort is not None:
         kwargs["reasoning_effort"] = effort
+    if getattr(tokenizer, "chat_as_ids", False):
+        extra = body.get("chat_template_kwargs")
+        for src in (extra if isinstance(extra, dict) else {}, body):
+            for key in ("enable_thinking", "preserve_thinking", "response_format"):
+                if src.get(key) is not None:
+                    kwargs[key] = src[key]
+        return tokenizer.apply_chat_template(messages, tokenize=True, **kwargs)
     try:
         return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
     except Exception:

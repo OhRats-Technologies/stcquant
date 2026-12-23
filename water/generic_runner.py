@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import StaticCache
 
-from water.kv_math import RING_EXTRA, read_model_kv_spec, static_kv_bytes
+from water.kv_math import HEADROOM_BYTES, RING_EXTRA, max_context_for_budget, read_model_kv_spec, static_kv_bytes
 from water.model_loader import load_water_model
 from water.rd_math import predict_decode_tok_s
 from water.serving.flash_decode import flash_decode_bf16
@@ -121,7 +121,6 @@ class GenericWaterRunner:
         self.device = torch.device(device)
         self.dtype = dtype
         self.kv_spec = read_model_kv_spec(model_dir)
-        self.max_seq_len = min(int(max_seq_len), int(self.kv_spec["max_position_embeddings"]))
         self.n_experts, self.n_experts_per_tok = read_moe_config(model_dir)
         self.is_drafter = is_speculative_drafter(model_dir)
         self.active_weight_bytes = self._estimate_active_weight_bytes()
@@ -129,6 +128,21 @@ class GenericWaterRunner:
         self.model, self.cfg, self.text_cfg, self.is_water, self.load_stats = load_water_model(
             model_dir, self.device, dtype=dtype, cpu_passthrough_regex=cpu_passthrough_regex
         )
+
+        native = int(self.kv_spec["max_position_embeddings"])
+        if int(max_seq_len) > 0:
+            self.max_seq_len = min(int(max_seq_len), native)
+        else:
+            # No explicit context: the largest one that fits beside the loaded weights.
+            torch.cuda.empty_cache()
+            free_b, _total_b = torch.cuda.mem_get_info(self.device)
+            self.max_seq_len, _ = max_context_for_budget(
+                native, int(free_b) - HEADROOM_BYTES,
+                self.kv_spec["num_kv_heads"], self.kv_spec["head_dim"],
+                self.kv_spec["layer_types"], self.kv_spec["sliding_window"],
+            )
+            if self.max_seq_len <= 0:
+                raise RuntimeError(f"No VRAM left for the KV cache: {free_b / 1024 ** 3:.2f} GiB free after loading the weights")
 
         self.decode_backend = "uninitialized"
         self.kv_cache_bytes = static_kv_bytes(

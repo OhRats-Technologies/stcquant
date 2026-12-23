@@ -13,6 +13,8 @@ from typing import Dict, Optional
 
 import torch
 
+from water.nemochonk_dsa import DSA_CUDA_SRC, DSA_KERNEL_NAMES
+
 _CACHE_DIR = Path.home() / ".cache" / "water" / "nemochonk_kernels"
 _MOD_CACHE: Dict[str, object] = {}
 _FN_CACHE: Dict[tuple, object] = {}
@@ -829,7 +831,7 @@ extern "C" __global__ void dsa_decode_full_bf16(
         out[h * 256 + d] = f_bf16((sacc[0][d] * a0 + sacc[1][d] * a1 + sacc[2][d] * a2 + sacc[3][d] * a3) * inv_l);
     }
 }
-"""
+""" + DSA_CUDA_SRC
 
 _KERNEL_NAMES = (
     "wide_init_bf16", "wide_write_read_bf16", "relu2_clamp_bf16",
@@ -841,7 +843,7 @@ _KERNEL_NAMES = (
     "causal_conv1d_qkv_silu_prefill_bf16",
     "causal_conv1d_qkv_silu_t1_bf16", "gdp_step_bf16",
     "mamba2_gate_rmsnorm_bf16", "dsa_store_kv_bf16", "dsa_decode_full_bf16",
-)
+) + DSA_KERNEL_NAMES
 
 
 def _find_cuda_include() -> list[str]:

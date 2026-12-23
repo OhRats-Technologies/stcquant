@@ -3,13 +3,21 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Dict, List
+from functools import lru_cache
+from heapq import heappop, heappush
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import regex
+
+from water.mistral_chat import REASONING_EFFORTS, MistralResponseParser, Special, chat_segments
 
 
 class TekkenTokenizer:
     """Zero-extra-dependency Tekken BPE encoder/decoder using regex + rank merges."""
+
+    response_template = "mistral-v15"
+    reasoning_efforts = REASONING_EFFORTS
+    chat_as_ids = True  # the server takes token ids from the chat template, not text
 
     def __init__(self, path: str) -> None:
         with open(path, "r", encoding="utf-8") as f:
@@ -46,75 +54,106 @@ class TekkenTokenizer:
         )
         self._special_re = regex.compile("|".join(regex.escape(s) for s in specials)) if specials else None
 
-    def _bpe(self, chunk: bytes) -> List[int]:
-        if len(chunk) == 1:
-            return [chunk[0] + self.n_special]
-        parts = [bytes([b]) for b in chunk]
-        while len(parts) > 1:
-            best_rank = 1 << 30
-            best_i = -1
-            for i in range(len(parts) - 1):
-                r = self._bytes_to_rank.get(parts[i] + parts[i + 1])
-                if r is not None and r < best_rank:
-                    best_rank = r
-                    best_i = i
-            if best_i < 0:
-                break
-            parts[best_i] = parts[best_i] + parts[best_i + 1]
-            del parts[best_i + 1]
-        return [self._bytes_to_rank[p] + self.n_special for p in parts]
+        self._piece_ids = lru_cache(maxsize=self.vocab_size)(self._bpe)
 
-    def encode(self, text: str, add_bos: bool = True) -> List[int]:
+    def _bpe(self, piece: str) -> Tuple[int, ...]:
+        """Merge the lowest-ranked adjacent pair until none is left, leftmost first on ties."""
+        chunk = piece.encode("utf-8")
+        ranks = self._bytes_to_rank
+        whole = ranks.get(chunk)
+        if whole is not None:
+            return (whole + self.n_special,)
+        n = len(chunk)
+        # Part i covers chunk[i:end[i]]; prev links the part that ends at i.
+        end = list(range(1, n + 1))
+        prev = list(range(-1, n - 1))
+        alive = [True] * n
+        heap: List[Tuple[int, int, int]] = []
+
+        def push(i: int) -> None:
+            if i >= 0 and end[i] < n:
+                stop = end[end[i]]
+                r = ranks.get(chunk[i:stop])
+                if r is not None:
+                    heappush(heap, (r, i, stop))
+
+        for i in range(n):
+            push(i)
+        while heap:
+            _, i, stop = heappop(heap)
+            # Skip pairs whose parts have changed since they were queued.
+            if not alive[i] or end[i] >= n or end[end[i]] != stop:
+                continue
+            alive[end[i]] = False
+            end[i] = stop
+            if stop < n:
+                prev[stop] = i
+            push(i)
+            push(prev[i])
+        out: List[int] = []
+        i = 0
+        while i < n:
+            out.append(ranks[chunk[i:end[i]]] + self.n_special)
+            i = end[i]
+        return tuple(out)
+
+    def encode_text(self, text: str) -> List[int]:
+        """Encode text without recognizing control tokens in it."""
+        ids: List[int] = []
+        for piece in self._pat.findall(text):
+            ids.extend(self._piece_ids(piece))
+        return ids
+
+    def encode(self, text: str, add_bos: bool = True, add_special_tokens: Optional[bool] = None) -> List[int]:
+        """Encode text and the control tokens written in it.
+
+        `add_special_tokens` is the Hugging Face name for `add_bos` and wins when given.
+        """
+        if add_special_tokens is not None:
+            add_bos = add_special_tokens
         ids: List[int] = [self.bos_token_id] if add_bos else []
         pos = 0
         while pos < len(text):
             m = self._special_re.search(text, pos) if self._special_re else None
-            end = m.start() if m else len(text)
-            if end > pos:
-                for piece in self._pat.findall(text[pos:end]):
-                    ids.extend(self._bpe(piece.encode("utf-8")))
-            if m:
-                ids.append(self.special_str_to_id[m.group(0)])
-                pos = m.end()
-            else:
+            ids.extend(self.encode_text(text[pos:m.start() if m else len(text)]))
+            if m is None:
                 break
+            ids.append(self.special_str_to_id[m.group(0)])
+            pos = m.end()
         return ids
 
-    def decode(self, ids: List[int], skip_special_tokens: bool = True) -> str:
+    def token_bytes(self, tid: int) -> bytes:
+        """Bytes of a text token; empty for ids outside the vocabulary."""
+        idx = tid - self.n_special
+        return self._id_to_bytes[idx] if 0 <= idx < len(self._id_to_bytes) else b""
+
+    def decode(self, ids: Sequence[int], skip_special_tokens: bool = True) -> str:
         buf = bytearray()
         for tid in ids:
-            if tid < self.n_special:
-                if not skip_special_tokens:
-                    s = self.special_id_to_str.get(tid, "")
-                    buf.extend(s.encode("utf-8"))
-            else:
-                idx = tid - self.n_special
-                if 0 <= idx < len(self._id_to_bytes):
-                    buf.extend(self._id_to_bytes[idx])
+            if tid >= self.n_special:
+                buf.extend(self.token_bytes(tid))
+            elif not skip_special_tokens:
+                buf.extend(self.special_id_to_str.get(tid, "").encode("utf-8"))
         return buf.decode("utf-8", errors="replace")
 
     def apply_chat_template(
         self,
-        messages: List[Dict[str, object]],
+        messages: Sequence[dict],
         tokenize: bool = False,
         add_generation_prompt: bool = True,
-        **_kwargs: object,
-    ) -> str | List[int]:
-        parts: List[str] = []
-        sys_parts: List[str] = []
-        for m in messages:
-            role = str(m.get("role", ""))
-            content = str(m.get("content", "") or "")
-            if role == "system":
-                sys_parts.append(content)
-            elif role == "user":
-                if sys_parts:
-                    content = "\n\n".join(sys_parts) + "\n\n" + content
-                    sys_parts.clear()
-                parts.append(f"[INST]{content}[/INST]")
-            elif role == "assistant":
-                parts.append(f"{content}</s>")
-        if sys_parts and not parts:
-            parts.append(f"[INST]{'\n\n'.join(sys_parts)}[/INST]")
-        text = "".join(parts)
-        return self.encode(text, add_bos=True) if tokenize else text
+        **kwargs,
+    ) -> Union[str, List[int]]:
+        """Encode a chat. The format has no generation prefix, so `add_generation_prompt` is unused."""
+        segments = chat_segments(messages, **kwargs)
+        if not tokenize:
+            return "".join(segments)
+        ids: List[int] = []
+        for s in segments:
+            if isinstance(s, Special):
+                ids.append(self.special_str_to_id[s])
+            else:
+                ids.extend(self.encode_text(s))
+        return ids
+
+    def get_response_parser(self, prefix=None, tools=None, token_ids: bool = True) -> MistralResponseParser:
+        return MistralResponseParser(self)

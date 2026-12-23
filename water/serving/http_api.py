@@ -13,7 +13,7 @@ import tomllib
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 import torch
 
@@ -87,7 +87,7 @@ class _FIFORequestQueue:
 
 def _prepare_chat_inputs(
     engine: WaterEngine, body: dict
-) -> Tuple[str, List[dict], Optional[torch.Tensor], Optional[torch.Tensor]]:
+) -> Tuple[Union[str, List[int]], List[dict], Optional[torch.Tensor], Optional[torch.Tensor]]:
     """Render chat prompt and, if present, encode attached images/videos into LLM embeddings."""
     messages, tools = _prepare_messages_and_tools(body)
     messages = promote_linked_videos(messages)
@@ -261,10 +261,13 @@ def _handle_completion(
         else:
             prompt_text = body.get("prompt", "")
 
-        prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
+        if isinstance(prompt_text, list):
+            prompt_ids = prompt_text
+        else:
+            prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
         req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         created = int(time.time())
-        max_ctx = int(getattr(engine, "max_seq_len", 2048))
+        max_ctx = int(engine.max_seq_len)
         if not prompt_ids:
             handler._send_json(400, {"error": {"message": "Prompt is empty."}})
             return
@@ -346,6 +349,7 @@ def _handle_completion(
                 _write_bytes(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
 
             stop_filter = StopSequenceFilter(sampling.stop)
+            last_write = time.monotonic()
             try:
                 for delta in adapter.initial_deltas():
                     _write_delta(delta)
@@ -353,7 +357,16 @@ def _handle_completion(
                     last_st = st
                     seen_tokens += len(new_toks)
                     hit_stop = False
-                    for delta in adapter.feed(new_toks):
+                    deltas = adapter.feed(new_toks)
+                    now = time.monotonic()
+                    if deltas:
+                        last_write = now
+                    elif now - last_write > 1.0:
+                        # A long tool call yields no delta until it closes. An SSE comment keeps the
+                        # connection alive and detects a client that has gone.
+                        last_write = now
+                        _write_bytes(b": generating\n\n")
+                    for delta in deltas:
                         if "content" in delta and stop_filter.stops:
                             safe_txt, hit_stop = stop_filter.feed(delta["content"])
                             if safe_txt:

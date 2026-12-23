@@ -140,6 +140,7 @@ class WaterEngine:
         self._lock = threading.Lock()
         self.kv: Optional[StaticKVCache] = None
         self._cached_ids: List[int] = []
+        self.session = None  # PrefixSession of runners whose recurrent state cannot be rolled back
         self._active_session_id: Optional[str] = None
         self._kv_has_images: bool = False
         self._kv_snapshots: List[Tuple[Optional[str], List[int], Dict[str, object]]] = []
@@ -163,7 +164,9 @@ class WaterEngine:
                 _mfmt = _json.load(_mf).get("format", "")
             if _mfmt == "water_trellis2d_mistral_mxfp4":
                 from water.nemochonk_runner import NemoChonkRunner
-                nc = NemoChonkRunner(model_dir, max_seq_len=min(max_seq_len, 2048), device=device, cpu_embed=True)
+                from water.nemochonk_session import PrefixSession
+                nc = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
+                self.max_seq_len = nc.max_seq_len
                 self.tokenizer = nc.tokenizer
                 self.model_type = "nemochonk"
                 self.eos_ids = {nc.tokenizer.eos_token_id}
@@ -174,6 +177,7 @@ class WaterEngine:
                 self.drafter = None
                 self.kv = None
                 nc.capture_decode_graph()
+                self.session = PrefixSession(nc, self.eos_ids)
                 print(
                     f"[engine] NemoChonkRunner ready (backend={nc.decode_backend}) in {time.time() - t0:.2f}s",
                     flush=True,
@@ -204,6 +208,7 @@ class WaterEngine:
                 max_seq_len=max_seq_len,
             )
             self.target = self.generic_runner.model
+            self.max_seq_len = self.generic_runner.max_seq_len
             self._is_muse = False
             self.q4_runner = None
             self.drafter = None
@@ -810,11 +815,21 @@ class WaterEngine:
                 max_new_tokens = max(1, self.max_seq_len - len(prompt_ids))
             if cancel_event is not None and cancel_event.is_set():
                 return
+            if self.session is not None:
+                params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
+                yield from self.session.generate(prompt_ids, int(max_new_tokens), params, cancel=cancel_event)
+                return
             if self.generic_runner is not None:
                 if hasattr(self.generic_runner, "reset_state"):
                     self.generic_runner.reset_state()
                 t_start = time.perf_counter()
                 gen_tokens: List[int] = []
+                params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
+                gen_rng = make_generator(dev, params.seed)
+                counts: Dict[int, int] = {}
+                if params.has_penalties:
+                    for tid in prompt_ids:
+                        counts[int(tid)] = counts.get(int(tid), 0) + 1
                 # Prefill prompt via generic_runner.decode_step so static KV cache is populated
                 logits = None
                 for pos, tid in enumerate(prompt_ids):
@@ -829,11 +844,9 @@ class WaterEngine:
                     if cur_pos >= self.max_seq_len or logits is None:
                         break
                     last_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
-                    if temperature <= 0.0:
-                        nxt = int(last_logits.argmax().item())
-                    else:
-                        probs = torch.softmax(last_logits.float() / float(temperature), dim=-1)
-                        nxt = int(torch.multinomial(probs, 1).item())
+                    nxt = sample_token(last_logits, params, counts, gen_rng)
+                    if params.has_penalties:
+                        counts[nxt] = counts.get(nxt, 0) + 1
                     gen_tokens.append(nxt)
                     elapsed = max(time.perf_counter() - t_start - t_prefill, 1e-6)
                     yield [nxt], {
