@@ -95,6 +95,9 @@ SCALAR_CLIP_SIGMA: Dict[int, float] = {
     8: 3.92,
 }
 
+# Tokens that share one decode of an expert tile in the grouped int8 prefill kernel.
+GROUPED_I8_TOKENS = 64
+
 _KERNEL_CACHE_DIR = Path(
     os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
 ) / "ohrats-water" / "kernels"
@@ -588,29 +591,24 @@ def synthesize_rate_cuda(rate: float) -> str:
                 "                        B1 = _x1 | (_x3 << 16); \\",
                 "                    }",
                 "                    uint32_t b0, b1;",
-                "                    LOAD_B_I8(group_id, b0, b1);",
-                "                    mma_m16n8k32_s32_s8(f0[0], f0[1], f0[2], f0[3], a0, a1, a2, a3, b0, b1, f0[0], f0[1], f0[2], f0[3]);",
-                "                    mma_m16n8k32_s32_s8(f1[0], f1[1], f1[2], f1[3], e0, e1, e2, e3, b0, b1, f1[0], f1[1], f1[2], f1[3]);",
-                "                    if (n_act > 8) {",
-                "                        LOAD_B_I8(group_id + 8, b0, b1);",
-                "                        mma_m16n8k32_s32_s8(g0[0], g0[1], g0[2], g0[3], a0, a1, a2, a3, b0, b1, g0[0], g0[1], g0[2], g0[3]);",
-                "                        mma_m16n8k32_s32_s8(g1[0], g1[1], g1[2], g1[3], e0, e1, e2, e3, b0, b1, g1[0], g1[1], g1[2], g1[3]);",
-                "                    }",
-                "                    if (n_act > 16) {",
-                "                        LOAD_B_I8(group_id + 16, b0, b1);",
-                "                        mma_m16n8k32_s32_s8(h0[0], h0[1], h0[2], h0[3], a0, a1, a2, a3, b0, b1, h0[0], h0[1], h0[2], h0[3]);",
-                "                        mma_m16n8k32_s32_s8(h1[0], h1[1], h1[2], h1[3], e0, e1, e2, e3, b0, b1, h1[0], h1[1], h1[2], h1[3]);",
-                "                    }",
-                "                    if (n_act > 24) {",
-                "                        LOAD_B_I8(group_id + 24, b0, b1);",
-                "                        mma_m16n8k32_s32_s8(p0[0], p0[1], p0[2], p0[3], a0, a1, a2, a3, b0, b1, p0[0], p0[1], p0[2], p0[3]);",
-                "                        mma_m16n8k32_s32_s8(p1[0], p1[1], p1[2], p1[3], e0, e1, e2, e3, b0, b1, p1[0], p1[1], p1[2], p1[3]);",
-                "                    }",
+                *(ln for g in range(GROUPED_I8_TOKENS // 8) for ln in (
+                    f"                    if (n_act > {8 * g}) {{",
+                    f"                        LOAD_B_I8(group_id + {8 * g}, b0, b1);",
+                    f"                        mma_m16n8k32_s32_s8(u{g}[0], u{g}[1], u{g}[2], u{g}[3], a0, a1, a2, a3, b0, b1, u{g}[0], u{g}[1], u{g}[2], u{g}[3]);",
+                    f"                        mma_m16n8k32_s32_s8(v{g}[0], v{g}[1], v{g}[2], v{g}[3], e0, e1, e2, e3, b0, b1, v{g}[0], v{g}[1], v{g}[2], v{g}[3]);",
+                    "                    }",
+                )),
                 "                    #undef LOAD_B_I8",
                 "                }",
             ])
             i8_subs.append("\n".join(g_lines))
         grouped_i8_subs_code = "\n".join(i8_subs)
+        grouped_i8_acc = "\n".join(
+            f"        int u{g}[4] = {{0, 0, 0, 0}}, v{g}[4] = {{0, 0, 0, 0}};" for g in range(GROUPED_I8_TOKENS // 8)
+        )
+        grouped_i8_store = "\n".join(
+            f"            STORE_PAIR_I8(t0 + {8 * g}, u{g}, v{g});" for g in range(GROUPED_I8_TOKENS // 8)
+        )
 
         grouped_i8_kernel = f"""
 extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
@@ -634,7 +632,7 @@ extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
     if (count <= 0) return;
 
 {smem_lut_i8_decl}
-    __shared__ signed char s_X[2][32][144];
+    __shared__ signed char s_X[2][{GROUPED_I8_TOKENS}][144];
     int tid = threadIdx.x;
 {smem_lut_i8_load}
     __syncthreads();
@@ -660,12 +658,12 @@ extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
     float s2 = (valid_warp && r2 < N) ? (rs[r2] * cb_scale) : 0.0f;
     float s3 = (valid_warp && r3 < N) ? (rs[r3] * cb_scale) : 0.0f;
 
-    for (int t_off = 0; t_off < count; t_off += 32) {{
+    for (int t_off = 0; t_off < count; t_off += {GROUPED_I8_TOKENS}) {{
         int n_act = count - t_off;
-        if (n_act > 32) n_act = 32;
+        if (n_act > {GROUPED_I8_TOKENS}) n_act = {GROUPED_I8_TOKENS};
 
         #pragma unroll
-        for (int idx = tid; idx < 256; idx += 128) {{
+        for (int idx = tid; idx < {8 * GROUPED_I8_TOKENS}; idx += 128) {{
             int tok = idx >> 3;
             int vec = idx & 7;
             if (tok < n_act) {{
@@ -677,10 +675,7 @@ extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
         }}
         cp_async_commit();
 
-        int f0[4] = {{0, 0, 0, 0}}, f1[4] = {{0, 0, 0, 0}};
-        int g0[4] = {{0, 0, 0, 0}}, g1[4] = {{0, 0, 0, 0}};
-        int h0[4] = {{0, 0, 0, 0}}, h1[4] = {{0, 0, 0, 0}};
-        int p0[4] = {{0, 0, 0, 0}}, p1[4] = {{0, 0, 0, 0}};
+{grouped_i8_acc}
 
         int buf = 0;
         for (int kt = 0; kt < n_k128; ++kt) {{
@@ -688,7 +683,7 @@ extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
             if (kt + 1 < n_k128) {{
                 int col_base = (kt + 1) << 7;
                 #pragma unroll
-                for (int idx = tid; idx < 256; idx += 128) {{
+                for (int idx = tid; idx < {8 * GROUPED_I8_TOKENS}; idx += 128) {{
                     int tok = idx >> 3;
                     int vec = idx & 7;
                     if (tok < n_act) {{
@@ -740,10 +735,7 @@ extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
                     if (r3 < N) Y_out[base + r3] = __float2bfloat16_rn((float)(A1)[3] * sx * s3); \\
                 }} \\
             }}
-            STORE_PAIR_I8(t0,      f0, f1);
-            STORE_PAIR_I8(t0 + 8,  g0, g1);
-            STORE_PAIR_I8(t0 + 16, h0, h1);
-            STORE_PAIR_I8(t0 + 24, p0, p1);
+{grouped_i8_store}
             #undef STORE_PAIR_I8
         }}
         __syncthreads();
