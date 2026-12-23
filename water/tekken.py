@@ -1,8 +1,8 @@
 """Minimal pure-Python Tekken v15 BPE tokenizer reading tekken.json directly."""
 from __future__ import annotations
 
-import base64
 import json
+from binascii import a2b_base64
 from functools import lru_cache
 from heapq import heappop, heappush
 from typing import Dict, List, Optional, Sequence, Tuple, Union
@@ -42,7 +42,7 @@ class TekkenTokenizer:
         self._bytes_to_rank: Dict[bytes, int] = {}
         for entry in data["vocab"]:
             r = int(entry["rank"])
-            tb = base64.b64decode(entry["token_bytes"])
+            tb = a2b_base64(entry["token_bytes"])
             if r < len(self._id_to_bytes):
                 self._id_to_bytes[r] = tb
             self._bytes_to_rank[tb] = r

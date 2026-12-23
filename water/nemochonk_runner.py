@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -160,6 +161,17 @@ class _Block:
     w2_meta: Optional[List[int]] = None
 
 
+def _read_ahead(path: str) -> None:
+    """Ask the kernel to bring the file into the page cache."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        size, step = os.fstat(fd).st_size, 32 << 20
+        for off in range(0, size, step):
+            os.posix_fadvise(fd, off, step, os.POSIX_FADV_WILLNEED)
+    finally:
+        os.close(fd)
+
+
 class NemoChonkRunner:
     """Fused Trellis2D CUDA-graphed runner for NemoChonk-Nano-95B."""
 
@@ -180,18 +192,23 @@ class NemoChonkRunner:
             torch.backends.cuda.matmul.allow_fp16_accumulation = True
 
         self.cfg = NemoChonkConfig.from_params(os.path.join(model_dir, "params.json"))
-        self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
         with open(os.path.join(model_dir, "trellis2d_manifest.json"), "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
+        # Disk reads run beside the tokenizer build and the GPU uploads.
+        shards = [os.path.join(model_dir, fn) for fn in sorted(os.listdir(model_dir)) if fn.endswith(".safetensors")]
+        loader = ThreadPoolExecutor(max_workers=max(1, len(shards)), thread_name_prefix="nemochonk-load")
+        for path in shards:
+            loader.submit(_read_ahead, path)
         self._handles: Dict[str, object] = {}
         self._key_to_shard: Dict[str, str] = {}
-        for fn in sorted(os.listdir(model_dir)):
-            if fn.endswith(".safetensors"):
-                h = safe_open(os.path.join(model_dir, fn), framework="pt", device="cpu")
-                self._handles[fn] = h
-                for k in h.keys():
-                    self._key_to_shard[k] = fn
+        for path in shards:
+            fn = os.path.basename(path)
+            h = safe_open(path, framework="pt", device="cpu")
+            self._handles[fn] = h
+            for k in h.keys():
+                self._key_to_shard[k] = fn
+        self.tokenizer = TekkenTokenizer(os.path.join(model_dir, "tekken.json"))
         self._nk = nk.get_kernels(self.dev)
         self._t2d_fns = _get_cuda_fns()
         self._dispatch = _get_dispatch_lib()
@@ -208,6 +225,7 @@ class NemoChonkRunner:
         self._moe_cb_i8_u16, self._moe_cb_scale = quantize_codebook_i8(self._moe_cb_u32)
 
         self._load_weights(manifest, verbose=verbose)
+        loader.shutdown(wait=False, cancel_futures=True)
         self._handles.clear()
         self.max_seq_len = self._context_capacity(int(max_seq_len or 0))
         self._alloc_state_and_scratch()
@@ -282,19 +300,15 @@ class NemoChonkRunner:
 
     def _load_weights(self, manifest: dict, verbose: bool) -> None:
         pat = self.cfg.pattern
-        # Embeddings (CPU pinned RAM saves 1.50 GiB VRAM).
-        emb_sh = manifest["passthrough"]["tok_embeddings.weight"]
-        emb_cpu = self._get_tensor(emb_sh, "tok_embeddings.weight").to(torch.bfloat16).contiguous()
+        # On the host the embedding stays in the mapped file (1.50 GiB of VRAM saved). The driver stages
+        # copies this small itself, so pinned memory would only add a second to the load.
+        emb = self._get_tensor(manifest["passthrough"]["tok_embeddings.weight"], "tok_embeddings.weight").to(torch.bfloat16)
         if self.cpu_embed:
-            try:
-                emb_cpu = emb_cpu.pin_memory()
-            except Exception:
-                pass
-            self.tok_embeddings_cpu: Optional[torch.Tensor] = emb_cpu
+            self.tok_embeddings_cpu: Optional[torch.Tensor] = emb
             self.tok_embeddings_gpu: Optional[torch.Tensor] = None
         else:
             self.tok_embeddings_cpu = None
-            self.tok_embeddings_gpu = emb_cpu.to(self.dev).contiguous()
+            self.tok_embeddings_gpu = emb.to(self.dev).contiguous()
 
         self.head_w8, self.head_scale = quantize_head(self._get_tensor(manifest["passthrough"]["output.weight"], "output.weight"), self.dev)
         self.final_norm = self._load_pass(manifest, "norm.weight", torch.bfloat16)
@@ -775,20 +789,23 @@ class NemoChonkRunner:
                 decay_raw = bd[:, 72:].contiguous()
 
                 si = blk.state_idx
+                qi, ki, vi = q, kk, v
+                q, kk, v = torch.empty_like(qi), torch.empty_like(ki), torch.empty_like(vi)
+                hist = (self._gdp_conv_q[si], self._gdp_conv_k[si], self._gdp_conv_v[si])
                 nk.launch(
-                    k["causal_conv1d_qkv_silu_prefill_bf16"], (66, 1, 1), (256, 1, 1),
-                    (q, blk.q_conv, self._gdp_conv_q[si],
-                     kk, blk.k_conv, self._gdp_conv_k[si],
-                     v, blk.v_conv, self._gdp_conv_v[si], T),
+                    k["conv_qkv_prefill_bf16"], (66, (T + 15) // 16, 1), (256, 1, 1),
+                    (qi, blk.q_conv, hist[0], q, ki, blk.k_conv, hist[1], kk, vi, blk.v_conv, hist[2], v, T),
                     stream=st,
                 )
+                for h_prev, src in zip(hist, (qi, ki, vi)):
+                    h_prev.copy_(src[-3:] if T >= 3 else torch.cat([h_prev, src])[-3:])
                 nk.launch(
                     k["gdp_prep_bf16"], (T, 1, 1), (32 * c.gdp_n_heads, 1, 1),
                     (q, kk, beta_raw, decay_raw, blk.a_log, blk.dt_bias, gdp_prep, T, c.gdp_n_heads),
                     stream=st,
                 )
                 nk.launch(
-                    k["gdp_scan_bf16"], (c.gdp_v_dim // 8, c.gdp_n_heads, 1), (256, 1, 1),
+                    k["gdp_scan_bf16"], (c.gdp_v_dim // 4, c.gdp_n_heads, 1), (128, 1, 1),
                     (q, kk, v, gdp_prep, self._gdp_state[si], gdp_out, T, c.gdp_n_heads, c.gdp_v_dim),
                     stream=st,
                 )
@@ -912,7 +929,7 @@ class NemoChonkRunner:
         self,
         ids: List[int],
         pos0: int = 0,
-        chunk_size: int = 1024,
+        chunk_size: int = 2048,
         on_chunk: Optional[Callable[[int], bool]] = None,
     ) -> Optional[torch.Tensor]:
         """Logits after `ids`. `on_chunk(end)` runs after each chunk; False stops and returns None."""

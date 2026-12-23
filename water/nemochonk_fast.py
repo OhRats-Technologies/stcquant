@@ -119,6 +119,35 @@ extern "C" __global__ void wide_step_h3072_bf16(
     }
 }
 
+// Causal conv (k = 4) and SiLU for Q(3072), K(9216), V(4608), out of place. The filter only looks
+// back three inputs, so blocks split time into segments of 16 tokens. Grid (66, ceil(T / 16)).
+extern "C" __global__ void conv_qkv_prefill_bf16(
+    const B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp, B* __restrict__ qo,
+    const B* __restrict__ k, const B* __restrict__ kw, B* __restrict__ kp, B* __restrict__ ko,
+    const B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp, B* __restrict__ vo, int T
+) {
+    int c = blockIdx.x * 256 + threadIdx.x, t0 = blockIdx.y * 16, dim;
+    const B* x; const B* w; const B* p; B* o;
+    if (c < 3072) { x = q; w = qw; p = qp; o = qo; dim = 3072; }
+    else if (c < 12288) { x = k; w = kw; p = kp; o = ko; dim = 9216; c -= 3072; }
+    else if (c < 16896) { x = v; w = vw; p = vp; o = vo; dim = 4608; c -= 12288; }
+    else return;
+    uint2 wb = ((const uint2*)w)[c];
+    float wf[4], in[19];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) wf[i] = bf16_f(((const B*)&wb)[i]);
+    #pragma unroll
+    for (int i = 0; i < 19; ++i) {
+        int t = t0 + i - 3;
+        in[i] = t >= T ? 0.0f : bf16_f(t < 0 ? p[(size_t)(t + 3) * dim + c] : x[(size_t)t * dim + c]);
+    }
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) if (t0 + i < T) {
+        float s = wf[0] * in[i] + wf[1] * in[i + 1] + wf[2] * in[i + 2] + wf[3] * in[i + 3];
+        o[(size_t)(t0 + i) * dim + c] = f_bf16(s * sigm(s));
+    }
+}
+
 // Per token and head, the parts of the recurrence that do not depend on the state:
 // [decay, beta0..2 | inv0..2, qinv | g01, g02, g12, 0 | qk0..2, 0] with unit-norm keys. One warp a head.
 extern "C" __global__ void gdp_prep_bf16(
@@ -165,7 +194,7 @@ extern "C" __global__ void gdp_scan_bf16(
     const B* __restrict__ q, const B* __restrict__ k, const B* __restrict__ v, const float4* __restrict__ prep,
     float* __restrict__ state, B* __restrict__ out, int T, int H, int V
 ) {
-    int h = blockIdx.y, j = 8 * blockIdx.x + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+    int h = blockIdx.y, j = (blockDim.x >> 5) * blockIdx.x + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (j >= V) return;
     float4* sp = (float4*)(state + ((size_t)h * V + j) * 128) + lane;
     float4 s4 = *sp;
@@ -185,11 +214,16 @@ extern "C" __global__ void gdp_scan_bf16(
             for (int u = 0; u < 3; ++u) { kv[u][i] = bf16_f(((const B*)&cur.k[u])[i]); d[u] = fmaf(s[i], kv[u][i], d[u]); }
             d[3] = fmaf(s[i], bf16_f(((const B*)&cur.q)[i]), d[3]);
         }
+        // Four sums in ten shuffles: two rounds leave one sum in each lane of a group of four.
+        bool b0 = lane & 1, b1 = lane & 2;
+        float x0 = (b0 ? d[1] : d[0]) + __shfl_xor_sync(0xffffffffu, b0 ? d[0] : d[1], 1);
+        float x1 = (b0 ? d[3] : d[2]) + __shfl_xor_sync(0xffffffffu, b0 ? d[2] : d[3], 1);
+        float y = (b1 ? x1 : x0) + __shfl_xor_sync(0xffffffffu, b1 ? x0 : x1, 2);
+        y += __shfl_xor_sync(0xffffffffu, y, 4);
+        y += __shfl_xor_sync(0xffffffffu, y, 8);
+        y += __shfl_xor_sync(0xffffffffu, y, 16);
         #pragma unroll
-        for (int o = 16; o > 0; o >>= 1) {
-            #pragma unroll
-            for (int u = 0; u < 4; ++u) d[u] += __shfl_xor_sync(0xffffffffu, d[u], o);
-        }
+        for (int u = 0; u < 4; ++u) d[u] = __shfl_sync(0xffffffffu, y, u);
         float decay = cur.p[0].x;
         float c0 = cur.p[0].y * (bf16_f(cur.v[0]) - decay * d[0] * cur.p[1].x);
         float c1 = cur.p[0].z * (bf16_f(cur.v[1]) - decay * d[1] * cur.p[1].y - c0 * cur.p[2].x);
@@ -206,7 +240,7 @@ extern "C" __global__ void gdp_scan_bf16(
 }
 """
 
-FAST_KERNEL_NAMES = ("lm_head_i8", "wide_step_h3072_bf16", "gdp_prep_bf16", "gdp_scan_bf16")
+FAST_KERNEL_NAMES = ("conv_qkv_prefill_bf16", "lm_head_i8", "wide_step_h3072_bf16", "gdp_prep_bf16", "gdp_scan_bf16")
 
 
 def quantize_head(weight: torch.Tensor, device: torch.device) -> Tuple[torch.Tensor, torch.Tensor]:
