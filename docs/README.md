@@ -42,6 +42,9 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
 5. **NemoChonk kernels.** Ranked next steps and the hardcoded constants to remove are in
    [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
 
+6. **Metal backend (in progress).** Backend split, native Metal decode and the open parity check are in
+   [METAL.md](METAL.md).
+
 ## Required Checks
 
 - `PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py` (codec, RHT, rANS round-trip)

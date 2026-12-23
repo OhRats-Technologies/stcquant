@@ -1,0 +1,139 @@
+"""NVRTC compile, disk cache and module loading for the synthesized CUDA kernels."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import torch
+import torch
+try:
+    from cuda.bindings import driver, nvrtc
+except ImportError:
+    driver = None  # type: ignore[assignment]
+    nvrtc = None  # type: ignore[assignment]
+
+from water.codec_emit import CODEC_SPECS
+from water.targets.cuda_synth import synthesize_rate_cuda
+
+_KERNEL_CACHE_DIR = Path(
+    os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
+) / "ohrats-water" / "kernels"
+
+_MOD_CACHE: Dict[str, object] = {}
+_FN_CACHE: Dict[Tuple[str, str], object] = {}
+
+
+def choose_k_splits(M: int, K: int, sm_count: int) -> int:
+    """Wave-aware Split-K selector targeting ~2.5-3.5 waves of `sm_count` CTAs."""
+    n_m32 = (M + 31) // 32
+    m_blks = max(1, (n_m32 + 3) // 4)
+    n_k128 = max(1, K // 128)
+    target_ctas = max(1, int(round(sm_count * 3.0)))
+    if m_blks >= target_ctas or n_k128 < 8:
+        return 1
+    ks = max(1, (target_ctas + m_blks - 1) // m_blks)
+    # Keep at least 4 k128 tiles per split to avoid atomicAdd contention
+    return max(1, min(ks, n_k128 // 4, 8))
+
+
+def _find_cuda_include() -> str:
+    import glob
+    import sys
+
+    cands: List[str] = []
+    for sp in sys.path:
+        if not sp or not os.path.isdir(sp):
+            continue
+        cands.extend(sorted(glob.glob(os.path.join(sp, "nvidia", "*", "include")), reverse=True))
+        cands.append(os.path.join(sp, "triton", "backends", "nvidia", "include"))
+    cands.extend(("/opt/cuda/include", "/usr/local/cuda/include", "/usr/include"))
+    for cand in cands:
+        if os.path.isfile(os.path.join(cand, "cuda_fp16.h")):
+            return cand
+    return "/opt/cuda/include"
+
+
+def compile_rate_module(rate: float, device: Optional[torch.device] = None):
+    """Compile (or load from disk cache) the NVRTC module for `rate`."""
+    return compile_source(synthesize_rate_cuda(rate), CODEC_SPECS[rate].tag, device or torch.device("cuda"))
+
+
+def compile_source(src: str, tag: str, dev: torch.device):
+    """Compile CUDA C++ (or load its cached PTX) and return `(module, cache key)`."""
+    major, minor = torch.cuda.get_device_capability(dev)
+    arch = f"sm_{major}{minor}"
+    key = hashlib.sha1(f"{arch}|{src}".encode("utf-8")).hexdigest()[:16]
+
+    if key in _MOD_CACHE:
+        return _MOD_CACHE[key], key
+
+    _KERNEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    ptx_path = _KERNEL_CACHE_DIR / f"water_{tag}_{arch}_{key}.ptx"
+
+    if ptx_path.is_file():
+        ptx_bytes = ptx_path.read_bytes()
+    else:
+        inc = _find_cuda_include()
+        err, prog = nvrtc.nvrtcCreateProgram(src.encode("utf-8"), f"water_{tag}.cu".encode("utf-8"), 0, [], [])
+        assert err == nvrtc.nvrtcResult.NVRTC_SUCCESS
+        opts = [
+            f"--gpu-architecture={arch}".encode("utf-8"),
+            b"--use_fast_math",
+            f"-I{inc}".encode("utf-8"),
+        ]
+        (err,) = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
+        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
+            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
+            buf = bytearray(log_sz)
+            nvrtc.nvrtcGetProgramLog(prog, buf)
+            nvrtc.nvrtcDestroyProgram(prog)
+            raise RuntimeError(f"NVRTC compile error in water_{tag}.cu:\n{buf.decode('utf-8', errors='replace')}")
+        _, sz = nvrtc.nvrtcGetPTXSize(prog)
+        ptx = bytearray(sz)
+        nvrtc.nvrtcGetPTX(prog, ptx)
+        nvrtc.nvrtcDestroyProgram(prog)
+        ptx_bytes = bytes(ptx)
+        try:
+            ptx_path.write_bytes(ptx_bytes)
+        except OSError:
+            pass
+
+    torch.empty(1, device=dev)
+    err, mod = driver.cuModuleLoadData(ptx_bytes)
+    assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleLoadData failed: {err}"
+    _MOD_CACHE[key] = mod
+    return mod, key
+
+
+def get_synthesized_fn(rate: float, fn_name: str, device: Optional[torch.device] = None):
+    mod, key = compile_rate_module(rate, device=device)
+    ck = (key, fn_name)
+    if ck not in _FN_CACHE:
+        err, fn = driver.cuModuleGetFunction(mod, fn_name.encode("utf-8"))
+        assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleGetFunction({fn_name}) failed: {err}"
+        _FN_CACHE[ck] = fn
+    return _FN_CACHE[ck]
+
+
+def get_moe_grouped_prefill_fn(rate: float, device: Optional[torch.device] = None):
+    """Return the compiled grouped zero-materialization Tensor Core MoE prefill kernel for `rate`."""
+    spec = CODEC_SPECS[float(rate)]
+    return get_synthesized_fn(float(rate), f"water_moe_{spec.tag}_grouped_tc_bf16", device=device)
+
+
+def quantize_codebook_i8(cb_u32: torch.Tensor) -> Tuple[torch.Tensor, float]:
+    """Pre-quantize a packed half2 Trellis2D codebook (uint32) to packed int8x2 (uint16) + scale."""
+    cb_f32 = cb_u32.view(torch.float16).to(torch.float32)
+    max_abs = float(cb_f32.abs().max().item())
+    cb_scale = max(max_abs / 127.0, 1e-12)
+    cb_i8 = torch.clamp(torch.round(cb_f32 / cb_scale), -127, 127).to(torch.int8).contiguous()
+    return cb_i8.view(torch.uint16), cb_scale
+
+
+def get_moe_grouped_prefill_i8_fn(rate: float, device: Optional[torch.device] = None):
+    """Return the compiled INT8 Tensor Core (m16n8k32) grouped MoE prefill kernel for `rate`."""
+    spec = CODEC_SPECS[float(rate)]
+    return get_synthesized_fn(float(rate), f"water_moe_{spec.tag}_grouped_i8_bf16", device=device)
