@@ -67,9 +67,10 @@ extern "C" __global__ void dsa_select_topk(
     }
     const float4* row = (const float4*)(scores + (size_t)t * stride);
     __shared__ unsigned hist[1024];
-    __shared__ float slo[16], shi[16];
+    __shared__ float slo[32], shi[32];
+    __shared__ unsigned cand[4096], n_cand;
     __shared__ unsigned s_bin, s_need;
-    __shared__ int cnt_eq[17], cnt_sel[17];
+    __shared__ int cnt_eq[32], cnt_sel[32];
     int n4 = (n + 3) >> 2;
 
     float lo = 3e38f, hi = -3e38f;
@@ -86,9 +87,9 @@ extern "C" __global__ void dsa_select_topk(
     }
     if (lane == 0) { slo[warp] = lo; shi[warp] = hi; }
     for (int i = tid; i < 1024; i += nt) hist[i] = 0;
+    n_cand = 0;
     __syncthreads();
-    #pragma unroll
-    for (int i = 0; i < 16; ++i) { lo = fminf(lo, slo[i]); hi = fmaxf(hi, shi[i]); }
+    for (int i = 0; i < (nt >> 5); ++i) { lo = fminf(lo, slo[i]); hi = fmaxf(hi, shi[i]); }
     float sc = hi > lo ? 1024.0f / (hi - lo) : 0.0f;
     #define DSA_BIN(x) ((unsigned)fminf(1023.0f, ((x) - lo) * sc))
 
@@ -106,11 +107,29 @@ extern "C" __global__ void dsa_select_topk(
     }
     __syncthreads();
     unsigned bin = s_bin, prefix = 0;
+    // The bin usually fits in shared memory, and then the radix passes need not read the row again.
+    bool fits = hist[bin] <= 4096u;
+    __syncthreads();
+    if (fits) {
+        for (int i = tid; i < n4; i += nt) {
+            float4 v4 = row[i];
+            const float* v = &v4.x;
+            #pragma unroll
+            for (int j = 0; j < 4; ++j)
+                if (i * 4 + j < n && DSA_BIN(v[j]) == bin) cand[atomicAdd(&n_cand, 1u)] = dsa_key(v[j]);
+        }
+        __syncthreads();
+    }
     for (int pass = 0; pass < 4; ++pass) {
         for (int i = tid; i < 256; i += nt) hist[i] = 0;
         __syncthreads();
         int sh = 24 - 8 * pass;
-        for (int i = tid; i < n4; i += nt) {
+        if (fits) {
+            for (unsigned i = tid; i < n_cand; i += nt) {
+                unsigned key = cand[i];
+                if (pass == 0 || (key >> (sh + 8)) == prefix) atomicAdd(&hist[(key >> sh) & 255u], 1u);
+            }
+        } else for (int i = tid; i < n4; i += nt) {
             float4 v4 = row[i];
             const float* v = &v4.x;
             #pragma unroll
@@ -339,7 +358,7 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
 
 DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_select_topk", "dsa_attend_selected_bf16", "dsa_attend_prefill_bf16")
 
-SELECT_THREADS = 512
+SELECT_THREADS = 1024
 # Work tensors of one selected-attention micro-batch. Fewer rows per batch, same result.
 WORK_BYTES = 128 * 1024 * 1024
 
