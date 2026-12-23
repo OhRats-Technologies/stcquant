@@ -68,7 +68,7 @@ def main():
     check(r, s, a3 + ids[:900] + ids[5:9], "after an abandoned stream", len(a3) + 900)
     cancel.set()
     assert generate(s, ids[1:2500], 5, cancel)[0] == []
-    check(r, s, ids[1:2500], "after a cancelled prefill", 1024)
+    check(r, s, ids[1:2500], "after a cancelled prefill", 2048)
     n = r.max_seq_len
     full = (ids * (n // len(ids) + 1))[1:n - 3]
     toks, _ = generate(s, full, 100)

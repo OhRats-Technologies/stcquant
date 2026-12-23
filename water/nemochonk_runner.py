@@ -916,10 +916,10 @@ class NemoChonkRunner:
             return None
         pw, pret, pupd, pext = pending  # type: ignore[misc]
         nk.launch(
-            k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
-            (res, pw, pret, pupd, pext,
-             self.readout_logit, self.final_norm, x, None, None, None,
-             1, 1, T, H),
+            k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
+            (res[-1:], pw, pret, pupd[-1:], None if pext is None else pext[-1:],
+             self.readout_logit, self.final_norm, x[-1:], None, None, None,
+             1, 1, 1, H),
             stream=st,
         )
         return self._head(x[-1:])

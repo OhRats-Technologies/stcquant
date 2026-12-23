@@ -189,7 +189,7 @@ extern "C" __global__ void gdp_prep_bf16(
 struct GdpIn { uint2 k[3], q; float4 p[4]; B v[3]; };
 
 // The recurrence of gdp_step_bf16 with its four reductions batched. Gram terms replace the
-// intermediate states. Inputs of token t + 1 load while token t computes.
+// intermediate states.
 extern "C" __global__ void gdp_scan_bf16(
     const B* __restrict__ q, const B* __restrict__ k, const B* __restrict__ v, const float4* __restrict__ prep,
     float* __restrict__ state, B* __restrict__ out, int T, int H, int V
@@ -199,14 +199,13 @@ extern "C" __global__ void gdp_scan_bf16(
     float4* sp = (float4*)(state + ((size_t)h * V + j) * 128) + lane;
     float4 s4 = *sp;
     float s[4] = {s4.x, s4.y, s4.z, s4.w};
-    GdpIn cur, nxt;
+    GdpIn cur;
     #define GDP_LOAD(d, tt) { size_t th_ = (size_t)(tt) * H + h; \
         d.q = ((const uint2*)(q + th_ * 128))[lane]; \
         for (int u = 0; u < 3; ++u) { d.k[u] = ((const uint2*)(k + (th_ * 3 + u) * 128))[lane]; d.v[u] = v[(th_ * 3 + u) * V + j]; } \
         for (int u = 0; u < 4; ++u) d.p[u] = prep[th_ * 4 + u]; }
-    GDP_LOAD(cur, 0)
     for (int t = 0; t < T; ++t) {
-        if (t + 1 < T) GDP_LOAD(nxt, t + 1)
+        GDP_LOAD(cur, t)
         float kv[3][4], d[4] = {0, 0, 0, 0};
         #pragma unroll
         for (int i = 0; i < 4; ++i) {
@@ -233,7 +232,6 @@ extern "C" __global__ void gdp_scan_bf16(
         #pragma unroll
         for (int i = 0; i < 4; ++i) s[i] = decay * s[i] + c0 * kv[0][i] + c1 * kv[1][i] + c2 * kv[2][i];
         if (lane == 0) out[((size_t)t * H + h) * V + j] = f_bf16(z);
-        cur = nxt;
     }
     #undef GDP_LOAD
     *sp = make_float4(s[0], s[1], s[2], s[3]);

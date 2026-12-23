@@ -268,3 +268,13 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
 **Hypothesis:** Fusing `silu(gate)*up` (`down_proj`) and `attn*sigmoid(gate)` (`o_proj`) directly into `rht_pre_gemm_bf16` and raising `nt_k` from `256` to `1024` would eliminate intermediate buffers and improve `b_k = 4096` FWHT parallelism.
 
 **Result:** Both regressed end-to-end speed (`Target 52L`: `29.69 ms` -> `31.48 ms`; `2048`-token prefill: `1344 ms` -> `1454 ms`). Raising `nt_k` to `1024` lowered SM occupancy and increased `__syncthreads()` barrier cost across 32 warps, and fusing `silu*mul`/`sigmoid*mul` inside the `perm_k`-permuted gather doubled uncoalesced scalar loads (`A[src]` and `G[src]`) across `39936` columns, thrashing L1/L2 cache. Keeping coalesced `bfloat162` `silu_mul_bf16`/`sigmoid_mul_bf16` writing into L2 (`624 KB`) followed by single-load `rht_pre_gemm_bf16` (`nt_k <= 256`) was strictly faster in both prefill and decode.
+
+## 81. GDP scan look-ahead double buffering, and multi-threaded or pinned weight upload, on RTX 3090
+
+- **Look-ahead in `gdp_scan_bf16`.** Loading token t + 1 while token t computes should hide memory latency.
+  It raised the kernel from 56 to 80 registers and ran slower: about 2.02 ms against 1.65 ms for 2048 tokens.
+- **Upload threads.** Copying page-cached safetensors shards to the GPU ran at 10.1 to 10.4 GB/s with 1, 2 and 4
+  threads. One thread already fills the link.
+- **Pinned host embedding.** `pin_memory()` took 1.0 to 1.2 s for 1.5 GiB and stalled the main thread when run in a
+  worker. Decode copies 6 KB rows, and step time without pinning stayed within noise.
+- **32-bit index division in `i32_dequant_to_bf16` and `row_scale_to_bf16`.** No measurable change.
