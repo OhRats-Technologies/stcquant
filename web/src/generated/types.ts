@@ -106,6 +106,7 @@ export interface QuantPreflight {
   desired_kv_label?: string;
   hw_calibrated?: boolean;
   est_tok_s?: number;
+  est_prefill_tok_s?: number;
   bf16_tok_s?: number;
   speedup_vs_bf16?: number;
   hbm_bw_gbs?: number;

@@ -16,6 +16,12 @@ from typing import Any, Dict, Optional
 
 BENCH_SCHEMA_VERSION = 1
 
+# Calibrated batched prefill roofline efficiency vs measured FP16-accum Tensor Core TFLOPS.
+# Dense accounts for dequantize + FlashAttention + norms; MoE adds routing + gather/scatter
+# (cross-checked against NemoChonk-95B m1.5d4.0 measured 3,467 tok/s on RTX 3090).
+PREFILL_DENSE_EFFICIENCY = 0.50
+PREFILL_MOE_EFFICIENCY = 0.38
+
 
 def bench_cache_path() -> Path:
     water_home = os.environ.get("WATER_HOME", "").strip()
@@ -125,6 +131,31 @@ def estimate_decode_speed(
     }
 
 
+def estimate_prefill_speed(
+    bench: Dict[str, Any],
+    dense_params: int,
+    moe_params: int,
+    num_experts: int,
+    num_experts_per_tok: int,
+) -> Optional[float]:
+    """Estimate batched prefill throughput (tok/s) from measured FP16-accum Tensor Core TFLOPS.
+
+    Uses `2 * active_params` FLOPs/token divided by measured `fp16_tflops` with a calibrated
+    roofline efficiency factor. Returns None if `fp16_tflops` or `active_params` are unavailable.
+    """
+    fp16_tflops = float(bench.get("fp16_tflops") or 0.0)
+    if fp16_tflops <= 0.0:
+        return None
+    is_moe = moe_params > 0 and num_experts > 0 and num_experts_per_tok > 0
+    active_frac = min(1.0, float(num_experts_per_tok) / float(num_experts)) if is_moe else 1.0
+    active_params = int(dense_params) + int(round(moe_params * active_frac))
+    if active_params <= 0:
+        return None
+    eff = PREFILL_MOE_EFFICIENCY if is_moe else PREFILL_DENSE_EFFICIENCY
+    tok_s = (fp16_tflops * 1e12 * eff) / (2.0 * float(active_params))
+    return round(tok_s, 1)
+
+
 def _time_cuda_fn(fn, warmup: int = 10, iters: int = 40) -> float:
     """Return average elapsed time in seconds over back-to-back CUDA launches (CUDA-graph steady state)."""
     import torch
@@ -183,6 +214,18 @@ def run_gpu_benchmark() -> Dict[str, Any]:
     t_bf16 = _time_cuda_fn(lambda: torch.nn.functional.linear(x_bf16, w_bf16), warmup=10, iters=30)
     dense_bw_gbs: Dict[str, float] = {"16.0": round((M * K * 2.0 / t_bf16) / 1e9, 1)}
     del w_bf16
+
+    # 2b. FP16-accum Tensor Core GEMM throughput (batched prefill roofline)
+    prev_fp16_red = getattr(torch.backends.cuda.matmul, "allow_fp16_reduced_precision_reduction", False)
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = True
+    try:
+        x_gemm = torch.randn((512, 4096), device=dev, dtype=torch.float16)
+        w_gemm = torch.randn((4096, 4096), device=dev, dtype=torch.float16)
+        t_gemm = _time_cuda_fn(lambda: torch.nn.functional.linear(x_gemm, w_gemm), warmup=10, iters=30)
+        fp16_tflops = (2.0 * 512.0 * 4096.0 * 4096.0 / t_gemm) / 1e12
+        del x_gemm, w_gemm
+    finally:
+        torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = prev_fp16_red
 
     # 3. Water synthesized dense kernels for all packable compressed rates
     x_f16 = torch.randn((1, K), device=dev, dtype=torch.float16)
@@ -296,6 +339,7 @@ def run_gpu_benchmark() -> Dict[str, Any]:
         "sm_arch": sm_arch,
         "vram_gb": round(props.total_memory / (1024.0 ** 3), 2),
         "hbm_bw_gbs": round(hbm_bw_gbs, 1),
+        "fp16_tflops": round(fp16_tflops, 1),
         "dense_bw_gbs": dense_bw_gbs,
         "moe_bw_gbs": moe_bw_gbs,
         "layer_overhead_ms": layer_overhead_ms,

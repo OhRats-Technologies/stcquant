@@ -31,6 +31,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 from water.codegen import CODEC_SPECS, PACKABLE_DENSE_RATES, PACKABLE_MOE_RATES
+from water.hw_bench import estimate_prefill_speed
 from water.rd_math import (
     RATE_MSE,
     everett_uniform_gain_pct,

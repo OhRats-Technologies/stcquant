@@ -25,6 +25,7 @@ physical analogies are hypotheses, never premises or evidence.
    - Parallel subagents: [parallel-swarm](.agents/skills/parallel-swarm/SKILL.md)
    - Serving speed hill-climbing, ceilings, harness, and A/B methodology: [inference-optimisation](.agents/skills/inference-optimisation/SKILL.md)
    - Webserver, MPA UI, schema codegen, and OhRats design: [web-and-ui-craft](.agents/skills/web-and-ui-craft/SKILL.md)
+   - Launch videos and any film edit or render (CUDA liquid, path tracer, score): [cuda-film](.agents/skills/cuda-film/SKILL.md)
    - Onboarding any new model family (scout, Fisher, pack, fuse, eval, HF publish): [onboard-new-model](.agents/skills/onboard-new-model/SKILL.md)
    - Handoffs and agent switches: [handoff](.agents/skills/handoff/SKILL.md)
 4. Derive the invariant, obstruction or testable prediction first. Use a small
@@ -102,7 +103,15 @@ Distilled from session reviews; these prevent repeated failure modes.
   publish **one repo per model family** (`OhRats/<Model>-Water`) with clean
   subfolders (`3.0b/`, `4.0b/`, `5.0b/`, `6.0b/`, `8.0b/`), and only display
   the published high-quality quants (never older/internal ablations) on public
-  model cards and Pareto charts.
+  model cards and Pareto charts. Every Hugging Face model card must link back
+  to `https://github.com/OhRats-Technologies/water` in `## Download and Run`.
+- Never stage or commit `third_party/` (untracked reference repos only).
+- Reuse shared codegen and roofline math: use `water/codegen.py` (`get_synthesized_fn`,
+  `get_moe_grouped_prefill_fn`) instead of hardcoded per-rate kernels, and derive
+  decode/prefill speed estimates from one shared source (`water/hw_bench.py`,
+  re-exported in `water/size_math.py`) with zero formula duplication.
+- Dataset-free quantization policy: do not introduce an external calibration corpus
+  (for now); keep Water packing dataset-free.
 
 ## Manuscripts
 

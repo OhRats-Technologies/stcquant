@@ -93,7 +93,7 @@ def get_hardware_snapshot(output_dir: str | None = None) -> HardwareSnapshot:
     )
 
 
-from water.hw_bench import estimate_decode_speed, load_hw_bench
+from water.hw_bench import estimate_decode_speed, estimate_prefill_speed, load_hw_bench
 from water.kv_math import (
     HEADROOM_GB,
     RUNTIME_OVERHEAD_GB,
@@ -317,6 +317,7 @@ def estimate_quant_preflight(
     # Hardware-calibrated decode throughput estimate + speed curve across [min_gpu_gb, max_gpu_gb]
     hw_calibrated = False
     est_tok_s = None
+    est_prefill_tok_s = None
     bf16_tok_s = None
     speedup_vs_bf16 = None
     hbm_bw_gbs = None
@@ -385,6 +386,13 @@ def estimate_quant_preflight(
                                     )
                 else:
                     est_tok_s = float(spd["est_tok_s"])
+                    est_prefill_tok_s = estimate_prefill_speed(
+                        bench=bench,
+                        dense_params=int(alloc.get("dense_params", 0)),
+                        moe_params=int(alloc.get("moe_params", 0)),
+                        num_experts=e_exp,
+                        num_experts_per_tok=k_act,
+                    )
                     bf16_tok_s = float(spd["bf16_tok_s"])
                     speedup_vs_bf16 = float(spd["speedup_vs_bf16"])
                     if max_gpu_gb > min_gpu_gb + 1e-4:
@@ -500,6 +508,7 @@ def estimate_quant_preflight(
         desired_kv_label=desired_kv_label,
         hw_calibrated=hw_calibrated,
         est_tok_s=est_tok_s,
+        est_prefill_tok_s=est_prefill_tok_s,
         bf16_tok_s=bf16_tok_s,
         speedup_vs_bf16=speedup_vs_bf16,
         hbm_bw_gbs=hbm_bw_gbs,

@@ -385,6 +385,9 @@
         "est_tok_s": {
           "type": "number"
         },
+        "est_prefill_tok_s": {
+          "type": "number"
+        },
         "bf16_tok_s": {
           "type": "number"
         },

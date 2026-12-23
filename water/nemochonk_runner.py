@@ -20,7 +20,12 @@ import torch.nn.functional as F
 from safetensors import safe_open
 
 from water import nemochonk_kernels as nk
-from water.codegen import get_synthesized_fn
+from water.codegen import (
+    get_moe_grouped_prefill_fn,
+    get_moe_grouped_prefill_i8_fn,
+    get_synthesized_fn,
+    quantize_codebook_i8,
+)
 from water.tekken import TekkenTokenizer
 from water.trellis2d import (
     Trellis2DLinear,
@@ -189,12 +194,15 @@ class NemoChonkRunner:
         self._dispatch = _get_dispatch_lib()
         self._fn_pre_p = int(self._t2d_fns["rht_pre_gemm_bf16"])
         self._fn_moe_r15_p = int(get_synthesized_fn(1.5, "water_moe_r15_bf16", device=self.dev))
+        self._fn_moe_r15_grouped = get_moe_grouped_prefill_fn(1.5, device=self.dev)
+        self._fn_moe_r15_grouped_i8 = get_moe_grouped_prefill_i8_fn(1.5, device=self.dev)
         self._fn_relu2_rht_p = int(self._nk["expert_relu2_rht_bf16"])
         self._fn_conv_qkv = self._nk["causal_conv1d_qkv_silu_t1_bf16"]
 
         cbs = get_universal_codebooks(self.dev)
         self._moe_cb_u32 = cbs[1.5].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)
         self._moe_cb_p = self._moe_cb_u32.data_ptr()
+        self._moe_cb_i8_u16, self._moe_cb_scale = quantize_codebook_i8(self._moe_cb_u32)
 
         self._load_weights(manifest, verbose=verbose)
         self._handles.clear()
@@ -640,8 +648,11 @@ class NemoChonkRunner:
         e_ids = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.int32)
         e_wts = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.float32)
         xp_w1 = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.float16)
+        xp_w1_i8 = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.int8)
+        xs_w1 = torch.empty((T,), device=self.dev, dtype=torch.float32)
         h_sorted = torch.empty((P, c.moe_expert_hidden_dim), device=self.dev, dtype=torch.bfloat16)
-        xp_w2 = torch.empty((P, c.moe_expert_hidden_dim), device=self.dev, dtype=torch.float16)
+        xp_w2_i8 = torch.empty((P, c.moe_expert_hidden_dim), device=self.dev, dtype=torch.int8)
+        xs_w2 = torch.empty((P,), device=self.dev, dtype=torch.float32)
         p_out = torch.empty((P, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
         lat_sum = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
         tok_base = torch.arange(T, device=self.dev, dtype=torch.int32).repeat_interleave(c.moe_top_k)
@@ -793,22 +804,29 @@ class NemoChonkRunner:
                     (down_in, None, None, blk.w1_s1, blk.w1_s2, xp_w1, T, m1[2], m1[2], m1[3]),  # type: ignore[index]
                     smem=m1[3] * 4, stream=st,  # type: ignore[index]
                 )
+                nk.launch(
+                    self._t2d_fns["fp16_to_i8_row_quant"], (T, 1, 1), (256, 1, 1),
+                    (xp_w1, xp_w1_i8, xs_w1, T, m1[2]),  # type: ignore[index]
+                    stream=st,
+                )
                 n_m_blks_1 = (((m1[1] + 31) // 32) + 3) // 4  # type: ignore[index]
                 nk.launch(
-                    k["water_moe_r15_grouped_tc_bf16"], (n_m_blks_1, c.moe_num_experts, 1), (128, 1, 1),
-                    (blk.w1_W, self._moe_cb_u32, blk.w1_rs, xp_w1, sorted_tok, None, offsets_buf, h_sorted,
+                    self._fn_moe_r15_grouped_i8, (n_m_blks_1, c.moe_num_experts, 1), (128, 1, 1),
+                    (blk.w1_W, self._moe_cb_i8_u16, blk.w1_rs, xp_w1_i8, xs_w1, float(self._moe_cb_scale),
+                     sorted_tok, None, offsets_buf, h_sorted,
                      m1[1], m1[2], c.moe_num_experts),  # type: ignore[index]
                     stream=st,
                 )
                 nk.launch(
-                    k["expert_relu2_rht_bf16"], (P, 1, 1), (256, 1, 1),
-                    (h_sorted, blk.w2_s1, blk.w2_s2, xp_w2, P, m2[2], m2[3]),  # type: ignore[index]
+                    k["expert_relu2_rht_i8"], (P, 1, 1), (256, 1, 1),
+                    (h_sorted, blk.w2_s1, blk.w2_s2, xp_w2_i8, xs_w2, P, m2[2], m2[3]),  # type: ignore[index]
                     smem=m2[3] * 4, stream=st,  # type: ignore[index]
                 )
                 n_m_blks_2 = (((m2[1] + 31) // 32) + 3) // 4  # type: ignore[index]
                 nk.launch(
-                    k["water_moe_r15_grouped_tc_bf16"], (n_m_blks_2, c.moe_num_experts, 1), (128, 1, 1),
-                    (blk.w2_W, self._moe_cb_u32, blk.w2_rs, xp_w2, None, perm_i32, offsets_buf, p_out,
+                    self._fn_moe_r15_grouped_i8, (n_m_blks_2, c.moe_num_experts, 1), (128, 1, 1),
+                    (blk.w2_W, self._moe_cb_i8_u16, blk.w2_rs, xp_w2_i8, xs_w2, float(self._moe_cb_scale),
+                     None, perm_i32, offsets_buf, p_out,
                      m2[1], m2[2], c.moe_num_experts),  # type: ignore[index]
                     stream=st,
                 )

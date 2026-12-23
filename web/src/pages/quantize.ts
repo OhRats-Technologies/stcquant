@@ -111,7 +111,10 @@ function renderHudStatsHtml(pf: QuantPreflight | null, vramTotal: number): strin
       speedSub = `draft steps | ${(pf.speedup_vs_bf16 ?? 1).toFixed(2)}x vs BF16`;
     } else if (pf.est_tok_s !== undefined) {
       speedVal = `~${pf.est_tok_s.toFixed(1)} tok/s`;
-      speedSub = `${(pf.speedup_vs_bf16 ?? 1).toFixed(2)}x vs BF16 | ${(pf.hbm_bw_gbs ?? 0).toFixed(0)} GB/s`;
+      const pfTxt = pf.est_prefill_tok_s !== undefined
+        ? `prefill ~${Math.round(pf.est_prefill_tok_s).toLocaleString()} tok/s`
+        : `${(pf.hbm_bw_gbs ?? 0).toFixed(0)} GB/s`;
+      speedSub = `${(pf.speedup_vs_bf16 ?? 1).toFixed(2)}x vs BF16 | ${pfTxt}`;
     }
   } else if (pf) {
     speedVal = "Uncalibrated";
@@ -504,6 +507,7 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
   }
   if (pf.hw_calibrated && pf.est_tok_s !== undefined) {
     const sp = pf.speedup_vs_bf16 !== undefined ? `${pf.speedup_vs_bf16.toFixed(2)}x vs BF16` : "";
+    const pfTxt = pf.est_prefill_tok_s !== undefined ? `Prefill ~${Math.round(pf.est_prefill_tok_s).toLocaleString()} tok/s` : "";
     const bw = pf.hbm_bw_gbs !== undefined ? `${pf.hbm_bw_gbs.toFixed(0)} GB/s HBM` : "";
     return `
       <div class="q-dist-block">
@@ -511,6 +515,7 @@ function renderSpeedEstimateHtml(pf: QuantPreflight | null, gpuName: string): st
           <span class="q-budget-k">EST. DECODE SPEED ${info("Single-user greedy decode estimate from measured HBM bandwidth and synthesized Water CUDA kernels on this GPU (auto-calibrated on startup, cached in ~/.cache/ohrats-water/hw_bench.json). Updates live with weight budget and desired context.")}</span>
           <span class="q-budget-v">
             <strong class="q-accent-txt">~${pf.est_tok_s.toFixed(1)} tok/s</strong>
+            ${pfTxt ? `<span class="muted">|</span> <strong>${esc(pfTxt)}</strong>` : ""}
             ${sp ? `<span class="muted">|</span> <strong>${esc(sp)}</strong>` : ""}
             ${bw ? `<span class="muted">| ${esc(bw)}</span>` : ""}
             <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:8px;">Recalibrate</button>
@@ -662,11 +667,14 @@ function renderGraphsGridHtml(pf: QuantPreflight | null, gpuName: string, previe
     const curTps = previewGpuGb !== undefined ? (interpCurveAt(pts, xGb, "tok_s") ?? pf.est_tok_s ?? 0) : (pf.est_tok_s ?? 0);
     const hi = pts.length ? Math.max(...pts.map((p) => p.tok_s ?? 0)) : curTps;
     const lo = pts.length ? Math.min(...pts.map((p) => p.tok_s ?? 0)) : curTps;
+    const pfBadge = pf.est_prefill_tok_s !== undefined
+      ? ` <span class="muted" style="font-size:10px;margin-left:4px;">PF ~${Math.round(pf.est_prefill_tok_s).toLocaleString()}</span>`
+      : "";
     speedCard = `
       <div class="q-hud-sec">
         <div class="q-hud-sec-head">
           <span>DECODE SPEED ${infoRich(`<span class="tip-title">Hardware-Calibrated Decode</span><span>Greedy decode ceiling from measured HBM &amp; synthesized Water CUDA kernels (${(pf.hbm_bw_gbs ?? 0).toFixed(0)} GB/s HBM).</span><span class="tip-links">${leanLink("Speculative/ThroughputWall.lean", "ThroughputWall.lean")}</span>`)}</span>
-          <span><strong class="q-accent-txt">~${curTps.toFixed(1)} tok/s</strong> <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:4px;font-size:10px;">Recal</button></span>
+          <span><strong class="q-accent-txt">~${curTps.toFixed(1)} tok/s</strong>${pfBadge} <button type="button" class="text-action" id="btn-calibrate-gpu" style="margin-left:4px;font-size:10px;">Recal</button></span>
         </div>
         ${renderMiniCurveSvg(pts, "tok_s", xGb, curTps, "var(--or-accent)", pf.bf16_tok_s, undefined, undefined, `${hi.toFixed(0)} tok/s`, pf.bf16_tok_s ? `BF16 ${pf.bf16_tok_s.toFixed(0)}` : "", `${lo.toFixed(0)} tok/s`)}
       </div>`;

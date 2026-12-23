@@ -34,6 +34,7 @@ description: Fuse, replace, or optimize GPU prefill and decode kernels (CUDA/NVR
 - **Wave-aware `k_splits` (RTX 3090 = 82 SMs):** Target ~2-3.5 waves (`164-280` CTAs). Over-splitting causes `atomicAdd` contention; under-splitting starves SMs.
 - **Single-pass vectorized `top3_bf16` and sliced `lm_head`:** For `draft_tree(16)`, slice `lm_head` to only the 9 rows actually used (`h_norm[:, 1:10, :]`) and run 1-pass `bfloat162` `top3_bf16` instead of radix `torch.topk` over all 15 rows.
 - **Write kernels for `T in 1..16`**, not only `T = 1`. Speculative verify (`B = 8` or `B = 16`) needs the same kernels.
+- **Generalized grouped zero-materialization 3D MoE prefill (`get_moe_grouped_prefill_fn(rate)` in `water/codegen.py`):** Never hardcode per-rate MoE prefill kernels in model runners. Use the parametric `water_moe_{tag}_grouped_tc_bf16` kernel (`1.0` to `8.0` bpw, 32-token double-buffered `cp.async` tiles + `mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16`, reading each active expert's weights once per 32-token tile directly from HBM without FP16 weight materialization). Paired with `enable_fast_fp16_matmul()` (auto-called in `Trellis2DLinear.__init__`), this lifts `NemoChonk-Nano-95B/m1.5d4.0` prefill from `105 tok/s` to `3,467 tok/s` on RTX 3090.
 
 ## 4. Known Kernel Anti-Patterns (Do Not Repeat)
 

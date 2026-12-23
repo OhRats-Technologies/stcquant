@@ -180,6 +180,22 @@ static __device__ __forceinline__ void mma_m16n8k16_f16_f16(
     );
 }
 
+static __device__ __forceinline__ void mma_m16n8k32_s32_s8(
+    int &d0, int &d1, int &d2, int &d3,
+    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+    uint32_t b0, uint32_t b1,
+    int c0, int c1, int c2, int c3
+) {
+    asm volatile(
+        "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+        : "=r"(d0), "=r"(d1), "=r"(d2), "=r"(d3)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
+          "r"(b0), "r"(b1),
+          "r"(c0), "r"(c1), "r"(c2), "r"(c3)
+    );
+}
+
 static __device__ __forceinline__ void cp_async_cg_16(void* smem_ptr, const void* gmem_ptr) {
     uint32_t smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(smem_addr), "l"(gmem_ptr));
@@ -469,6 +485,271 @@ def synthesize_rate_cuda(rate: float) -> str:
 
     m0_load = _emit_scalar_load("m0w", B, "w_ptr")
     m1_load = _emit_scalar_load("m1w", B, f"(w_ptr + {B * 32})")
+    m0_load_grp = _emit_scalar_load("m0w", B, "wp")
+    m1_load_grp = _emit_scalar_load("m1w", B, f"(wp + {B * 32})")
+
+    grouped_subs: List[str] = []
+    for sub in range(8):
+        g_lines = [
+            "                {",
+            f"                    int off = {(sub << 4)} + (tid_g << 1);",
+        ]
+        if is_lut:
+            g_lines.extend(["        " + ln for ln in _emit_trellis_sub_lines("m0w", B, spec.n_states, sub, "prev0", "a")])
+            g_lines.extend(["        " + ln for ln in _emit_trellis_sub_lines("m1w", B, spec.n_states, sub, "prev1", "e")])
+        else:
+            g_lines.extend(["        " + ln for ln in _emit_scalar_sub_lines("m0w", B, sub, "a")])
+            g_lines.extend(["        " + ln for ln in _emit_scalar_sub_lines("m1w", B, sub, "e")])
+        g_lines.extend([
+            "                    uint32_t b0 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off]);",
+            "                    uint32_t b1 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id][off + 8]);",
+            "                    mma_m16n8k16_f16_f16(c0_0, c0_1, a0, a1, a2, a3, b0, b1, c0_0, c0_1);",
+            "                    mma_m16n8k16_f16_f16(c1_0, c1_1, e0, e1, e2, e3, b0, b1, c1_0, c1_1);",
+            "                    if (n_act > 8) {",
+            "                        uint32_t b2 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off]);",
+            "                        uint32_t b3 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 8][off + 8]);",
+            "                        mma_m16n8k16_f16_f16(d0_0, d0_1, a0, a1, a2, a3, b2, b3, d0_0, d0_1);",
+            "                        mma_m16n8k16_f16_f16(d1_0, d1_1, e0, e1, e2, e3, b2, b3, d1_0, d1_1);",
+            "                    }",
+            "                    if (n_act > 16) {",
+            "                        uint32_t b4 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 16][off]);",
+            "                        uint32_t b5 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 16][off + 8]);",
+            "                        mma_m16n8k16_f16_f16(u0_0, u0_1, a0, a1, a2, a3, b4, b5, u0_0, u0_1);",
+            "                        mma_m16n8k16_f16_f16(u1_0, u1_1, e0, e1, e2, e3, b4, b5, u1_0, u1_1);",
+            "                    }",
+            "                    if (n_act > 24) {",
+            "                        uint32_t b6 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 24][off]);",
+            "                        uint32_t b7 = *reinterpret_cast<const uint32_t*>(&s_X[buf][group_id + 24][off + 8]);",
+            "                        mma_m16n8k16_f16_f16(v0_0, v0_1, a0, a1, a2, a3, b6, b7, v0_0, v0_1);",
+            "                        mma_m16n8k16_f16_f16(v1_0, v1_1, e0, e1, e2, e3, b6, b7, v1_0, v1_1);",
+            "                    }",
+            "                }",
+        ])
+        grouped_subs.append("\n".join(g_lines))
+    grouped_subs_code = "\n".join(grouped_subs)
+
+    grouped_i8_kernel = ""
+    if is_lut:
+        smem_lut_i8_decl = f"    __shared__ uint16_t s_cb_i8[{lut_sz}];"
+        if lut_sz >= 128:
+            lut_iters = lut_sz // 128
+            smem_lut_i8_load = f"    #pragma unroll\n    for (int i = 0; i < {lut_iters}; ++i) s_cb_i8[tid + i * 128] = cb_i8_u16[tid + i * 128];"
+        else:
+            smem_lut_i8_load = f"    if (tid < {lut_sz}) s_cb_i8[tid] = cb_i8_u16[tid];"
+
+        def _emit_trellis_sub_i8(prefix: str, sub: int, prev_var: str, out_prefix: str) -> List[str]:
+            br_mask = (1 << B) - 1
+            st_mask = spec.n_states - 1
+            ch_bits = 4 * B
+            ch_mask = "0xFFFFFFFFu" if ch_bits == 32 else f"{(1 << ch_bits) - 1}u"
+            ch_expr = _emit_funnel_expr(prefix, B, sub * ch_bits, ch_mask)
+            return [
+                f"                    uint32_t {out_prefix}_ch = {ch_expr};",
+                f"                    uint32_t {out_prefix}_x0 = {out_prefix}_ch & {br_mask}u;",
+                f"                    uint32_t {out_prefix}_x1 = ({out_prefix}_ch >> {B}) & {br_mask}u;",
+                f"                    uint32_t {out_prefix}_x2 = ({out_prefix}_ch >> {2 * B}) & {br_mask}u;",
+                f"                    uint32_t {out_prefix}_x3 = ({out_prefix}_ch >> {3 * B}) & {br_mask}u;",
+                f"                    uint32_t {out_prefix}0 = (uint32_t)s_cb_i8[(({prev_var} & {st_mask}u) << {B}) | {out_prefix}_x0];",
+                f"                    uint32_t {out_prefix}1 = (uint32_t)s_cb_i8[(({out_prefix}_x0 & {st_mask}u) << {B}) | {out_prefix}_x1];",
+                f"                    uint32_t {out_prefix}2 = (uint32_t)s_cb_i8[(({out_prefix}_x1 & {st_mask}u) << {B}) | {out_prefix}_x2];",
+                f"                    uint32_t {out_prefix}3 = (uint32_t)s_cb_i8[(({out_prefix}_x2 & {st_mask}u) << {B}) | {out_prefix}_x3];",
+                f"                    {prev_var} = {out_prefix}_x3;",
+            ]
+
+        i8_subs: List[str] = []
+        for s in range(4):
+            sub0 = 2 * s
+            sub1 = 2 * s + 1
+            g_lines = [
+                "                {",
+                f"                    int off = {(s << 5)} + (tid_g << 1);",
+            ]
+            g_lines.extend(_emit_trellis_sub_i8("m0w", sub0, "prev0", "p0"))
+            g_lines.extend(_emit_trellis_sub_i8("m0w", sub1, "prev0", "p1"))
+            g_lines.extend([
+                "                    uint32_t a0 = p00 | (p02 << 16);",
+                "                    uint32_t a1 = p01 | (p03 << 16);",
+                "                    uint32_t a2 = p10 | (p12 << 16);",
+                "                    uint32_t a3 = p11 | (p13 << 16);",
+            ])
+            g_lines.extend(_emit_trellis_sub_i8("m1w", sub0, "prev1", "q0"))
+            g_lines.extend(_emit_trellis_sub_i8("m1w", sub1, "prev1", "q1"))
+            g_lines.extend([
+                "                    uint32_t e0 = q00 | (q02 << 16);",
+                "                    uint32_t e1 = q01 | (q03 << 16);",
+                "                    uint32_t e2 = q10 | (q12 << 16);",
+                "                    uint32_t e3 = q11 | (q13 << 16);",
+                "                    #define LOAD_B_I8(TOK, B0, B1) { \\",
+                "                        uint32_t _x0 = (uint32_t)(*reinterpret_cast<const uint16_t*>(&s_X[buf][TOK][off])); \\",
+                "                        uint32_t _x2 = (uint32_t)(*reinterpret_cast<const uint16_t*>(&s_X[buf][TOK][off + 8])); \\",
+                "                        uint32_t _x1 = (uint32_t)(*reinterpret_cast<const uint16_t*>(&s_X[buf][TOK][off + 16])); \\",
+                "                        uint32_t _x3 = (uint32_t)(*reinterpret_cast<const uint16_t*>(&s_X[buf][TOK][off + 24])); \\",
+                "                        B0 = _x0 | (_x2 << 16); \\",
+                "                        B1 = _x1 | (_x3 << 16); \\",
+                "                    }",
+                "                    uint32_t b0, b1;",
+                "                    LOAD_B_I8(group_id, b0, b1);",
+                "                    mma_m16n8k32_s32_s8(f0[0], f0[1], f0[2], f0[3], a0, a1, a2, a3, b0, b1, f0[0], f0[1], f0[2], f0[3]);",
+                "                    mma_m16n8k32_s32_s8(f1[0], f1[1], f1[2], f1[3], e0, e1, e2, e3, b0, b1, f1[0], f1[1], f1[2], f1[3]);",
+                "                    if (n_act > 8) {",
+                "                        LOAD_B_I8(group_id + 8, b0, b1);",
+                "                        mma_m16n8k32_s32_s8(g0[0], g0[1], g0[2], g0[3], a0, a1, a2, a3, b0, b1, g0[0], g0[1], g0[2], g0[3]);",
+                "                        mma_m16n8k32_s32_s8(g1[0], g1[1], g1[2], g1[3], e0, e1, e2, e3, b0, b1, g1[0], g1[1], g1[2], g1[3]);",
+                "                    }",
+                "                    if (n_act > 16) {",
+                "                        LOAD_B_I8(group_id + 16, b0, b1);",
+                "                        mma_m16n8k32_s32_s8(h0[0], h0[1], h0[2], h0[3], a0, a1, a2, a3, b0, b1, h0[0], h0[1], h0[2], h0[3]);",
+                "                        mma_m16n8k32_s32_s8(h1[0], h1[1], h1[2], h1[3], e0, e1, e2, e3, b0, b1, h1[0], h1[1], h1[2], h1[3]);",
+                "                    }",
+                "                    if (n_act > 24) {",
+                "                        LOAD_B_I8(group_id + 24, b0, b1);",
+                "                        mma_m16n8k32_s32_s8(p0[0], p0[1], p0[2], p0[3], a0, a1, a2, a3, b0, b1, p0[0], p0[1], p0[2], p0[3]);",
+                "                        mma_m16n8k32_s32_s8(p1[0], p1[1], p1[2], p1[3], e0, e1, e2, e3, b0, b1, p1[0], p1[1], p1[2], p1[3]);",
+                "                    }",
+                "                    #undef LOAD_B_I8",
+                "                }",
+            ])
+            i8_subs.append("\n".join(g_lines))
+        grouped_i8_subs_code = "\n".join(i8_subs)
+
+        grouped_i8_kernel = f"""
+extern "C" __global__ void water_moe_{tag}_grouped_i8_bf16(
+    const uint32_t* __restrict__ W_packed,
+    const uint16_t* __restrict__ cb_i8_u16,
+    const float* __restrict__ row_scale,
+    const signed char* __restrict__ X_i8,
+    const float* __restrict__ X_scale,
+    float cb_scale,
+    const int* __restrict__ sorted_tok_ids,
+    const int* __restrict__ sorted_out_ids,
+    const int* __restrict__ expert_offsets,
+    __nv_bfloat16* __restrict__ Y_out,
+    int N, int K, int E
+) {{
+    int e = blockIdx.y;
+    if (e >= E) return;
+    int start = expert_offsets[e];
+    int end = expert_offsets[e + 1];
+    int count = end - start;
+    if (count <= 0) return;
+
+{smem_lut_i8_decl}
+    __shared__ signed char s_X[2][32][144];
+    int tid = threadIdx.x;
+{smem_lut_i8_load}
+    __syncthreads();
+
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int tid_g = lane & 3;
+    int n_m32 = (N + 31) >> 5;
+    int m32 = (blockIdx.x << 2) + wid;
+    bool valid_warp = (m32 < n_m32);
+    int n_k128 = K >> 7;
+    size_t expert_stride = (size_t)n_m32 * (size_t)n_k128 * {tile_stride}u;
+    const uint32_t* w_base = valid_warp
+        ? (W_packed + (size_t)e * expert_stride + (size_t)m32 * (size_t)n_k128 * {tile_stride}u + lane)
+        : nullptr;
+    const float* rs = row_scale + (size_t)e * N;
+    int m0 = m32 << 5;
+    int r0 = m0 + group_id, r1 = r0 + 8;
+    int r2 = m0 + 16 + group_id, r3 = r2 + 8;
+    float s0 = (valid_warp && r0 < N) ? (rs[r0] * cb_scale) : 0.0f;
+    float s1 = (valid_warp && r1 < N) ? (rs[r1] * cb_scale) : 0.0f;
+    float s2 = (valid_warp && r2 < N) ? (rs[r2] * cb_scale) : 0.0f;
+    float s3 = (valid_warp && r3 < N) ? (rs[r3] * cb_scale) : 0.0f;
+
+    for (int t_off = 0; t_off < count; t_off += 32) {{
+        int n_act = count - t_off;
+        if (n_act > 32) n_act = 32;
+
+        #pragma unroll
+        for (int idx = tid; idx < 256; idx += 128) {{
+            int tok = idx >> 3;
+            int vec = idx & 7;
+            if (tok < n_act) {{
+                int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                cp_async_cg_16(&s_X[0][tok][vec << 4], X_i8 + (size_t)src * K + (vec << 4));
+            }} else {{
+                *reinterpret_cast<uint4*>(&s_X[0][tok][vec << 4]) = make_uint4(0u, 0u, 0u, 0u);
+            }}
+        }}
+        cp_async_commit();
+
+        int f0[4] = {{0, 0, 0, 0}}, f1[4] = {{0, 0, 0, 0}};
+        int g0[4] = {{0, 0, 0, 0}}, g1[4] = {{0, 0, 0, 0}};
+        int h0[4] = {{0, 0, 0, 0}}, h1[4] = {{0, 0, 0, 0}};
+        int p0[4] = {{0, 0, 0, 0}}, p1[4] = {{0, 0, 0, 0}};
+
+        int buf = 0;
+        for (int kt = 0; kt < n_k128; ++kt) {{
+            int next_buf = buf ^ 1;
+            if (kt + 1 < n_k128) {{
+                int col_base = (kt + 1) << 7;
+                #pragma unroll
+                for (int idx = tid; idx < 256; idx += 128) {{
+                    int tok = idx >> 3;
+                    int vec = idx & 7;
+                    if (tok < n_act) {{
+                        int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                        cp_async_cg_16(&s_X[next_buf][tok][vec << 4], X_i8 + (size_t)src * K + col_base + (vec << 4));
+                    }} else {{
+                        *reinterpret_cast<uint4*>(&s_X[next_buf][tok][vec << 4]) = make_uint4(0u, 0u, 0u, 0u);
+                    }}
+                }}
+                cp_async_commit();
+                cp_async_wait_1();
+            }} else {{
+                cp_async_wait_0();
+            }}
+            __syncthreads();
+
+            if (valid_warp) {{
+                const uint32_t* wp = w_base + (size_t)kt * {tile_stride}u;
+{m0_load_grp}
+{m1_load_grp}
+                uint32_t prev0 = 0u, prev1 = 0u;
+{grouped_i8_subs_code}
+            }}
+            __syncthreads();
+            buf = next_buf;
+        }}
+
+        if (valid_warp) {{
+            int t0 = tid_g << 1;
+            #define STORE_PAIR_I8(TB, A0, A1) {{ \\
+                if ((TB) < n_act) {{ \\
+                    int src_r = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + (TB)] : (start + t_off + (TB)); \\
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB)] : (start + t_off + (TB)); \\
+                    float sx = X_scale[src_r]; \\
+                    size_t base = (size_t)out_r * N; \\
+                    if (r0 < N) Y_out[base + r0] = __float2bfloat16_rn((float)(A0)[0] * sx * s0); \\
+                    if (r1 < N) Y_out[base + r1] = __float2bfloat16_rn((float)(A0)[2] * sx * s1); \\
+                    if (r2 < N) Y_out[base + r2] = __float2bfloat16_rn((float)(A1)[0] * sx * s2); \\
+                    if (r3 < N) Y_out[base + r3] = __float2bfloat16_rn((float)(A1)[2] * sx * s3); \\
+                }} \\
+                if ((TB) + 1 < n_act) {{ \\
+                    int src_r = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + (TB) + 1] : (start + t_off + (TB) + 1); \\
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB) + 1] : (start + t_off + (TB) + 1); \\
+                    float sx = X_scale[src_r]; \\
+                    size_t base = (size_t)out_r * N; \\
+                    if (r0 < N) Y_out[base + r0] = __float2bfloat16_rn((float)(A0)[1] * sx * s0); \\
+                    if (r1 < N) Y_out[base + r1] = __float2bfloat16_rn((float)(A0)[3] * sx * s1); \\
+                    if (r2 < N) Y_out[base + r2] = __float2bfloat16_rn((float)(A1)[1] * sx * s2); \\
+                    if (r3 < N) Y_out[base + r3] = __float2bfloat16_rn((float)(A1)[3] * sx * s3); \\
+                }} \\
+            }}
+            STORE_PAIR_I8(t0,      f0, f1);
+            STORE_PAIR_I8(t0 + 8,  g0, g1);
+            STORE_PAIR_I8(t0 + 16, h0, h1);
+            STORE_PAIR_I8(t0 + 24, p0, p1);
+            #undef STORE_PAIR_I8
+        }}
+        __syncthreads();
+    }}
+}}
+"""
 
     deq_sync = "    __syncthreads();" if is_lut else ""
     deq_prev_decl = "        uint32_t prev = 0u;" if is_lut else ""
@@ -734,6 +1015,156 @@ extern "C" __global__ void water_moe_{tag}_bf16(
         if (r3 < N) y_row[r3] = __float2bfloat16(acc1_1 * rs[r3]);
     }}
 }}
+
+extern "C" __global__ void water_moe_{tag}_grouped_tc_bf16(
+    const uint32_t* __restrict__ W_packed,
+    const uint32_t* __restrict__ cb_u32,
+    const float* __restrict__ row_scale,
+    const half* __restrict__ X_h,
+    const int* __restrict__ sorted_tok_ids,
+    const int* __restrict__ sorted_out_ids,
+    const int* __restrict__ expert_offsets,
+    __nv_bfloat16* __restrict__ Y_out,
+    int N, int K, int E
+) {{
+    int e = blockIdx.y;
+    if (e >= E) return;
+    int start = expert_offsets[e];
+    int end = expert_offsets[e + 1];
+    int count = end - start;
+    if (count <= 0) return;
+
+{smem_lut_decl}
+    __shared__ half s_X[2][32][136];
+    int tid = threadIdx.x;
+{smem_lut_load}
+{deq_sync}
+
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    int group_id = lane >> 2;
+    int tid_g = lane & 3;
+    int n_m32 = (N + 31) >> 5;
+    int m32 = (blockIdx.x << 2) + wid;
+    bool valid_warp = (m32 < n_m32);
+    int n_k128 = K >> 7;
+    size_t expert_stride = (size_t)n_m32 * (size_t)n_k128 * {tile_stride}u;
+    const uint32_t* w_base = valid_warp
+        ? (W_packed + (size_t)e * expert_stride + (size_t)m32 * (size_t)n_k128 * {tile_stride}u + lane)
+        : nullptr;
+    const float* rs = row_scale + (size_t)e * N;
+    int m0 = m32 << 5;
+    int r0 = m0 + group_id, r1 = r0 + 8;
+    int r2 = m0 + 16 + group_id, r3 = r2 + 8;
+    float s0 = (valid_warp && r0 < N) ? rs[r0] : 0.0f;
+    float s1 = (valid_warp && r1 < N) ? rs[r1] : 0.0f;
+    float s2 = (valid_warp && r2 < N) ? rs[r2] : 0.0f;
+    float s3 = (valid_warp && r3 < N) ? rs[r3] : 0.0f;
+
+    for (int t_off = 0; t_off < count; t_off += 32) {{
+        int n_act = count - t_off;
+        if (n_act > 32) n_act = 32;
+
+        #pragma unroll
+        for (int idx = tid; idx < 512; idx += 128) {{
+            int tok = idx >> 4;
+            int vec = idx & 15;
+            if (tok < n_act) {{
+                int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                cp_async_cg_16(&s_X[0][tok][vec << 3], X_h + (size_t)src * K + (vec << 3));
+            }} else {{
+                *reinterpret_cast<uint4*>(&s_X[0][tok][vec << 3]) = make_uint4(0u, 0u, 0u, 0u);
+            }}
+        }}
+        cp_async_commit();
+
+        float f0[4] = {{0.f, 0.f, 0.f, 0.f}}, f1[4] = {{0.f, 0.f, 0.f, 0.f}};
+        float g0[4] = {{0.f, 0.f, 0.f, 0.f}}, g1[4] = {{0.f, 0.f, 0.f, 0.f}};
+        float h0[4] = {{0.f, 0.f, 0.f, 0.f}}, h1[4] = {{0.f, 0.f, 0.f, 0.f}};
+        float p0[4] = {{0.f, 0.f, 0.f, 0.f}}, p1[4] = {{0.f, 0.f, 0.f, 0.f}};
+
+        int buf = 0;
+        for (int kt = 0; kt < n_k128; ++kt) {{
+            int next_buf = buf ^ 1;
+            if (kt + 1 < n_k128) {{
+                int col_base = (kt + 1) << 7;
+                #pragma unroll
+                for (int idx = tid; idx < 512; idx += 128) {{
+                    int tok = idx >> 4;
+                    int vec = idx & 15;
+                    if (tok < n_act) {{
+                        int src = (sorted_tok_ids != nullptr) ? sorted_tok_ids[start + t_off + tok] : (start + t_off + tok);
+                        cp_async_cg_16(&s_X[next_buf][tok][vec << 3], X_h + (size_t)src * K + col_base + (vec << 3));
+                    }} else {{
+                        *reinterpret_cast<uint4*>(&s_X[next_buf][tok][vec << 3]) = make_uint4(0u, 0u, 0u, 0u);
+                    }}
+                }}
+                cp_async_commit();
+                cp_async_wait_1();
+            }} else {{
+                cp_async_wait_0();
+            }}
+            __syncthreads();
+
+            if (valid_warp) {{
+                const uint32_t* wp = w_base + (size_t)kt * {tile_stride}u;
+{m0_load_grp}
+{m1_load_grp}
+                uint32_t c0_0 = 0u, c0_1 = 0u, c1_0 = 0u, c1_1 = 0u;
+                uint32_t d0_0 = 0u, d0_1 = 0u, d1_0 = 0u, d1_1 = 0u;
+                uint32_t u0_0 = 0u, u0_1 = 0u, u1_0 = 0u, u1_1 = 0u;
+                uint32_t v0_0 = 0u, v0_1 = 0u, v1_0 = 0u, v1_1 = 0u;
+{prev_decl}
+{grouped_subs_code}
+
+                #define FLUSH_H2(C0, C1, D0, D1, A0, A1) {{ \\
+                    float2 _a = __half22float2(*reinterpret_cast<const __half2*>(&(C0))); \\
+                    float2 _b = __half22float2(*reinterpret_cast<const __half2*>(&(C1))); \\
+                    float2 _c = __half22float2(*reinterpret_cast<const __half2*>(&(D0))); \\
+                    float2 _d = __half22float2(*reinterpret_cast<const __half2*>(&(D1))); \\
+                    (A0)[0] += _a.x; (A0)[1] += _a.y; (A0)[2] += _b.x; (A0)[3] += _b.y; \\
+                    (A1)[0] += _c.x; (A1)[1] += _c.y; (A1)[2] += _d.x; (A1)[3] += _d.y; \\
+                }}
+                FLUSH_H2(c0_0, c0_1, c1_0, c1_1, f0, f1);
+                if (n_act > 8)  FLUSH_H2(d0_0, d0_1, d1_0, d1_1, g0, g1);
+                if (n_act > 16) FLUSH_H2(u0_0, u0_1, u1_0, u1_1, h0, h1);
+                if (n_act > 24) FLUSH_H2(v0_0, v0_1, v1_0, v1_1, p0, p1);
+                #undef FLUSH_H2
+            }}
+            __syncthreads();
+            buf = next_buf;
+        }}
+
+        if (valid_warp) {{
+            int t0 = tid_g << 1;
+            #define STORE_PAIR(TB, A0, A1) {{ \\
+                if ((TB) < n_act) {{ \\
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB)] : (start + t_off + (TB)); \\
+                    size_t base = (size_t)out_r * N; \\
+                    if (r0 < N) Y_out[base + r0] = __float2bfloat16_rn((A0)[0] * s0); \\
+                    if (r1 < N) Y_out[base + r1] = __float2bfloat16_rn((A0)[2] * s1); \\
+                    if (r2 < N) Y_out[base + r2] = __float2bfloat16_rn((A1)[0] * s2); \\
+                    if (r3 < N) Y_out[base + r3] = __float2bfloat16_rn((A1)[2] * s3); \\
+                }} \\
+                if ((TB) + 1 < n_act) {{ \\
+                    int out_r = (sorted_out_ids != nullptr) ? sorted_out_ids[start + t_off + (TB) + 1] : (start + t_off + (TB) + 1); \\
+                    size_t base = (size_t)out_r * N; \\
+                    if (r0 < N) Y_out[base + r0] = __float2bfloat16_rn((A0)[1] * s0); \\
+                    if (r1 < N) Y_out[base + r1] = __float2bfloat16_rn((A0)[3] * s1); \\
+                    if (r2 < N) Y_out[base + r2] = __float2bfloat16_rn((A1)[1] * s2); \\
+                    if (r3 < N) Y_out[base + r3] = __float2bfloat16_rn((A1)[3] * s3); \\
+                }} \\
+            }}
+            STORE_PAIR(t0,      f0, f1);
+            STORE_PAIR(t0 + 8,  g0, g1);
+            STORE_PAIR(t0 + 16, h0, h1);
+            STORE_PAIR(t0 + 24, p0, p1);
+            #undef STORE_PAIR
+        }}
+        __syncthreads();
+    }}
+}}
+{grouped_i8_kernel}
 """
 
 
@@ -812,3 +1243,24 @@ def get_synthesized_fn(rate: float, fn_name: str, device: Optional[torch.device]
         assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleGetFunction({fn_name}) failed: {err}"
         _FN_CACHE[ck] = fn
     return _FN_CACHE[ck]
+
+
+def get_moe_grouped_prefill_fn(rate: float, device: Optional[torch.device] = None):
+    """Return the compiled grouped zero-materialization Tensor Core MoE prefill kernel for `rate`."""
+    spec = CODEC_SPECS[float(rate)]
+    return get_synthesized_fn(float(rate), f"water_moe_{spec.tag}_grouped_tc_bf16", device=device)
+
+
+def quantize_codebook_i8(cb_u32: torch.Tensor) -> Tuple[torch.Tensor, float]:
+    """Pre-quantize a packed half2 Trellis2D codebook (uint32) to packed int8x2 (uint16) + scale."""
+    cb_f32 = cb_u32.view(torch.float16).to(torch.float32)
+    max_abs = float(cb_f32.abs().max().item())
+    cb_scale = max(max_abs / 127.0, 1e-12)
+    cb_i8 = torch.clamp(torch.round(cb_f32 / cb_scale), -127, 127).to(torch.int8).contiguous()
+    return cb_i8.view(torch.uint16), cb_scale
+
+
+def get_moe_grouped_prefill_i8_fn(rate: float, device: Optional[torch.device] = None):
+    """Return the compiled INT8 Tensor Core (m16n8k32) grouped MoE prefill kernel for `rate`."""
+    spec = CODEC_SPECS[float(rate)]
+    return get_synthesized_fn(float(rate), f"water_moe_{spec.tag}_grouped_i8_bf16", device=device)

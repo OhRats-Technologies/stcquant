@@ -120,6 +120,7 @@ class QuantPreflight:
     desired_kv_label: Optional[str] = None
     hw_calibrated: Optional[bool] = None
     est_tok_s: Optional[float] = None
+    est_prefill_tok_s: Optional[float] = None
     bf16_tok_s: Optional[float] = None
     speedup_vs_bf16: Optional[float] = None
     hbm_bw_gbs: Optional[float] = None
