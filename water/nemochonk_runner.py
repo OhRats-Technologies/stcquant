@@ -29,6 +29,7 @@ from water.codegen import (
 from water.tekken import TekkenTokenizer
 from water.kv_math import HEADROOM_BYTES, max_context_for_budget, read_model_kv_spec
 from water.nemochonk_dsa import SparseIndexer, attend_selected_prefill, decode_selected
+from water.nemochonk_fast import quantize_head
 from water.trellis2d import (
     Trellis2DLinear,
     _get_cuda_fns,
@@ -295,7 +296,7 @@ class NemoChonkRunner:
             self.tok_embeddings_cpu = None
             self.tok_embeddings_gpu = emb_cpu.to(self.dev).contiguous()
 
-        self.output_weight = self._load_pass(manifest, "output.weight", torch.bfloat16)
+        self.head_w8, self.head_scale = quantize_head(self._get_tensor(manifest["passthrough"]["output.weight"], "output.weight"), self.dev)
         self.final_norm = self._load_pass(manifest, "norm.weight", torch.bfloat16)
         self.readout_logit = self._load_pass(manifest, "wide_residual_readout.read_logit", torch.bfloat16)
 
@@ -471,7 +472,7 @@ class NemoChonkRunner:
 
             if blk.has_moe:
                 nk.launch(
-                    k["wide_write_read_bf16"], (1, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.shortcut_read, blk.shortcut_pre_norm, self._g_routed_in,
                      blk.attn_read, blk.attn_norm, self._g_x,
@@ -492,7 +493,7 @@ class NemoChonkRunner:
                 )
             elif blk.kind == "-":
                 nk.launch(
-                    k["wide_write_read_bf16"], (1, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.ffn_read, blk.ffn_norm, self._g_x, None, None, None,
                      has_w, 1, 1, H),
@@ -500,7 +501,7 @@ class NemoChonkRunner:
                 )
             else:
                 nk.launch(
-                    k["wide_write_read_bf16"], (1, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.attn_read, blk.attn_norm, self._g_x, None, None, None,
                      has_w, 1, 1, H),
@@ -571,7 +572,7 @@ class NemoChonkRunner:
             if blk.has_moe:
                 pw, pret, pupd, pext = pending  # type: ignore[misc]
                 nk.launch(
-                    k["wide_write_read_bf16"], (1, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.ffn_read, blk.ffn_norm, self._g_xf, None, None, None,
                      1, 1, 1, H),
@@ -612,13 +613,21 @@ class NemoChonkRunner:
 
         pw, pret, pupd, pext = pending  # type: ignore[misc]
         nk.launch(
-            k["wide_write_read_bf16"], (1, 1, 1), (256, 1, 1),
+            k["wide_step_h3072_bf16"], (1, 1, 1), (768, 1, 1),
             (res, pw, pret, pupd, pext,
              self.readout_logit, self.final_norm, self._g_x, None, None, None,
              1, 1, 1, H),
             stream=st,
         )
-        return F.linear(self._g_x, self.output_weight)  # (1, vocab_size) BF16
+        return self._head(self._g_x)
+
+    def _head(self, x: torch.Tensor) -> torch.Tensor:
+        """Next-token logits [1, vocab] in FP32 from one final hidden row."""
+        v, h = self.head_w8.shape
+        out = torch.empty((1, v), device=self.dev, dtype=torch.float32)
+        st = torch.cuda.current_stream(self.dev).cuda_stream
+        nk.launch(self._nk["lm_head_i8"], (v // 128, 1, 1), (256, 1, 1), (x, self.head_w8, self.head_scale, out, v, h), stream=st)
+        return out
 
     def _stage_embed(self, token_id: int) -> None:
         if self.tok_embeddings_cpu is not None:
@@ -680,6 +689,8 @@ class NemoChonkRunner:
         xf = torch.empty((T, H), device=self.dev, dtype=torch.bfloat16)
         gdp_out = torch.empty((T, c.gdp_n_heads * c.gdp_v_dim), device=self.dev, dtype=torch.bfloat16)
 
+        gdp_prep = torch.empty((T * c.gdp_n_heads, 16), device=self.dev, dtype=torch.float32)
+
         P = T * c.moe_top_k
         e_ids = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.int32)
         e_wts = torch.empty((T, c.moe_top_k), device=self.dev, dtype=torch.float32)
@@ -711,7 +722,7 @@ class NemoChonkRunner:
 
             if blk.has_moe:
                 nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.shortcut_read, blk.shortcut_pre_norm, routed_in,
                      blk.attn_read, blk.attn_norm, x,
@@ -732,7 +743,7 @@ class NemoChonkRunner:
                 )
             elif blk.kind == "-":
                 nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.ffn_read, blk.ffn_norm, x, None, None, None,
                      has_w, 1, T, H),
@@ -740,7 +751,7 @@ class NemoChonkRunner:
                 )
             else:
                 nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.attn_read, blk.attn_norm, x, None, None, None,
                      has_w, 1, T, H),
@@ -772,8 +783,13 @@ class NemoChonkRunner:
                     stream=st,
                 )
                 nk.launch(
-                    k["gdp_step_bf16"], (c.gdp_v_dim // 8, c.gdp_n_heads, 1), (256, 1, 1),
-                    (q, kk, v, beta_raw, decay_raw, blk.a_log, blk.dt_bias, self._gdp_state[si], gdp_out, T, c.gdp_n_heads, c.gdp_v_dim),
+                    k["gdp_prep_bf16"], (T, 1, 1), (32 * c.gdp_n_heads, 1, 1),
+                    (q, kk, beta_raw, decay_raw, blk.a_log, blk.dt_bias, gdp_prep, T, c.gdp_n_heads),
+                    stream=st,
+                )
+                nk.launch(
+                    k["gdp_scan_bf16"], (c.gdp_v_dim // 8, c.gdp_n_heads, 1), (256, 1, 1),
+                    (q, kk, v, gdp_prep, self._gdp_state[si], gdp_out, T, c.gdp_n_heads, c.gdp_v_dim),
                     stream=st,
                 )
                 nk.launch(
@@ -819,7 +835,7 @@ class NemoChonkRunner:
             if blk.has_moe:
                 pw, pret, pupd, pext = pending  # type: ignore[misc]
                 nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                    k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
                     (res, pw, pret, pupd, pext,
                      blk.ffn_read, blk.ffn_norm, xf, None, None, None,
                      1, 1, T, H),
@@ -883,13 +899,13 @@ class NemoChonkRunner:
             return None
         pw, pret, pupd, pext = pending  # type: ignore[misc]
         nk.launch(
-            k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+            k["wide_step_h3072_bf16"], (T, 1, 1), (768, 1, 1),
             (res, pw, pret, pupd, pext,
              self.readout_logit, self.final_norm, x, None, None, None,
              1, 1, T, H),
             stream=st,
         )
-        return F.linear(x[-1:], self.output_weight)  # (1, vocab_size) BF16
+        return self._head(x[-1:])
 
     @torch.no_grad()
     def prefill(

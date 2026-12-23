@@ -58,7 +58,7 @@ class SamplingParams:
         seed_raw = body.get("seed")
         seed = None if seed_raw is None else int(seed_raw)
         return cls(
-            temperature=max(0.0, _f("temperature", 0.0)),
+            temperature=max(0.0, _f("temperature", 1.0)),
             top_p=min(1.0, max(0.0, _f("top_p", 1.0))),
             top_k=max(0, _i("top_k", 0)),
             min_p=min(1.0, max(0.0, _f("min_p", 0.0))),

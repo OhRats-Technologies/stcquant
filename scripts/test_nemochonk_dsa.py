@@ -61,7 +61,7 @@ def test_attention(nk) -> None:
         pos.fill_(n - 1)
         launch(nk["dsa_index_score_bf16"], (16, 1, 1), (256, 1, 1), (iq[r], iw[r], kv, pos, scores, 640, TOP_K, 512 ** -0.5), stream=stream)
         launch(nk["dsa_select_topk"], (1, 1, 1), (512, 1, 1), (scores, pos, sel, cap, TOP_K), stream=stream)
-        launch(nk["dsa_attend_selected_bf16"], (16, 1, 1), (256, 1, 1), (q[r], kv, sel, pos, out, 640, TOP_K), stream=stream)
+        launch(nk["dsa_attend_selected_bf16"], (16, 1, 1), (1024, 1, 1), (q[r], kv, sel, pos, out, 640, TOP_K), stream=stream)
         for name, got in (("decode", out.float()), ("prefill", batched[r].float().view(16, 256))):
             err = ((got - want).norm() / want.norm()).item()
             assert err < 0.02, (name, r, err)
