@@ -1,8 +1,8 @@
 # Metal backend handoff
 
-Updated 2026-12-25. Branch `metal-backend`, not merged. Skill: [metal-backend](../.agents/skills/metal-backend/SKILL.md).
+Updated 2026-12-25. On `main`. Skill: [metal-backend](../.agents/skills/metal-backend/SKILL.md).
 **Muse-Glimmer-1.5-30B `3.0b` runs on the M5 with DFlash-2 drafting, and MiniCPM5-2B with a chat command. The CUDA checks are
-open: no NVIDIA GPU is available.** All work since `4813984` is uncommitted.
+open: no NVIDIA GPU is available.**
 
 ## Current goal: Muse Glimmer for opencode
 
@@ -12,7 +12,7 @@ Set by the user on 2026-12-25: run the published `3.0b` pack, text only, as a lo
 |---|---|
 | 1 Native decoder on the published pack, within the parity limits | Done |
 | 2 DFlash-2 drafting, greedy output equal to decoding without it | Done with an exact cache; see "Drafting" for the packed one |
-| 3 OpenAI-compatible server; opencode completes a real multi-step coding task | Open: server written, not yet run with the full model or opencode |
+| 3 OpenAI-compatible server; opencode completes a real multi-step coding task | Done; see "opencode" below |
 | 4 256k context without heavy swapping, K4V2 logit error, time to first token at 4k, 32k, 256k | Open: cache written and tested; long measurements missing |
 | 5 45 tok/s on a stated coding workload (median of 3), speeds at 4k, 32k, 256k, or the limit shown by profiling | Open |
 | 6 Mac tests pass, results in JSON, docs current | Open: all suites must be rerun at the end |
@@ -25,10 +25,11 @@ Constraints: no CUDA work, no weaker model or lower bitrate without saying so, n
 export PYTHONCASEOK=1 PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
 $PY scripts/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
 $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
-    --copy-match N --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
+    --copy-match 8 --keep-loaded 300 --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
 ```
 
-- PENDING: recommended server flags (`--copy-match`, `--cache-gib`, `--reasoning-effort`).
+- `--copy-match 8` was the setting of every speed below; other values were not compared. `--cache-dir` matters: opencode's first
+  prompt has about 10,500 tokens, 87 s to read once. The template holds the date, so the saved copy is good for a day.
 - The pack is `OhRats/Muse-Glimmer-1.5-30B-Water`, folder `3.0b` (11.79 GiB). The drafter source is
   `meta-models/Muse-Glimmer-1.5-30B-assistant` (5.5 GB, 0.93 GiB once packed).
 - `GET /v1/models`, `GET /health`, `POST /v1/chat/completions`. It listens on 127.0.0.1 only and runs one request at a time.
@@ -58,8 +59,10 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 - **Cache.** All 52 layers keep exact rows in a ring (4096 rows in the server). The 13 full-attention layers also keep the
   first 128 tokens exact and pack everything older than the last 2,176 to 2,303 tokens with K4V2, 128 tokens at a time.
 - **K4V2 on Metal.** Same codec as `water/serving/quant_kv.py`, except that the first stage codes the residual in the basis of
-  the block mean. Mean and first stage then form one operand, so a key costs two products instead of three. It is a cache
-  format only; nothing in a pack depends on it.
+  the block mean, so a row needs one inverse transform per stage. It is a cache format only; nothing in a pack depends on it.
+- **Packed attention.** `packed_attention` decodes 32,768 packed rows into plain ones, once for all queries, and adds them to
+  running softmax sums while the next chunk is decoded. The last kernel merges the sums exactly and adds the exact rows. One layer
+  with 63,000 packed rows takes about 7.5 ms for 16 tokens and 30 ms for 128 on random data. See dead end 88.
 - **Drafting.** Each round runs the last token and 15 guesses, then keeps the path the model itself would have chosen. Guesses
   come from the drafter (the 15 most probable ones, `water/draft_tree.py`) or, when the last `--copy-match` tokens occurred before, from the text after that place.
 - **Packed cache and equality.** The border between exact and packed rows depends on where a batch starts. On the 5-layer test
@@ -84,18 +87,44 @@ From JSON:
 - Limits: KL 0.001, relative L2 0.02. The packed rows are measured with less exact context than the server uses; the
   default setting packed nothing at this length. **Ignore the timings and `gpu_gib` of the packed rows**: two models were loaded
   at once and the Mac swapped. That is fixed in the test.
-- PENDING: K4V2 logit error at long context with the server's setting.
+
+K4V2 with the server's setting against the exact Metal cache, 64 positions per length, `muse_glimmer_3.0b_metal_kv_error_m5.json`:
+
+| Tokens | Mean KL | Largest KL | Relative L2 | Top-1 |
+|---|---|---|---|---|
+| 4,096 | 9.9e-5 | 0.002 | 0.067 | 64 of 64 |
+| 8,192 | 0.0197 | 0.604 | 0.064 | 61 of 64 |
+| 16,384 | 0.0015 | 0.036 | 0.126 | 64 of 64 |
+| 32,768 | 0.0010 | 0.024 | 0.182 | 64 of 64 |
+
+**The packed cache does not meet the parity limits.** It is a lossy format, and relative L2 grows with the context. The exact
+cache is the one that meets them. Beyond 32k the error is not measured, because an exact cache does not fit. These rows were
+measured before the attention kernel of dead end 88; both kernels agree with a NumPy decoder to 4e-4.
 
 Measured in the session of 2026-12-25, on AC power, not saved as JSON:
 
 - One round: check 128 to 145 ms, draft 19 to 22 ms. A 128-token prompt batch takes 675 ms cool, 5.3 ms per token.
 - GPU memory: 9.5 GiB for the model with a 4k exact cache, 10.6 GiB with the drafter and an 8k packed one. The working-set limit
   is 11.84 GiB. By size, the packed rows add 2.9 KB per token, about 0.7 GiB at 256k.
-- One run of `bench_metal_muse.py` at 700 new tokens, drafter only, without a rest: `edit` 29.9 tok/s (7.1 tokens per round),
-  `write` 16.4 (4.1 per round). Rounds averaged over 230 ms on `edit` because the Mac was hot.
-- PENDING: decode speed at 4k, 32k and 256k, median of 3 runs, for `edit` and `write`.
-- PENDING: time to first token at 4k, 32k and 256k, cold and with a reused prefix.
-- PENDING: the opencode task and its outcome.
+
+Decode speed, tokens per second, and seconds to the first token. Greedy, `--copy-match 8`, 60 s of rest before each run, median
+of 3. `edit` returns a file of the prompt with one change; `write` asks for new code. Reused means all but the last token cached.
+
+| Prompt tokens | Context | `edit` | `write` | First token, cold | First token, reused | File |
+|---|---|---|---|---|---|---|
+| 1,287 (`edit`) | 8,192 | **56.7** | 27.4 | 7.5 | 0.19 | `muse_glimmer_3.0b_metal_speed_short_m5.json` |
+| 4,096 | 262,144 | 38.8 | 20.6 | 24.9 | 0.23 | `muse_glimmer_3.0b_metal_speed_4k_32k_m5.json` |
+| 32,768 | 262,144 | 36.9 | 18.7 | 314 | 0.28 | same |
+| 261,000 | 262,144 | PENDING | PENDING | PENDING | PENDING | `muse_glimmer_3.0b_metal_speed_256k_m5.json` |
+
+The first-token times come from the `edit` runs. The GPU holds 11.37 GiB with the 256k cache allocated.
+
+**opencode.** `muse_glimmer_3.0b_metal_opencode_m5.json`, opencode v2.6.6, one conversation of 12 requests in a small Python project:
+
+- Three failing unit tests: it ran them, fixed three bugs and ran them again, 146 s with 87 s for the first prompt. All pass.
+- A new method with unit tests: 45 s, 6 of 6 pass. Both results were checked outside opencode.
+- 22 tok/s over all requests, below the benchmark: answers are short, sampled at temperature 1.0, and the Mac was hot. A round
+  took about 320 ms, as in the benchmark right after a long prompt. Median first token after the first request: 2.4 s.
 
 **Heat sets sustained speed.** The MacBook Air has no fan. Under constant load a check takes 127 to 141 ms for the first 30 s,
 164 at 46 s and 232 at 71 s. After 20 s of rest it is back at 127. `bench_metal_muse.py` therefore needs `--rest`; report it with every speed.

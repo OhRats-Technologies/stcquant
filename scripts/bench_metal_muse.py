@@ -41,6 +41,13 @@ def source(revision: str) -> str:
                        for n in names if n.endswith(".py"))
 
 
+def swapped_out() -> int:
+    """Bytes the Mac has written to swap since it started, by all programs."""
+    lines = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True).stdout.splitlines()
+    page = int(lines[0].split("page size of ")[1].split()[0])
+    return page * int(next(line for line in lines if line.startswith("Swapouts")).split()[-1].rstrip("."))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_model_arguments(ap)
@@ -63,7 +70,8 @@ def main() -> None:
     filler = chat.tokenizer.encode(source(args.filler_revision), add_special_tokens=False) if max(args.lengths) else []
     rows: List[Dict[str, Any]] = []
     for length in args.lengths:
-        session.forget()  # the first run of a length reads its prompt from scratch
+        session.forget()  # the first run of a length reads its prompt from scratch, unless --cache-dir has it
+        prompts = {}
         for task in args.tasks:
             question = TASKS[task].replace("{file}", file)
             bare = len(chat.encode([{"role": "user", "content": question}], [], "low")[0])
@@ -71,12 +79,16 @@ def main() -> None:
             if need > len(filler):
                 raise SystemExit(f"only {len(filler)} filler tokens, {need} needed")
             text = chat.decode(filler[:need]) + "\n\n" if need else ""
-            prompt, _ = chat.encode([{"role": "user", "content": text + question}], [], "low")
+            prompts[task] = chat.encode([{"role": "user", "content": text + question}], [], "low")[0]
+        common = len(os.path.commonprefix(list(prompts.values())))  # saved with --cache-dir
+        for task, prompt in prompts.items():
             for run in range(args.runs):
                 time.sleep(args.rest)
-                new = list(session.complete(prompt, args.new, Sampling(0, 1)))
+                swapped = swapped_out()
+                new = list(session.complete(prompt, args.new, Sampling(0, 1), (common,)))
                 s = session.stats
                 rows.append({"length": length, "task": task, "run": run, "prompt_tokens": s.prompt_tokens, "reused_tokens": s.reused_tokens,
+                             "restored_tokens": s.restored_tokens, "swapped_out_mib": (swapped_out() - swapped) / 2**20,
                              "first_token_seconds": s.first_token_seconds, "new_tokens": s.new_tokens, "tokens_per_second": s.new_tokens / s.decode_seconds,
                              "rounds": dict(s.rounds), "accepted": dict(s.accepted), "finish": s.finish})
                 print(json.dumps(rows[-1]), flush=True)

@@ -1,0 +1,229 @@
+{
+ "device": "Apple M5",
+ "opencode": "opencode v2.6.6",
+ "server": "scripts/serve_metal.py --context 262144 --copy-match 8 --cache-gib 4 --reasoning-effort low, DFlash-2 3.0 bpw",
+ "project": "a Python module with three bugs and three failing unit tests",
+ "tasks": [
+  {
+   "prompt": "run the tests, find and fix the bugs, run the tests again",
+   "seconds": 146.3,
+   "requests": 7,
+   "tests_before": "0 of 3 pass",
+   "tests_after": "3 of 3 pass"
+  },
+  {
+   "prompt": "add low_stock(threshold), write unit tests for it, run all tests",
+   "seconds": 44.5,
+   "requests": 5,
+   "tests_after": "6 of 6 pass"
+  }
+ ],
+ "checked_by": "python3 -m unittest run outside opencode after each task",
+ "new_tokens": 1520,
+ "decode_tokens_per_second": 22.419167588013813,
+ "median_first_token_seconds_after_the_first": 2.4,
+ "requests": [
+  {
+   "prompt_tokens": 10509,
+   "reused_tokens": 0,
+   "restored_tokens": 0,
+   "first_token_seconds": 86.91,
+   "new_tokens": 69,
+   "tokens_per_second": 22.2,
+   "rounds": {
+    "drafter": 7,
+    "copy": 1
+   },
+   "accepted": {
+    "drafter": 59,
+    "copy": 3
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 10723,
+   "reused_tokens": 10578,
+   "restored_tokens": 0,
+   "first_token_seconds": 2.4,
+   "new_tokens": 90,
+   "tokens_per_second": 31.9,
+   "rounds": {
+    "drafter": 5,
+    "copy": 3
+   },
+   "accepted": {
+    "drafter": 69,
+    "copy": 13
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 11330,
+   "reused_tokens": 10812,
+   "restored_tokens": 0,
+   "first_token_seconds": 6.58,
+   "new_tokens": 122,
+   "tokens_per_second": 13.7,
+   "rounds": {
+    "drafter": 27,
+    "copy": 1
+   },
+   "accepted": {
+    "drafter": 91,
+    "copy": 4
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 11834,
+   "reused_tokens": 11452,
+   "restored_tokens": 0,
+   "first_token_seconds": 4.38,
+   "new_tokens": 130,
+   "tokens_per_second": 23.1,
+   "rounds": {
+    "copy": 3,
+    "drafter": 13
+   },
+   "accepted": {
+    "copy": 5,
+    "drafter": 109
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 11989,
+   "reused_tokens": 11963,
+   "restored_tokens": 0,
+   "first_token_seconds": 0.69,
+   "new_tokens": 216,
+   "tokens_per_second": 32.9,
+   "rounds": {
+    "drafter": 11,
+    "copy": 9
+   },
+   "accepted": {
+    "drafter": 139,
+    "copy": 57
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 12253,
+   "reused_tokens": 12204,
+   "restored_tokens": 0,
+   "first_token_seconds": 0.96,
+   "new_tokens": 52,
+   "tokens_per_second": 31.6,
+   "rounds": {
+    "copy": 4,
+    "drafter": 1
+   },
+   "accepted": {
+    "copy": 34,
+    "drafter": 15
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 12393,
+   "reused_tokens": 12306,
+   "restored_tokens": 0,
+   "first_token_seconds": 2.43,
+   "new_tokens": 154,
+   "tokens_per_second": 16.9,
+   "rounds": {
+    "drafter": 26,
+    "copy": 1
+   },
+   "accepted": {
+    "drafter": 127,
+    "copy": 1
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 12594,
+   "reused_tokens": 12547,
+   "restored_tokens": 0,
+   "first_token_seconds": 1.14,
+   "new_tokens": 121,
+   "tokens_per_second": 25.2,
+   "rounds": {
+    "drafter": 6,
+    "copy": 7
+   },
+   "accepted": {
+    "drafter": 35,
+    "copy": 73
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 13256,
+   "reused_tokens": 12714,
+   "restored_tokens": 0,
+   "first_token_seconds": 6.69,
+   "new_tokens": 123,
+   "tokens_per_second": 29.8,
+   "rounds": {
+    "copy": 6,
+    "drafter": 7
+   },
+   "accepted": {
+    "copy": 31,
+    "drafter": 80
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 13404,
+   "reused_tokens": 13379,
+   "restored_tokens": 0,
+   "first_token_seconds": 0.8,
+   "new_tokens": 243,
+   "tokens_per_second": 22.6,
+   "rounds": {
+    "copy": 8,
+    "drafter": 21
+   },
+   "accepted": {
+    "copy": 39,
+    "drafter": 176
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 13674,
+   "reused_tokens": 13647,
+   "restored_tokens": 0,
+   "first_token_seconds": 0.7,
+   "new_tokens": 52,
+   "tokens_per_second": 30.1,
+   "rounds": {
+    "copy": 5
+   },
+   "accepted": {
+    "copy": 48
+   },
+   "finish": "stop"
+  },
+  {
+   "prompt_tokens": 13883,
+   "reused_tokens": 13726,
+   "restored_tokens": 0,
+   "first_token_seconds": 2.77,
+   "new_tokens": 148,
+   "tokens_per_second": 17.2,
+   "rounds": {
+    "copy": 3,
+    "drafter": 23
+   },
+   "accepted": {
+    "copy": 6,
+    "drafter": 116
+   },
+   "finish": "stop"
+  }
+ ]
+}
