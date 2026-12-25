@@ -73,7 +73,7 @@ result does not depend on them.
 | `PREFILL_RESERVE = 512 MiB`, `WORK_BYTES = 128 MiB` | runner, `nemochonk_dsa.py` | replace with a measured or computed scratch size |
 | 1/4 and 1/8 of host RAM | `prefix_session.py` | arbitrary shares for parked chats and state copies |
 
-Start with the architecture table. It is mechanical, and `water/codegen.py` already has the pattern.
+Start with the architecture table. It is mechanical, and `water/codecs/codegen.py` already has the pattern.
 
 ## Not checked yet
 

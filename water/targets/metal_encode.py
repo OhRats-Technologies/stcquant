@@ -11,9 +11,9 @@ from typing import Dict
 import numpy as np
 import torch
 
-from water.codec_emit import CODEC_SPECS
-from water.cpu_reference import load_codebooks
-from water.rht import get_rht_perm, largest_pow2_divisor, rht_fwd
+from water.codecs.emit import CODEC_SPECS
+from water.codecs.cpu_reference import load_codebooks
+from water.codecs.rht import get_rht_perm, largest_pow2_divisor, rht_fwd
 from water.targets.base import Launch
 from water.targets.metal import MetalBackend
 from water.targets.metal_synth import PREAMBLE

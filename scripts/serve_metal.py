@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OpenAI-compatible server for Muse Glimmer on a Mac. Listens on this machine only.
 
-  PYTHONCASEOK=1 PYTHONPATH=. python scripts/serve_metal.py --pack-dir PACK --drafter DRAFT --context 262144 --port 8017 \\
+  PYTHONPATH=. python scripts/serve_metal.py --pack-dir PACK --drafter DRAFT --context 262144 --port 8017 \\
       --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --copy-match 8 --keep-loaded 600 --reasoning-effort low
 """
 import argparse
@@ -18,12 +18,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Iterator, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from water.metal_dflash import MetalDFlash  # noqa: E402
-from water.metal_muse import MetalMuse  # noqa: E402
-from water.metal_muse_session import MuseSession  # noqa: E402
-from water.metal_muse_state import StateStore  # noqa: E402
-from water.metal_session import Sampling  # noqa: E402
-from water.muse_chat import MuseChat  # noqa: E402
+from water.metal.dflash import MetalDFlash  # noqa: E402
+from water.metal.muse import MetalMuse  # noqa: E402
+from water.metal.muse_session import MuseSession  # noqa: E402
+from water.metal.muse_state import StateStore  # noqa: E402
+from water.metal.session import Sampling  # noqa: E402
+from water.models.muse_chat import MuseChat  # noqa: E402
 
 CHECK_TOKENS, PROMPT_TOKENS, RING_ROWS = 16, 128, 4096
 POLL_SECONDS = 1.0  # how often a request without streaming looks whether its client is still there

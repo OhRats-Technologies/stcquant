@@ -15,8 +15,8 @@ from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
-from water.codec_emit import CODEC_SPECS
-from water.metal_decoder import MetalTuning
+from water.codecs.emit import CODEC_SPECS
+from water.metal.decoder import MetalTuning
 from water.targets.base import Buffer, Launch
 from water.targets.metal import MetalBackend
 from water.targets.metal_prefill_synth import TILE_ROWS, GemmShape, gemm_name, synthesize_gemm

@@ -310,12 +310,12 @@ at the cost of breaking 3-plane `mma.b1` bit-plane algebra.
 * **Measured (N(0,1), 65,536 x 256 samples, `delta = 0.83`, `lam = 0.9`):** per-element Lagrangian `D + lam R` is `1.163` after 2 passes, `1.006` after 4, `0.9727` after 16, `0.9698` after 64 and `0.96978` at the stopping rule (287 passes). At `R = 2` and `R = 6` the rule stops after 13 and 16 passes. A golden-section search on `log delta` alone found local minima (step `0.83` at `lam = 0.91`, then `0.108` at `lam = 0.55`, `+0.62 dB`); a log-delta scan before refinement gives a monotone step and `+0.33` to `+0.38 dB` from Shannon at `R = 0.5` to `1.1`.
 * **Exact cause:** The table update is a coordinate step on the Lagrangian; at low rate the zero-symbol mass moves slowly, so a fixed small pass count stops far from the fixed point, and `J(delta)` at fixed `lam` is not unimodal.
 * **Measured on real experts (32 gate_up matrices of layer 10, shared slope):** the Lagrangian after 8 passes is within `0.012%` (unit slope `0.3`, `1.16 bpw`), `0.0003%` (`0.0297`, `2.84 bpw`) and `0.0004%` (`1.2e-4`, `6.81 bpw`) of the value at the stopping rule, at `1/25` to `1/30` of the time; after 2 passes the gap at `1.2 bpw` is `0.4%`. Real RHT-rotated weights converge much faster than the i.i.d. Gaussian case above.
-* **Disposition:** Passes now run while `D + lam * bits` decreases (`n_em` is only a compute cap, reported with results). The step for a slope comes from `benchmarks/results/ectcq_slope_calibration.json` (`scripts/calibrate_ectcq_slope.py`, scan then refine). The legacy table remains only for the rate-targeted `encode_reconstruct_platonic`.
+* **Disposition:** Passes now run while `D + lam * bits` decreases (`n_em` is only a compute cap, reported with results). The step for a slope comes from `benchmarks/results/ectcq_slope_calibration.json` (`scripts/pack/calibrate_ectcq_slope.py`, scan then refine). The legacy table remains only for the rate-targeted `encode_reconstruct_platonic`.
 
 ## 75. Per-weight IMUL-hash bitshift trellis and 6-plane GF(2) FP16-reconstructed bit-plane trellis on RTX 3090
 
 Assumption: (a) a register-only `IMUL`-hash Triangular-Gaussian bitshift trellis (`decode_tri_half2`),
-(b) a 6-plane GF(2) bit-plane trellis (`water/bitplane.py`) reconstructed into FP16 MMA fragments,
+(b) a 6-plane GF(2) bit-plane trellis (`water/kv/bitplane.py`) reconstructed into FP16 MMA fragments,
 or (c) sign-factored 4D `LDS.64` Trellis-LUT (`4` dedicated sign bits + `4D` magnitude LUT)
 simultaneously minimizes MSE and saturates RTX 3090 HBM2e (`sm_86`) at `B = 16`.
 

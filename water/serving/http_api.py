@@ -31,7 +31,7 @@ from water.serving.chat import (
     promote_linked_videos,
 )
 from water.serving.engine import WaterEngine, run_benchmark
-from water.serving.sampling import SamplingParams, StopSequenceFilter
+from water.runtime.sampling import SamplingParams, StopSequenceFilter
 from water.serving.scheduler import WaterContinuousScheduler
 
 if TYPE_CHECKING:

@@ -22,8 +22,8 @@ Constraints: no CUDA work, no weaker model or lower bitrate without saying so, n
 ## Muse: run it
 
 ```bash
-export PYTHONCASEOK=1 PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
-$PY scripts/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
+export PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
+$PY scripts/pack/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
 $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
     --copy-match 8 --keep-loaded 300 --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
 ```
@@ -49,14 +49,14 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 
 ## Muse: code map
 
-- `water/metal_muse.py`: the model. Three batches share one set of buffers: `check` (16 tokens in a row), `tree` (16 tokens with
+- `water/metal/muse.py`: the model. Three batches share one set of buffers: `check` (16 tokens in a row), `tree` (16 tokens with
   parents) and `prompt` (128). `run`, `run_tree`, `keep_path` and `rewind` move the cache. The embedding stays on the SSD.
 - `water/targets/metal_narrow_synth.py`: the register GEMM. `metal_muse_synth.py`: norms, RoPE, cache writes, attention for
   the chain, tree and drafter views, drafter convolutions. `metal_kv_synth.py`: the K4V2 encoder and its attention.
 - `water/targets/metal_encode.py`: Viterbi encoder for the trellis rates except 2.0 and 4.0, so a Mac can make packs.
-- `water/metal_dflash.py`: the drafter. `water/metal_muse_session.py`: prefix reuse, guesses, sampling.
-  `water/metal_muse_state.py`: saved conversations. `water/muse_chat.py`: chat format and tool calls.
-- `water/muse_reference.py`: float32 CPU reference, one layer in memory at a time (about 6 minutes for 2,400 tokens).
+- `water/metal/dflash.py`: the drafter. `water/metal/muse_session.py`: prefix reuse, guesses, sampling.
+  `water/metal/muse_state.py`: saved conversations. `water/models/muse_chat.py`: chat format and tool calls.
+- `water/models/muse_reference.py`: float32 CPU reference, one layer in memory at a time (about 6 minutes for 2,400 tokens).
 - `scripts/serve_metal.py`, `bench_metal_muse.py`, `pack_drafter_metal.py`, and the tests below.
 
 ## Muse: design
@@ -70,13 +70,13 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 - **Precision.** Caches are half, sums float32. See dead end 85.
 - **Cache.** All 52 layers keep exact rows in a ring (4096 rows in the server). The 13 full-attention layers also keep the
   first 128 tokens exact and pack everything older than the last 2,176 to 2,303 tokens with K4V2, 128 tokens at a time.
-- **K4V2 on Metal.** Same codec as `water/serving/quant_kv.py`, except that the first stage codes the residual in the basis of
+- **K4V2 on Metal.** Same codec as `water/kv/quant_kv.py`, except that the first stage codes the residual in the basis of
   the block mean, so a row needs one inverse transform per stage. It is a cache format only; nothing in a pack depends on it.
 - **Packed attention.** `packed_attention` decodes 32,768 packed rows into plain ones, once for all queries, and adds them to
   running softmax sums while the next chunk is decoded. The last kernel merges the sums exactly and adds the exact rows. One layer
   with 63,000 packed rows takes about 7.5 ms for 16 tokens and 30 ms for 128 on random data. See dead end 88.
 - **Drafting.** Each round runs the last token and 15 guesses, then keeps the path the model itself would have chosen. Guesses
-  come from the drafter (the 15 most probable ones, `water/draft_tree.py`) or, when the last `--copy-match` tokens occurred before, from the text after that place.
+  come from the drafter (the 15 most probable ones, `water/runtime/draft_tree.py`) or, when the last `--copy-match` tokens occurred before, from the text after that place.
 - **Packed cache and equality.** The border between exact and packed rows depends on where a batch starts. On the 5-layer test
   pack this moved logits by up to 1.9%, so with a packed cache a near-tie can go the other way with and without a drafter.
 - **Saved states.** The model leaves no memory for other conversations, so `StateStore` writes them to disk: the exact rows a
@@ -158,7 +158,7 @@ about 1 s when reused (`muse_glimmer_3.0b_metal_server_256k_m5.json`). The GPU h
 |---|---|
 | `test_metal_kv.py` | K4V2 encoder against a NumPy decoder; packed attention, chain and tree; needs no pack |
 | `test_metal_muse.py` | exact cache against the CPU reference, with wrong values in the cache first; also measures the packed cache, which is not a test |
-| `test_metal_dflash.py` | drafter logits against `water/dflash2.py` on the CPU, same packed weights and context |
+| `test_metal_dflash.py` | drafter logits against `water/runtime/dflash2.py` on the CPU, same packed weights and context |
 | `test_metal_muse_session.py` | greedy output unchanged by the drafter, copies, rewinds and saved states (13 of 13 on 2026-12-25) |
 
 **Two bugs had the same cause.** Attention reads keys in groups, so it runs past the end of the batch. The drafter view had no
@@ -173,13 +173,13 @@ $PY scripts/chat_metal.py --pack-dir $D/pack_head6 --no-think
 ```
 
 `--prompt "..."` answers once, `--context` sets the context (8192 by default, 43 KB per token). The first run on a machine
-measures launch shapes. `pack_head6` is `4.0b` with a 6 bpw head from `scripts/quantize_head.py`.
+measures launch shapes. `pack_head6` is `4.0b` with a 6 bpw head from `scripts/pack/quantize_head.py`.
 
 ## Earlier goal: backend split and fusion (MiniCPM5-2B)
 
 | Step | State |
 |---|---|
-| 1 Codegen split | Done; `scripts/test_targets.py` passes |
+| 1 Codegen split | Done; `tests/test_targets.py` passes |
 | 2 Backend interface | Written; Metal works, `CudaBackend` has never run |
 | 3 Metal kernels | Done; 62 decode and 52 prefill checks pass; staged and unstaged GEMV are equal within noise |
 | 4 End-to-end decode | Done: parity passes, baseline and MLX comparison saved |
@@ -204,10 +204,10 @@ D=~/.cache/ohrats-water/metal-dev
 uv venv --python 3.12 $D/venv
 uv pip install --python $D/venv/bin/python torch numpy scipy safetensors transformers mlx mlx-lm
 $D/venv/bin/python scripts/setup_metal_dev.py --dir $D
-export PYTHONCASEOK=1 PYTHONPATH=. PY=$D/venv/bin/python PACK=$D/dl_pack/4.0b
-$PY scripts/test_targets.py
-$PY scripts/test_metal_kernels.py --pack-dir $PACK
-$PY scripts/bench_metal.py --pack-dir $PACK --work-dir $D/work --tune --reference
+export PYTHONPATH=. PY=$D/venv/bin/python PACK=$D/dl_pack/4.0b
+$PY tests/test_targets.py
+$PY tests/test_metal_kernels.py --pack-dir $PACK
+$PY scripts/bench/bench_metal.py --pack-dir $PACK --work-dir $D/work --tune --reference
 ```
 
 Versions used: torch 2.16.0, MLX 0.33.0, mlx-lm 0.32.2. Launch shapes are cached per device in
@@ -215,13 +215,13 @@ Versions used: torch 2.16.0, MLX 0.33.0, mlx-lm 0.32.2. Launch shapes are cached
 
 ## Code map
 
-- `water/codec_emit.py`: codec ladder, pack layout, bit-stream emission. Shared by all targets.
-- `water/targets/base.py`: the backend interface. `cuda*.py`: the previous CUDA path; `water/codegen.py` re-exports it.
+- `water/codecs/emit.py`: codec ladder, pack layout, bit-stream emission. Shared by all targets.
+- `water/targets/base.py`: the backend interface. `cuda*.py`: the previous CUDA path; `water/codecs/codegen.py` re-exports it.
 - `water/targets/metal.py`, `kernels/metal_host.mm`: native host. `metal_synth.py`: kernels. `metal_bench.py`: tuning.
-- `scripts/profile_metal_decode.py`: decode time by kernel. `test_metal_kernels.py --only` runs one test group.
-- `water/metal_decoder.py`: launch list and decode loop. `water/cpu_reference.py`: independent float32 oracle.
-- `water/metal_prefill.py`, `water/targets/metal_prefill_synth.py`: prompt chunks and their kernels.
-- `water/metal_session.py`, `scripts/chat_metal.py`: prefix reuse, sampling, stop tokens, streamed text, the command.
+- `scripts/bench/profile_metal_decode.py`: decode time by kernel. `test_metal_kernels.py --only` runs one test group.
+- `water/metal/decoder.py`: launch list and decode loop. `water/codecs/cpu_reference.py`: independent float32 oracle.
+- `water/metal/prefill.py`, `water/targets/metal_prefill_synth.py`: prompt chunks and their kernels.
+- `water/metal/session.py`, `scripts/chat_metal.py`: prefix reuse, sampling, stop tokens, streamed text, the command.
 - Tests: `test_targets.py`, `test_metal_kernels.py`, `test_metal_prefill.py`, `test_metal_session.py`.
 
 ## Parity: resolved
@@ -276,7 +276,7 @@ reference as well as one-by-one decoding does (KL at most 2.7e-5, `minicpm5_2b_m
 | 4096 | 2498 | 1926 |
 
 - Time to the first token, medians of 3 runs, one model after the other, session log only (no JSON). One-by-one decoding would
-  take about 60 s for 4096 tokens. A clean alternating comparison (`scripts/compare_metal_mlx.py`) is still to be saved: two
+  take about 60 s for 4096 tokens. A clean alternating comparison (`scripts/bench/compare_metal_mlx.py`) is still to be saved: two
   attempts were disturbed by macOS photo analysis and indexing.
 - In the one undisturbed alternating run (also not saved), decode with the 6 bpw head ran at 0.93, 0.96 and 0.98 of the MLX
   4-bit speed at 0, 512 and 4096 tokens.
@@ -289,9 +289,9 @@ reference as well as one-by-one decoding does (KL at most 2.7e-5, `minicpm5_2b_m
 - **Attention** (`synthesize_attention`, shape set by `--tune`). Two query heads share one KV read and keys are scored in
   blocks of 8. The step went from 15.63 to 15.50 ms at 512 tokens and from 20.23 to 16.79 at 4096. Parity passes.
   `benchmarks/results/minicpm5_2b_metal_attention_m5.json`. The baseline table above predates this.
-- **Quantized `lm_head`** (`scripts/quantize_head.py`, 5, 6 or 8 bpw, no CUDA, no data). The step at 512 tokens took
+- **Quantized `lm_head`** (`scripts/pack/quantize_head.py`, 5, 6 or 8 bpw, no CUDA, no data). The step at 512 tokens took
   13.47, 12.65 and 12.58 ms at 8, 6 and 5 bpw. Session-log numbers from an idle GPU; no JSON yet.
-- **Quality** (`scripts/eval_metal_quality.py`, `minicpm5_2b_metal_quality_m5.json`). 4088 held-out predictions against a
+- **Quality** (`scripts/eval/eval_metal_quality.py`, `minicpm5_2b_metal_quality_m5.json`). 4088 held-out predictions against a
   float32 reference (perplexity 17.24):
 
 | Model | GB read per token | GB stored | KL (nats) | Top-1 % | Perplexity |
@@ -325,23 +325,23 @@ Prefix each with `PYTHONPATH=. .venv-qwen4/bin/python`.
 
 | Command | Covers |
 |---|---|
-| `scripts/test_cuda_backend.py` | `CudaBackend` launch, graph, replay, buffers and memory against the direct path |
-| `scripts/test_water.py` | codec, planner and packer on the GPU |
-| `-m water.hw_bench --check` | the kernels loaded through `water/codegen.py` |
-| `scripts/test_k4v2_cuda.py` | the K4V2 decode path of `water/serving` |
-| `scripts/test_nemochonk_dsa.py` | NemoChonk attention kernels |
-| `scripts/test_nemochonk_session.py <model_dir> <max_seq_len>` | the NemoChonk runner, which uses the MoE loaders |
+| `tests/test_cuda_backend.py` | `CudaBackend` launch, graph, replay, buffers and memory against the direct path |
+| `tests/test_water.py` | codec, planner and packer on the GPU |
+| `-m water.planning.hw_bench --check` | the kernels loaded through `water/codecs/codegen.py` |
+| `tests/test_k4v2_cuda.py` | the K4V2 decode path of `water/serving` |
+| `tests/test_nemochonk_dsa.py` | NemoChonk attention kernels |
+| `tests/test_nemochonk_session.py <model_dir> <max_seq_len>` | the NemoChonk runner, which uses the MoE loaders |
 
-`scripts/test_mistral_chat.py` is a CPU test but imports `cuda.bindings`, so it does not run on a Mac either.
+`tests/test_mistral_chat.py` is a CPU test but imports `cuda.bindings`, so it does not run on a Mac either.
 
 Two suspected CUDA bugs, found by reading and not confirmed on a GPU:
 
-- `water/trellis2d.py`: the CPU path of `fused_grouped_dynamic_conv_bf16` uses `F` without importing it. This one did fail on
+- `water/codecs/trellis2d.py`: the CPU path of `fused_grouped_dynamic_conv_bf16` uses `F` without importing it. This one did fail on
   the Mac. The GPU path is not affected.
 - `water/serving/engine.py`: `_embed_fn` seems to give the DFlash-2 drafter normalized embeddings unless `--cpu-embed` is set, while
   the drafter expects raw ones. `_embed_ids` in `water/serving/muse.py` seems to give the model raw ones with a CPU embedding.
 
 ## Side findings
 
-- `rel_mse` in `pack_report.json` is an estimate (`scripts/pack_trellis2d.py:348`), not a measurement.
+- `rel_mse` in `pack_report.json` is an estimate (`scripts/pack/pack_trellis2d.py:348`), not a measurement.
 - `water/targets/cuda_synth.py` is 983 lines, close to the 1000-line guard. Split it before adding to it.

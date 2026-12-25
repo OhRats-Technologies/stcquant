@@ -15,7 +15,7 @@ except ImportError:
     driver = None  # type: ignore[assignment]
     nvrtc = None  # type: ignore[assignment]
 
-from water.codec_emit import CODEC_SPECS
+from water.codecs.emit import CODEC_SPECS
 from water.targets.cuda_synth import synthesize_rate_cuda
 
 _KERNEL_CACHE_DIR = Path(

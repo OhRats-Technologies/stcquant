@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from water.codec_emit import CODEC_SPECS
+from water.codecs.emit import CODEC_SPECS
 from water.targets.base import Buffer, Launch
 from water.targets.metal import MetalBackend
 from water.targets.metal_bench import TUNE_ROUNDS, interleaved_seconds, power_state, tuning_path
@@ -27,7 +27,7 @@ from water.targets.metal_parity import compare_logits
 from water.targets.metal_synth import GemvShape, gemv_name, rope_outputs, synthesize_gemv
 
 if TYPE_CHECKING:
-    from water.metal_decoder import MetalDecoder
+    from water.metal.decoder import MetalDecoder
 
 _u32 = ctypes.c_uint32
 REPLAYS = 2
@@ -117,8 +117,8 @@ def _cache_path(dec: "MetalDecoder", power: dict) -> Path:
     h = hashlib.sha256(json.dumps([dec.pack.manifest, dec.cfg, repr(dec.tuning), power["low_power_mode"]],
                                   sort_keys=True).encode())
     here = Path(__file__).resolve()
-    for source in (here, here.with_name("metal_synth.py"), here.with_name("metal_parity.py"), here.parents[1] / "codec_emit.py",
-                   here.parents[1] / "metal_decoder.py", here.parents[2] / "kernels" / "metal_host.mm"):
+    for source in (here, here.with_name("metal_synth.py"), here.with_name("metal_parity.py"), here.parents[1] / "codecs" / "emit.py",
+                   here.parents[1] / "metal" / "decoder.py", here.parents[2] / "kernels" / "metal_host.mm"):
         h.update(source.read_bytes())
     path = tuning_path(dec.be.arch())
     return path.with_name(f"{path.stem.replace('tuning', 'fusion')}_{h.hexdigest()[:16]}.json")

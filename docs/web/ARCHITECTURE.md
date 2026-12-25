@@ -6,7 +6,7 @@ This document defines the technical architecture, state model, and module bounda
 
 1. **Zero external runtime dependencies in `water_server/`:** Pure Python 3.12+ standard library only (`http.server`, `sqlite3`, `json`, `queue`, `subprocess`, `signal`, `urllib.request`, `dataclasses`, `pathlib`, `os`, `sys`). No FastAPI, Flask, Starlette, Pydantic, or third-party HTTP/ORM packages.
 2. **Zero external runtime frameworks in `web/`:** Vanilla TypeScript (`strict: true`) compiled to static ES modules with `bun build --target=browser`. No React, Vue, Tailwind, D3, or Chart.js.
-3. **Process isolation:** `water_server` never imports PyTorch or allocates CUDA memory directly. Inference (`scripts/serve_water.py`), packing (`scripts/pack_trellis2d.py`), and evaluation (`scripts/eval_water_*.py`) run as managed child processes so a CUDA OOM or kernel fault never takes down the webserver.
+3. **Process isolation:** `water_server` never imports PyTorch or allocates CUDA memory directly. Inference (`scripts/serve_water.py`), packing (`scripts/pack/pack_trellis2d.py`), and evaluation (`scripts/eval_water_*.py`) run as managed child processes so a CUDA OOM or kernel fault never takes down the webserver.
 4. **Water-only execution policy:** The engine serves only native Water / Trellis2D checkpoints (`trellis2d_manifest.json`). Quantization accepts only full-precision `BF16` / `FP16` safetensors base weights. GGUF, AWQ, GPTQ, FP4, and Ollama blobs are excluded by the scanner.
 
 ## 2. Schema-First Zero-Drift Contract
@@ -62,7 +62,7 @@ IDLE <---> EVALUATING(run_id)
 
 ## 6. Checkpointable Quantization Protocol
 
-`scripts/pack_trellis2d.py` writes checkpoints shard by shard (`trellis2d-000.safetensors`, `trellis2d-001.safetensors`, ...). To make Pause/Resume durable across server restarts:
+`scripts/pack/pack_trellis2d.py` writes checkpoints shard by shard (`trellis2d-000.safetensors`, `trellis2d-001.safetensors`, ...). To make Pause/Resume durable across server restarts:
 
 1. After every flushed shard, `pack_trellis2d.py` atomically writes `trellis2d_manifest.partial.json` (write to `.tmp` + `os.replace`) containing all packed keys, shard index, and accumulated per-layer MSE stats.
 2. On `SIGTERM` (sent by `POST /api/v1/jobs/<id>/pause`), the packer flushes the current in-memory shard buffer, writes `trellis2d_manifest.partial.json`, and exits with code `0` (or a dedicated pause exit code) so the GPU lease returns to `IDLE`.

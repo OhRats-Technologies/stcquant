@@ -5,11 +5,11 @@ Every unit (dense tensor, embed, lm_head, each expert's gate_up and down, Engram
 is encoded at slope lam = mu / w_u, where w_u is its measured Fisher sensitivity
 (`benchmarks/qwen4_fisher_probe.py`) and mu is one multiplier per size tier.
 The encoder returns the operating point minimizing squared error + lam * bits among
-zero, lossless, RHT-ECTCQ and KLT-ECTCQ (`Water/Allocation/Lagrangian.lean`). mu is set by
-bisection on the predicted size (`water/plan.py`); reported sizes are
+zero, lossless, RHT-ECTCQ and KLT-ECTCQ (`lean/Water/Allocation/Lagrangian.lean`). mu is set by
+bisection on the predicted size (`water/planning/plan.py`); reported sizes are
 measured code lengths. No rate grid, rounding, rate floor, size threshold or class gap.
 
-Inputs: unit statistics (`scripts/qwen4_unit_stats.py`), sensitivities, measured lossless
+Inputs: unit statistics (`scripts/pack/qwen4_unit_stats.py`), sensitivities, measured lossless
 rates per class (`benchmarks/results/qwen4_lossless_bf16.json`), ECTCQ calibration.
 Evaluation: matched 2,046-token protocol against the stored reference and the in-run BF16 path.
 """
@@ -31,12 +31,12 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from water.qwen4 import (  # noqa: E402
+from water.models.qwen4 import (  # noqa: E402
     ENGRAM_NUMEL,
     NUM_EXPERTS,
     NUM_LAYERS,
 )
-from water.plan import (
+from water.planning.plan import (
     CHOICES, Units, load_probit_flip_model, solve, solve_probit_mm, subtract_frozen_floor,
 )  # noqa: E402
 
@@ -199,11 +199,11 @@ def main():
 
 @torch.no_grad()
 def run(args, units: Units, plans):
-    from water.triton_causal_conv1d import install_triton_causal_conv1d
+    from water.models.triton_causal_conv1d import install_triton_causal_conv1d
     install_triton_causal_conv1d()
-    from water.qwen4 import Qwen4StreamingHarness, eval_metrics_rich
-    from water.qwen4 import eval_matched_2046
-    from water.codec import encode_group_at_slope, encode_at_slope
+    from water.models.qwen4 import Qwen4StreamingHarness, eval_metrics_rich
+    from water.models.qwen4 import eval_matched_2046
+    from water.codecs.ectcq import encode_group_at_slope, encode_at_slope
     slopes = [float(x) for x in args.expert_slopes.split(",")]
 
     idx = {str(n): i for i, n in enumerate(units.names)}

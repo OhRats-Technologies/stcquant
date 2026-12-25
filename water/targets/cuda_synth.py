@@ -1,13 +1,13 @@
 """CUDA C++ kernel synthesizer: hand-tuned Tensor Core loops around the shared codec emission.
 
-Moved verbatim from `water/codegen.py`. `scripts/test_targets.py` pins the SHA-256 of every source.
+Moved verbatim from `water/codecs/codegen.py`. `tests/test_targets.py` pins the SHA-256 of every source.
 """
 
 from __future__ import annotations
 
 from typing import List
 
-from water.codec_emit import (
+from water.codecs.emit import (
     CODEC_SPECS,
     _emit_funnel_expr,
     _emit_scalar_sub_lines,

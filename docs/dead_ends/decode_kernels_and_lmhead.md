@@ -255,7 +255,7 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
 
 **Hypothesis:** Enabling `CandidateSelector` Viterbi reranking over DFlash-2 unary logits and verifying 15-token 1D chains would maximize acceptance length $	au$.
 
-**Result:** On Muse-Glimmer-1.5-30B, `project_logits` softcaps logits to `[-20, 20]` (top-16 spread `1.12`), which is swamped by `CandidateSelector` transition scores (spread `3.62`, std `0.90`), dropping $	au$ from `3.75` (unary argmax) to `2.68` (or `3.49` with raw `lm_head` logits). Separately, per-position survival profiling showed 1D chain slots `10..15` survive less than `5%` of steps (`0.0%` at slot 15). Replacing the dead tail with the `TREE16` topology inside the same `B = 16` verification batch (proved dominant in `Water/Speculative/ThroughputWall.lean`) lifted $	au$ from `3.79` to `4.12` (`4.74` on coding tasks) at identical `ms/step`, and freeing unused `candidate_selector` codebooks saved `207 MB` VRAM.
+**Result:** On Muse-Glimmer-1.5-30B, `project_logits` softcaps logits to `[-20, 20]` (top-16 spread `1.12`), which is swamped by `CandidateSelector` transition scores (spread `3.62`, std `0.90`), dropping $	au$ from `3.75` (unary argmax) to `2.68` (or `3.49` with raw `lm_head` logits). Separately, per-position survival profiling showed 1D chain slots `10..15` survive less than `5%` of steps (`0.0%` at slot 15). Replacing the dead tail with the `TREE16` topology inside the same `B = 16` verification batch (proved dominant in `lean/Water/Speculative/ThroughputWall.lean`) lifted $	au$ from `3.79` to `4.12` (`4.74` on coding tasks) at identical `ms/step`, and freeing unused `candidate_selector` codebooks saved `207 MB` VRAM.
 
 ### 79. Quantizing the DFlash-2 drafter to 2.0 bpw (`0.88 GB`) vs 3.0 bpw (`1.21 GB`)
 
@@ -347,7 +347,7 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
   - fixed `TREE16`: 6.74, 3.11, 7.60, 3.95.
   - the 15 most probable guesses, from the uncapped logits: 8.70, 3.45, 8.77, 4.35.
   - the same with soft-capped logits: 4.76, 2.21, 4.39, 2.54. The cap flattens the scores, so the tree grows wide and short.
-- **What worked instead:** `water/draft_tree.py`. `Water/Speculative/DraftTree.lean` proves that this choice is optimal when the
+- **What worked instead:** `water/runtime/draft_tree.py`. `lean/Water/Speculative/DraftTree.lean` proves that this choice is optimal when the
   drafter's probabilities are right.
 - **Verdict:** shape the tree every round. A 24-token pass keeps 5 to 18% more tokens than 16 and costs about 16% more time
   (interpolated), so it is not clearly worth it.
@@ -377,4 +377,4 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
   - 64 keys per product instead of 128, one query block per group: 7.5 / 30. With 128 keys the same kernel took 24 or 45 ms
     depending on the addresses of its buffers.
 - **Verdict:** decode each row once per pass, in chunks, and attend to the next chunk meanwhile (`packed_attention` in
-  `water/metal_muse.py`).
+  `water/metal/muse.py`).

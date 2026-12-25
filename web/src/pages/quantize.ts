@@ -1,6 +1,6 @@
 import { esc, fmtDuration, info, infoRich } from "../components/ui";
 
-const LEAN_BASE = "https://github.com/OhRats-Technologies/water/blob/main/Water";
+const LEAN_BASE = "https://github.com/OhRats-Technologies/water/blob/main/lean/Water";
 const leanLink = (path: string, label: string) =>
   `<a href="${LEAN_BASE}/${path}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 import type { ModelEntry, QuantPreflight } from "../generated/types";

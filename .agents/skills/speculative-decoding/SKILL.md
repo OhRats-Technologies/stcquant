@@ -25,7 +25,7 @@ Low acceptance (`tau ~ 2.0` when published `tau ~ 4.3-4.7`) is almost always a *
 
 ## 2. Topology and Drafter Compression Rules
 
-- **Replace dead 1D chain tails with `TREE16`:** Profile per-position survival rates first. When chain positions `>= 10` survive `< 5%` of steps, pack a multi-branch tree (`TREE16`, proved dominant in `Water/Speculative/ThroughputWall.lean`) into the same `B = 16` verification batch at identical `ms/step`.
+- **Replace dead 1D chain tails with `TREE16`:** Profile per-position survival rates first. When chain positions `>= 10` survive `< 5%` of steps, pack a multi-branch tree (`TREE16`, proved dominant in `lean/Water/Speculative/ThroughputWall.lean`) into the same `B = 16` verification batch at identical `ms/step`.
 - **Do not over-quantize the drafter (Dead End #79):** `3.0 bpw` Trellis2D (`dflash2-trellis3-m4`, 1.21 GB on Muse, 0.36 GB on Qwen4) matches BF16 acceptance; `2.0 bpw` drops `tau` by ~12% with zero latency win because the 5-layer drafter is bound by shared `lm_head` and attention glue.
 - **Free unused `candidate_selector` codebooks** when selector is disabled (saves ~200+ MB VRAM).
 - **Separate target-drift vs drafter-bug:** To isolate why `tau` is below published numbers, run the exact same BF16 drafter on (a) quantized target vs (b) BF16 target (or check target Top-1 agreement on the same prompt).

@@ -3,7 +3,7 @@
 
 For a unit c with N_c weights, add i.i.d. Gaussian noise of variance p_c to every
 weight of c and nothing else. To second order, E[KL(p || p_noisy)] = (p_c / 2) tr(F_cc)
-(`unit_probe_measures_trace`, `Water/Allocation/Lagrangian.lean`), so
+(`unit_probe_measures_trace`, `lean/Water/Allocation/Lagrangian.lean`), so
 
     w_c = KL_c / (p_c * N_c) = tr(F_cc) / (2 N_c)
 
@@ -37,10 +37,10 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from water.triton_causal_conv1d import install_triton_causal_conv1d  # noqa: E402
+from water.models.triton_causal_conv1d import install_triton_causal_conv1d  # noqa: E402
 install_triton_causal_conv1d()
 
-from water.qwen4 import (  # noqa: E402
+from water.models.qwen4 import (  # noqa: E402
     ENGRAM_NUMEL,
     NUM_EXPERTS,
     NUM_LAYERS,
@@ -115,7 +115,7 @@ def main():
     plan_info = None
     if base_mode:
         from benchmarks.qwen4_wall import load_units
-        from water.plan import solve
+        from water.planning.plan import solve
         pu = load_units(a.stats, a.plan_sensitivity, a.packed_json)
         fixed = float(json.load(open(a.packed_json))["other_unquant_bytes"])
         pl = solve(pu, a.base_plan_gb * 1e9, fixed, a.bisect_iters)

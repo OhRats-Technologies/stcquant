@@ -3,7 +3,7 @@
 
 Entry point for Muse-Glimmer-1.5-30B + DFlash-2 and Qwen4-35B-A3B + DFlash-2 serving.
 Implementation lives in the ``water.serving`` package:
-  - ``water.serving.kv_cache``: StaticKVCache
+  - ``water.kv.kv_cache``: StaticKVCache
   - ``water.serving.muse``: MuseTextCausalLM fast runner and CUDA graphs
   - ``water.serving.engine``: WaterEngine, loading, decoding, context sizing
   - ``water.serving.chat``: OpenAI chat/tool prompt and response parsing

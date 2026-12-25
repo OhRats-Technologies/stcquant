@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from water.codec_emit import CODEC_SPECS, _emit_scalar_sub_lines, _emit_trellis_sub_lines, half_tile_stride, packed_word_offset
+from water.codecs.emit import CODEC_SPECS, _emit_scalar_sub_lines, _emit_trellis_sub_lines, half_tile_stride, packed_word_offset
 from water.targets.metal_synth import PREAMBLE
 
 MATRIX_PREAMBLE = PREAMBLE + """

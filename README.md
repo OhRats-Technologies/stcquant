@@ -50,21 +50,21 @@ By default, the web UI listens on `http://127.0.0.1:8080`.
 
 ## How It Works
 
-- **Everett allocation (`water/size_math.py`, `Water/Allocation/`):** A single Lagrange multiplier `mu` lets every tensor independently minimize `w_u * mse + mu * bytes`. Total size drops monotonically with `mu`, so bisection hits any target VRAM budget exactly.
-- **2D Trellis LUT Tensor Core kernels (`water/trellis2d.py`, `water/codegen.py`, `kernels/`):** Weights are preconditioned with K-FAC scaling and a Randomized Hadamard Transform (RHT), then decoded directly inside warp-parallel NVRTC CUDA kernels (`1.0` to `8.0` bpw dense and 3D MoE, plus lossless `16.0` bpw BF16 passthrough) without materializing FP16 weights.
-- **Bit-plane KV cache (`water/bitplane.py`, `water/kv_math.py`):** Block-mean-subtracted bit-plane KV compression pairs with automatic BF16 vs K4V2 memory planning derived from each model's `config.json`.
+- **Everett allocation (`water/planning/size_math.py`, `lean/Water/Allocation/`):** A single Lagrange multiplier `mu` lets every tensor independently minimize `w_u * mse + mu * bytes`. Total size drops monotonically with `mu`, so bisection hits any target VRAM budget exactly.
+- **2D Trellis LUT Tensor Core kernels (`water/codecs/trellis2d.py`, `water/codecs/codegen.py`, `kernels/`):** Weights are preconditioned with K-FAC scaling and a Randomized Hadamard Transform (RHT), then decoded directly inside warp-parallel NVRTC CUDA kernels (`1.0` to `8.0` bpw dense and 3D MoE, plus lossless `16.0` bpw BF16 passthrough) without materializing FP16 weights.
+- **Bit-plane KV cache (`water/kv/bitplane.py`, `water/planning/kv_math.py`):** Block-mean-subtracted bit-plane KV compression pairs with automatic BF16 vs K4V2 memory planning derived from each model's `config.json`.
 
 ## Verification & Proofs
 
 Run the codec tests, GPU kernel parity check, and Lean 4 axiom audit:
 
 ```bash
-PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py
-PYTHONPATH=. .venv-qwen4/bin/python -m water.hw_bench --check
+PYTHONPATH=. .venv-qwen4/bin/python tests/test_water.py
+PYTHONPATH=. .venv-qwen4/bin/python -m water.planning.hw_bench --check
 ./scripts/verify_lean.sh
 ```
 
-Read the full mathematical formulation in [`paper/main.pdf`](paper/main.pdf), browse all 147 verified theorems in [`Water/`](Water/), or check research notes in [`docs/README.md`](docs/README.md) and [`docs/DEAD_ENDS.md`](docs/DEAD_ENDS.md).
+Read the full mathematical formulation in [`paper/main.pdf`](paper/main.pdf), browse all 147 verified theorems in [`lean/Water/`](lean/Water/), or check research notes in [`docs/README.md`](docs/README.md) and [`docs/DEAD_ENDS.md`](docs/DEAD_ENDS.md).
 
 ## License & Citation
 

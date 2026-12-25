@@ -41,11 +41,11 @@ physical analogies are hypotheses, never premises or evidence.
 ## Required checks and safeguards
 
 - Lean 4.36 + Mathlib: `export PATH="$HOME/.elan/bin:$PATH"`. Run
-  `lake env lean Water/Name.lean` during development; domain modules live in
-  `Water/Allocation/`, `Water/Codec/`, `Water/Routing/`, `Water/KV/` and
-  `Water/Speculative/`. Export new modules from `Water.lean`. Before any Lean or
+  `lake env lean lean/Water/Name.lean` during development; domain modules live in
+  `lean/Water/Allocation/`, `lean/Water/Codec/`, `lean/Water/Routing/`, `lean/Water/KV/` and
+  `lean/Water/Speculative/`. Export new modules from `lean/Water.lean`. Before any Lean or
   paper commit run `lake build Water` and `./scripts/verify_lean.sh` (includes
-  the build, proof-gap scan and recursive axiom audit of `Water/**/*.lean`,
+  the build, proof-gap scan and recursive axiom audit of `lean/Water/**/*.lean`,
   currently 151 theorems). Zero
   proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
@@ -53,7 +53,7 @@ physical analogies are hypotheses, never premises or evidence.
   launch a cold worktree Mathlib rebuild.
 - GPU: one benchmark at a time. Check `nvidia-smi` for active compute jobs.
   Python for Torch/HF and Qwen4: `.venv-qwen4/bin/python`.
-  Use `PYTHONPATH=.`. Run relevant tests, including `scripts/test_water.py` for
+  Use `PYTHONPATH=.`. Run relevant tests, including `tests/test_water.py` for
   codec, planner or packer changes. Verify exact snapshot and parquet paths with `ls -lL` before
   long runs. Never print or commit `.env` or tokens. Keep `.env` mode 600.
 - Account for every byte including scales, alignment, metadata, coefficients
@@ -91,7 +91,7 @@ Distilled from session reviews; these prevent repeated failure modes.
   these at the permission layer.
 - No arbitrary hardcoded limits or fake UI fallbacks: derive model bounds
   (context length, layer types, VRAM budgets) from `config.json` and live
-  host probes through one shared module (`water/kv_math.py`). Never mask
+  host probes through one shared module (`water/planning/kv_math.py`). Never mask
   a failed API call with a fabricated fallback number; surface the error.
 - Keep the web UI a true MPA (real `<a href>` links and per-route entry
   bundles) so browser reloads and server restarts preserve the current page.
@@ -107,10 +107,10 @@ Distilled from session reviews; these prevent repeated failure modes.
   model cards and Pareto charts. Every Hugging Face model card must link back
   to `https://github.com/OhRats-Technologies/water` in `## Download and Run`.
 - Never stage or commit `third_party/` (untracked reference repos only).
-- Reuse shared codegen and roofline math: use `water/codegen.py` (`get_synthesized_fn`,
+- Reuse shared codegen and roofline math: use `water/codecs/codegen.py` (`get_synthesized_fn`,
   `get_moe_grouped_prefill_fn`) instead of hardcoded per-rate kernels, and derive
-  decode/prefill speed estimates from one shared source (`water/hw_bench.py`,
-  re-exported in `water/size_math.py`) with zero formula duplication.
+  decode/prefill speed estimates from one shared source (`water/planning/hw_bench.py`,
+  re-exported in `water/planning/size_math.py`) with zero formula duplication.
 - Dataset-free quantization policy: do not introduce an external calibration corpus
   (for now); keep Water packing dataset-free.
 

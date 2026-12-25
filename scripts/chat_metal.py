@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Chat with a Water pack on an Apple GPU.
 
-  PYTHONCASEOK=1 PYTHONPATH=. python scripts/chat_metal.py --pack-dir P                 interactive
-  PYTHONCASEOK=1 PYTHONPATH=. python scripts/chat_metal.py --pack-dir P --prompt "Hi"   one answer
+  PYTHONPATH=. python scripts/chat_metal.py --pack-dir P                 interactive
+  PYTHONPATH=. python scripts/chat_metal.py --pack-dir P --prompt "Hi"   one answer
 
 Commands while chatting: /reset forgets the conversation, /exit leaves. Ctrl-C stops the current answer.
 Temperature and top-p come from the pack's generation_config.json unless given.
@@ -43,8 +43,8 @@ def main() -> None:
 
     from transformers import AutoTokenizer
 
-    from water.metal_decoder import MetalDecoder
-    from water.metal_session import MetalSession, Sampling, stream_text
+    from water.metal.decoder import MetalDecoder
+    from water.metal.session import MetalSession, Sampling, stream_text
     from water.targets.metal import MetalBackend
     from water.targets.metal_bench import saved_tuning
 

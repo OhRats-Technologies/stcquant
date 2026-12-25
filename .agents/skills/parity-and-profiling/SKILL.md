@@ -33,11 +33,11 @@ Never write 500 lines of a new runner and debug end-to-end logits with ad-hoc sh
 - **Isolate nondeterminism first:** Run the same path twice on identical inputs before hunting for bugs. If two runs of the same path differ, look for uninitialized memory, `atomicAdd` race conditions, or read-after-write hazards in in-place state kernels.
 - **Check in-place kernel hazards explicitly:** In any kernel that reads and writes the same buffer (like `conv_state_restore`), verify whether `state[j]` is overwritten before another iteration `j'` reads it; prefer loading all `S` outputs into registers before writing back.
 
-## 4. Reusable Serving Profiler (`scripts/profile_serving.py`)
+## 4. Reusable Serving Profiler (`scripts/bench/profile_serving.py`)
 
 Before changing any serving kernel, attention path, or prefill chunking, run the repo profiler on an idle GPU:
 ```bash
-PYTHONPATH=. .venv-qwen4/bin/python scripts/profile_serving.py \
+PYTHONPATH=. .venv-qwen4/bin/python scripts/bench/profile_serving.py \
     --model-dir /models/muse-trellis-12g-m4 \
     --draft-dir /models/dflash2-trellis3-m4 \
     --context 32768 --prefill-len 2048 --verify-pos 16384

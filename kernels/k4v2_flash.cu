@@ -1,5 +1,5 @@
 // K4V2 packed-KV FlashDecode (packed full-attention blocks), no-matmul epilogue.
-// Compiled in-memory via NVRTC by water/serving/k4v2_cuda.py.
+// Compiled in-memory via NVRTC by water/kv/k4v2_cuda.py.
 //
 // Each CTA handles one KV head (16 query heads via m16 MMA) and NWARPS query
 // tokens. K is 2 stages x 2 bits, V is 1 stage x 2 bits (Water K4V2).

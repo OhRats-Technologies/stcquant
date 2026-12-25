@@ -1,6 +1,6 @@
 ---
 name: metal-backend
-description: Work on Water's Metal target or its backend interface (water/targets/, kernels/metal_host.mm, water/metal_decoder.py, water/metal_muse*.py). Use for Apple GPU kernels, Metal parity or speed debugging, load-time kernel fusion, adding another target such as ROCm, or running or serving Water models on a Mac, Muse Glimmer included.
+description: Work on Water's Metal target or its backend interface (water/targets/, kernels/metal_host.mm, water/metal/decoder.py, water/metal_muse*.py). Use for Apple GPU kernels, Metal parity or speed debugging, load-time kernel fusion, adding another target such as ROCm, or running or serving Water models on a Mac, Muse Glimmer included.
 ---
 
 # Metal backend and multi-target work
@@ -9,17 +9,17 @@ Read [the Metal handoff](../../../docs/METAL.md) first: it has the current statu
 
 ## Running and committing on a Mac
 
-- `water/` (Python) and `Water/` (Lean) are one folder on a case-insensitive disk. Set `PYTHONCASEOK=1 PYTHONPATH=.`.
+- `water/` (Python) and `lean/Water/` (Lean) are one folder on a case-insensitive disk. Set `PYTHONPATH=.`.
 - `git status` then shows new Python files as `Water/...`. Linux needs `water/...`, so stage a new file with
   `git update-index --add --cacheinfo 100644,$(git hash-object -w water/x.py),water/x.py` and confirm that
   `git diff --cached --name-only | grep '^Water/'` lists only Lean files.
-- `water/trellis2d.py` imports `cuda.bindings` at the top and does not load on a Mac. Use `water/cpu_reference.py`.
+- `water/codecs/trellis2d.py` imports `cuda.bindings` at the top and does not load on a Mac. Use `water/codecs/cpu_reference.py`.
 
 ## Rules
 
-1. Share only what is true of the packed bytes (`water/codec_emit.py`). Loops, tile shapes, matrix instructions and
+1. Share only what is true of the packed bytes (`water/codecs/emit.py`). Loops, tile shapes, matrix instructions and
    launch shapes belong to a target. Do not hide them behind a common primitive.
-2. After any codegen change run `scripts/test_targets.py`. A changed hash means the CUDA kernels changed.
+2. After any codegen change run `tests/test_targets.py`. A changed hash means the CUDA kernels changed.
 3. Packs are never re-encoded for a target. The trellis chain runs in `LANE_LAYOUT` order; Apple's 32-wide SIMD
    groups read it as is, and `quad_sum` joins the four lanes that share a row.
 4. Set a tolerance before the first run. If a check fails, find the cause; do not move the tolerance.
@@ -81,11 +81,11 @@ mismatch is not proof of a tie: compare the gap between the two best logits with
 
 - Compare variants with `interleaved_seconds`. Sequential runs drift, and downloads or other sessions share the memory
   bus. Report medians with their spread, on an idle machine.
-- Compare with MLX through `scripts/compare_metal_mlx.py`, which alternates the two. At night macOS runs photo analysis and
+- Compare with MLX through `scripts/bench/compare_metal_mlx.py`, which alternates the two. At night macOS runs photo analysis and
   indexing on an idle, charging Mac: check `ps -Ao pcpu,comm -r` for `mediaanalysisd` and `mds` first.
 - Decode is bandwidth-bound: compare against measured copy bandwidth, not the data sheet.
 
 ## Adding a target
 
 Implement `Backend` in `water/targets/<name>.py`, write its kernels around the shared emitters, and test each against
-`water/cpu_reference.py`. ROCm can start from the CUDA sources; its `mma.sync` and `cp.async` assembly needs rewriting.
+`water/codecs/cpu_reference.py`. ROCm can start from the CUDA sources; its `mma.sync` and `cp.async` assembly needs rewriting.

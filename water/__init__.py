@@ -1,6 +1,6 @@
 """Water: Fisher-weighted reverse water-filling allocation with ECTCQ-rANS coding."""
 
-from water.rd_math import (
+from water.planning.rd_math import (
     RATE_MSE,
     codec_mse_for_rate,
     everett_uniform_gain_pct,

@@ -15,7 +15,7 @@ from typing import Any, Callable, List
 
 import numpy as np
 
-from water.codec_emit import CODEC_SPECS, _emit_scalar_sub_lines, _emit_trellis_sub_lines, half_tile_stride, packed_word_offset
+from water.codecs.emit import CODEC_SPECS, _emit_scalar_sub_lines, _emit_trellis_sub_lines, half_tile_stride, packed_word_offset
 from water.targets.metal_prefill_synth import MATRIX_PREAMBLE, TILE_COLS
 
 

@@ -1,5 +1,5 @@
-// Water: kernels of the shared decoder (water/decoder.py): attention inputs and gates, gated delta
-// recurrence, short convolution, norms around residuals. Compiled with NVRTC by water/decoder_kernels.py,
+// Water: kernels of the shared decoder (water/runtime/decoder.py): attention inputs and gates, gated delta
+// recurrence, short convolution, norms around residuals. Compiled with NVRTC by water/runtime/decoder_kernels.py,
 // which defines the sizes HEAD_DIM, ROPE_DIM and SHORT_CONV_W and the activation ACT(x).
 // Every kernel takes T consecutive tokens: 1 to decode, a chunk of the prompt to prefill.
 #include <cuda_bf16.h>
@@ -9,6 +9,7 @@ typedef __nv_bfloat162 B2;
 
 #define GDN_DIM 128
 #define GDN_CONV_W 4
+#define CONV_SEGMENT 16  // tokens one block convolves; a chunk is split over blocks
 
 static __device__ __forceinline__ float bf16_f(B x) { return __bfloat162float(x); }
 static __device__ __forceinline__ float bf16_r(float x) { return __bfloat162float(__float2bfloat16(x)); }
@@ -54,7 +55,8 @@ extern "C" __global__ void gdn_ab_proj_kernel(
 
 // ----------------------------------------------------------------------------
 // 2. Fused GDN causal conv1d (W=4) + SiLU + beta/g gate computation, window held in registers
-//    Grid: (ceil(gdn_c / 256) + 1) blocks, 256 threads.
+//    Grid: (ceil(gdn_c / 256) + 1) x ceil(T / CONV_SEGMENT) blocks, 256 threads. With more than one segment
+//    another block still reads the state, so gdn_conv_state_kernel updates it afterwards.
 // ----------------------------------------------------------------------------
 extern "C" __global__ void gdn_conv_gate_kernel(
     const B* __restrict__ QKV,
@@ -77,12 +79,15 @@ extern "C" __global__ void gdn_conv_gate_kernel(
     const int gdn_vd = gdn_hv * GDN_DIM;
     const int gdn_c = 2 * gdn_kd + gdn_vd;
     const int cblocks = (gdn_c + 255) >> 8;
-    if (blockIdx.x == cblocks) {
+    const int column = blockIdx.x % (cblocks + 1);
+    const int t0 = (blockIdx.x / (cblocks + 1)) * CONV_SEGMENT;
+    const int t1 = min(T, t0 + CONV_SEGMENT);
+    if (column == cblocks) {
         const int h = threadIdx.x;
         if (h >= gdn_hv) return;
         const float bias = dt_bias[h];
         const float neg_a = -expf(A_log[h]);
-        for (int t = 0; t < T; ++t) {
+        for (int t = t0; t < t1; ++t) {
             const B* ab = AB + (size_t)t * (2 * gdn_hv);
             const float av = __bfloat162float(ab[h]);
             const float bv = __bfloat162float(ab[gdn_hv + h]);
@@ -94,14 +99,19 @@ extern "C" __global__ void gdn_conv_gate_kernel(
         return;
     }
 
-    const int c = blockIdx.x * 256 + threadIdx.x;
+    const int c = column * 256 + threadIdx.x;
     if (c >= gdn_c) return;
 
     B* cs = conv_state + (size_t)c * GDN_CONV_W;
     const B* cw = weight + (size_t)c * GDN_CONV_W;
     const float cw0 = __bfloat162float(cw[0]), cw1 = __bfloat162float(cw[1]);
     const float cw2 = __bfloat162float(cw[2]), cw3 = __bfloat162float(cw[3]);
-    B w0 = cs[0], w1 = cs[1], w2 = cs[2], xn = cs[3];
+    // The last inputs before t0: the state holds those before the chunk, and a segment is longer than the filter.
+    const B* before = QKV + (size_t)t0 * qkv_stride + c;
+    B w0 = cs[0];
+    B w1 = t0 ? before[-3 * (ptrdiff_t)qkv_stride] : cs[1];
+    B w2 = t0 ? before[-2 * (ptrdiff_t)qkv_stride] : cs[2];
+    B xn = t0 ? before[-(ptrdiff_t)qkv_stride] : cs[3];
 
     B* out;
     int out_stride;
@@ -115,7 +125,7 @@ extern "C" __global__ void gdn_conv_gate_kernel(
         out = V_out + (c - 2 * gdn_kd);
         out_stride = gdn_vd;
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = t0; t < t1; ++t) {
         w0 = w1;
         w1 = w2;
         w2 = xn;
@@ -127,15 +137,32 @@ extern "C" __global__ void gdn_conv_gate_kernel(
         acc = acc / (1.0f + expf(-acc));
         out[(size_t)t * out_stride] = __float2bfloat16(acc);
     }
+    if (T > CONV_SEGMENT) return;
     cs[0] = w0;
     cs[1] = w1;
     cs[2] = w2;
     cs[3] = xn;
 }
 
+// The last GDN_CONV_W inputs of a chunk longer than one segment. Grid: ceil(gdn_c / 256) blocks, 256 threads.
+extern "C" __global__ void gdn_conv_state_kernel(
+    const B* __restrict__ QKV,
+    B* __restrict__ conv_state,
+    int gdn_c,
+    int T,
+    int qkv_stride)
+{
+    const int c = blockIdx.x * 256 + threadIdx.x;
+    if (c >= gdn_c) return;
+    #pragma unroll
+    for (int i = 0; i < GDN_CONV_W; ++i) {
+        conv_state[(size_t)c * GDN_CONV_W + i] = QKV[(size_t)(T - GDN_CONV_W + i) * qkv_stride + c];
+    }
+}
+
 // ----------------------------------------------------------------------------
-// 3. Register-resident T-step GDN recurrence + fused SiLU-gated RMSNorm
-//    Matches GatedDeltaNet of Qwen3.5 (activation="silu").
+// 3. One token of the GDN recurrence + fused SiLU-gated RMSNorm, state held in registers
+//    Matches GatedDeltaNet of Qwen3.5 (activation="silu"). Section 4 computes a chunk.
 //    Grid: gdn_hv blocks (1 per HV head), 256 threads (2 halves of 64 K-rows).
 // ----------------------------------------------------------------------------
 extern "C" __global__ void gdn_recurrent_silu_norm_kernel(
@@ -266,7 +293,137 @@ extern "C" __global__ void gdn_recurrent_silu_norm_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 4. Attention inputs: optional QK RMSNorm + RoPE of the first ROPE_DIM dimensions + new cache rows.
+// 4. A chunk of the GDN recurrence. The state columns are independent, so each gets a warp for the whole
+//    chunk and the GPU is full; everything that does not depend on the state is computed before and after.
+//      gdn_prep: per token and key head [1/|k|, scale/|q|, k.q of the unit vectors * scale, 0]
+//      gdn_scan: one warp per state column: S = decay * S + delta * k,  delta = beta * (v - decay * S.k)
+//      gdn_norm: SiLU-gated RMSNorm of the results, in place
+// ----------------------------------------------------------------------------
+extern "C" __global__ void gdn_prep_kernel(  // grid: ceil(T * gdn_hk / 4), 128 threads
+    const B* __restrict__ Q,
+    const B* __restrict__ K,
+    float4* __restrict__ prep,
+    float q_scale,
+    int gdn_hk,
+    int T)
+{
+    const int lane = threadIdx.x & 31;
+    const int row = blockIdx.x * 4 + (threadIdx.x >> 5);
+    if (row >= T * gdn_hk) return;
+    const uint2 qp = reinterpret_cast<const uint2*>(Q + (size_t)row * GDN_DIM)[lane];
+    const uint2 kp = reinterpret_cast<const uint2*>(K + (size_t)row * GDN_DIM)[lane];
+    float qq = 0.0f, kk = 0.0f, qk = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const float q = bf16_f(reinterpret_cast<const B*>(&qp)[i]);
+        const float k = bf16_f(reinterpret_cast<const B*>(&kp)[i]);
+        qq = fmaf(q, q, qq);
+        kk = fmaf(k, k, kk);
+        qk = fmaf(q, k, qk);
+    }
+    qq = warp_sum(qq);
+    kk = warp_sum(kk);
+    qk = warp_sum(qk);
+    if (lane) return;
+    const float k_inv = rsqrtf(kk + 1e-6f), q_inv = rsqrtf(qq + 1e-6f) * q_scale;
+    prep[row] = make_float4(k_inv, q_inv, qk * k_inv * q_inv, 0.0f);
+}
+
+struct GdnToken { uint2 q, k; float4 prep; float g; B beta, v; };
+
+extern "C" __global__ void gdn_scan_kernel(  // grid: gdn_hv * GDN_DIM / 8, 256 threads
+    const B* __restrict__ Q,
+    const B* __restrict__ K,
+    const B* __restrict__ V,
+    const float4* __restrict__ prep,
+    const float* __restrict__ G,
+    const B* __restrict__ BETA,
+    float* __restrict__ S,
+    B* __restrict__ out,
+    int gdn_hk,
+    int gdn_hv,
+    int T)
+{
+    const int lane = threadIdx.x & 31;
+    const int column = blockIdx.x * 8 + (threadIdx.x >> 5);
+    const int hv = column / GDN_DIM, j = column % GDN_DIM;
+    const int hk = hv / (gdn_hv / gdn_hk);
+    float* state = S + ((size_t)hv * GDN_DIM + lane * 4) * GDN_DIM + j;
+    float s[4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) s[i] = state[i * GDN_DIM];
+
+    #define GDN_LOAD(d, t) { \
+        const size_t rk_ = (size_t)(t) * gdn_hk + hk, rv_ = (size_t)(t) * gdn_hv + hv; \
+        d.q = reinterpret_cast<const uint2*>(Q + rk_ * GDN_DIM)[lane]; \
+        d.k = reinterpret_cast<const uint2*>(K + rk_ * GDN_DIM)[lane]; \
+        d.prep = prep[rk_]; d.g = G[rv_]; d.beta = BETA[rv_]; d.v = V[rv_ * GDN_DIM + j]; }
+    GdnToken next;
+    GDN_LOAD(next, 0)
+    for (int t = 0; t < T; ++t) {
+        const GdnToken now = next;
+        if (t + 1 < T) GDN_LOAD(next, t + 1)  // in flight while this token is computed
+        float k[4], sk = 0.0f, sq = 0.0f;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            k[i] = bf16_f(reinterpret_cast<const B*>(&now.k)[i]);
+            sk = fmaf(s[i], k[i], sk);
+            sq = fmaf(s[i], bf16_f(reinterpret_cast<const B*>(&now.q)[i]), sq);
+        }
+        // Two sums at once: after the first exchange even lanes add up sk and odd lanes sq.
+        const bool odd = lane & 1;
+        float y = (odd ? sq : sk) + __shfl_xor_sync(0xffffffffu, odd ? sk : sq, 1);
+        #pragma unroll
+        for (int o = 16; o > 1; o >>= 1) y += __shfl_xor_sync(0xffffffffu, y, o);
+        const float other = __shfl_xor_sync(0xffffffffu, y, 1);
+        sk = odd ? other : y;
+        sq = odd ? y : other;
+
+        const float decay = expf(now.g);
+        const float delta = bf16_f(now.beta) * (bf16_f(now.v) - decay * sk * now.prep.x);
+        const float dk = delta * now.prep.x;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) s[i] = fmaf(dk, k[i], decay * s[i]);
+        if (lane == 0) {
+            out[((size_t)t * gdn_hv + hv) * GDN_DIM + j] = __float2bfloat16(fmaf(delta, now.prep.z, decay * sq * now.prep.y));
+        }
+    }
+    #undef GDN_LOAD
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) state[i * GDN_DIM] = s[i];
+}
+
+extern "C" __global__ void gdn_norm_kernel(  // grid: ceil(T * gdn_hv / 4), 128 threads
+    B* __restrict__ out,
+    const B* __restrict__ Z,
+    const float* __restrict__ NW,
+    float norm_eps,
+    int gdn_hv,
+    int T,
+    int z_stride)
+{
+    const int lane = threadIdx.x & 31;
+    const int row = blockIdx.x * 4 + (threadIdx.x >> 5);
+    if (row >= T * gdn_hv) return;
+    const int t = row / gdn_hv, hv = row % gdn_hv;
+    B* o = out + (size_t)row * GDN_DIM + lane * 4;
+    const B* z = Z + (size_t)t * z_stride + hv * GDN_DIM + lane * 4;
+    float v[4], ss = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        v[i] = bf16_f(o[i]);
+        ss = fmaf(v[i], v[i], ss);
+    }
+    const float rs = rsqrtf(warp_sum(ss) / (float)GDN_DIM + norm_eps);
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const float g = bf16_f(z[i]);
+        o[i] = __float2bfloat16(NW[lane * 4 + i] * bf16_r(v[i] * rs) * (g / (1.0f + expf(-g))));
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 5. Attention inputs: optional QK RMSNorm + RoPE of the first ROPE_DIM dimensions + new cache rows.
 //    With gate_out, each query head is followed by its elementwise output gate.
 //    Grid: T * (H_q + 2 * H_kv) blocks, HEAD_DIM threads. Tokens take consecutive positions from *pos_ptr.
 //    round_norm rounds the normalized value to BF16 before the weight, as models with plain RMSNorm do.
@@ -334,7 +491,7 @@ extern "C" __global__ void attn_qkv_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 5. One sigmoid gate per head, computed from the layer input, times the attention output.
+// 6. One sigmoid gate per head, computed from the layer input, times the attention output.
 //    Grid: T * H_q blocks, 128 threads.
 // ----------------------------------------------------------------------------
 extern "C" __global__ void attn_head_gate_kernel(
@@ -363,7 +520,7 @@ extern "C" __global__ void attn_head_gate_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 6. Gated short convolution: y = C * conv(B * x), window held in registers.
+// 7. Gated short convolution: y = C * conv(B * x), window held in registers.
 //    Grid: ceil(D / 256) blocks, 256 threads.
 // ----------------------------------------------------------------------------
 extern "C" __global__ void short_conv_kernel(
@@ -398,7 +555,7 @@ extern "C" __global__ void short_conv_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 7. Residual between two norms: h += rmsnorm(x) * post_w, then next = rmsnorm(h) * next_w.
+// 8. Residual between two norms: h += rmsnorm(x) * post_w, then next = rmsnorm(h) * next_w.
 //    Grid: T blocks, 256 threads.
 // ----------------------------------------------------------------------------
 static __device__ __forceinline__ float inv_rms_256(float ss, float* s_sum, int H, float eps) {
@@ -439,7 +596,7 @@ extern "C" __global__ void residual_norms_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 8. ACT(gate) * up. Grid: ceil(T * H / 256) blocks, 256 threads.
+// 9. ACT(gate) * up. Grid: ceil(T * H / 256) blocks, 256 threads.
 // ----------------------------------------------------------------------------
 extern "C" __global__ void gated_act_kernel(const B* __restrict__ GU, B* __restrict__ out, int H, int T)
 {

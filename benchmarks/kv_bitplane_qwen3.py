@@ -24,7 +24,7 @@ from transformers.models.qwen3.modeling_qwen3 import Qwen3Attention, apply_rotar
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from water.bitplane import (
+from water.kv.bitplane import (
     allocate_lagrangian,
     encode_reconstruct_bitplane,
     rht_fwd,

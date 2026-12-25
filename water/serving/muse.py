@@ -8,10 +8,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from water.dflash2 import TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
-from water.serving.flash_decode import flash_decode_bf16, flash_decode_k4v2
-from water.serving.kv_cache import SlotKVCache, StaticKVCache
-from water.trellis2d import (
+from water.runtime.dflash2 import TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
+from water.kv.flash_decode import flash_decode_bf16, flash_decode_k4v2
+from water.kv.kv_cache import SlotKVCache, StaticKVCache
+from water.codecs.trellis2d import (
     Trellis2DLinear,
     fused_qkv_norm_rope_kv_bf16,
     fused_rmsnorm_bf16,
@@ -557,7 +557,7 @@ class MuseTextCausalLM(nn.Module):
         q_cta_k4v2 = 8 if L >= 8 else 1
         if L == 16 and kv.has_quantized_full:
             try:
-                from water.serving.k4v2_cuda import supports_w16
+                from water.kv.k4v2_cuda import supports_w16
                 if supports_w16():
                     q_cta_k4v2 = 16
             except Exception:

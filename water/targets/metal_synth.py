@@ -1,6 +1,6 @@
 """Metal Shading Language kernels for Water packs, tuned for 32-wide Apple GPUs.
 
-The codec statements come from `water/codec_emit.py`; every loop around them is written for Metal.
+The codec statements come from `water/codecs/emit.py`; every loop around them is written for Metal.
 One SIMD group decodes one 16-row half tile strip. A lane multiplies the pairs it decodes at once, so
 decode needs no weight store and no matrix unit, and `quad_sum` joins the four lanes that share a row.
 The GEMV and RHT sources are joined from three stages: an input stage that loads and prepares values, a
@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
-from water.codec_emit import (
+from water.codecs.emit import (
     CODEC_SPECS,
     _emit_scalar_sub_lines,
     _emit_trellis_sub_lines,

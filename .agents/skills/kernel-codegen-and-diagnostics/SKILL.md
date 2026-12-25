@@ -5,9 +5,9 @@ description: Synthesize, optimize, and regression-test parametric Water CUDA ker
 
 # Kernel Codegen and Auto-Diagnostics
 
-Use this workflow whenever modifying `water/codegen.py`, `water/hw_bench.py`, `water/trellis2d.py`, or adding new bit-rate codecs.
-`water/codegen.py` only re-exports: the CUDA synthesizer is `water/targets/cuda_synth.py`, compile and load are in
-`water/targets/cuda_load.py`, and the codec ladder is `water/codec_emit.py`. `scripts/test_targets.py` pins the
+Use this workflow whenever modifying `water/codecs/codegen.py`, `water/planning/hw_bench.py`, `water/codecs/trellis2d.py`, or adding new bit-rate codecs.
+`water/codecs/codegen.py` only re-exports: the CUDA synthesizer is `water/targets/cuda_synth.py`, compile and load are in
+`water/targets/cuda_load.py`, and the codec ladder is `water/codecs/emit.py`. `tests/test_targets.py` pins the
 generated source; update its hashes only for an intended CUDA change.
 
 ## 1. Non-Negotiable Invariants
@@ -24,15 +24,15 @@ generated source; update its hashes only for an intended CUDA change.
 Run the automated parity + bandwidth diagnostic after every codegen or kernel change:
 
 ```bash
-PYTHONPATH=. .venv-qwen4/bin/python -m water.hw_bench --check
+PYTHONPATH=. .venv-qwen4/bin/python -m water.planning.hw_bench --check
 ```
 
 Pass criteria:
 - **Exact parity**: Every synthesized dense and MoE kernel (`2.0, 2.5, 3.0, 3.5, 4.0` bpw) matches the FP32 trellis reconstruction within BF16 rounding (`max_abs_err < 0.25` on `K = 256` unit-variance dot products).
-- **Warm P0/P2 boost clocks**: `water.hw_bench` runs a 400 ms compute warmup before timing; verify `hbm_bw_gbs` is within 80-92% of the GPU's theoretical HBM ceiling (e.g. `~800-850 GB/s` on RTX 3090). If `hbm_bw_gbs < 200 GB/s`, the GPU stayed in idle P8 clocks; do not trust the run.
+- **Warm P0/P2 boost clocks**: `water.planning.hw_bench` runs a 400 ms compute warmup before timing; verify `hbm_bw_gbs` is within 80-92% of the GPU's theoretical HBM ceiling (e.g. `~800-850 GB/s` on RTX 3090). If `hbm_bw_gbs < 200 GB/s`, the GPU stayed in idle P8 clocks; do not trust the run.
 - **No bandwidth regression**: Compare `dense_bw_gbs` and `moe_bw_gbs` against the previous baseline (RTX 3090 reference: `dense_4.0 >= 700 GB/s`, `dense_3.0 >= 600 GB/s`, `dense_2.0 >= 450 GB/s`, `moe_4.0 >= 600 GB/s`). Revert any kernel edit that regresses bandwidth.
 
 ## 3. Joint MoE + Dense Allocation Contract
 
-- `solve_water_allocation` optimizes dense fusion groups (`2.0..4.0, 16.0` bpw) and 3D MoE tensors (`2.0..4.0` bpw) jointly under one shared Lagrange multiplier `mu` (`Water/Allocation/Lagrangian.lean` + `Water/Allocation/EnergyDensity.lean`).
+- `solve_water_allocation` optimizes dense fusion groups (`2.0..4.0, 16.0` bpw) and 3D MoE tensors (`2.0..4.0` bpw) jointly under one shared Lagrange multiplier `mu` (`lean/Water/Allocation/Lagrangian.lean` + `lean/Water/Allocation/EnergyDensity.lean`).
 - Never lock MoE to a single rate in continuous `target_gib` mode; `pack_moe_trellis2d` and `Trellis2DMoEExperts` read the per-tensor rate from `meta[4] / 10.0` and dispatch to the matching synthesized `water_moe_{tag}_bf16` kernel.

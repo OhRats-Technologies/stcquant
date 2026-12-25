@@ -27,7 +27,7 @@ the difference, and a result that would stop the line of work.
 
 - Parallel agents: give each a file tag, one shared GPU lock
   (`flock /tmp/water_gpu.lock`) and an explicit list of files it may edit.
-  Agents tend to export their Lean modules to `Water.lean`; after they
+  Agents tend to export their Lean modules to `lean/Water.lean`; after they
   finish, import every new module and run `lake build Water` plus
   `./scripts/verify_lean.sh` once. The audit fails on unimported modules.
 

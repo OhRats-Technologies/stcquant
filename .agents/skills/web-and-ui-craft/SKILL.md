@@ -25,10 +25,10 @@ description: Build and maintain the OhRats Water MPA web UI and zero-dependency 
 
 ## 2. Zero Hardcoded Caps and Zero Fake Fallbacks
 
-- Never invent arbitrary caps (such as `262144` or `131072`) on model context length, slider bounds, or auto-sizing when the model config supports more. Read `max_position_embeddings`, `layer_types`, `num_key_value_heads`, and `head_dim` directly from `config.json` via `water/kv_math.py`.
+- Never invent arbitrary caps (such as `262144` or `131072`) on model context length, slider bounds, or auto-sizing when the model config supports more. Read `max_position_embeddings`, `layer_types`, `num_key_value_heads`, and `head_dim` directly from `config.json` via `water/planning/kv_math.py`.
 - Never duplicate magic numbers (such as `32768`) across store, modal, and page files. Initialize controls from the live API estimate (`chosen_context`, `max_fittable_context`, `native_max_context`).
 - Never mask a failed or pending API call (for example a `404` on `/api/v1/serve/estimate`) with a plausible-looking fallback number. Every picker and estimator must render three explicit states: loading, populated, and named error.
-- Keep one single source of truth for shared calculations (`water/kv_math.py` for KV/VRAM planning; `schemas/water.schema.json` -> `scripts/gen_types.py` for API types). Never hand-edit `water_server/types.py` or `web/src/generated/types.ts`.
+- Keep one single source of truth for shared calculations (`water/planning/kv_math.py` for KV/VRAM planning; `schemas/water.schema.json` -> `scripts/gen_types.py` for API types). Never hand-edit `water_server/types.py` or `web/src/generated/types.ts`.
 
 ## 3. Minimal Optimal Controls (No Config Bloat)
 

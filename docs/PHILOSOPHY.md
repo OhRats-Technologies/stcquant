@@ -2,7 +2,7 @@
 
 Sections 1 to 4 and the codec notes below describe the earlier project. Paths of the
 form `STCQuant/...`, `stcquant/...` and the STC2 and F2BP formats are at git tag
-`stcquant-archive`. The current Water theorems are listed in `Water/README.md`.
+`stcquant-archive`. The current Water theorems are listed in `lean/Water/README.md`.
 
 > **Choose the distortion metric and resource budget. Optimize within a stated feasible set. Then change coordinates to make the same code cheaper to execute.**
 
@@ -91,7 +91,7 @@ This single equation unifies:
 - **Routing and KV:** Two interior components have rate gap $\tfrac12\log_2(\gamma_i/\gamma_j)$. The routing-only gap $\tfrac12\log_2(E/k)$ assumes uniform routing and equal conditional sensitivities. At zero rate a component may still have nonzero energy.
 - **Self-calibration:** Sampling from the model removes the need for an external calibration corpus. Transfer to another distribution remains an empirical question.
 
-Water's allocation, codec, routing and KV theorems are in `Water/Allocation/`, `Water/Codec/`, `Water/Routing/` and `Water/KV/` (120 verified theorems). The archived library at tag `stcquant-archive` holds the F2BP stage, startup and projection results. For F2BP, fresh per-stage rotations, balanced starts and joint Gram projection replace the superseded same-RHT, `s_init = 0` stage baseline; treat older `F2BP-S1..S4` notes as historical.
+Water's allocation, codec, routing and KV theorems are in `lean/Water/Allocation/`, `lean/Water/Codec/`, `lean/Water/Routing/` and `lean/Water/KV/` (120 verified theorems). The archived library at tag `stcquant-archive` holds the F2BP stage, startup and projection results. For F2BP, fresh per-stage rotations, balanced starts and joint Gram projection replace the superseded same-RHT, `s_init = 0` stage baseline; treat older `F2BP-S1..S4` notes as historical.
 
 ### Trellis shape and scale
 The spherical code uses a triangular-energy constraint. Fixed-width Turbo STC2 instead selects four nonuniform magnitudes per coordinate with trellis-constrained signs. The spherical shell certificate does not transfer to this code. A pinned Viterbi pass minimizes additive error for a fixed scale and boundary state. Warmup, boundary selection and alternating scale refinement are not a global nearest-codeword certificate.

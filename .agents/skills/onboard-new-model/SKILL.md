@@ -10,25 +10,25 @@ Use this procedure whenever adding a new model family (including unseen architec
 ## Architecture & Code Quality Principles
 
 Keep the codebase decoupled, composable, and fast:
-- **Pure functional math core:** All rate-distortion, SNR, Shannon gap, Everett gain, KKT gap, Pinsker bound, decode roofline, and KV sizing formulas live as stateless, side-effect-free functions in `water/rd_math.py`, `water/kv_math.py`, and `water/size_math.py` (re-exported cleanly from `water/__init__.py`). Never duplicate or inline formulas in runners, servers, or scripts.
-- **Composition over copy-paste runners:** Compose new model runtimes from shared CUDA-Graph-safe primitives in `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`, `precompute_rope_tables`, `allocate_kv_caches`, `verify_decode_parity`), `water/model_loader.py`, and `Trellis2DLinear` (`forward_from_rmsnorm`, `residual=`, `forward_silu_mul_fused`).
+- **Pure functional math core:** All rate-distortion, SNR, Shannon gap, Everett gain, KKT gap, Pinsker bound, decode roofline, and KV sizing formulas live as stateless, side-effect-free functions in `water/planning/rd_math.py`, `water/planning/kv_math.py`, and `water/planning/size_math.py` (re-exported cleanly from `water/__init__.py`). Never duplicate or inline formulas in runners, servers, or scripts.
+- **Composition over copy-paste runners:** Compose new model runtimes from shared CUDA-Graph-safe primitives in `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`, `precompute_rope_tables`, `allocate_kv_caches`, `verify_decode_parity`), `water/runtime/model_loader.py`, and `Trellis2DLinear` (`forward_from_rmsnorm`, `residual=`, `forward_silu_mul_fused`).
 - **Thin, modular files:** Keep each model adapter and kernel module focused and under ~500 lines; isolate architecture-specific kernels (e.g., GDN, GDP, short-conv) from generic graph capture, loading, and HTTP serving.
 
 ## Stage 1: Structural Scout & Preflight Audit (Zero GPU)
 
 1. **Inspect config and headers:**
-   - Check `config.json` (or native `params.json`) and run `water/size_math.py::scan_model_tensor_specs(model_dir)` and `water/kv_math.py::read_model_kv_spec(model_dir)`.
+   - Check `config.json` (or native `params.json`) and run `water/planning/size_math.py::scan_model_tensor_specs(model_dir)` and `water/planning/kv_math.py::read_model_kv_spec(model_dir)`.
    - Record architecture traits: dense vs MoE (`num_experts`, `num_experts_per_tok`), attention mix (full, sliding, GDN/GDP/short-conv), tied vs untied `lm_head`, and CPU-offloadable towers (vision, audio, MTP, PLE/ngram).
 2. **Verify preflight math:**
-   - If the model uses a non-HF config (like Mistral `params.json`), add support in `water/kv_math.py::read_model_kv_spec` and `compute_gpu_weight_bytes` so GPU-resident VRAM excludes CPU-offloaded towers.
+   - If the model uses a non-HF config (like Mistral `params.json`), add support in `water/planning/kv_math.py::read_model_kv_spec` and `compute_gpu_weight_bytes` so GPU-resident VRAM excludes CPU-offloaded towers.
    - Verify `solve_water_allocation(model_dir, target_gib=...)` classifies every linear projection cleanly and determines the exact `--exclude` regex (e.g. `lm_head`, `vision|audio|mtp`).
    - Check `df -h / /home` before downloading or packing.
 
 ## Stage 2: Unbiased True Fisher Calibration
 
-1. Run `scripts/calibrate_fisher.py` on the **first half** of WikiText-2 (strictly disjoint from the held-out evaluation split):
+1. Run `scripts/pack/calibrate_fisher.py` on the **first half** of WikiText-2 (strictly disjoint from the held-out evaluation split):
    ```bash
-   PYTHONPATH=. .venv-qwen4/bin/python scripts/calibrate_fisher.py \
+   PYTHONPATH=. .venv-qwen4/bin/python scripts/pack/calibrate_fisher.py \
      --model-dir /path/to/model \
      --out-json ~/water_cal_out/<family>/<family>_fisher.json \
      --n-seqs 16 --seq-len 256 --mc-draws 2
@@ -43,16 +43,16 @@ Keep the codebase decoupled, composable, and fast:
    - Dense models: `<Model>-Water/<bpw>b` (standard Pareto frontier: `4.0b`, `5.0b`, `6.0b`, `8.0b`; include `3.0b` if Top-1 >= 80%).
    - MoE models: `<Model>-Water/m<moe>d<dense>` (e.g. `m1.5d4.0`, `m2.0d4.0`, `m3.0d4.0`, `m4.0d4.0`).
    - Never use `everett-low`, `everett-mid`, `everett-high`, `u3.0`, or GiB suffixes in published names.
-2. Pack with `scripts/pack_trellis2d.py --mode 4 --sensitivities <fisher_json>` (or a dedicated streaming packer for non-HF formats like MXFP4).
+2. Pack with `scripts/pack/pack_trellis2d.py --mode 4 --sensitivities <fisher_json>` (or a dedicated streaming packer for non-HF formats like MXFP4).
 3. Verify:
    - Exact packed size matches `solve_water_allocation` within `< 0.01 GiB`.
    - Any Everett-protected `16.0b` tensors are preserved verbatim in `manifest["passthrough"]`.
 
 ## Stage 4: Loader Parity & First-Party Fused Runtime
 
-1. **Bit-exact loader check:** Load a restored-BF16 / `16.0b` checkpoint through `water/model_loader.py::load_water_model` and confirm `max_abs_diff == 0.0` and `100.0%` Top-1 against native HF BF16. Fix any uninitialized `meta` buffers (such as prefixed RoPE `inv_freq`) via `_reinit_module_meta_buffers`.
+1. **Bit-exact loader check:** Load a restored-BF16 / `16.0b` checkpoint through `water/runtime/model_loader.py::load_water_model` and confirm `max_abs_diff == 0.0` and `100.0%` Top-1 against native HF BF16. Fix any uninitialized `meta` buffers (such as prefixed RoPE `inv_freq`) via `_reinit_module_meta_buffers`.
 2. **Fused CUDA-graphed decode path:**
-   - Standard RoPE + RMSNorm + SwiGLU models automatically use `water/generic_runner.py`'s `flat_flash_decode_graph` (vertical `QKV` + `Gate+Up` fusion, `Trellis2DLinear.forward_from_rmsnorm`, `residual=` epilogue, `forward_silu_mul_fused`, and Split-K GQA `flash_decode_bf16`).
+   - Standard RoPE + RMSNorm + SwiGLU models automatically use `water/runtime/generic_runner.py`'s `flat_flash_decode_graph` (vertical `QKV` + `Gate+Up` fusion, `Trellis2DLinear.forward_from_rmsnorm`, `residual=` epilogue, `forward_silu_mul_fused`, and Split-K GQA `flash_decode_bf16`).
    - For novel hybrid/MoE/SSM architectures, build a clean, modular first-party runner (< 500 lines/file) on `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`) with NVRTC CUDA kernels. Never leave a flagship model on an unfused eager fallback.
 3. **Decode parity gate:** Verify single-step and 8-step decode vs `forward_logits` (`cos >= 0.9998`, `top1 >= 7/8`, zero NaNs/Infs).
 
@@ -68,13 +68,13 @@ Keep the codebase decoupled, composable, and fast:
 
 ## Stage 6: Unified Hugging Face Release & NVMe Deployment
 
-1. Add the model family to `scripts/publish_hf_water.py` as **one unified repo** (`OhRats/<Model>-Water`) with clean subfolders (`4.0b/`, `5.0b/`, `6.0b/`, `8.0b/`).
+1. Add the model family to `scripts/publish/publish_hf_water.py` as **one unified repo** (`OhRats/<Model>-Water`) with clean subfolders (`4.0b/`, `5.0b/`, `6.0b/`, `8.0b/`).
 2. Generate dark OhRats `pareto.png` (showing ONLY published quants on consistent text-only GiB, with `BF16 reference: X.X GiB` in the subtitle) and a concise 5-column `README.md`.
-3. Upload and verify (`scripts/publish_hf_water.py --only OhRats/<Model>-Water --verify`).
+3. Upload and verify (`scripts/publish/publish_hf_water.py --only OhRats/<Model>-Water --verify`).
 4. Move the flagship quant physically onto NVMe (`/models/<Model>-Water-<rate>`) and verify `water_server` reports exact GPU-resident VRAM and enables `LOAD MODEL`.
 
 ## Stage 7: Verification & Git Hygiene
 
-1. Run `py_compile` on touched files, `PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py`, and `PYTHONPATH=. .venv-qwen4/bin/python -m water.hw_bench --check`.
+1. Run `py_compile` on touched files, `PYTHONPATH=. .venv-qwen4/bin/python tests/test_water.py`, and `PYTHONPATH=. .venv-qwen4/bin/python -m water.planning.hw_bench --check`.
 2. If any Lean proof or math formula changed, run `./scripts/verify_lean.sh`.
 3. Commit and push code and `benchmarks/results/*.json` cleanly to `origin/main` (never commit `third_party/` or model weights).

@@ -1,6 +1,6 @@
 """K4V2 on Apple GPUs: the packed key/value cache of the full-attention layers.
 
-Same codec as `water/serving/quant_kv.py`: blocks of 16 tokens, a 128-point RHT, a block mean in 4 bits per element, and
+Same codec as `water/kv/quant_kv.py`: blocks of 16 tokens, a 128-point RHT, a block mean in 4 bits per element, and
 64-state trellis stages of 2 bits per element with one scale per row. Keys have two stages, values one. One thing
 differs. The first stage codes the residual in the basis of the mean, which is already mixed, so a row needs one inverse
 transform per stage.
@@ -16,7 +16,7 @@ from typing import Dict, Tuple
 import numpy as np
 import torch
 
-from water.rht import get_rht_signs
+from water.codecs.rht import get_rht_signs
 from water.targets.metal_muse_synth import QUERY_ROWS, VISIBLE
 from water.targets.metal_prefill_synth import MATRIX_PREAMBLE
 
@@ -27,7 +27,7 @@ CHUNK = 32768  # packed rows decoded at a time
 KEYS = 64  # per product. With 128 the time doubled for some buffer addresses
 SEGMENTS = 8  # parts of a chunk that are summed side by side
 STAGES = {"k": 2, "v": 1}
-MASKS = (5442, 5441, 5380, 1044, 5184, 1348)  # `water/bitplane.py`: planes and levels of the 2-bit stage
+MASKS = (5442, 5441, 5380, 1044, 5184, 1348)  # `water/kv/bitplane.py`: planes and levels of the 2-bit stage
 LEVELS = (0.6983228630246261, 0.4042140335893276, 0.3750915985473308, 0.3681861609577376, 0.36289190556234896, 0.22031256308358704)
 START_STATE = 3
 

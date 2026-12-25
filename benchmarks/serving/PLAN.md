@@ -30,7 +30,7 @@ Current single-sample profile after fixes:
   BF16 CUDA-graph reference. Skill harness run: 6 samples, control panel fixed,
   no loop/failure flags.
 
-6. Fused packed bit-plane KV decode (`water/serving/kv_fused.py`): one Triton
+6. Fused packed bit-plane KV decode (`water/kv/kv_fused.py`): one Triton
    kernel per layer side decodes trellis stage codes, RHT inverse, BMS subtraction
    and BF16 store, replacing the torch check-decode/unpack/concat/matmul path.
    `predecode_full_layers` and `QuantFullLayer.materialize` call the fused kernel.
@@ -51,7 +51,7 @@ Measurements after fused decode:
   prior.
 
 8. Native CUDA K4V2 packed FlashDecode (`kernels/k4v2_flash.cu`,
-   `water/serving/k4v2_cuda.py`, wired into `flash_decode_k4v2`): the NVRTC
+   `water/kv/k4v2_cuda.py`, wired into `flash_decode_k4v2`): the NVRTC
    `k4v2_nm_w{4,8}` kernel decodes the packed full blocks (tensor-core QK and PV,
    16 q heads per KV head, 4 or 8 tree tokens per CTA), the Triton kernel now runs
    only the sink/window split (`SPLIT_OFFSET`), and `_k4v2_nm_reduce` combines the

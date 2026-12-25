@@ -5,20 +5,20 @@
 ## Current State (Water-v2)
 
 Water compresses any LLM or multimodal text backbone to an arbitrary continuous GPU VRAM
-budget with one Lagrange multiplier (`Water/Allocation/Lagrangian.lean`, `EnergyDensity.lean`),
+budget with one Lagrange multiplier (`lean/Water/Allocation/Lagrangian.lean`, `EnergyDensity.lean`),
 pairing Hadamard preconditioning with fixed-rate 2D Bitshift-Trellis LUT (`1.0-4.0 bpw`) and
 clipped scalar RHT (`5.0-8.0 bpw`) Tensor Core kernels synthesized on demand via NVRTC
-(`water/codegen.py`, `water/trellis2d.py`), plus lossless `16.0 bpw` BF16 passthrough and
-bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
+(`water/codecs/codegen.py`, `water/codecs/trellis2d.py`), plus lossless `16.0 bpw` BF16 passthrough and
+bit-plane KV cache compression (`water/kv/bitplane.py`, `water/planning/kv_math.py`).
 
-- **Pure functional math core:** `water/rd_math.py`, `water/kv_math.py`, `water/size_math.py`
+- **Pure functional math core:** `water/planning/rd_math.py`, `water/planning/kv_math.py`, `water/planning/size_math.py`
   (single source of truth; re-exported from `water/__init__.py`).
-- **Unified composable runtimes:** `water/unified_runtime.py`, `water/model_loader.py`,
-  `water/generic_runner.py` (`flat_flash_decode_graph` with vertical `QKV`/`Gate+Up` fusion,
+- **Unified composable runtimes:** `water/unified_runtime.py`, `water/runtime/model_loader.py`,
+  `water/runtime/generic_runner.py` (`flat_flash_decode_graph` with vertical `QKV`/`Gate+Up` fusion,
   `forward_from_rmsnorm` prologue, and `residual=` epilogue), plus first-party fused runners
   for `Qwen3.5` (`water/qwen3_5_runner.py`), `LFM3/d1-Omni` (`water/lfm3_runner.py`),
-  `Muse-Glimmer-1.5` (`water/serving/muse.py`), `Qwen4-35B-A3B` (`water/qwen4_runner.py`),
-  and `NemoChonk-Nano-95B` (`water/nemochonk_runner.py`, about 165 decode steps/s at short context, 155 at 16k).
+  `Muse-Glimmer-1.5` (`water/serving/muse.py`), `Qwen4-35B-A3B` (`water/models/qwen4_runner.py`),
+  and `NemoChonk-Nano-95B` (`water/models/nemochonk_runner.py`, about 165 decode steps/s at short context, 155 at 16k).
 - **Published unified Hugging Face repos (`OhRats/*-Water`):** `MiniCPM5-2B-Water`,
   `LFM3-Omni-2B-Water`, `d1-Omni-2B-Water`, `Qwen3.5-9B-Water`, `Muse-Glimmer-1.5-30B-Water`,
   `Qwen4-35B-A3B-Water` (with `Qwen3.5-{0.8B,2B,4B}-Water` onboarding).
@@ -34,7 +34,7 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
    4-slot asynchronous pinned-host DMA ring to stage spilled cold projections or routed
    experts on 12-16 GB GPUs without stalling decode.
 3. **NemoChonk-95B long-context KL eval.** The 4-head sparse indexer now runs past 2048
-   tokens (`water/nemochonk_dsa.py`, activations in BF16 where the reference rounds to FP8).
+   tokens (`water/models/nemochonk_dsa.py`, activations in BF16 where the reference rounds to FP8).
    Record a matched held-out KL/Top-1 JSON beyond 2048 tokens against the MXFP4 reference.
 4. **Muse-Glimmer-1.5-30B `2.5b` (12 GB tier).** Pack and publish `2.5b` (`~7.6 GiB` GPU
    weights with `--cpu-embed`) for 12 GiB cards.
@@ -49,6 +49,6 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
 
 ## Required Checks
 
-- `PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py` (codec, RHT, rANS round-trip)
-- `PYTHONPATH=. .venv-qwen4/bin/python -m water.hw_bench --check` (all 19 synthesized dense + MoE kernels parity + HBM calibration)
+- `PYTHONPATH=. .venv-qwen4/bin/python tests/test_water.py` (codec, RHT, rANS round-trip)
+- `PYTHONPATH=. .venv-qwen4/bin/python -m water.planning.hw_bench --check` (all 19 synthesized dense + MoE kernels parity + HBM calibration)
 - `export PATH="$HOME/.elan/bin:$PATH" && ./scripts/verify_lean.sh` (147 theorems, zero `sorry`, standard axioms `[propext, Classical.choice, Quot.sound]` only)

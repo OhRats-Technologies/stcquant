@@ -5,7 +5,7 @@ os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
 
 from water.serving.engine import WaterEngine, run_benchmark
 from water.serving.http_api import WaterModelManager, main, start_daemon, start_server
-from water.serving.kv_cache import StaticKVCache
+from water.kv.kv_cache import StaticKVCache
 from water.serving.muse import MuseTextCausalLM
 
 __all__ = [

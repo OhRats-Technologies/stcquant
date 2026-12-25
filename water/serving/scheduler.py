@@ -9,7 +9,7 @@ Design:
   prefills only each request's private suffix, and amortizes all 208 Trellis2D weight
   GEMMs across all active requests in `MuseTextCausalLM.forward_batched_decode`.
 - `allocate_slots_greedy` implements the global greedy max-heap proved optimal by
-  `batched_slot_exchange_dominance` in `Water/Speculative/ThroughputWall.lean`.
+  `batched_slot_exchange_dominance` in `lean/Water/Speculative/ThroughputWall.lean`.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Sequence, Tupl
 
 import torch
 
-from water.serving.kv_cache import SLOT_RING_EXTRA, SlotKVCache
-from water.serving.sampling import SamplingParams, make_generator, sample_token
+from water.kv.kv_cache import SLOT_RING_EXTRA, SlotKVCache
+from water.runtime.sampling import SamplingParams, make_generator, sample_token
 
 if TYPE_CHECKING:
     from water.serving.media import ImageInputs

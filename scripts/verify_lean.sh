@@ -7,7 +7,7 @@ echo "=== 1. Building the Water Lean 4 library ==="
 lake build Water
 
 echo "=== 2. Auditing Zero sorrys ==="
-if grep -rnE '(^|[^a-zA-Z0-9_`])sorry([^a-zA-Z0-9_`]|$)' Water/ | grep -vE '^\s*(--|/-|\*)'; then
+if grep -rnE '(^|[^a-zA-Z0-9_`])sorry([^a-zA-Z0-9_`]|$)' lean/ | grep -vE '^\s*(--|/-|\*)'; then
   echo "ERROR: Found sorry in Lean proof!"
   exit 1
 fi
@@ -21,7 +21,7 @@ trap 'rm -f "$TMP_AUDIT"' EXIT
   while IFS= read -r f; do
     ns="$(grep -m1 -oE '^namespace [A-Za-z0-9_.]+' "$f" | awk '{print $2}' || true)"
     grep -oE "^theorem [A-Za-z0-9_']+" "$f" | awk -v ns="$ns" '{if (ns != "") print "#print axioms " ns "." $2; else print "#print axioms " $2}'
-  done < <(find Water -name '*.lean' | sort)
+  done < <(find lean/Water -name '*.lean' | sort)
 } > "$TMP_AUDIT"
 
 OUT="$(lake env lean "$TMP_AUDIT" 2>&1)"

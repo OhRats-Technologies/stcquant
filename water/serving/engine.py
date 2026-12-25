@@ -15,24 +15,24 @@ import torch.nn.functional as F
 from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
-from water.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
-from water.qwen4_runner import Qwen4FastRunner
+from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
+from water.planning.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
+from water.models.qwen4_runner import Qwen4FastRunner
 from water.serving.chat import reply_opening_token
-from water.serving.kv_cache import StaticKVCache
+from water.kv.kv_cache import StaticKVCache
 from water.serving.loaders import OnDemandNgramEmbedding
 from water.serving.muse import MuseTextCausalLM, _embed_ids
 from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder
 from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
 from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions
-from water.serving.sampling import (
+from water.runtime.sampling import (
     SamplingParams,
     make_generator,
     sample_token,
     verify_block_sampled,
     verify_tree_sampled,
 )
-from water.trellis2d import load_trellis2d_into_model
+from water.codecs.trellis2d import load_trellis2d_into_model
 
 
 def _auto_context_len(
@@ -166,8 +166,8 @@ class WaterEngine:
             with open(manifest_path, "r", encoding="utf-8") as _mf:
                 _mfmt = _json.load(_mf).get("format", "")
             if _mfmt == "water_trellis2d_mistral_mxfp4":
-                from water.nemochonk_runner import NemoChonkRunner
-                from water.prefix_session import PrefixSession
+                from water.models.nemochonk_runner import NemoChonkRunner
+                from water.runtime.prefix_session import PrefixSession
                 nc = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
                 self.max_seq_len = nc.max_seq_len
                 self.tokenizer = nc.tokenizer
@@ -199,7 +199,7 @@ class WaterEngine:
         self.generic_runner = None
 
         if self.model_type not in ("muse_glimmer", "qwen4_moe"):
-            from water.generic_runner import GenericWaterRunner
+            from water.runtime.generic_runner import GenericWaterRunner
             eos = getattr(cfg, "eos_token_id", None)
             if eos is None and hasattr(cfg, "text_config"):
                 eos = getattr(cfg.text_config, "eos_token_id", None)
@@ -220,7 +220,7 @@ class WaterEngine:
             self.drafter = None
             self.kv = None
             self.generic_runner.capture_decode_graph()
-            from water.prefix_session import PrefixSession
+            from water.runtime.prefix_session import PrefixSession
             self.session = PrefixSession(self.generic_runner, self.eos_ids)
             self._reply_token = reply_opening_token(self.tokenizer)
             if self.model_type == "qwen3_5":
@@ -284,7 +284,7 @@ class WaterEngine:
             self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
             if self.model_type == "qwen4_moe":
                 try:
-                    from water.triton_causal_conv1d import install_triton_causal_conv1d
+                    from water.models.triton_causal_conv1d import install_triton_causal_conv1d
                     install_triton_causal_conv1d()
                 except Exception:
                     pass
@@ -647,7 +647,7 @@ class WaterEngine:
         except Exception:
             pass
         try:
-            from water import trellis2d as t2d
+            from water.codecs import trellis2d as t2d
             t2d._SCRATCH_XP_PREFILL.clear()
             t2d._SCRATCH_W_DEQ.clear()
             t2d._SCRATCH_W_I8.clear()
