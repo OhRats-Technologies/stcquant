@@ -160,7 +160,6 @@ def estimate_quant_preflight(
         target_gib=float(cfg.target_gib) if use_lagrangian else None,
         dense_rate_override=None if use_lagrangian else dense_rate,
         moe_rate=moe_rate_req,
-        has_col_scale=(cfg.mode == "two_sided"),
         sensitivities=cached_sens,
     )
 
@@ -347,7 +346,6 @@ def estimate_quant_preflight(
                     moe_rate=m_rt,
                     desired_kv_bytes=desired_kv_b,
                     num_layers=num_layers,
-                    mode=cfg.mode,
                 )
 
             spd = _eval_alloc_speed(alloc)
@@ -368,7 +366,6 @@ def estimate_quant_preflight(
                                 target_gib=tg,
                                 dense_rate_override=None,
                                 moe_rate=None,
-                                has_col_scale=(cfg.mode == "two_sided"),
                             )
                             if al_pt.get("available"):
                                 s_pt = _eval_alloc_speed(al_pt)
@@ -404,7 +401,6 @@ def estimate_quant_preflight(
                                 target_gib=tg,
                                 dense_rate_override=None,
                                 moe_rate=None,
-                                has_col_scale=(cfg.mode == "two_sided"),
                             )
                             if al_pt.get("available"):
                                 s_pt = _eval_alloc_speed(al_pt)

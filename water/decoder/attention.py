@@ -11,7 +11,7 @@ from water.codecs.trellis2d.linear import Trellis2DLinear
 from water.codecs.trellis2d.ops import fused_rmsnorm_bf16, fused_sigmoid_mul_bf16
 from water.decoder.caches import RowCache
 from water.decoder.layout import LayerParts, UnsupportedArchitecture, norm_weight
-from water.decoder.sparse import IndexedRows, SparseIndex
+from water.decoder.sparse import IndexedRows, index_type
 from water.decoder.parts import Projections, Span, apply_linear, row_stride, width_of
 from water.planning.kv_math import RING_EXTRA
 
@@ -66,7 +66,7 @@ class Attention:
         self.scale = float(getattr(m, "scaling", 1.0 / math.sqrt(lay.head_dim)))
         self.cache = None  # of `target` and `attend`, in caches.py
         self._read_norms(m)
-        self.sparse = SparseIndex(dec, m.indexer) if getattr(m, "indexer", None) is not None else None
+        self.sparse = index_type(m.indexer)(dec, m.indexer) if getattr(m, "indexer", None) is not None else None
         width = lay.heads * lay.head_dim
         q_width = width_of(m.q_proj)
         self.interleaved_gate = q_width == 2 * width  # each query head is followed by its output gate
@@ -123,14 +123,14 @@ class Attention:
         dec, lay, ws, n = self.dec, self.dec.layout, span.ws, span.n
         if normed is None and (self.head_gate is not None or self.sparse is not None):
             normed = fused_rmsnorm_bf16(h, norm, lay.eps)
+        if self.sparse is not None:
+            self.sparse.read(normed, span)
         q, k, v, *gate = self.qkv.split(h, normed, norm, lay.eps)
         heads, width = (lay.heads, lay.head_dim), lay.heads * lay.head_dim
         queries = ws("q", n, *heads, dtype=dec.dtype)
         gate = gate[0] if gate else ws("gate", 1, n, width, dtype=dec.dtype) if self.interleaved_gate else None
         cache = span.caches.get(self.index, self.cache)
         new = cache.target(span)
-        if self.sparse is not None:
-            self.sparse.read(normed, span)
         address = lambda t: 0 if t is None else t.data_ptr()  # noqa: E731
         dec.kernels.attn_qkv(
             q.data_ptr(), k.data_ptr(), v.data_ptr(), address(self.q_norm), address(self.k_norm),

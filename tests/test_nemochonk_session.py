@@ -7,9 +7,10 @@ from threading import Event
 
 import torch
 
-import water.models.nemochonk_runner as nr
+import water.runtime.generic_runner as runners
 from water.runtime.prefix_session import PrefixSession
 from water.runtime.sampling import SamplingParams
+from water.serving.loaders import open_model
 
 GREEDY = SamplingParams(temperature=0.0)
 
@@ -34,23 +35,31 @@ class Tape:
 
     def __init__(self, r):
         self.r, self.prompt, self.last, self.calls = r, [], (), {(): []}
-        self.chunk, self.step = r._prefill_chunk, r.decode_step
-        r._prefill_chunk = lambda ids, pos, last: self.keep(ids, pos) or self.chunk(ids, pos, last)
-        r.decode_step = lambda token, pos: self.keep([token], pos) or self.step(token, pos)
+        self.chunks, self.step = r.decoder.chunks, r.decode_step
+        self.replaying = False
+        r.decoder.chunks = self.recorded_chunks
+        r.decode_step = lambda token, pos: self.keep([token], pos, self.step) or self.step(token, pos)
 
-    def keep(self, ids, pos):
+    def recorded_chunks(self, embed, ids, pos0, *rest):
+        start = 0
+        for chunk in self.chunks(embed, ids, pos0, *rest):
+            if not self.replaying:
+                self.keep(ids[start:chunk[0]], pos0 + start, None)
+            start = chunk[0]
+            yield chunk
+
+    def keep(self, ids, pos, step):
         before = tuple(self.prompt[:pos]) if pos < len(self.prompt) else self.last
         assert len(before) == pos, (len(before), pos)
         self.last = before + tuple(ids)
-        self.calls[self.last] = self.calls[before] + [(list(ids), pos)]
+        self.calls[self.last] = self.calls[before] + [(list(ids), pos, step)]
 
     def replay(self, path):
         self.r.reset_state()
-        for ids, pos in self.calls[tuple(path)]:
-            if len(ids) == 1:
-                self.step(ids[0], pos)
-            else:
-                self.chunk(ids, pos, True)
+        self.replaying = True
+        for ids, pos, step in self.calls[tuple(path)]:
+            step(ids[0], pos) if step else self.r.prefill(ids, pos)
+        self.replaying = False
 
 
 def next_logits(tape, s):
@@ -64,11 +73,12 @@ def check(tape, s, prompt, label, want_reuse):
     toks, st = generate(s, prompt, 8)
     warm = next_logits(tape, s)
     assert s.path.ids == prompt + toks, label
-    kv, = r.attention_rows
-    saved = kv[:, :len(s.path.ids)].cpu(), [t.clone() for t in s.path.states[len(s.path.ids)]]
+    n = len(s.path.ids)
+    saved = [rows[:, :n].cpu() for rows in r.attention_rows], [t.clone() for t in s.path.states[len(s.path.ids)]]
     tape.replay(s.path.ids)
     kl = divergence(next_logits(tape, s), warm)
-    kv[:, :saved[0].shape[1]].copy_(saved[0])
+    for rows, old in zip(r.attention_rows, saved[0]):
+        rows[:, :n].copy_(old)
     for d, v in zip(r.recurrent_state(), saved[1]):
         d.copy_(v)
     print(f"{label}: cached {st['prefix_cached_tokens']} of {len(prompt)}, prefill {st['prefill_ms']} ms, KL to the same calls without a session {kl:.1e}")
@@ -79,10 +89,11 @@ def check(tape, s, prompt, label, want_reuse):
 
 def main():
     if len(sys.argv) > 3:
-        nr.HEADROOM_BYTES = int(sys.argv[3]) << 20
-    r = nr.NemoChonkRunner(sys.argv[1], max_seq_len=int(sys.argv[2]), verbose=False)
+        runners.HEADROOM_BYTES = int(sys.argv[3]) << 20
+    model = open_model(sys.argv[1], torch.device("cuda"), int(sys.argv[2]), (0, 0), True, None)
+    r = model.runner
     r.capture_decode_graph()
-    ids = r.tokenizer.encode(open("water/planning/kv_math.py", encoding="utf-8").read())
+    ids = model.tokenizer.encode(open("water/planning/kv_math.py", encoding="utf-8").read())
     s = PrefixSession(r, ())
     tape = Tape(r)
     a = ids[:3000]

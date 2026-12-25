@@ -30,7 +30,7 @@ for name in ("triton", "triton.language", "cuda", "cuda.bindings"):
     sys.modules.setdefault(name, mock.MagicMock())
 
 import water.runtime.prefix_session as prefix_session  # noqa: E402
-from water.decoder import attention, block, caches, decoder as decoder_module, experts, memory, parts, recurrent, residual, sparse  # noqa: E402
+from water.decoder import attention, block, caches, decoder as decoder_module, experts, layout, memory, parts, recurrent, residual, sparse  # noqa: E402
 from water.kv.kv_cache import SlotKVCache  # noqa: E402
 from water.planning.kv_math import RING_EXTRA  # noqa: E402
 from water.runtime.drafting import Draft  # noqa: E402
@@ -410,7 +410,9 @@ class Runner(GenericWaterRunner):
         cfg = model.config.get_text_config()
         kinds = getattr(cfg, "layer_types", None) or ["full_attention"] * cfg.num_hidden_layers
         self.device, self.dtype = torch.device("cpu"), DTYPE
-        self.decoder = decoder_module.Decoder(model, cfg, kinds, getattr(cfg, "sliding_window", None) or 0, self.device, DTYPE)
+        self.decoder = decoder_module.Decoder(
+            layout.read_layout(model, cfg, kinds, getattr(cfg, "sliding_window", None) or 0, self.device, DTYPE), self.device, DTYPE
+        )
         self.pending, self._step, self._block, self._drafter, self.decode_backend = [], None, None, None, "uninitialized"
         self._make_caches(max_seq_len, (0, 0), all(k in ("full_attention", "sliding_attention") for k in kinds))
         self.computed = 0

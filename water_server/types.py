@@ -56,7 +56,6 @@ class QuantJobConfig:
     output_name: str
     dense_rate: float
     moe_rate: float
-    mode: Literal['one_sided', 'two_sided']
     max_threads: int
     max_ram_gb: float
     gpu_offload: bool

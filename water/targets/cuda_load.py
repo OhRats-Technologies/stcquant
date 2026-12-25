@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import hashlib
+import re
 import os
 import struct
 from pathlib import Path
@@ -127,6 +129,13 @@ def module_fns(mod, names: Sequence[str]) -> Dict[str, object]:
         if err != driver.CUresult.CUDA_SUCCESS:
             raise RuntimeError(f"kernel {name} is missing: {err}")
     return fns
+
+
+@functools.lru_cache(maxsize=None)
+def file_kernels(name: str, dev: torch.device) -> Dict[str, object]:
+    """Every kernel of `kernels/<name>.cu` by its name."""
+    source = (Path(__file__).resolve().parents[2] / "kernels" / f"{name}.cu").read_text(encoding="utf-8")
+    return module_fns(compile_file(name, dev, fast_math=False), re.findall(r'^extern "C" __global__ void (\w+)', source, re.M))
 
 
 def get_synthesized_fn(rate: float, fn_name: str, device: Optional[torch.device] = None):

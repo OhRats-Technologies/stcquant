@@ -1,4 +1,4 @@
-"""Reads a transformers module tree as a list of layers the shared decoder can run.
+"""Describes a model as a list of layers the shared decoder can run, and reads a transformers module tree as one.
 
 A model family is a row of `LAYOUTS`: the names its checkpoint uses for the same parts. Anything in the
 tree that the decoder would not compute raises `UnsupportedArchitecture`, so a model either runs on
@@ -8,7 +8,7 @@ Water's kernels or says why it does not.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import torch
 import torch.nn as nn
@@ -30,7 +30,7 @@ class Layout:
     mlp_norm: Optional[str]
     mlp_out_norm: Optional[str]
     mlp: str
-    gate: str
+    gate: Optional[str]
     up: str
     down: str
     final_norm: Optional[str]
@@ -84,15 +84,16 @@ _SCALES = (
 class LayerParts:
     kind: str
     mixer: nn.Module
-    mlp: nn.Module
+    mlp: Optional[nn.Module]
     norm: Optional[torch.Tensor]
     mlp_norm: Optional[torch.Tensor]
     mixer_out_norm: Optional[torch.Tensor] = None
     mlp_out_norm: Optional[torch.Tensor] = None
     rotated: bool = True  # whether attention turns queries and keys by position
-    mixer_streams: Optional[nn.Module] = None
-    mlp_streams: Optional[nn.Module] = None
+    mixer_streams: Optional[Any] = None  # how the mixer and the MLP read and write several streams
+    mlp_streams: Optional[Any] = None
     memory: Optional[nn.Module] = None
+    experts: Optional[Any] = None  # routed experts that read the residual by themselves, beside the mixer
 
 
 class Embedding:
@@ -135,7 +136,7 @@ class Head:
 class DecoderLayout:
     names: Layout
     embed: Embedding
-    lm_head: Head
+    lm_head: Callable[[torch.Tensor], torch.Tensor]
     final_norm: Optional[torch.Tensor]
     layers: List[LayerParts]
     hidden: int
@@ -148,7 +149,8 @@ class DecoderLayout:
     sliding_window: int
     inv_freq: Dict[str, Tuple[torch.Tensor, float]]  # by layer type: inverse frequencies and scale of cos and sin
     mrope_section: Sequence[int] = field(default_factory=tuple)
-    final_streams: Optional[nn.Module] = None
+    final_streams: Optional[Any] = None
+    prompt_bytes: int = 0  # memory that a chunk of a prompt needs beyond the headroom of every model
 
 
 def norm_weight(module: nn.Module, eps: float, what: str) -> Tuple[torch.Tensor, bool]:

@@ -1,36 +1,13 @@
-"""First-party NVRTC CUDA kernels for NemoChonk-Nano-95B (GDP, DSA, wide residual, MoE).
-
-CUDA-Graph-safe: zero host-device syncs, zero dynamic allocations, GPU-resident pos_buf.
-"""
-from __future__ import annotations
-
-from typing import Dict, Optional
-
-import torch
-
-from water.models.nemochonk_dsa import DSA_CUDA_SRC, DSA_KERNEL_NAMES
-from water.models.nemochonk_fast import FAST_CUDA_SRC, FAST_KERNEL_NAMES
-from water.targets import cuda_load
-
-_FN_CACHE: Dict[tuple, object] = {}
-
-_CUDA_SRC = r"""
+// Routed experts that work in a narrower space: the choice of experts, their activation and the sum of what they return.
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
 typedef __nv_bfloat16 B;
-typedef unsigned int u32;
 typedef unsigned int uint32_t;
 
 static __device__ __forceinline__ float bf16_f(B x) { return __bfloat162float(x); }
 static __device__ __forceinline__ B f_bf16(float x) { return __float2bfloat16_rn(x); }
 static __device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + expf(-x)); }
-static __device__ __forceinline__ float softplus_exact(float x) { return (x > 20.0f) ? x : log1pf(expf(x)); }
-static __device__ __forceinline__ float relu2_clamped(float x) {
-    if (!(x > 0.0f)) return 0.0f;
-    float a = 16.0f * tanhf(x * (1.0f / 16.0f));
-    return a * a;
-}
 static __device__ __forceinline__ float expert_relu2_exact(float x) {
     float xb = bf16_f(f_bf16(x));
     if (!(xb > 0.0f)) return 0.0f;
@@ -45,28 +22,6 @@ static __device__ __forceinline__ float expert_relu2_fast(float x) {
     float a = bf16_f(f_bf16(16.0f * t));
     return a * a;
 }
-static __device__ __forceinline__ void mma_m16n8k16_f16_f16(
-    uint32_t &d0, uint32_t &d1,
-    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
-    uint32_t b0, uint32_t b1,
-    uint32_t c0, uint32_t c1
-) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 "
-        "{%0, %1}, {%2, %3, %4, %5}, {%6, %7}, {%8, %9};\n"
-        : "=r"(d0), "=r"(d1)
-        : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
-          "r"(b0), "r"(b1),
-          "r"(c0), "r"(c1)
-    );
-}
-static __device__ __forceinline__ void cp_async_cg_16(void* smem_ptr, const void* gmem_ptr) {
-    uint32_t smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(smem_addr), "l"(gmem_ptr));
-}
-static __device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n"); }
-static __device__ __forceinline__ void cp_async_wait_1() { asm volatile("cp.async.wait_group 1;\n"); }
-static __device__ __forceinline__ void cp_async_wait_0() { asm volatile("cp.async.wait_group 0;\n"); }
 static __device__ __forceinline__ uint32_t funnel_extract(uint32_t lo, uint32_t hi, int bo, uint32_t mask) {
     return __funnelshift_r(lo, hi, bo) & mask;
 }
@@ -176,76 +131,60 @@ static __device__ __forceinline__ void fwht_smem(float* s, int n, int tid, int n
     }
 }
 
-extern "C" __global__ void wide_init_bf16(const B* __restrict__ emb, float* __restrict__ r, int T, int H) {
-    int t = blockIdx.y, i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (t >= T || i >= H) return;
-    float v = bf16_f(emb[(size_t)t * H + i]);
-    size_t base = (size_t)t * 3 * H + i;
-    r[base] = v; r[base + H] = v; r[base + 2 * H] = v;
-}
-
-extern "C" __global__ void wide_write_read_bf16(
-    float* __restrict__ r, const B* __restrict__ w_logit, const B* __restrict__ ret_logit,
-    const B* __restrict__ upd, const B* __restrict__ extra,
-    const B* __restrict__ r1_logit, const B* __restrict__ r1_norm, B* __restrict__ r1_out,
-    const B* __restrict__ r2_logit, const B* __restrict__ r2_norm, B* __restrict__ r2_out,
-    int has_write, int n_reads, int T, int H
+extern "C" __global__ void choose_experts(
+    const B* __restrict__ logits, const float* __restrict__ bias,
+    int* __restrict__ ids, float* __restrict__ weights, int T, float routed_scale
 ) {
-    int t = blockIdx.x, tid = threadIdx.x;
+    int t = blockIdx.x;
     if (t >= T) return;
-    float* base = r + (size_t)t * 3 * H;
-    size_t row = (size_t)t * H;
-    if (has_write) {
-        float a0 = 1.0f - 0.1f * sigm(-bf16_f(ret_logit[0]));
-        float a1 = 1.0f - 0.1f * sigm(-bf16_f(ret_logit[1]));
-        float a2 = 1.0f - 0.1f * sigm(-bf16_f(ret_logit[2]));
-        float b0 = 2.0f * sigm(bf16_f(w_logit[0]));
-        float b1 = 2.0f * sigm(bf16_f(w_logit[1]));
-        float b2 = 2.0f * sigm(bf16_f(w_logit[2]));
-        for (int i = tid; i < H; i += 256) {
-            float u = bf16_f(upd[row + i]) + (extra ? bf16_f(extra[row + i]) : 0.0f);
-            base[i] = fmaf(b0, u, a0 * base[i]);
-            base[H + i] = fmaf(b1, u, a1 * base[H + i]);
-            base[2 * H + i] = fmaf(b2, u, a2 * base[2 * H + i]);
+    int i = threadIdx.x, lane = i & 31, warp = i >> 5;
+    float p = sigm(bf16_f(logits[(size_t)t * 512 + i]));
+    float rank = p + bias[i];
+    __shared__ float wv[16][10], wp[16][10];
+    __shared__ int wi[16][10];
+    for (int k = 0; k < 10; ++k) {
+        float bv = rank; int bi = i;
+        #pragma unroll
+        for (int d = 16; d > 0; d >>= 1) {
+            float ov = __shfl_xor_sync(0xffffffffu, bv, d);
+            int oi = __shfl_xor_sync(0xffffffffu, bi, d);
+            if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
         }
+        float bp = __shfl_sync(0xffffffffu, p, bi & 31);
+        if (lane == 0) { wv[warp][k] = bv; wp[warp][k] = bp; wi[warp][k] = bi; }
+        if (i == bi) rank = -1e38f;
     }
-    if (n_reads >= 1) {
-        float w0 = sigm(bf16_f(r1_logit[0])), w1 = sigm(bf16_f(r1_logit[1])), w2 = sigm(bf16_f(r1_logit[2]));
-        float sq = 0.0f;
-        for (int i = tid; i < H; i += 256) {
-            float z = w0 * base[i] + w1 * base[H + i] + w2 * base[2 * H + i];
-            sq += z * z;
+    __syncthreads();
+    if (warp == 0) {
+        int pos = 0; float prob[10];
+        for (int k = 0; k < 10; ++k) {
+            float bv = (lane < 16) ? wv[lane][pos] : -1e38f;
+            float bp = (lane < 16) ? wp[lane][pos] : 0.0f;
+            int bi = (lane < 16) ? wi[lane][pos] : 512, bw = lane;
+            #pragma unroll
+            for (int d = 8; d > 0; d >>= 1) {
+                float ov = __shfl_xor_sync(0xffffffffu, bv, d);
+                float op = __shfl_xor_sync(0xffffffffu, bp, d);
+                int oi = __shfl_xor_sync(0xffffffffu, bi, d);
+                int ow = __shfl_xor_sync(0xffffffffu, bw, d);
+                if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bp = op; bi = oi; bw = ow; }
+            }
+            if (lane == 0) { ids[t * 10 + k] = bi; prob[k] = bp; }
+            if (lane == bw) pos++;
         }
-        float inv = rsqrtf(block_sum_256(sq) / (float)H + 1e-5f);
-        for (int i = tid; i < H; i += 256) {
-            float z = w0 * base[i] + w1 * base[H + i] + w2 * base[2 * H + i];
-            r1_out[row + i] = f_bf16(z * inv * bf16_f(r1_norm[i]));
-        }
-    }
-    if (n_reads >= 2) {
-        float w0 = sigm(bf16_f(r2_logit[0])), w1 = sigm(bf16_f(r2_logit[1])), w2 = sigm(bf16_f(r2_logit[2]));
-        float sq = 0.0f;
-        for (int i = tid; i < H; i += 256) {
-            float z = w0 * base[i] + w1 * base[H + i] + w2 * base[2 * H + i];
-            sq += z * z;
-        }
-        float inv = rsqrtf(block_sum_256(sq) / (float)H + 1e-5f);
-        for (int i = tid; i < H; i += 256) {
-            float z = w0 * base[i] + w1 * base[H + i] + w2 * base[2 * H + i];
-            r2_out[row + i] = f_bf16(z * inv * bf16_f(r2_norm[i]));
+        if (lane == 0) {
+            float sum = 0.0f;
+            for (int k = 0; k < 10; ++k) sum += prob[k];
+            float sc = routed_scale / fmaxf(sum, 1.17549435e-38f);
+            for (int k = 0; k < 10; ++k) weights[t * 10 + k] = prob[k] * sc;
         }
     }
 }
 
-extern "C" __global__ void relu2_clamp_bf16(B* __restrict__ x, int n) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) x[i] = f_bf16(relu2_clamped(bf16_f(x[i])));
-}
-
-// Compatible with water_moe_dn_silu_r3_bf16 launcher signature (7 args).
+// The activation and the input transform of the experts' second matrix.
 // Fast path for b_k == 4096, nt == 256: 8 warps x 32 lanes x 16 regs, bank-conflict-free
 // transposed SMEM, 4 __syncthreads() total (vs 24 in naive fwht_smem), vectorized IO.
-extern "C" __global__ void expert_relu2_rht_bf16(
+extern "C" __global__ void expert_input(
     const B* __restrict__ x_in, const float* __restrict__ s1, const float* __restrict__ s2,
     half* __restrict__ x_out, int n_pairs, int K, int b_k
 ) {
@@ -356,7 +295,7 @@ extern "C" __global__ void expert_relu2_rht_bf16(
     for (int i = tid; i < b_k; i += nt) x_out[(size_t)row * K + col_base + i] = __float2half(smem[i] * inv_sqrt);
 }
 
-extern "C" __global__ void expert_relu2_rht_i8(
+extern "C" __global__ void expert_input_i8(
     const B* __restrict__ x_in, const float* __restrict__ s1, const float* __restrict__ s2,
     signed char* __restrict__ x_out, float* __restrict__ x_scale, int n_pairs, int K, int b_k
 ) {
@@ -502,7 +441,7 @@ extern "C" __global__ void expert_relu2_rht_i8(
 
 // Wave-aware Split-K 1.5 bpw routed MoE w2 with kt+1 software prefetch, FP32 per-kt
 // accumulation, and fused row_scale * expert_wts * atomicAdd into self-zeroed Z_f32[N].
-extern "C" __global__ void water_moe_r15_splitk_f32(
+extern "C" __global__ void expert_sum_r15(
     const uint32_t* __restrict__ W_packed,
     const uint32_t* __restrict__ cb_u32,
     const float* __restrict__ row_scale,
@@ -586,7 +525,7 @@ extern "C" __global__ void water_moe_r15_splitk_f32(
 }
 
 // Single-CTA RMSNorm over FP32 Split-K latent accumulator + in-place zeroing for CUDA Graph reuse.
-extern "C" __global__ void combine_latent_rmsnorm_f32_bf16(
+extern "C" __global__ void summed_norm(
     float* __restrict__ z_f32, const B* __restrict__ norm, B* __restrict__ y, int latent
 ) {
     int tid = threadIdx.x;
@@ -603,57 +542,7 @@ extern "C" __global__ void combine_latent_rmsnorm_f32_bf16(
     }
 }
 
-extern "C" __global__ void route_norm_sigmoid_top10(
-    const B* __restrict__ logits, const float* __restrict__ bias,
-    int* __restrict__ ids, float* __restrict__ weights, int T, float routed_scale
-) {
-    int t = blockIdx.x;
-    if (t >= T) return;
-    int i = threadIdx.x, lane = i & 31, warp = i >> 5;
-    float p = sigm(bf16_f(logits[(size_t)t * 512 + i]));
-    float rank = p + bias[i];
-    __shared__ float wv[16][10], wp[16][10];
-    __shared__ int wi[16][10];
-    for (int k = 0; k < 10; ++k) {
-        float bv = rank; int bi = i;
-        #pragma unroll
-        for (int d = 16; d > 0; d >>= 1) {
-            float ov = __shfl_xor_sync(0xffffffffu, bv, d);
-            int oi = __shfl_xor_sync(0xffffffffu, bi, d);
-            if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
-        }
-        float bp = __shfl_sync(0xffffffffu, p, bi & 31);
-        if (lane == 0) { wv[warp][k] = bv; wp[warp][k] = bp; wi[warp][k] = bi; }
-        if (i == bi) rank = -1e38f;
-    }
-    __syncthreads();
-    if (warp == 0) {
-        int pos = 0; float prob[10];
-        for (int k = 0; k < 10; ++k) {
-            float bv = (lane < 16) ? wv[lane][pos] : -1e38f;
-            float bp = (lane < 16) ? wp[lane][pos] : 0.0f;
-            int bi = (lane < 16) ? wi[lane][pos] : 512, bw = lane;
-            #pragma unroll
-            for (int d = 8; d > 0; d >>= 1) {
-                float ov = __shfl_xor_sync(0xffffffffu, bv, d);
-                float op = __shfl_xor_sync(0xffffffffu, bp, d);
-                int oi = __shfl_xor_sync(0xffffffffu, bi, d);
-                int ow = __shfl_xor_sync(0xffffffffu, bw, d);
-                if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bp = op; bi = oi; bw = ow; }
-            }
-            if (lane == 0) { ids[t * 10 + k] = bi; prob[k] = bp; }
-            if (lane == bw) pos++;
-        }
-        if (lane == 0) {
-            float sum = 0.0f;
-            for (int k = 0; k < 10; ++k) sum += prob[k];
-            float sc = routed_scale / fmaxf(sum, 1.17549435e-38f);
-            for (int k = 0; k < 10; ++k) weights[t * 10 + k] = prob[k] * sc;
-        }
-    }
-}
-
-extern "C" __global__ void combine_latent_rmsnorm_bf16(
+extern "C" __global__ void weighted_sum_norm(
     const B* __restrict__ products, const float* __restrict__ weights,
     const B* __restrict__ norm, B* __restrict__ y, int T, int top_k, int latent
 ) {
@@ -672,184 +561,3 @@ extern "C" __global__ void combine_latent_rmsnorm_bf16(
         y[(size_t)t * latent + i] = f_bf16(z * inv * bf16_f(norm[i]));
     }
 }
-
-// Fused multi-token causal conv1d (k=4) + SiLU for Q(3072), K(9216), V(4608). Grid: (66,1,1), Block: (256,1,1).
-extern "C" __global__ void causal_conv1d_qkv_silu_prefill_bf16(
-    B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp,
-    B* __restrict__ k, const B* __restrict__ kw, B* __restrict__ kp,
-    B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp,
-    int T
-) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    B* x; const B* w; B* p; int dim, c;
-    if (idx < 3072) { x = q; w = qw; p = qp; dim = 3072; c = idx; }
-    else if (idx < 12288) { x = k; w = kw; p = kp; dim = 9216; c = idx - 3072; }
-    else if (idx < 16896) { x = v; w = vw; p = vp; dim = 4608; c = idx - 12288; }
-    else return;
-    float w0 = bf16_f(w[4 * c]), w1 = bf16_f(w[4 * c + 1]), w2 = bf16_f(w[4 * c + 2]), w3 = bf16_f(w[4 * c + 3]);
-    float u = bf16_f(p[c]), vv = bf16_f(p[c + dim]), z0 = bf16_f(p[c + 2 * dim]);
-    for (int t = 0; t < T; ++t) {
-        size_t off = (size_t)t * dim + c;
-        float cur = bf16_f(x[off]);
-        float s = w0 * u + w1 * vv + w2 * z0 + w3 * cur;
-        x[off] = f_bf16(s * sigm(s));
-        u = vv; vv = z0; z0 = cur;
-    }
-    p[c] = f_bf16(u); p[c + dim] = f_bf16(vv); p[c + 2 * dim] = f_bf16(z0);
-}
-
-// Fused single-token causal conv1d (k=4) + SiLU for Q(3072), K(9216), V(4608). Grid: (66,1,1), Block: (256,1,1).
-extern "C" __global__ void causal_conv1d_qkv_silu_t1_bf16(
-    B* __restrict__ q, const B* __restrict__ qw, B* __restrict__ qp,
-    B* __restrict__ k, const B* __restrict__ kw, B* __restrict__ kp,
-    B* __restrict__ v, const B* __restrict__ vw, B* __restrict__ vp
-) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    B* x; const B* w; B* p; int dim, c;
-    if (idx < 3072) { x = q; w = qw; p = qp; dim = 3072; c = idx; }
-    else if (idx < 12288) { x = k; w = kw; p = kp; dim = 9216; c = idx - 3072; }
-    else if (idx < 16896) { x = v; w = vw; p = vp; dim = 4608; c = idx - 12288; }
-    else return;
-    float u = bf16_f(p[c]), vv = bf16_f(p[c + dim]), z0 = bf16_f(p[c + 2 * dim]), cur = bf16_f(x[c]);
-    float s = bf16_f(w[4 * c]) * u + bf16_f(w[4 * c + 1]) * vv + bf16_f(w[4 * c + 2]) * z0 + bf16_f(w[4 * c + 3]) * cur;
-    x[c] = f_bf16(s * sigm(s));
-    p[c] = f_bf16(vv); p[c + dim] = f_bf16(z0); p[c + 2 * dim] = f_bf16(cur);
-}
-
-extern "C" __global__ void gdp_step_bf16(
-    const B* __restrict__ q, const B* __restrict__ k, const B* __restrict__ v,
-    const B* __restrict__ beta_raw, const B* __restrict__ decay_raw,
-    const B* __restrict__ a_log, const B* __restrict__ dt_bias,
-    float* __restrict__ state, B* __restrict__ out, int T, int H, int V
-) {
-    constexpr int K = 128, R = 3;
-    int h = blockIdx.y, j = 8 * blockIdx.x + (threadIdx.x >> 5), lane = threadIdx.x & 31;
-    if (j >= V) return;
-    float* sp = state + ((size_t)h * V + j) * K + lane;
-    float s[4];
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) s[i] = sp[i * 32];
-    float neg_exp_a = -expf(bf16_f(a_log[h])), bias = bf16_f(dt_bias[h]);
-    for (int t = 0; t < T; ++t) {
-        int th = t * H + h;
-        float decay = expf(neg_exp_a * softplus_exact(bf16_f(decay_raw[th]) + bias));
-        #pragma unroll
-        for (int i = 0; i < 4; ++i) s[i] *= decay;
-        #pragma unroll
-        for (int u = 0; u < R; ++u) {
-            int sub = th * R + u;
-            float kr[4], sq = 0.0f, dot = 0.0f;
-            #pragma unroll
-            for (int i = 0; i < 4; ++i) {
-                kr[i] = bf16_f(k[(size_t)sub * K + i * 32 + lane]);
-                sq += kr[i] * kr[i]; dot += s[i] * kr[i];
-            }
-            float inv = rsqrtf(warp_sum(sq) + 1e-6f);
-            float err = bf16_f(v[(size_t)sub * V + j]) - warp_sum(dot) * inv;
-            float sc = sigm(bf16_f(beta_raw[sub])) * err * inv;
-            #pragma unroll
-            for (int i = 0; i < 4; ++i) s[i] = fmaf(sc, kr[i], s[i]);
-        }
-        float q_sq = 0.0f, q_dot = 0.0f;
-        #pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            float qv = bf16_f(q[(size_t)th * K + i * 32 + lane]);
-            q_sq += qv * qv; q_dot += qv * s[i];
-        }
-        float z = warp_sum(q_dot) * rsqrtf((float)K * (warp_sum(q_sq) + 1e-6f));
-        if (lane == 0) out[(size_t)th * V + j] = f_bf16(z);
-    }
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) sp[i * 32] = s[i];
-}
-
-extern "C" __global__ void mamba2_gate_rmsnorm_bf16(
-    B* __restrict__ out, const B* __restrict__ gate, const B* __restrict__ norm, int T, int H, int V
-) {
-    int th = blockIdx.x, i = threadIdx.x;
-    if (th >= T * H) return;
-    int h = th % H;
-    size_t idx = (size_t)th * V + i;
-    float g = bf16_f(gate[idx]), x = bf16_f(out[idx]) * (g * sigm(g));
-    __shared__ float s[2];
-    float sq = warp_sum(x * x);
-    if ((i & 31) == 0) s[i >> 5] = sq;
-    __syncthreads();
-    out[idx] = f_bf16(x * rsqrtf((s[0] + s[1]) / (float)V + 1e-5f) * bf16_f(norm[h * V + i]));
-}
-
-extern "C" __global__ void dsa_store_kv_bf16(
-    const B* __restrict__ k, const B* __restrict__ v, const B* __restrict__ idx_k,
-    B* __restrict__ cache, const int* __restrict__ pos_buf, int offset, int max_seq, int cache_w
-) {
-    int t = blockIdx.x, i = threadIdx.x, pos = pos_buf[0] + t + offset;
-    if (pos < 0 || pos >= max_seq) return;
-    B* row = cache + (size_t)pos * cache_w;
-    row[i] = k[(size_t)t * 256 + i];
-    row[256 + i] = v[(size_t)t * 256 + i];
-    if (idx_k && i < 128) row[512 + i] = idx_k[(size_t)t * 128 + i];
-}
-
-extern "C" __global__ void dsa_decode_full_bf16(
-    const B* __restrict__ q, const B* __restrict__ cache,
-    const int* __restrict__ pos_buf, B* __restrict__ out, int cache_w
-) {
-    int h = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    int end = pos_buf[0] + 1;
-    float qv[8];
-    const B* qh = q + h * 256 + lane * 8;
-    #pragma unroll
-    for (int i = 0; i < 8; ++i) qv[i] = bf16_f(qh[i]);
-    float m = -1e38f, l = 0.0f, acc[8] = {0,0,0,0,0,0,0,0};
-    for (int p = warp; p < end; p += 4) {
-        const B* kr = cache + (size_t)p * cache_w + lane * 8;
-        float dot = 0.0f;
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) dot += qv[i] * bf16_f(kr[i]);
-        dot = warp_sum(dot) * 0.0625f;
-        float nm = fmaxf(m, dot), alpha = expf(m - nm), w = expf(dot - nm);
-        l = l * alpha + w;
-        const B* vr = cache + (size_t)p * cache_w + 256 + lane * 8;
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) acc[i] = acc[i] * alpha + w * bf16_f(vr[i]);
-        m = nm;
-    }
-    __shared__ float sm[4], sl[4], sacc[4][256];
-    if (lane == 0) { sm[warp] = m; sl[warp] = l; }
-    #pragma unroll
-    for (int i = 0; i < 8; ++i) sacc[warp][lane * 8 + i] = acc[i];
-    __syncthreads();
-    float gm = fmaxf(fmaxf(sm[0], sm[1]), fmaxf(sm[2], sm[3]));
-    float a0 = expf(sm[0] - gm), a1 = expf(sm[1] - gm), a2 = expf(sm[2] - gm), a3 = expf(sm[3] - gm);
-    float inv_l = 1.0f / fmaxf(sl[0] * a0 + sl[1] * a1 + sl[2] * a2 + sl[3] * a3, 1e-38f);
-    for (int d = tid; d < 256; d += 128) {
-        out[h * 256 + d] = f_bf16((sacc[0][d] * a0 + sacc[1][d] * a1 + sacc[2][d] * a2 + sacc[3][d] * a3) * inv_l);
-    }
-}
-""" + DSA_CUDA_SRC + FAST_CUDA_SRC
-
-_KERNEL_NAMES = (
-    "wide_init_bf16", "wide_write_read_bf16", "relu2_clamp_bf16",
-    "expert_relu2_rht_bf16",
-    "expert_relu2_rht_i8",
-    "water_moe_r15_splitk_f32",
-    "combine_latent_rmsnorm_f32_bf16",
-    "route_norm_sigmoid_top10", "combine_latent_rmsnorm_bf16",
-    "causal_conv1d_qkv_silu_prefill_bf16",
-    "causal_conv1d_qkv_silu_t1_bf16", "gdp_step_bf16",
-    "mamba2_gate_rmsnorm_bf16", "dsa_store_kv_bf16", "dsa_decode_full_bf16",
-) + DSA_KERNEL_NAMES + FAST_KERNEL_NAMES
-
-
-def get_kernels(device: Optional[torch.device] = None) -> Dict[str, object]:
-    mod, key = cuda_load.compile_source(_CUDA_SRC, "nemochonk", device or torch.device("cuda"), fast_math=False)
-    if key not in _FN_CACHE:
-        _FN_CACHE[key] = cuda_load.module_fns(mod, _KERNEL_NAMES)
-    return _FN_CACHE[key]  # type: ignore[return-value]
-
-
-def launch(fn, grid: tuple, block: tuple, args: tuple, smem: int = 0, stream: int = 0) -> None:
-    """Launch a grid of two dimensions on `stream`."""
-    if grid[2:] != (1,) or block[1:] != (1, 1):
-        raise ValueError(f"grid {grid} and block {block} need more than two dimensions")
-    cuda_load.launch(fn, grid[0], block[0], args, rows=grid[1], smem=smem, stream=stream)

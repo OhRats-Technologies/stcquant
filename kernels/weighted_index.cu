@@ -1,27 +1,34 @@
-"""Native NemoChonk sparse attention: a four-head indexer picks the causal keys each query reads.
+// Sparse attention whose index scores every key for four query heads and adds the scores with weights.
+#include <cuda_bf16.h>
+#include <cuda_fp16.h>
 
-For a query at position p the indexer scores every cached key j <= p,
+typedef __nv_bfloat16 B;
 
-    score(p, j) = sum_h w_h * relu(q_h . k_j) / sqrt(n_heads * head_dim),
+static __device__ __forceinline__ float bf16_f(B x) { return __bfloat162float(x); }
+static __device__ __forceinline__ B f_bf16(float x) { return __float2bfloat16_rn(x); }
+static __device__ __forceinline__ float warp_sum(float v) {
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) v += __shfl_xor_sync(0xffffffffu, v, off);
+    return v;
+}
+__device__ __forceinline__ void mma_bf16_f32(float* c, unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+__device__ __forceinline__ unsigned bf16_pair(float x, float y) {
+    B p[2] = {f_bf16(x), f_bf16(y)};
+    return *(unsigned*)p;
+}
 
-and the attention layer reads the `top_k` best keys. While p + 1 <= top_k every causal key is
-read, so the layer equals full attention there. Selection is exact, ties go to the lower position.
-"""
-from __future__ import annotations
+// Keep the index keys of T tokens, one row of 128 per position.
+extern "C" __global__ void index_store(const B* __restrict__ k, const int* __restrict__ first, B* __restrict__ keys) {
+    keys[(size_t)(*first + (int)blockIdx.x) * 128 + threadIdx.x] = k[(size_t)blockIdx.x * 128 + threadIdx.x];
+}
 
-from dataclasses import dataclass
-from typing import Callable, Dict, Tuple
-
-import torch
-import torch.nn.functional as F
-
-from water.kv.select_topk import select_topk
-
-DSA_CUDA_SRC = r"""
-// One query against keys 0..pos. Row layout: [key 256 | value 256 | index key 128].
-extern "C" __global__ void dsa_index_score_bf16(
-    const B* __restrict__ q, const B* __restrict__ w, const B* __restrict__ cache,
-    const int* __restrict__ pos_buf, float* __restrict__ scores, int cache_w, int top_k, float scale
+// One query against the index keys 0..pos.
+extern "C" __global__ void index_score(
+    const B* __restrict__ q, const B* __restrict__ w, const B* __restrict__ keys,
+    const int* __restrict__ pos_buf, float* __restrict__ scores, int top_k, float scale
 ) {
     int n = pos_buf[0] + 1, lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     if (n <= top_k) return;
@@ -34,7 +41,7 @@ extern "C" __global__ void dsa_index_score_bf16(
     }
     int nw = blockDim.x >> 5;
     for (int p = blockIdx.x * nw + warp; p < n; p += gridDim.x * nw) {
-        const B* kr = cache + (size_t)p * cache_w + 512 + lane * 4;
+        const B* kr = keys + (size_t)p * 128 + lane * 4;
         float kv[4], s = 0.0f;
         #pragma unroll
         for (int i = 0; i < 4; ++i) kv[i] = bf16_f(kr[i]);
@@ -50,10 +57,10 @@ extern "C" __global__ void dsa_index_score_bf16(
 }
 
 // One query, 16 heads sharing one key/value head, over the selected positions. Grid (parts, 16):
-// each block reduces every parts-th row to FP32 [max, weight sum, 256 sums]; dsa_attend_merge_bf16 joins them.
-extern "C" __global__ void dsa_attend_selected_bf16(
-    const B* __restrict__ q, const B* __restrict__ cache, const int* __restrict__ sel,
-    const int* __restrict__ pos_buf, float* __restrict__ part, int cache_w, int top_k
+// each block reduces every parts-th row to FP32 [max, weight sum, 256 sums]; attend_merge joins them.
+extern "C" __global__ void attend_step(
+    const B* __restrict__ q, const B* __restrict__ keys, const B* __restrict__ values, const int* __restrict__ sel,
+    const int* __restrict__ pos_buf, float* __restrict__ part, int top_k
 ) {
     int h = blockIdx.y, np = gridDim.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     int n = pos_buf[0] + 1;
@@ -62,10 +69,9 @@ extern "C" __global__ void dsa_attend_selected_bf16(
     float m = -1e38f, l = 0.0f, acc[8] = {0,0,0,0,0,0,0,0};
     for (int s = blockIdx.x * 32 + warp; s < n; s += 64 * np) {
         bool two = s + 32 * np < n;
-        const B* ra = cache + (size_t)sel[s] * cache_w + lane * 8;
-        const B* rb = two ? cache + (size_t)sel[s + 32 * np] * cache_w + lane * 8 : ra;
-        uint4 ka = *(const uint4*)ra, kb = *(const uint4*)rb;
-        uint4 va = *(const uint4*)(ra + 256), vb = *(const uint4*)(rb + 256);
+        size_t a = (size_t)sel[s] * 256 + lane * 8, b = two ? (size_t)sel[s + 32 * np] * 256 + lane * 8 : a;
+        uint4 ka = *(const uint4*)(keys + a), kb = *(const uint4*)(keys + b);
+        uint4 va = *(const uint4*)(values + a), vb = *(const uint4*)(values + b);
         float da = 0.0f, db = 0.0f;
         #pragma unroll
         for (int i = 0; i < 8; ++i) {
@@ -103,7 +109,7 @@ extern "C" __global__ void dsa_attend_selected_bf16(
     part[2 + tid] = num;
 }
 
-extern "C" __global__ void dsa_attend_merge_bf16(const float* __restrict__ part, B* __restrict__ out, int np) {
+extern "C" __global__ void attend_merge(const float* __restrict__ part, B* __restrict__ out, int np) {
     int h = blockIdx.x, tid = threadIdx.x;
     part += (size_t)h * np * 258;
     float gm = -1e38f, den = 0.0f, num = 0.0f;
@@ -115,22 +121,12 @@ extern "C" __global__ void dsa_attend_merge_bf16(const float* __restrict__ part,
     out[h * 256 + tid] = f_bf16(num / fmaxf(den, 1e-38f));
 }
 
-// 16 query heads against 8 keys, FP32 accumulation.
-__device__ __forceinline__ void mma_bf16_f32(float* c, unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1) {
-    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
-}
-__device__ __forceinline__ unsigned bf16_pair(float x, float y) {
-    B p[2] = {f_bf16(x), f_bf16(y)};
-    return *(unsigned*)p;
-}
-
-// Prefill form of dsa_attend_selected_bf16: block t attends row t of `sel`, reading the cache in place.
+// Prefill form of attend_step: block t attends row t of `sel`, reading the cache in place.
 // Each warp takes 16 selected rows at a time. Dimensions are permuted so that every load is 16 bytes:
 // lane group c = lane & 3 owns key dimensions [64c, 64c + 64), g = lane >> 2 owns value dimensions [32g, 32g + 32).
-extern "C" __global__ void dsa_attend_prefill_bf16(
-    const B* __restrict__ q, const B* __restrict__ cache, const int* __restrict__ sel, B* __restrict__ out,
-    int cache_w, int top_k
+extern "C" __global__ void attend_prompt(
+    const B* __restrict__ q, const B* __restrict__ keys, const B* __restrict__ values, const int* __restrict__ sel, B* __restrict__ out,
+    int top_k
 ) {
     int t = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, c = lane & 3, g = lane >> 2;
     __shared__ uint4 sq[512];
@@ -146,8 +142,8 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
     float m0 = -1e38f, m1 = -1e38f, l0 = 0.0f, l1 = 0.0f;
     for (int s0 = warp * 16; s0 < top_k; s0 += 128) {
         float p[2][4];
-        const B* ka = cache + (size_t)st[s0 + g] * cache_w + c * 64;
-        const B* kb = cache + (size_t)st[s0 + 8 + g] * cache_w + c * 64;
+        const B* ka = keys + (size_t)st[s0 + g] * 256 + c * 64;
+        const B* kb = keys + (size_t)st[s0 + 8 + g] * 256 + c * 64;
         uint4 ra[8], rb[8];
         #pragma unroll
         for (int j = 0; j < 8; ++j) { ra[j] = ((const uint4*)ka)[j]; rb[j] = ((const uint4*)kb)[j]; }
@@ -182,10 +178,10 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
         }
         unsigned pa0 = bf16_pair(p[0][0], p[0][1]), pa1 = bf16_pair(p[0][2], p[0][3]);
         unsigned pa2 = bf16_pair(p[1][0], p[1][1]), pa3 = bf16_pair(p[1][2], p[1][3]);
-        const uint4* v0 = (const uint4*)(cache + (size_t)st[s0 + 2 * c] * cache_w + 256 + g * 32);
-        const uint4* v1 = (const uint4*)(cache + (size_t)st[s0 + 2 * c + 1] * cache_w + 256 + g * 32);
-        const uint4* v2 = (const uint4*)(cache + (size_t)st[s0 + 2 * c + 8] * cache_w + 256 + g * 32);
-        const uint4* v3 = (const uint4*)(cache + (size_t)st[s0 + 2 * c + 9] * cache_w + 256 + g * 32);
+        const uint4* v0 = (const uint4*)(values + (size_t)st[s0 + 2 * c] * 256 + g * 32);
+        const uint4* v1 = (const uint4*)(values + (size_t)st[s0 + 2 * c + 1] * 256 + g * 32);
+        const uint4* v2 = (const uint4*)(values + (size_t)st[s0 + 2 * c + 8] * 256 + g * 32);
+        const uint4* v3 = (const uint4*)(values + (size_t)st[s0 + 2 * c + 9] * 256 + g * 32);
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             uint4 x0 = v0[j], x1 = v1[j], x2 = v2[j], x3 = v3[j];
@@ -220,108 +216,3 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
     }
     for (int i = tid; i < 4096; i += 256) out[(size_t)t * 4096 + i] = f_bf16(so[i]);
 }
-"""
-
-DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_attend_selected_bf16", "dsa_attend_merge_bf16",
-                    "dsa_attend_prefill_bf16")
-
-# Work tensors of one selected-attention micro-batch. Fewer rows per batch, same result.
-WORK_BYTES = 128 * 1024 * 1024
-
-
-@dataclass
-class SparseIndexer:
-    """Low-dimensional key and query maps of one sparse-attention layer, fed by the mixer input.
-
-    The reference runtime rounds these activations to FP8; here they stay BF16.
-    """
-
-    wk: Callable[[torch.Tensor], torch.Tensor]
-    wq: Callable[[torch.Tensor], torch.Tensor]
-    head_weights: torch.Tensor
-    k_norm: Tuple[torch.Tensor, torch.Tensor]
-    q_norm: Tuple[torch.Tensor, torch.Tensor]
-    eps: float
-
-    def _norm(self, x: torch.Tensor, wb: Tuple[torch.Tensor, torch.Tensor]) -> torch.Tensor:
-        return F.layer_norm(x.float(), (x.shape[-1],), wb[0], wb[1], self.eps).to(torch.bfloat16)
-
-    def keys(self, x: torch.Tensor) -> torch.Tensor:
-        return self._norm(self.wk(x), self.k_norm)
-
-    def queries(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Index queries [T, heads * dim] and head weights [T, heads]."""
-        return self.wq(self._norm(x, self.q_norm)), F.linear(x, self.head_weights)
-
-
-ATTEND_PARTS = 4
-PART_FLOATS = 16 * ATTEND_PARTS * 258
-
-
-def attend_selected(nk, q, kv, sel, pos_buf, part, out, stream: int) -> None:
-    """One query over the rows in `sel`. `part` is FP32 scratch of PART_FLOATS."""
-    from water.models.nemochonk_kernels import launch
-
-    launch(nk["dsa_attend_selected_bf16"], (ATTEND_PARTS, 16, 1), (1024, 1, 1), (q, kv, sel, pos_buf, part, kv.shape[1], sel.shape[0]), stream=stream)
-    launch(nk["dsa_attend_merge_bf16"], (16, 1, 1), (256, 1, 1), (part, out, ATTEND_PARTS), stream=stream)
-
-
-def decode_selected(
-    nk: Dict[str, object],
-    q: torch.Tensor,
-    idx_q: torch.Tensor,
-    idx_w: torch.Tensor,
-    kv: torch.Tensor,
-    pos_buf: torch.Tensor,
-    scores: torch.Tensor,
-    sel: torch.Tensor,
-    part: torch.Tensor,
-    out: torch.Tensor,
-    stream: int,
-) -> None:
-    """One query at pos_buf. Fixed launch shapes and no allocation, so a CUDA graph can replay it. `stream` is PyTorch's current one."""
-    from water.models.nemochonk_kernels import launch
-
-    w, top_k = kv.shape[1], sel.shape[0]
-    scale = idx_q.shape[-1] ** -0.5
-    launch(nk["dsa_index_score_bf16"], (164, 1, 1), (256, 1, 1), (idx_q, idx_w, kv, pos_buf, scores, w, top_k, scale), stream=stream)
-    select_topk(scores[None], pos_buf, sel[None])
-    attend_selected(nk, q, kv, sel, pos_buf, part, out, stream)
-
-
-def attend_selected_prefill(
-    nk: Dict[str, object],
-    q: torch.Tensor,
-    idx_q: torch.Tensor,
-    idx_w: torch.Tensor,
-    kv: torch.Tensor,
-    pos0: int,
-    top_k: int,
-    stream: int,
-) -> torch.Tensor:
-    """Selected attention for T consecutive queries from `pos0`, all with more than `top_k` keys.
-
-    q [T, 4096], idx_q [T, 512], idx_w [T, 4], kv [capacity, 640] with rows < pos0 + T written.
-    """
-    from water.models.nemochonk_kernels import launch
-
-    t_all = q.shape[0]
-    total = pos0 + t_all
-    assert pos0 >= top_k and top_k % 128 == 0 and q.is_contiguous()
-    stride = (total + 3) // 4 * 4
-    keys = torch.zeros((128, stride), device=q.device, dtype=torch.float32)
-    keys[:, :total] = kv[:total, 512:].T
-    rows = max(1, WORK_BYTES // (stride * 5 * 4 + top_k * 4))
-    scale = (idx_w.shape[1] * 128) ** -0.5
-    out = torch.empty((t_all, 4096), device=q.device, dtype=q.dtype)
-    for a in range(0, t_all, rows):
-        b = min(t_all, a + rows)
-        n = b - a
-        s = torch.matmul(idx_q[a:b].float().reshape(n * 4, 128), keys).relu_().view(n, 4, stride)
-        scores = torch.bmm(idx_w[a:b].float().view(n, 1, 4) * scale, s).view(n, stride)
-        del s
-        pos = torch.tensor([pos0 + a], device=q.device, dtype=torch.int32)
-        sel = select_topk(scores, pos, torch.empty((n, top_k), device=q.device, dtype=torch.int32))
-        del scores
-        launch(nk["dsa_attend_prefill_bf16"], (n, 1, 1), (256, 1, 1), (q[a:b], kv, sel, out[a:b], kv.shape[1], top_k), stream=stream)
-    return out

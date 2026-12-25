@@ -1,4 +1,4 @@
-"""Sparse attention with an index: each query reads the groups of tokens whose index keys fit it best.
+"""Sparse attention with an index over groups: each query reads the groups of tokens whose index keys fit it best.
 
 The keys of a few consecutive tokens are averaged into one index key. A query scores the groups that are complete at
 its position, reads the best of them up to a budget of tokens, and also the tokens after the last complete group. While
@@ -7,7 +7,7 @@ every group fits the budget this is full attention.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List, Optional, Tuple, Type, Union
 
 import torch
 import torch.nn as nn
@@ -15,7 +15,8 @@ import torch.nn as nn
 from water.decoder.caches import RowCache, Target
 from water.decoder.layout import UnsupportedArchitecture, norm_weight
 from water.decoder.parts import Span, apply_linear, width_of
-from water.kv.gather_attention import attend_chosen_rows
+from water.decoder.weighted_index import WeightedIndex
+from water.kv.gather_attention import attend_chosen_rows, chosen_rows_lengths
 from water.kv.select_topk import select_topk
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ _SCORE_BYTES = 256 * 2**20  # scores of one part of a prompt; more tokens are ta
 _STEP_BLOCKS = 128  # blocks over the index keys when there are few queries
 
 
-class SparseIndex:
+class GroupIndex:
     """The index of one attention layer."""
 
     HEADS, GROUP, SIZE = 4, 4, 128  # queries per token and tokens per key, fixed in kernels/decoder.cu; and their width
@@ -72,25 +73,38 @@ class SparseIndex:
         return rows
 
 
+    def warm_up_lengths(self, largest: int) -> List[int]:
+        """Lengths of prompts far from the start that together use every kernel."""
+        return chosen_rows_lengths(largest)
+
+    def attend(self, q: torch.Tensor, keys: torch.Tensor, values: torch.Tensor, span: Span, scale: float, out: torch.Tensor) -> None:
+        """Attention of `q` `(1, heads, n, D)` over the chosen rows, into `out`."""
+        # A captured graph does not know its position, so it sizes the scores for all of them.
+        end = keys.shape[2] if span.end is None else span.end
+        part = max(16, _SCORE_BYTES // (4 * max(1, end // self.GROUP)) // 16 * 16)
+        for a in range(0, span.n, part):
+            tokens = slice(a, a + part)
+            rows = self.choose(self.queries[tokens], span.rows[tokens][:1], end)
+            attend_chosen_rows(q[:, :, tokens], keys, values, rows, scale, out[:, :, tokens])
+
+
+def index_type(module: Any) -> Type[Union[GroupIndex, WeightedIndex]]:
+    """The kind of index that an attention layer's `indexer` describes."""
+    return WeightedIndex if hasattr(module, "head_weights") else GroupIndex
+
+
 class IndexedRows(RowCache):
     """Rows of full attention, of which a query reads those that the index chose."""
 
-    def __init__(self, keys: torch.Tensor, values: torch.Tensor, index: SparseIndex) -> None:
+    def __init__(self, keys: torch.Tensor, values: torch.Tensor, index: Union[GroupIndex, WeightedIndex]) -> None:
         super().__init__(keys, values)
         self.index = index
 
     def attend(self, q: torch.Tensor, new: Target, span: Span, scale: float, out: torch.Tensor) -> None:
-        index, cap = self.index, self.keys.shape[2]
-        if index.fits(span.end):
+        if self.index.fits(span.end):
             super().attend(q, new, span, scale, out)
-            return
-        # A captured graph does not know its position, so it sizes the scores for all of them.
-        end = cap if span.end is None else span.end
-        part = max(16, _SCORE_BYTES // (4 * max(1, end // index.GROUP)) // 16 * 16)
-        for a in range(0, span.n, part):
-            tokens = slice(a, a + part)
-            rows = index.choose(index.queries[tokens], span.rows[tokens][:1], end)
-            attend_chosen_rows(q[:, :, tokens], self.keys, self.values, rows, scale, out[:, :, tokens])
+        else:
+            self.index.attend(q, self.keys, self.values, span, scale, out)
 
 
-__all__ = ["IndexedRows", "SparseIndex"]
+__all__ = ["GroupIndex", "IndexedRows", "index_type"]

@@ -19,14 +19,16 @@ from water.decoder.attention import Attention, Rope
 from water.decoder.caches import caches_of
 from water.decoder.experts import ExpertMLP
 from water.decoder.kernels import DecoderKernels
-from water.decoder.layout import DecoderLayout, UnsupportedArchitecture, read_layout
-from water.decoder.parts import GatedMLP, Span, Workspace
+from water.decoder.householder import HouseholderRecurrence
+from water.decoder.latent_experts import LatentExperts
+from water.decoder.layout import DecoderLayout, UnsupportedArchitecture
+from water.decoder.parts import GatedMLP, Overlap, Span, Workspace
 from water.decoder.memory import NgramMemory
 from water.decoder.recurrent import GatedDelta, ShortConv
 from water.decoder.residual import PreNorm, SandwichNorm, Streams
-from water.decoder.sparse import SparseIndex
+from water.decoder.sparse import GroupIndex, index_type
+from water.decoder.wide import Connection, SquaredReluMLP, WideResidual
 from water.kv.flash_decode import attention_lengths
-from water.kv.gather_attention import chosen_rows_lengths
 from water.kv.kv_cache import StaticKVCache
 from water.planning.kv_math import RING_EXTRA
 
@@ -34,47 +36,51 @@ PREFILL_CHUNK = RING_EXTRA  # the largest chunk whose rows fit a sliding-window 
 
 MIXERS = {
     "full_attention": Attention, "indexed_attention": Attention, "sliding_attention": Attention, "linear_attention": GatedDelta, "conv": ShortConv,
+    "householder": HouseholderRecurrence,
 }
 _BY_POSITION = ("rows", "index")  # state with positions in dimension 1, which can be cut back
 
 
 class Decoder:
-    """Static-cache decoder on Water's kernels. Takes the projections out of `model`, which cannot run afterwards.
+    """Static-cache decoder on Water's kernels. Takes the projections out of the modules of `layout`, which cannot run afterwards.
 
     `allocate` makes the caches, whose size a caller may choose once the weights are loaded.
     """
 
-    def __init__(
-        self,
-        model: nn.Module,
-        text_cfg: Any,
-        layer_types: Sequence[str],
-        sliding_window: int,
-        device: torch.device,
-        dtype: torch.dtype = torch.bfloat16,
-    ) -> None:
+    def __init__(self, layout: DecoderLayout, device: torch.device, dtype: torch.dtype = torch.bfloat16) -> None:
         self.device, self.dtype = device, dtype
-        self.layout: DecoderLayout = read_layout(model, text_cfg, layer_types, sliding_window, device, dtype)
-        lay = self.layout
+        self.layout = lay = layout
         rope_dims = {2 * freq.numel() for freq, _ in lay.inv_freq.values()} or {lay.head_dim}
         conv_widths = {p.mixer.conv.weight.shape[-1] for p in lay.layers if p.kind == "conv"} or {2}
         if len(rope_dims) > 1 or len(conv_widths) > 1 or max(rope_dims) > lay.head_dim:
             raise UnsupportedArchitecture(f"mixed sizes: rotary {sorted(rope_dims)}, convolution {sorted(conv_widths)}")
-        indexed = any(getattr(p.mixer, "indexer", None) is not None for p in lay.layers)
-        index = (SparseIndex.SIZE, SparseIndex.GROUP) if indexed else None
+        indexers = [p.mixer.indexer for p in lay.layers if getattr(p.mixer, "indexer", None) is not None]
+        index = (GroupIndex.SIZE, GroupIndex.GROUP) if any(index_type(m) is GroupIndex for m in indexers) else None
         self.kernels = DecoderKernels(device, lay.head_dim, rope_dims.pop(), conv_widths.pop(), lay.act, index)
+        self.side = Overlap(device)
         self.mixers = [MIXERS[p.kind](self, i, p) for i, p in enumerate(lay.layers)]
         self.mlps = [self._mlp(p.mlp) for p in lay.layers]
+        self.experts = [None if p.experts is None else LatentExperts(self, p.experts) for p in lay.layers]
         self.memories = {i: NgramMemory(self, i, p.memory) for i, p in enumerate(lay.layers) if p.memory is not None}
-        order = Streams if lay.final_streams is not None else SandwichNorm if lay.layers[0].mixer_out_norm is not None else PreNorm
-        self._through_layers = order(self)
+        self._through_layers = self._order()(self)
         if device.type == "cuda":
             torch.cuda.empty_cache()
-        fused = sum(m.gate_up.fused for m in self.mlps)
-        print(f"[decoder] {len(self.mixers)} layers, gate and up fused in {fused} of {len(self.mlps)}", flush=True)
+        gated = [m for m in self.mlps if hasattr(m, "gate_up")]
+        print(f"[decoder] {len(self.mixers)} layers" + (f", gate and up fused in {sum(m.gate_up.fused for m in gated)} of {len(gated)}" if gated else ""), flush=True)
 
-    def _mlp(self, module: nn.Module) -> Any:
+    def _order(self) -> Any:
+        """How the residual passes through the layers."""
+        final, first = self.layout.final_streams, self.layout.layers[0]
+        if isinstance(final, Connection):
+            return WideResidual
+        return Streams if final is not None else SandwichNorm if first.mixer_out_norm is not None else PreNorm
+
+    def _mlp(self, module: Optional[nn.Module]) -> Any:
         names, act = self.layout.names, self.layout.act
+        if module is None:
+            return None
+        if names.gate is None:
+            return SquaredReluMLP(getattr(module, names.up), getattr(module, names.down))
         if hasattr(module, "experts"):
             return ExpertMLP(module, GatedMLP(module.shared_expert, names.gate, names.up, names.down, act, self.kernels))
         return GatedMLP(module, names.gate, names.up, names.down, act, self.kernels)
@@ -190,8 +196,9 @@ class Decoder:
         lay = self.layout
         largest = min(PREFILL_CHUNK, self.max_seq_len)
         runs = [(n, 0) for n in attention_lengths(lay.heads, lay.kv_heads, lay.head_dim, largest)]
-        if any(getattr(m, "sparse", None) is not None for m in self.mixers):  # sparse only far from the start
-            runs += [(n, self.max_seq_len - n) for n in chosen_rows_lengths(largest)]
+        index = next((m.sparse for m in self.mixers if getattr(m, "sparse", None) is not None), None)
+        if index is not None:  # sparse only far from the start
+            runs += [(n, self.max_seq_len - n) for n in index.warm_up_lengths(largest)]
         for n, start in runs:
             self.reset()
             for _ in self.chunks(lambda a, b: lay.embed(torch.zeros((1, b - a), device=self.device, dtype=torch.long)), [0] * n, start):

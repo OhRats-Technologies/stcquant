@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Optional, Set, Tuple
 
@@ -11,6 +12,8 @@ import torch
 from transformers import AutoConfig, AutoTokenizer
 
 from water.codecs.trellis2d.load import load_trellis2d_into_model
+from water.models.nemochonk import is_nemochonk_pack
+from water.models.tekken import TekkenTokenizer
 from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding
 from water.runtime.generic_runner import GenericWaterRunner
 from water.runtime.model_loader import read_config_json
@@ -51,23 +54,15 @@ def _stop_ids(model_dir: str, config: Any, tokenizer: Any) -> Set[int]:
     return found
 
 
-def _is_mistral_pack(model_dir: str) -> bool:
-    path = os.path.join(model_dir, "trellis2d_manifest.json")
-    if not os.path.isfile(path) or not os.path.isfile(os.path.join(model_dir, "params.json")):
-        return False
-    with open(path, encoding="utf-8") as f:
-        return json.load(f).get("format") == "water_trellis2d_mistral_mxfp4"
-
-
 def open_model(
     model_dir: str, device: torch.device, max_seq_len: int, kv_bits: Tuple[int, int], cpu_embed: bool, source_dir: Optional[str]
 ) -> OpenModel:
     """Load the checkpoint in `model_dir`. `max_seq_len` 0 takes the largest context that fits."""
-    if _is_mistral_pack(model_dir):
-        from water.models.nemochonk_runner import NemoChonkRunner
-
-        runner = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
-        return OpenModel(runner, runner.tokenizer, "nemochonk", {runner.tokenizer.eos_token_id})
+    if is_nemochonk_pack(model_dir):
+        with ThreadPoolExecutor(max_workers=1) as beside:  # the tokenizer takes as long as the weights
+            tokenizer = beside.submit(TekkenTokenizer, os.path.join(model_dir, "tekken.json"))
+            runner = GenericWaterRunner(model_dir, device=str(device), max_seq_len=max_seq_len, kv_bits=kv_bits)
+        return OpenModel(runner, tokenizer.result(), "nemochonk", {tokenizer.result().eos_token_id})
     config = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
     tokenizer = _load_tokenizer(model_dir)
     model_type = getattr(config, "model_type", "")

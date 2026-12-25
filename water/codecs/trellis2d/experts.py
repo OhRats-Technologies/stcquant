@@ -44,19 +44,28 @@ class ExpertMatrix(nn.Module):
         return Launch(fn, rows * (self.K // self.b_k), max(32, min(256, self.b_k // 2)), args, smem=self.b_k * 4)
 
     def pairs(self, x, x_fp16, experts, tokens: Optional[torch.Tensor], out, silu_mul: bool = False) -> None:
-        """`out[i]` = matrix `experts[i]` times row `tokens[i]` (or `i`) of `x`."""
+        """`out[i]` = matrix `experts[i]` times row `tokens[i]` (or `i`) of `x`. `x_fp16` receives the transformed input."""
+        run(self._transform(x, x_fp16, silu_mul), out.device)
+        self.multiply_pairs(x_fp16, experts, tokens, out)
+
+    def multiply_pairs(self, x_fp16, experts, tokens: Optional[torch.Tensor], out) -> None:
+        """`pairs` for an input that is already transformed."""
         dev, blocks = out.device, (self.N + 127) // 128
-        run(self._transform(x, x_fp16, silu_mul), dev)
         args = [self.weight, self.codebook, self.row_scale, x_fp16, experts, tokens, out, out.shape[0], self.N, self.K]
         run(Launch(self.per_pair, out.shape[0] * blocks, 128, args), dev)
 
     def grouped(self, x, rows: int, starts, read: Optional[torch.Tensor], write: Optional[torch.Tensor], silu_mul: bool = False) -> torch.Tensor:
         """The product of every pair, int8, with each matrix decoded once. Pair `i` reads row `read[i]` and is written to `write[i]`."""
-        dev, pairs = x.device, (write if read is None else read).shape[0]
+        dev = x.device
         half = torch.empty((rows, self.K), device=dev, dtype=torch.float16)
         run(self._transform(x, half, silu_mul), dev)
         values, scales = torch.empty_like(half, dtype=torch.int8), torch.empty((rows,), device=dev, dtype=torch.float32)
         run(Launch(cuda_fns()["fp16_to_i8_row_quant"], rows, 256, [half, values, scales, rows, self.K]), dev)
+        return self.multiply_grouped(values, scales, starts, read, write)
+
+    def multiply_grouped(self, values, scales, starts, read: Optional[torch.Tensor], write: Optional[torch.Tensor]) -> torch.Tensor:
+        """`grouped` for an input that is already transformed and rounded to int8 `values` with one scale per row."""
+        dev, pairs = values.device, (write if read is None else read).shape[0]
         out = torch.empty((pairs, self.N), device=dev, dtype=torch.bfloat16)
         args = [
             self.weight, self.codebook_i8, self.row_scale, values, scales, self.codebook_step, read, write, starts, out,

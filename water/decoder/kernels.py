@@ -26,6 +26,7 @@ ACTIVATIONS = {
     "gelu": "0.5f * (x) * erfcf(-(x) * 0.70710678f)",
     "gelu_pytorch_tanh": "0.5f * (x) * (1.0f + tanhf(0.79788456f * ((x) + 0.044715f * (x) * (x) * (x))))",
 }
+ACTIVATIONS["clamped_relu2"] = "((x) > 0.0f ? 256.0f * tanhf((x) * 0.0625f) * tanhf((x) * 0.0625f) : 0.0f)"
 ACTIVATIONS["gelu_new"] = ACTIVATIONS["gelu_pytorch_tanh"]
 
 

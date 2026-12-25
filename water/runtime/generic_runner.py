@@ -13,10 +13,11 @@ import torch.nn.functional as F
 
 from water.decoder.block import TokenGraph
 from water.decoder.caches import SlotRows
-from water.decoder.layout import Embedding
+from water.decoder.layout import Embedding, read_layout
 from water.decoder.parts import Span, Workspace
 from water.decoder.decoder import PREFILL_CHUNK, Decoder, UnsupportedArchitecture
 from water.kv.kv_cache import SlotKVCache, StaticKVCache
+from water.models.nemochonk import is_nemochonk_pack, read_nemochonk_layout
 from water.planning.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan, max_context_for_budget, read_model_kv_spec, static_kv_bytes
 from water.runtime.base_checkpoint import attach_ngram_tables
 from water.runtime.model_loader import load_water_model
@@ -62,12 +63,17 @@ class GenericWaterRunner:
         self.is_drafter = is_speculative_drafter(model_dir)
         self.active_weight_bytes = self._estimate_active_weight_bytes()
         in_host_memory = [r for r in (cpu_passthrough_regex, r"embed_tokens" if cpu_embed else None) if r]
-        self.model, self.cfg, self.text_cfg, self.is_water, self.load_stats = load_water_model(
-            model_dir, self.device, dtype=dtype, cpu_passthrough_regex="|".join(in_host_memory) or None, text_only=text_only
-        )
-        attach_ngram_tables(self.model, getattr(self.text_cfg, "ple_layer_ids", None) or [], model_dir, source_dir, self.device)
-        spec = self.kv_spec
-        self.decoder = Decoder(self.model, self.text_cfg, spec["layer_types"], spec["sliding_window"], self.device, dtype)
+        if is_nemochonk_pack(model_dir):
+            self.model = self.cfg = self.text_cfg = None
+            self.is_water, self.load_stats = True, {}
+            layout = read_nemochonk_layout(model_dir, self.device)
+        else:
+            self.model, self.cfg, self.text_cfg, self.is_water, self.load_stats = load_water_model(
+                model_dir, self.device, dtype=dtype, cpu_passthrough_regex="|".join(in_host_memory) or None, text_only=text_only
+            )
+            attach_ngram_tables(self.model, getattr(self.text_cfg, "ple_layer_ids", None) or [], model_dir, source_dir, self.device)
+            layout = read_layout(self.model, self.text_cfg, self.kv_spec["layer_types"], self.kv_spec["sliding_window"], self.device, dtype)
+        self.decoder = Decoder(layout, self.device, dtype)
         self.max_seq_len = int(max_seq_len)
         self._kv_bits = kv_bits
         self.decode_backend = "uninitialized"
@@ -81,7 +87,7 @@ class GenericWaterRunner:
         """Make the caches, in the memory that the weights of this model and of any drafter leave free."""
         spec, native = self.kv_spec, int(self.kv_spec["max_position_embeddings"])
         torch.cuda.empty_cache()
-        budget = max(0, torch.cuda.mem_get_info(self.device)[0] - HEADROOM_BYTES)
+        budget = max(0, torch.cuda.mem_get_info(self.device)[0] - HEADROOM_BYTES - self.decoder.layout.prompt_bytes)
         sizes = (spec["num_kv_heads"], spec["head_dim"], spec["layer_types"], spec["sliding_window"])
         attention_only = all(t in ("full_attention", "sliding_attention") for t in spec["layer_types"])
         bits, wanted = (0, 0), min(self.max_seq_len, native)

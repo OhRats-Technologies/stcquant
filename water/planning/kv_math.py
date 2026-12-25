@@ -435,7 +435,7 @@ def compute_gpu_weight_bytes(model_dir: Optional[str], cpu_embed: bool = False) 
     Handles:
     - ``water_trellis2d_mistral_mxfp4`` (NemoChonk): sums quantized + moe_quantized +
       non-vision/non-MTP/non-tok_embeddings/non-qscale passthrough tensors. ``tok_embeddings``
-      is always pinned on CPU RAM by ``NemoChonkRunner``.
+      always stays in host memory (``water/models/nemochonk.py``).
     - Standard ``water_trellis2d`` / safetensors checkpoints: excludes vision/audio, MTP head,
       and PLE/ngram tables kept off GPU, and optionally excludes ``embed_tokens`` when
       ``cpu_embed=True``.

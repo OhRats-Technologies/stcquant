@@ -318,8 +318,6 @@ class JobManager:
             *rate_args,
             "--moe-rate",
             str(cfg.moe_rate),
-            "--mode",
-            "3" if cfg.mode == "two_sided" else "4",
         ]
         if cfg.resume:
             cmd.append("--resume")
@@ -396,8 +394,6 @@ class JobManager:
             *rate_args,
             "--moe-rate",
             str(cfg_dict["moe_rate"]),
-            "--mode",
-            "3" if str(cfg_dict.get("mode", "one_sided")) in ("two_sided", "3") else "4",
             "--resume",
         ]
         env = os.environ.copy()

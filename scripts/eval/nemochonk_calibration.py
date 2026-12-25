@@ -2,15 +2,15 @@
 """Evaluate NemoChonk-Nano-95B-Water (m1.5d4.0..m4.0d4.0) vs native MXFP4+BF16 reference
 on held-out WikiText-2 (2x1024 = 2,046 next-token predictions).
 
-Streams 1 block at a time on GPU so both the 59.0 GiB native MXFP4+BF16 reference
-and the 25.4-51.6 GiB Water Trellis2D checkpoints run cleanly within 24 GB VRAM
-in a single pass over each checkpoint.
+The 59.0 GiB native reference streams one block at a time, so it runs within 24 GB. The packs run on the
+decoder that serves them, which needs a GPU that holds each of them.
 
 Writes `benchmarks/results/nemochonk_nano_95b_calibration.json`.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import gc
 import json
 import math
@@ -28,13 +28,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 sys.path.insert(0, REPO_ROOT)
 
 from scripts.pack.mistral_mxfp4 import _MXFP4_LUT, dequant_mxfp4_gpu
-from water.models import nemochonk_kernels as nk
-from water.codecs.codegen import get_moe_grouped_prefill_i8_fn, quantize_codebook_i8
-from water.models.nemochonk_runner import NemoChonkConfig
+from water.models.nemochonk import NemoChonkConfig
 from water.models.tekken import TekkenTokenizer
-from water.codecs.trellis2d.encode import get_universal_codebooks
-from water.codecs.trellis2d.kernels import cuda_fns
-from water.codecs.trellis2d.linear import Trellis2DLinear
+from water.runtime.generic_runner import GenericWaterRunner
+from water.targets.cuda_load import file_kernels, launch
 
 DEFAULT_PARQUET = os.path.expanduser(
     "~/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
@@ -154,9 +151,9 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
             t = t.to(dtype)
         return t.to(dev, non_blocking=True).contiguous() if to_dev else t
 
-    k = nk.get_kernels(dev)
+    k = {name: fn for source in ("wide", "householder", "latent_experts") for name, fn in file_kernels(source, dev).items()}
+    run = functools.partial(launch, dev=dev)
     lut_gpu = _MXFP4_LUT.to(dev)
-    st = torch.cuda.current_stream(dev).cuda_stream
     B, T = chunks.shape
     H = cfg.dim
 
@@ -166,7 +163,7 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
     for bi in range(B):
         emb = emb_cpu[chunks[bi]].to(dev).contiguous()
         res = torch.empty((T, 3, H), device=dev, dtype=torch.float32)
-        nk.launch(k["wide_init_bf16"], ((H + 255) // 256, T, 1), (256, 1, 1), (emb, res, T, H), stream=st)
+        run(k["wide_init"], H // 256, 256, (emb, res, T, H), rows=T)
         res_list.append(res)
     del emb_cpu
 
@@ -200,14 +197,13 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
             for bi in range(B):
                 pend = pending_list[bi]
                 pw, pret, pupd, pext = pend if pend is not None else (None, None, None, None)
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                run(
+                    k["wide_step"], T, 768,
                     (res_list[bi], pw, pret, pupd, pext, ffn_read, ffn_norm, x, None, None, None,
                      1 if pend is not None else 0, 1, T, H),
-                    stream=st,
                 )
                 h_ffn = F.linear(x, ffn_w1)
-                nk.launch(k["relu2_clamp_bf16"], ((h_ffn.numel() + 255) // 256, 1, 1), (256, 1, 1), (h_ffn, h_ffn.numel()), stream=st)
+                run(k["clamped_relu2"], (h_ffn.numel() + 255) // 256, 256, (h_ffn, h_ffn.numel()))
                 y_ffn = F.linear(h_ffn, ffn_w2)
                 pending_list[bi] = (ffn_write, ffn_ret, y_ffn, None)
             del ffn_read, ffn_norm, ffn_w1, ffn_w2
@@ -276,28 +272,25 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
             pw, pret, pupd, pext = pend if pend is not None else (None, None, None, None)
             has_w = 1 if pend is not None else 0
             if has_moe:
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                run(
+                    k["wide_step"], T, 768,
                     (res_list[bi], pw, pret, pupd, pext,
                      shortcut_read, shortcut_pre_norm, routed_in,
                      attn_read, attn_norm, x,
                      has_w, 2, T, H),
-                    stream=st,
                 )
                 r_logits = F.linear(routed_in, gate_w)
                 down_in = F.linear(routed_in, down_w)
-                nk.launch(
-                    k["route_norm_sigmoid_top10"], (T, 1, 1), (512, 1, 1),
+                run(
+                    k["choose_experts"], T, 512,
                     (r_logits, router_bias, e_ids, e_wts, T, cfg.moe_routed_scale),
-                    stream=st,
                 )
             else:
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                run(
+                    k["wide_step"], T, 768,
                     (res_list[bi], pw, pret, pupd, pext,
                      attn_read, attn_norm, x, None, None, None,
                      has_w, 1, T, H),
-                    stream=st,
                 )
 
             if ch == "M":
@@ -309,23 +302,23 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
                 beta_raw = bd[:, :72].contiguous()
                 decay_raw = bd[:, 72:].contiguous()
                 gdp_state = torch.zeros((cfg.gdp_n_heads, cfg.gdp_v_dim, cfg.gdp_qk_dim), device=dev, dtype=torch.float32)
+                mixed = [torch.empty_like(t) for t in (q, kk, v)]
                 conv_q = torch.zeros((3, 3072), device=dev, dtype=torch.bfloat16)
                 conv_k = torch.zeros((3, 9216), device=dev, dtype=torch.bfloat16)
                 conv_v = torch.zeros((3, 4608), device=dev, dtype=torch.bfloat16)
-                nk.launch(
-                    k["causal_conv1d_qkv_silu_prefill_bf16"], (66, 1, 1), (256, 1, 1),
-                    (q, q_conv, conv_q, kk, k_conv, conv_k, v, v_conv, conv_v, T),
-                    stream=st,
+                run(
+                    k["conv_prompt"], 66, 256,
+                    (q, q_conv, conv_q, mixed[0], kk, k_conv, conv_k, mixed[1], v, v_conv, conv_v, mixed[2], T, 0),
+                    rows=(T + 15) // 16,
                 )
-                nk.launch(
-                    k["gdp_step_bf16"], (cfg.gdp_v_dim // 8, cfg.gdp_n_heads, 1), (256, 1, 1),
-                    (q, kk, v, beta_raw, decay_raw, a_log, dt_bias, gdp_state, gdp_out, T, cfg.gdp_n_heads, cfg.gdp_v_dim),
-                    stream=st,
+                run(
+                    k["householder_step"], cfg.gdp_v_dim // 8, 256,
+                    (*mixed, beta_raw, decay_raw, a_log, dt_bias, gdp_state, gdp_out, T, cfg.gdp_n_heads, cfg.gdp_v_dim),
+                    rows=cfg.gdp_n_heads,
                 )
-                nk.launch(
-                    k["mamba2_gate_rmsnorm_bf16"], (T * cfg.gdp_n_heads, 1, 1), (cfg.gdp_v_dim, 1, 1),
+                run(
+                    k["gate_norm"], T * cfg.gdp_n_heads, cfg.gdp_v_dim,
                     (gdp_out, g, o_norm, T, cfg.gdp_n_heads, cfg.gdp_v_dim),
-                    stream=st,
                 )
                 y_mix = F.linear(gdp_out, wo)
                 pend_mid = (attn_write, attn_ret, y_mix, None)
@@ -342,15 +335,14 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
 
             if has_moe:
                 pw2, pret2, pupd2, pext2 = pend_mid
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+                run(
+                    k["wide_step"], T, 768,
                     (res_list[bi], pw2, pret2, pupd2, pext2,
                      ffn_read, ffn_norm, xf, None, None, None,
                      1, 1, T, H),
-                    stream=st,
                 )
                 sh_h = F.linear(xf, sh_w1)
-                nk.launch(k["relu2_clamp_bf16"], ((sh_h.numel() + 255) // 256, 1, 1), (256, 1, 1), (sh_h, sh_h.numel()), stream=st)
+                run(k["clamped_relu2"], (sh_h.numel() + 255) // 256, 256, (sh_h, sh_h.numel()))
                 y_shared = F.linear(sh_h, sh_w2)
 
                 # Exact BF16 MoE grouped by expert
@@ -367,14 +359,13 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
                     idx_p = perm[off : off + cnt]
                     idx_t = tok_base[idx_p]
                     h_e = F.linear(down_in[idx_t], w1_3d[ei])
-                    nk.launch(k["relu2_clamp_bf16"], ((h_e.numel() + 255) // 256, 1, 1), (256, 1, 1), (h_e, h_e.numel()), stream=st)
+                    run(k["clamped_relu2"], (h_e.numel() + 255) // 256, 256, (h_e, h_e.numel()))
                     p_out[idx_p] = F.linear(h_e, w2_3d[ei])
                     off += cnt
 
-                nk.launch(
-                    k["combine_latent_rmsnorm_bf16"], (T, 1, 1), (256, 1, 1),
+                run(
+                    k["weighted_sum_norm"], T, 256,
                     (p_out, e_wts, latent_norm, lat_sum, T, cfg.moe_top_k, cfg.moe_latent_dim),
-                    stream=st,
                 )
                 y_routed = F.linear(lat_sum, up_w)
                 pending_list[bi] = (ffn_write, ffn_ret, y_shared, y_routed)
@@ -400,10 +391,9 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
     logits_chunks = []
     for bi in range(B):
         pw, pret, pupd, pext = pending_list[bi]  # type: ignore[misc]
-        nk.launch(
-            k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
+        run(
+            k["wide_step"], T, 768,
             (res_list[bi], pw, pret, pupd, pext, readout_logit, final_norm, x, None, None, None, 1, 1, T, H),
-            stream=st,
         )
         lg = F.linear(x[:-1], output_weight).cpu()  # (T-1, V) BF16
         logits_chunks.append(lg)
@@ -417,328 +407,14 @@ def eval_streaming_native(model_dir: str, chunks: torch.Tensor, dev: torch.devic
 
 
 @torch.no_grad()
-def eval_streaming_water(model_dir: str, moe_bpw: float, chunks: torch.Tensor, dev: torch.device) -> torch.Tensor:
-    """Layer-streaming forward pass for Water Trellis2D NemoChonk-Nano-95B."""
-    t0 = time.time()
-    cfg = NemoChonkConfig.from_params(os.path.join(model_dir, "params.json"))
-    with open(os.path.join(model_dir, "trellis2d_manifest.json"), "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-
-    handles: Dict[str, object] = {}
-    key_to_shard: Dict[str, str] = {}
-    for fn in sorted(os.listdir(model_dir)):
-        if fn.endswith(".safetensors"):
-            h = safe_open(os.path.join(model_dir, fn), framework="pt", device="cpu")
-            handles[fn] = h
-            for kk in h.keys():
-                key_to_shard[kk] = fn
-
-    def get_raw(shard: str, key: str) -> torch.Tensor:
-        actual = key_to_shard.get(key, shard)
-        return handles[actual].get_tensor(key)
-
-    def load_dense(name: str) -> Trellis2DLinear:
-        entry = manifest["quantized"][name]
-        packed = {pk: get_raw(entry["shard"], fk) for pk, fk in entry["keys"].items()}
-        return Trellis2DLinear(packed, bias=None, dtype=torch.bfloat16, device=dev)
-
-    def load_pass(name: str, dtype: Optional[torch.dtype] = None) -> torch.Tensor:
-        sh = manifest["passthrough"][name]
-        t = get_raw(sh, name)
-        if dtype is not None:
-            t = t.to(dtype)
-        return t.to(dev, non_blocking=True).contiguous()
-
-    def load_moe(name: str) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, List[int]]:
-        entry = manifest["moe_quantized"][name]
-        ks = entry["keys"]
-        sh = entry["shard"]
-        w = get_raw(sh, ks["W_packed"]).to(dev, non_blocking=True).contiguous()
-        rs = get_raw(sh, ks["row_inv"]).to(dev, dtype=torch.float32, non_blocking=True).contiguous()
-        s1 = get_raw(sh, ks["s1_k"]).to(dev, dtype=torch.float32, non_blocking=True).contiguous()
-        s2 = get_raw(sh, ks["s2_k"]).to(dev, dtype=torch.float32, non_blocking=True).contiguous()
-        meta = [int(x) for x in get_raw(sh, ks["meta"]).tolist()]
-        return w, rs, s1, s2, meta
-
-    k = nk.get_kernels(dev)
-    t2d_fns = cuda_fns()
-    fn_moe_grouped_i8 = get_moe_grouped_prefill_i8_fn(moe_bpw, device=dev)
-    cbs = get_universal_codebooks(dev)
-    moe_cb_u32 = cbs[moe_bpw].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)
-    moe_cb_i8_u16, moe_cb_scale = quantize_codebook_i8(moe_cb_u32)
-
-    st = torch.cuda.current_stream(dev).cuda_stream
-    B, T = chunks.shape
-    H = cfg.dim
-    P = T * cfg.moe_top_k
-
-    # Embeddings
-    emb_sh = manifest["passthrough"]["tok_embeddings.weight"]
-    emb_cpu = get_raw(emb_sh, "tok_embeddings.weight").to(torch.bfloat16).contiguous()
-    res_list = []
-    for bi in range(B):
-        emb = emb_cpu[chunks[bi]].to(dev).contiguous()
-        res = torch.empty((T, 3, H), device=dev, dtype=torch.float32)
-        nk.launch(k["wide_init_bf16"], ((H + 255) // 256, T, 1), (256, 1, 1), (emb, res, T, H), stream=st)
-        res_list.append(res)
-    del emb_cpu
-
-    pending_list: List[Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]] = [None] * B
-
-    x = torch.empty((T, H), device=dev, dtype=torch.bfloat16)
-    routed_in = torch.empty((T, H), device=dev, dtype=torch.bfloat16)
-    xf = torch.empty((T, H), device=dev, dtype=torch.bfloat16)
-    gdp_out = torch.empty((T, cfg.gdp_n_heads * cfg.gdp_v_dim), device=dev, dtype=torch.bfloat16)
-    e_ids = torch.empty((T, cfg.moe_top_k), device=dev, dtype=torch.int32)
-    e_wts = torch.empty((T, cfg.moe_top_k), device=dev, dtype=torch.float32)
-    xp_w1 = torch.empty((T, cfg.moe_latent_dim), device=dev, dtype=torch.float16)
-    xp_w1_i8 = torch.empty((T, cfg.moe_latent_dim), device=dev, dtype=torch.int8)
-    xs_w1 = torch.empty((T,), device=dev, dtype=torch.float32)
-    h_sorted = torch.empty((P, cfg.moe_expert_hidden_dim), device=dev, dtype=torch.bfloat16)
-    xp_w2_i8 = torch.empty((P, cfg.moe_expert_hidden_dim), device=dev, dtype=torch.int8)
-    xs_w2 = torch.empty((P,), device=dev, dtype=torch.float32)
-    p_out = torch.empty((P, cfg.moe_latent_dim), device=dev, dtype=torch.bfloat16)
-    lat_sum = torch.empty((T, cfg.moe_latent_dim), device=dev, dtype=torch.bfloat16)
-    tok_base = torch.arange(T, device=dev, dtype=torch.int32).repeat_interleave(cfg.moe_top_k)
-    offsets_buf = torch.zeros((cfg.moe_num_experts + 1,), device=dev, dtype=torch.int32)
-
-    pat = cfg.pattern
-    n_blk = 0
-    for i, ch in enumerate(pat):
-        if ch == "E":
-            continue
-        p = f"layers.{i}"
-        has_moe = (i + 1 < len(pat) and pat[i + 1] == "E")
-
-        if ch == "-":
-            ffn_read = load_pass(f"{p}.ffn_connection.reader.read_logit", torch.bfloat16)
-            ffn_write = load_pass(f"{p}.ffn_connection.writer.write_logit", torch.bfloat16)
-            ffn_ret = load_pass(f"{p}.ffn_connection.writer.discount.retention_logit", torch.bfloat16)
-            ffn_norm = load_pass(f"{p}.ffn_norm.weight", torch.bfloat16)
-            ffn_w1 = load_dense(f"{p}.ffn.ffn.w1.weight")
-            ffn_w2 = load_dense(f"{p}.ffn.ffn.w2.weight")
-            for bi in range(B):
-                pend = pending_list[bi]
-                pw, pret, pupd, pext = pend if pend is not None else (None, None, None, None)
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
-                    (res_list[bi], pw, pret, pupd, pext, ffn_read, ffn_norm, x, None, None, None,
-                     1 if pend is not None else 0, 1, T, H),
-                    stream=st,
-                )
-                h_ffn = ffn_w1(x)
-                nk.launch(k["relu2_clamp_bf16"], ((h_ffn.numel() + 255) // 256, 1, 1), (256, 1, 1), (h_ffn, h_ffn.numel()), stream=st)
-                y_ffn = ffn_w2(h_ffn)
-                pending_list[bi] = (ffn_write, ffn_ret, y_ffn, None)
-            del ffn_read, ffn_norm, ffn_w1, ffn_w2
-            n_blk += 1
-            continue
-
-        attn_read = load_pass(f"{p}.attention_connection.reader.read_logit", torch.bfloat16)
-        attn_write = load_pass(f"{p}.attention_connection.writer.write_logit", torch.bfloat16)
-        attn_ret = load_pass(f"{p}.attention_connection.writer.discount.retention_logit", torch.bfloat16)
-        attn_norm = load_pass(f"{p}.attention_norm.weight", torch.bfloat16)
-
-        if ch == "M":
-            wq = load_dense(f"{p}.attention.wq.weight")
-            wk = load_dense(f"{p}.attention.wk.weight")
-            wv = load_dense(f"{p}.attention.wv.weight")
-            wg = load_dense(f"{p}.attention.wo_gate.weight")
-            wo = load_dense(f"{p}.attention.wo.weight")
-            q_conv = load_pass(f"{p}.attention.q_conv1d.weight", torch.bfloat16)
-            k_conv = load_pass(f"{p}.attention.k_conv1d.weight", torch.bfloat16)
-            v_conv = load_pass(f"{p}.attention.v_conv1d.weight", torch.bfloat16)
-            wb = load_pass(f"{p}.attention.w_beta.weight", torch.bfloat16)
-            wd = load_pass(f"{p}.attention.w_decay.weight", torch.bfloat16)
-            wb_wd = torch.cat([wb, wd], dim=0).contiguous()
-            del wb, wd
-            a_log = load_pass(f"{p}.attention.decay.A_log", torch.bfloat16)
-            dt_bias = load_pass(f"{p}.attention.decay.dt_bias", torch.bfloat16)
-            o_norm = load_pass(f"{p}.attention.o_norm.weight", torch.bfloat16)
-        else:
-            wq = load_dense(f"{p}.attention.wq.weight")
-            wk = load_dense(f"{p}.attention.wk.weight")
-            wv = load_dense(f"{p}.attention.wv.weight")
-            wo = load_dense(f"{p}.attention.wo.weight")
-
-        if has_moe:
-            ffn_read = load_pass(f"{p}.ffn_connection.reader.read_logit", torch.bfloat16)
-            ffn_write = load_pass(f"{p}.ffn_connection.writer.write_logit", torch.bfloat16)
-            ffn_ret = load_pass(f"{p}.ffn_connection.writer.discount.retention_logit", torch.bfloat16)
-            ffn_norm = load_pass(f"{p}.ffn_norm.weight", torch.bfloat16)
-            shortcut_read = load_pass(f"{p}.shortcut_moe_reader.read_logit", torch.bfloat16)
-            shortcut_pre_norm = load_pass(f"{p}.shortcut_moe_pre_norm.weight", torch.bfloat16)
-            gate_lin = load_dense(f"{p}.gate.weight")
-            down_lin = load_dense(f"{p}.routed_expert_down_proj.weight")
-            router_bias = load_pass(f"{p}.router_biases", torch.float32)
-            latent_norm = load_pass(f"{p}.routed_expert_norm.weight", torch.bfloat16)
-            up_proj = load_dense(f"{p}.routed_expert_up_proj.weight")
-            sh_w1 = load_dense(f"{p}.shared_experts.w1.weight")
-            sh_w2 = load_dense(f"{p}.shared_experts.w2.weight")
-            w1_W, w1_rs, w1_s1, w1_s2, m1 = load_moe(f"{p}.experts.w1.weight")
-            w2_W, w2_rs, w2_s1, w2_s2, m2 = load_moe(f"{p}.experts.w2.weight")
-
-        for bi in range(B):
-            pend = pending_list[bi]
-            pw, pret, pupd, pext = pend if pend is not None else (None, None, None, None)
-            has_w = 1 if pend is not None else 0
-            if has_moe:
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
-                    (res_list[bi], pw, pret, pupd, pext,
-                     shortcut_read, shortcut_pre_norm, routed_in,
-                     attn_read, attn_norm, x,
-                     has_w, 2, T, H),
-                    stream=st,
-                )
-                r_logits = gate_lin(routed_in)
-                down_in = down_lin(routed_in)
-                nk.launch(
-                    k["route_norm_sigmoid_top10"], (T, 1, 1), (512, 1, 1),
-                    (r_logits, router_bias, e_ids, e_wts, T, cfg.moe_routed_scale),
-                    stream=st,
-                )
-            else:
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
-                    (res_list[bi], pw, pret, pupd, pext,
-                     attn_read, attn_norm, x, None, None, None,
-                     has_w, 1, T, H),
-                    stream=st,
-                )
-
-            if ch == "M":
-                q = wq(x)
-                kk = wk(x)
-                v = wv(x)
-                g = wg(x)
-                bd = F.linear(x, wb_wd)
-                beta_raw = bd[:, :72].contiguous()
-                decay_raw = bd[:, 72:].contiguous()
-                gdp_state = torch.zeros((cfg.gdp_n_heads, cfg.gdp_v_dim, cfg.gdp_qk_dim), device=dev, dtype=torch.float32)
-                conv_q = torch.zeros((3, 3072), device=dev, dtype=torch.bfloat16)
-                conv_k = torch.zeros((3, 9216), device=dev, dtype=torch.bfloat16)
-                conv_v = torch.zeros((3, 4608), device=dev, dtype=torch.bfloat16)
-                nk.launch(
-                    k["causal_conv1d_qkv_silu_prefill_bf16"], (66, 1, 1), (256, 1, 1),
-                    (q, q_conv, conv_q, kk, k_conv, conv_k, v, v_conv, conv_v, T),
-                    stream=st,
-                )
-                nk.launch(
-                    k["gdp_step_bf16"], (cfg.gdp_v_dim // 8, cfg.gdp_n_heads, 1), (256, 1, 1),
-                    (q, kk, v, beta_raw, decay_raw, a_log, dt_bias, gdp_state, gdp_out, T, cfg.gdp_n_heads, cfg.gdp_v_dim),
-                    stream=st,
-                )
-                nk.launch(
-                    k["mamba2_gate_rmsnorm_bf16"], (T * cfg.gdp_n_heads, 1, 1), (cfg.gdp_v_dim, 1, 1),
-                    (gdp_out, g, o_norm, T, cfg.gdp_n_heads, cfg.gdp_v_dim),
-                    stream=st,
-                )
-                y_mix = wo(gdp_out)
-                pend_mid = (attn_write, attn_ret, y_mix, None)
-            else:
-                q = wq(x)
-                kk = wk(x)
-                v = wv(x)
-                q_4d = q.view(1, T, 16, 256).transpose(1, 2)
-                k_4d = kk.view(1, 1, T, 256).expand(1, 16, T, 256)
-                v_4d = v.view(1, 1, T, 256).expand(1, 16, T, 256)
-                attn_out = F.scaled_dot_product_attention(q_4d, k_4d, v_4d, is_causal=True, scale=0.0625)
-                y_mix = wo(attn_out.transpose(1, 2).reshape(T, 4096))
-                pend_mid = (attn_write, attn_ret, y_mix, None)
-
-            if has_moe:
-                pw2, pret2, pupd2, pext2 = pend_mid
-                nk.launch(
-                    k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
-                    (res_list[bi], pw2, pret2, pupd2, pext2,
-                     ffn_read, ffn_norm, xf, None, None, None,
-                     1, 1, T, H),
-                    stream=st,
-                )
-                sh_h = sh_w1(xf)
-                nk.launch(k["relu2_clamp_bf16"], ((sh_h.numel() + 255) // 256, 1, 1), (256, 1, 1), (sh_h, sh_h.numel()), stream=st)
-                y_shared = sh_w2(sh_h)
-
-                e_flat = e_ids.reshape(-1)
-                sorted_e, perm = torch.sort(e_flat)
-                perm_i32 = perm.to(torch.int32)
-                sorted_tok = tok_base[perm]
-                counts = torch.bincount(sorted_e, minlength=cfg.moe_num_experts)
-                offsets_buf[1:].copy_(torch.cumsum(counts, dim=0, dtype=torch.int32))
-
-                n_blks_k1 = m1[2] // m1[3]
-                nt_k1 = max(32, min(256, m1[3] // 2))
-                nk.launch(
-                    t2d_fns["rht_pre_gemm_bf16"], (T * n_blks_k1, 1, 1), (nt_k1, 1, 1),
-                    (down_in, None, None, w1_s1, w1_s2, xp_w1, T, m1[2], m1[2], m1[3]),
-                    smem=m1[3] * 4, stream=st,
-                )
-                nk.launch(
-                    t2d_fns["fp16_to_i8_row_quant"], (T, 1, 1), (256, 1, 1),
-                    (xp_w1, xp_w1_i8, xs_w1, T, m1[2]),
-                    stream=st,
-                )
-                n_m_blks_1 = (((m1[1] + 31) // 32) + 3) // 4
-                nk.launch(
-                    fn_moe_grouped_i8, (n_m_blks_1, cfg.moe_num_experts, 1), (128, 1, 1),
-                    (w1_W, moe_cb_i8_u16, w1_rs, xp_w1_i8, xs_w1, float(moe_cb_scale),
-                     sorted_tok, None, offsets_buf, h_sorted,
-                     m1[1], m1[2], cfg.moe_num_experts),
-                    stream=st,
-                )
-                nk.launch(
-                    k["expert_relu2_rht_i8"], (P, 1, 1), (256, 1, 1),
-                    (h_sorted, w2_s1, w2_s2, xp_w2_i8, xs_w2, P, m2[2], m2[3]),
-                    smem=m2[3] * 4, stream=st,
-                )
-                n_m_blks_2 = (((m2[1] + 31) // 32) + 3) // 4
-                nk.launch(
-                    fn_moe_grouped_i8, (n_m_blks_2, cfg.moe_num_experts, 1), (128, 1, 1),
-                    (w2_W, moe_cb_i8_u16, w2_rs, xp_w2_i8, xs_w2, float(moe_cb_scale),
-                     None, perm_i32, offsets_buf, p_out,
-                     m2[1], m2[2], cfg.moe_num_experts),
-                    stream=st,
-                )
-                nk.launch(
-                    k["combine_latent_rmsnorm_bf16"], (T, 1, 1), (256, 1, 1),
-                    (p_out, e_wts, latent_norm, lat_sum, T, cfg.moe_top_k, cfg.moe_latent_dim),
-                    stream=st,
-                )
-                y_routed = up_proj(lat_sum)
-                pending_list[bi] = (ffn_write, ffn_ret, y_shared, y_routed)
-            else:
-                pending_list[bi] = pend_mid
-
-        del attn_read, attn_norm, wq, wk, wv, wo
-        if ch == "M":
-            del wg, q_conv, k_conv, v_conv, wb_wd, a_log, dt_bias, o_norm
-        if has_moe:
-            del ffn_read, ffn_norm, shortcut_read, shortcut_pre_norm, gate_lin, down_lin
-            del router_bias, latent_norm, up_proj, sh_w1, sh_w2
-            del w1_W, w1_rs, w1_s1, w1_s2, w2_W, w2_rs, w2_s1, w2_s2
-        n_blk += 1
-
-    readout_logit = load_pass("wide_residual_readout.read_logit", torch.bfloat16)
-    final_norm = load_pass("norm.weight", torch.bfloat16)
-    output_weight = load_pass("output.weight", torch.bfloat16)
-    logits_chunks = []
-    for bi in range(B):
-        pw, pret, pupd, pext = pending_list[bi]  # type: ignore[misc]
-        nk.launch(
-            k["wide_write_read_bf16"], (T, 1, 1), (256, 1, 1),
-            (res_list[bi], pw, pret, pupd, pext, readout_logit, final_norm, x, None, None, None, 1, 1, T, H),
-            stream=st,
-        )
-        lg = F.linear(x[:-1], output_weight).cpu()
-        logits_chunks.append(lg)
-
-    handles.clear()
-    del res_list, pending_list, readout_logit, final_norm, output_weight
-    torch.cuda.empty_cache()
+def eval_water(model_dir: str, chunks: torch.Tensor, dev: torch.device) -> torch.Tensor:
+    """Logits of a pack on the decoder that serves it."""
+    runner = GenericWaterRunner(model_dir, device=str(dev), max_seq_len=chunks.shape[1])
+    logits = torch.cat([runner.forward_logits(chunk[None])[0, :-1].to(torch.bfloat16).cpu() for chunk in chunks])
+    del runner
     gc.collect()
-    print(f"[water moe={moe_bpw}] Finished streaming forward in {time.time() - t0:.1f}s", flush=True)
-    return torch.cat(logits_chunks, dim=0)
+    torch.cuda.empty_cache()
+    return logits
 
 
 def main() -> None:
@@ -797,7 +473,7 @@ def main() -> None:
         name = pcfg["name"]
         moe_bpw = float(pcfg["moe_bpw"])
         print(f"\n[eval] Evaluating {name} ({pdir})...", flush=True)
-        q_logits = eval_streaming_water(pdir, moe_bpw, chunks, dev)
+        q_logits = eval_water(pdir, chunks, dev)
         m = _compute_metrics(q_logits, targets, ref_log_probs=ref_log_probs, ref_top1=ref_top1, ref_top5=ref_top5)
         del q_logits
         gc.collect()

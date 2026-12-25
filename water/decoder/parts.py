@@ -1,8 +1,9 @@
 """What every layer of the shared decoder uses: the tokens of one pass, scratch memory, projections and gated MLPs."""
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -51,6 +52,31 @@ class Span:
     @property
     def n(self) -> int:
         return self.ws.n
+
+
+class Overlap:
+    """A second stream for work that the main one does not need yet. Only a captured step uses it: a prompt fills the GPU by itself."""
+
+    def __init__(self, device: torch.device) -> None:
+        self._stream = torch.cuda.Stream(device=device) if device.type == "cuda" else None
+
+    def _used(self, span: Span) -> bool:
+        return span.end is None and self._stream is not None
+
+    @contextlib.contextmanager
+    def fork(self, span: Span) -> Iterator[None]:
+        """Launch the body beside what follows it, once everything launched so far is done."""
+        if not self._used(span):
+            yield
+            return
+        self._stream.wait_stream(torch.cuda.current_stream(self._stream.device))
+        with torch.cuda.stream(self._stream):
+            yield
+
+    def join(self, span: Span) -> None:
+        """Let what follows wait for the body of `fork`."""
+        if self._used(span):
+            torch.cuda.current_stream(self._stream.device).wait_stream(self._stream)
 
 
 def apply_linear(linear: nn.Module, x: torch.Tensor, residual: Optional[torch.Tensor]) -> torch.Tensor:

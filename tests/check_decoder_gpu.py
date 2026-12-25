@@ -32,6 +32,7 @@ sys.path.insert(0, ROOT)
 from water.runtime.generic_runner import GenericWaterRunner  # noqa: E402
 from water.decoder.block import TokenGraph  # noqa: E402
 from water.decoder.decoder import Decoder  # noqa: E402
+from water.decoder.layout import read_layout  # noqa: E402
 from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions, preprocess_qwen35_images  # noqa: E402
 
 FAILED = []
@@ -218,7 +219,7 @@ def tiny() -> None:
             limit = max(0.03, float((theirs - want).norm() / want.norm()))  # what BF16 does to transformers itself
         cfg = m.config.get_text_config()
         types = getattr(cfg, "layer_types", None) or ["full_attention"] * cfg.num_hidden_layers
-        dec = Decoder(to_bf16(m), cfg, types, getattr(cfg, "sliding_window", 0) or 0, torch.device("cuda"))
+        dec = Decoder(read_layout(to_bf16(m), cfg, types, getattr(cfg, "sliding_window", 0) or 0, torch.device("cuda"), torch.bfloat16), torch.device("cuda"))
         dec.allocate(4096)
         got = {"chunks": dec.forward_logits(torch.tensor([ids]))[0]}
         dec.reset()
