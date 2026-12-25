@@ -136,13 +136,13 @@ def get_source_fn(src: str, tag: str, fn_name: str, dev: torch.device, fast_math
     return _module_fn(*compile_source(src, tag, dev, fast_math), fn_name)
 
 
-def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: torch.device, rows: int = 1) -> None:
+def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: torch.device, rows: int = 1, smem: int = 0) -> None:
     """Launch `rows` rows of `blocks` blocks on the current stream (also while a CUDA graph is captured).
 
-    `args` are ctypes values.
+    `args` are ctypes values. `smem` is the shared memory in bytes that the kernel sizes at run time.
     """
     ptrs = (ctypes.c_void_p * len(args))(*[ctypes.addressof(a) for a in args])
-    err = driver.cuLaunchKernel(fn, blocks, rows, 1, threads, 1, 1, 0, torch.cuda.current_stream(dev).cuda_stream, ptrs, 0)
+    err = driver.cuLaunchKernel(fn, blocks, rows, 1, threads, 1, 1, smem, torch.cuda.current_stream(dev).cuda_stream, ptrs, 0)
     err = err[0] if isinstance(err, tuple) else err
     if err != driver.CUresult.CUDA_SUCCESS:
         raise RuntimeError(f"cuLaunchKernel failed: {err}")
@@ -161,6 +161,18 @@ def get_moe_grouped_prefill_fn(rate: float, device: Optional[torch.device] = Non
     """Return the compiled grouped zero-materialization Tensor Core MoE prefill kernel for `rate`."""
     spec = CODEC_SPECS[float(rate)]
     return get_synthesized_fn(float(rate), f"water_moe_{spec.tag}_grouped_tc_bf16", device=device)
+
+
+def group_by_expert(experts: torch.Tensor, num_experts: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Order the pairs of `experts` `(tokens, k)` int32 by expert, for the grouped kernels.
+
+    Returns, all int32: the token of each sorted pair, its place in `experts`, and where each expert starts
+    (`num_experts + 1` values).
+    """
+    order, pairs = torch.sort(experts.reshape(-1))
+    first = torch.arange(num_experts + 1, device=order.device, dtype=order.dtype)
+    starts = torch.searchsorted(order, first, out_int32=True)
+    return (pairs // experts.shape[1]).to(torch.int32), pairs.to(torch.int32), starts
 
 
 def quantize_codebook_i8(cb_u32: torch.Tensor) -> Tuple[torch.Tensor, float]:

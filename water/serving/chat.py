@@ -319,7 +319,9 @@ def _template_options(tokenizer, body: dict) -> dict:
     effort = extract_reasoning_effort(body)
     if effort is not None:
         options["enable_thinking"] = _requested_effort(body) not in ("none", "off")
-        if effort == "max" and "max" not in getattr(tokenizer, "reasoning_efforts", ()):
+        if not options["enable_thinking"] and "enable_thinking" in str(getattr(tokenizer, "chat_template", "")):
+            effort = None  # the switch says it all, and Qwen4 rejects an effort beside it
+        elif effort == "max" and "max" not in getattr(tokenizer, "reasoning_efforts", ()):
             effort = "xhigh"
         options["reasoning_effort"] = effort
     extra = body.get("chat_template_kwargs")

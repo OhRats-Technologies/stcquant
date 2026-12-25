@@ -137,6 +137,8 @@ def test_template_options() -> None:
     for off in ("none", "off"):
         assert options(reasoning_effort=off) == {"enable_thinking": False, "reasoning_effort": "low"}
     assert options(reasoning={"effort": "none"})["enable_thinking"] is False
+    switched = types.SimpleNamespace(chat_template="{% if enable_thinking %}")  # Qwen4 rejects an effort beside the switch
+    assert chat._template_options(switched, {"reasoning_effort": "none"}) == {"enable_thinking": False}
     assert options(reasoning_effort="high") == {"enable_thinking": True, "reasoning_effort": "high"}
     assert options(reasoning_effort="high", chat_template_kwargs={"enable_thinking": False})["enable_thinking"] is False
     assert options(chat_template_kwargs={"add_vision_id": True}) == {"add_vision_id": True}

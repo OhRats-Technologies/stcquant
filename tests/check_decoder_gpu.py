@@ -3,6 +3,7 @@
 
   PYTHONPATH=. python tests/check_decoder_gpu.py tiny                       # each family, random weights, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py attention                  # every family's shape, against PyTorch's attention
+  PYTHONPATH=. python tests/check_decoder_gpu.py experts <pack>             # shared decodes of a mixture of experts
   PYTHONPATH=. python tests/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
   PYTHONPATH=. python tests/check_decoder_gpu.py speed  <pack or checkpoint>
@@ -214,6 +215,40 @@ def attention() -> None:
         report("attention", max(errors.values()) < 0.02, shape=name, relative_error=errors, ms=ms)
 
 
+def experts(model_dir: str) -> None:
+    """The kernels that share decoded experts between tokens, against one product per token and expert."""
+    from safetensors import safe_open
+
+    from water.codecs.trellis2d import Trellis2DMoEExperts
+
+    dev = torch.device("cuda")
+    packed = json.load(open(os.path.join(model_dir, "trellis2d_manifest.json")))["moe_quantized"]
+    prefix = next(k for k in packed if k.endswith(".gate_up_proj"))[: -len("gate_up_proj")]
+    halves = []
+    for name in ("gate_up_proj", "down_proj"):
+        entry = packed[prefix + name]
+        with safe_open(os.path.join(model_dir, entry["shard"]), "pt") as f:
+            halves.append({k: f.get_tensor(v) for k, v in entry["keys"].items()})
+    moe = Trellis2DMoEExperts(*halves, device=dev)
+    gen = torch.Generator(dev).manual_seed(0)
+    errors, ms = {}, {}
+    for n in (33, 256, 2048):
+        x = torch.randn((n, moe.gu_K), device=dev, generator=gen).bfloat16()
+        chosen = torch.rand((n, moe.num_experts), device=dev, generator=gen).topk(8).indices.to(torch.int32)
+        want = moe.forward_raw(x, chosen, grouped=False).float().clone()
+        errors[n] = float((moe.forward_raw(x, chosen, grouped=True).float() - want).norm() / want.norm())
+        for name, grouped in (("pairs", False), ("grouped", True)):
+            times = []
+            for _ in range(6):
+                torch.cuda.synchronize()
+                t0 = time.perf_counter()
+                moe.forward_raw(x, chosen, grouped=grouped)
+                torch.cuda.synchronize()
+                times.append(time.perf_counter() - t0)
+            ms.setdefault(n, {})[name] = round(min(times) * 1000, 2)
+    report("experts", max(errors.values()) < 0.03, relative_error=errors, ms=ms, rates=[moe.gu_rate, moe.dn_rate])
+
+
 def to_bf16(model):
     """BF16 weights; the rotary frequencies stay FP32, as a checkpoint load leaves them."""
     for p in model.parameters():
@@ -391,6 +426,6 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
 
 
 if __name__ == "__main__":
-    {"tiny": tiny, "attention": attention, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
+    {"tiny": tiny, "attention": attention, "experts": experts, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
     print("FAILED: " + ", ".join(FAILED) if FAILED else "all checks passed")
     sys.exit(bool(FAILED))

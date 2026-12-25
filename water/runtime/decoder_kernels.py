@@ -76,16 +76,23 @@ class DecoderKernels:
                       prep: int) -> None:
         """`prep` is scratch of `(tokens, hk, 4)` floats, unused for one token."""
         if tokens > 1:
-            args = [c_uint64(q), c_uint64(k), c_uint64(prep), c_float(q_scale), c_int32(hk), c_int32(tokens)]
-            launch(self._prep, (tokens * hk + 3) // 4, 128, args, self.device)
-            args = [c_uint64(p) for p in (q, k, v, prep, g, beta, state, out)] + [c_int32(i) for i in (hk, hv, tokens)]
-            launch(self._scan, hv * _GDN_DIM // 8, 256, args, self.device)
-            args = [c_uint64(out), c_uint64(z), c_uint64(norm_w), c_float(eps)] + [c_int32(i) for i in (hv, tokens, z_stride)]
-            launch(self._norm, (tokens * hv + 3) // 4, 128, args, self.device)
+            self.gdn_prompt(q, k, v, z, g, beta, state, norm_w, eps, out, q_scale, hk, hv, tokens, z_stride, prep)
             return
         args = [c_uint64(p) for p in (q, k, v, z, g, beta, state, norm_w)]
         args += [c_float(eps), c_uint64(out), c_float(q_scale)] + [c_int32(i) for i in (hk, hv, tokens, z_stride)]
         launch(self._recurrent, hv, 256, args, self.device)
+
+    def gdn_prompt(self, q: int, k: int, v: int, z: int, g: int, beta: int, state: int, norm_w: int,
+                   eps: float, out: int, q_scale: float, hk: int, hv: int, tokens: int, z_stride: int,
+                   prep: int, sigmoid_gate: bool = False) -> None:
+        """The recurrence over many tokens, one warp per state column. `prep` is scratch of `(tokens, hk, 4)` floats."""
+        args = [c_uint64(q), c_uint64(k), c_uint64(prep), c_float(q_scale), c_int32(hk), c_int32(tokens)]
+        launch(self._prep, (tokens * hk + 3) // 4, 128, args, self.device)
+        args = [c_uint64(p) for p in (q, k, v, prep, g, beta, state, out)] + [c_int32(i) for i in (hk, hv, tokens)]
+        launch(self._scan, hv * _GDN_DIM // 8, 256, args, self.device)
+        args = [c_uint64(out), c_uint64(z), c_uint64(norm_w), c_float(eps)]
+        args += [c_int32(i) for i in (hv, tokens, z_stride, int(sigmoid_gate))]
+        launch(self._norm, (tokens * hv + 3) // 4, 128, args, self.device)
 
     def attn_qkv(self, q: int, k: int, v: int, q_norm: int, k_norm: int, cos: int, sin: int, pos: int, q_out: int,
                  gate_out: int, k_cache: int, v_cache: int, eps: float, cap: int, is_ring: bool, heads: int,

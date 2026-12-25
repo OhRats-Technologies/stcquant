@@ -23,11 +23,11 @@ from safetensors import safe_open
 from water.models import nemochonk_kernels as nk
 from water.kv.flash_decode import attention_lengths, causal_attention
 from water.codecs.codegen import (
-    get_moe_grouped_prefill_fn,
     get_moe_grouped_prefill_i8_fn,
     get_synthesized_fn,
     quantize_codebook_i8,
 )
+from water.targets.cuda_load import group_by_expert
 from water.models.tekken import TekkenTokenizer
 from water.planning.kv_math import HEADROOM_BYTES, max_context_for_budget, read_model_kv_spec
 from water.models.nemochonk_dsa import PART_FLOATS, SparseIndexer, attend_selected_prefill, decode_selected
@@ -219,7 +219,6 @@ class NemoChonkRunner:
         self._dispatch = _get_dispatch_lib()
         self._fn_pre_p = int(self._t2d_fns["rht_pre_gemm_bf16"])
         self._fn_moe_r15_p = int(get_synthesized_fn(1.5, "water_moe_r15_bf16", device=self.dev))
-        self._fn_moe_r15_grouped = get_moe_grouped_prefill_fn(1.5, device=self.dev)
         self._fn_moe_r15_grouped_i8 = get_moe_grouped_prefill_i8_fn(1.5, device=self.dev)
         self._fn_relu2_rht_p = int(self._nk["expert_relu2_rht_bf16"])
         self._fn_conv_qkv = self._nk["causal_conv1d_qkv_silu_t1_bf16"]
@@ -748,8 +747,6 @@ class NemoChonkRunner:
         xs_w2 = torch.empty((P,), device=self.dev, dtype=torch.float32)
         p_out = torch.empty((P, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
         lat_sum = torch.empty((T, c.moe_latent_dim), device=self.dev, dtype=torch.bfloat16)
-        tok_base = torch.arange(T, device=self.dev, dtype=torch.int32).repeat_interleave(c.moe_top_k)
-        offsets_buf = torch.zeros((c.moe_num_experts + 1,), device=self.dev, dtype=torch.int32)
 
         total_len = pos0 + T
         sparse = total_len > c.dsa_top_k
@@ -891,12 +888,7 @@ class NemoChonkRunner:
 
                 # Grouped 1.5 bpw Tensor Core MoE: sort token-expert pairs by expert_id
                 m1, m2 = blk.w1_meta, blk.w2_meta  # type: ignore[assignment]
-                e_flat = e_ids.reshape(-1)
-                sorted_e, perm = torch.sort(e_flat)
-                perm_i32 = perm.to(torch.int32)
-                sorted_tok = tok_base[perm]
-                counts = torch.bincount(sorted_e, minlength=c.moe_num_experts)
-                offsets_buf[1:].copy_(torch.cumsum(counts, dim=0, dtype=torch.int32))
+                sorted_tok, perm_i32, offsets_buf = group_by_expert(e_ids, c.moe_num_experts)
 
                 n_blks_k1 = m1[2] // m1[3]  # type: ignore[index]
                 nt_k1 = max(32, min(256, m1[3] // 2))  # type: ignore[index]

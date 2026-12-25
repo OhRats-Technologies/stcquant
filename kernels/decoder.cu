@@ -400,7 +400,8 @@ extern "C" __global__ void gdn_norm_kernel(  // grid: ceil(T * gdn_hv / 4), 128 
     float norm_eps,
     int gdn_hv,
     int T,
-    int z_stride)
+    int z_stride,
+    int sigmoid_gate)  // the output gate is sigmoid(z), not SiLU(z)
 {
     const int lane = threadIdx.x & 31;
     const int row = blockIdx.x * 4 + (threadIdx.x >> 5);
@@ -418,7 +419,7 @@ extern "C" __global__ void gdn_norm_kernel(  // grid: ceil(T * gdn_hv / 4), 128 
     #pragma unroll
     for (int i = 0; i < 4; ++i) {
         const float g = bf16_f(z[i]);
-        o[i] = __float2bfloat16(NW[lane * 4 + i] * bf16_r(v[i] * rs) * (g / (1.0f + expf(-g))));
+        o[i] = __float2bfloat16(NW[lane * 4 + i] * bf16_r(v[i] * rs) * ((sigmoid_gate ? 1.0f : g) / (1.0f + expf(-g))));
     }
 }
 

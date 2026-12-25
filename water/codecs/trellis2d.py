@@ -2088,6 +2088,15 @@ class Trellis2DMoEExperts(nn.Module):
             else get_synthesized_fn(self.dn_rate, f"water_moe_{CODEC_SPECS[self.dn_rate].tag}_bf16", device=device)
         )
         self._dispatch = _get_dispatch_lib()
+        # Kernels for many tokens at once: tokens of one expert share its decoded weights. Table codes only.
+        self._grouped = None
+        if self.gu_rate in RATE_SPECS and self.dn_rate in RATE_SPECS:
+            from water.targets.cuda_load import get_moe_grouped_prefill_i8_fn, quantize_codebook_i8
+
+            self._grouped = tuple(
+                (get_moe_grouped_prefill_i8_fn(rate, device=device), *quantize_codebook_i8(cb))
+                for rate, cb in ((self.gu_rate, self.gu_cb_u32), (self.dn_rate, self.dn_cb_u32))
+            )
 
     def _get_moe_scratch(self, B: int, top_k: int, dev: torch.device):
         key = (str(dev), self.gu_K, self.gu_N, self.dn_K, self.dn_N)
@@ -2113,15 +2122,65 @@ class Trellis2DMoEExperts(nn.Module):
             cache[key] = entry
         return entry
 
+    def _forward_grouped(self, x: torch.Tensor, experts: torch.Tensor) -> torch.Tensor:
+        """Outputs `(B * top_k, dn_N)` of all pairs, computed expert by expert with int8 products."""
+        from water.targets.cuda_load import group_by_expert, launch
+
+        P, I, F32 = ctypes.c_uint64, ctypes.c_int32, ctypes.c_float
+        fns, dev, tokens = _get_cuda_fns(), self.dev, x.shape[0]
+        token_of, pair_of, starts = group_by_expert(experts, self.num_experts)
+        pairs = token_of.shape[0]
+
+        def quantized(fn, signs, source: torch.Tensor, rows: int, width: int, block: int, sizes: tuple, absent: tuple = ()):
+            """`source` through a kernel that transforms it, then as int8 with one scale per row."""
+            half = torch.empty((rows, width), device=dev, dtype=torch.float16)
+            args = [P(source.data_ptr()), *absent, *(P(s.data_ptr()) for s in signs), P(half.data_ptr()), I(rows), *sizes, I(block)]
+            launch(fn, rows * (width // block), max(32, min(256, block // 2)), args, dev, smem=block * 4)
+            values = torch.empty((rows, width), device=dev, dtype=torch.int8)
+            scales = torch.empty((rows,), device=dev, dtype=torch.float32)
+            args = [P(half.data_ptr()), P(values.data_ptr()), P(scales.data_ptr()), I(rows), I(width)]
+            launch(fns["fp16_to_i8_row_quant"], rows, 256, args, dev)
+            return values, scales
+
+        def product(kernel, weights, row_scale, values, scales, width: int, outputs: int, read: int, write: int) -> torch.Tensor:
+            fn, codebook, step = kernel
+            y = torch.empty((pairs, outputs), device=dev, dtype=torch.bfloat16)
+            args = [
+                P(weights.data_ptr()), P(codebook.data_ptr()), P(row_scale.data_ptr()), P(values.data_ptr()), P(scales.data_ptr()),
+                F32(step), P(read), P(write), P(starts.data_ptr()), P(y.data_ptr()), I(outputs), I(width), I(self.num_experts),
+            ]
+            launch(fn, ((outputs + 31) // 32 + 3) // 4, 128, args, dev, rows=self.num_experts)
+            return y
+
+        gu, dn = self._grouped
+        width = self.gu_K
+        values, scales = quantized(
+            fns["rht_pre_gemm_bf16"], (self.gu_s1, self.gu_s2), x, tokens, width, self.gu_bk, (I(width), I(width)), (P(0), P(0))
+        )
+        hidden = product(gu, self.gu_W, self.gu_rs, values, scales, width, self.gu_N, token_of.data_ptr(), 0)
+        values, scales = quantized(
+            fns["silu_mul_rht_bf16"], (self.dn_s1, self.dn_s2), hidden, pairs, self.dn_K, self.dn_bk, (I(self.dn_K),)
+        )
+        return product(dn, self.dn_W, self.dn_rs, values, scales, self.dn_K, self.dn_N, 0, pair_of.data_ptr())
+
     def forward_raw(
         self,
         hidden_states: torch.Tensor,
         top_k_index: torch.Tensor,
+        grouped: Optional[bool] = None,
     ) -> torch.Tensor:
-        # Returns (B * top_k, dn_N) BF16 in static scratch buffer (zero allocations, CUDA-Graph-safe)
+        """`(B * top_k, dn_N)` BF16, one row per token and expert.
+
+        Few tokens use static scratch without allocations, which a CUDA graph can capture. With more pairs
+        than experts, some must share an expert, and `grouped` defaults to decoding it once for all of them.
+        """
         B = hidden_states.shape[0]
         top_k = top_k_index.shape[1]
         n_pairs = B * top_k
+        if grouped is None:
+            grouped = self._grouped is not None and n_pairs > self.num_experts
+        if grouped:
+            return self._forward_grouped(hidden_states.contiguous(), top_k_index.to(torch.int32))
         dev = hidden_states.device
         stream = torch.cuda.current_stream(dev).cuda_stream
 

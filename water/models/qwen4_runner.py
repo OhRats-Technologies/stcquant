@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from water.kv.flash_decode import attention_lengths, causal_attention
 from water.models.qwen4_kernels import Qwen4Kernels
 from water.runtime.decode_graph import CUDAGraphRunner
+from water.runtime.decoder_kernels import DecoderKernels
 from water.runtime.decoder_layout import UnsupportedArchitecture
 from water.codecs.trellis2d import Trellis2DLinear, Trellis2DMoEExperts, fused_silu_mul_bf16
 
@@ -44,6 +45,7 @@ class Qwen4FastRunner:
         self.num_layers = len(self.layers)
         self.layer_types = list(self.tc.layer_types)
         self.lib = Qwen4Kernels(torch.device(device))
+        self.shared = DecoderKernels(torch.device(device), 256, 128, 4, "silu")  # only its gated delta kernels are used
 
         self.gdn_layers = [i for i, t in enumerate(self.layer_types) if t == "linear_attention"]
         self.attn_layers = [i for i, t in enumerate(self.layer_types) if t != "linear_attention"]
@@ -450,8 +452,9 @@ class Qwen4FastRunner:
                 gdn = layer.linear_attn
                 if hasattr(gdn, "qkvz_proj"):
                     qkvz = gdn.qkvz_proj(mixed)
-                    qkv = qkvz[:, :8192].contiguous()
-                    z = qkvz[:, 8192:].contiguous()
+                    qkv, z = qkvz[:, :8192], qkvz[:, 8192:]
+                    if not (commit_now and T > 1):  # the kernels of the shared decoder read rows apart, these do not
+                        qkv, z = qkv.contiguous(), z.contiguous()
                 else:
                     qkv = gdn.in_proj_qkv(mixed)
                     z = gdn.in_proj_z(mixed)
@@ -474,24 +477,36 @@ class Qwen4FastRunner:
                     g_prev_p = self.gdn_G_buf[prev_p][gi].data_ptr()
                     b_prev_p = self.gdn_B_buf[prev_p][gi].data_ptr()
 
-                self.lib.launch_qwen4_gdn_conv_gate_deferred(
-                    qkv.data_ptr(), ab.data_ptr(),
-                    self.gdn_conv_state[gi].data_ptr(),
-                    0 if commit_now else self.gdn_conv_prev[gi].data_ptr(),
-                    r_prev_ptr, self.gdn_conv_w[li].data_ptr(),
-                    gdn_q.data_ptr(), K_cur.data_ptr(), V_cur.data_ptr(),
-                    self.gdn_A_log[li].data_ptr(), self.gdn_dt_bias[li].data_ptr(),
-                    B_cur.data_ptr(), G_cur.data_ptr(),
-                    T, commit_now, stream,
-                )
-                self.lib.launch_qwen4_gdn_recurrent_deferred_fusednorm(
-                    gdn_q.data_ptr(), K_cur.data_ptr(), V_cur.data_ptr(), z.data_ptr(),
-                    G_cur.data_ptr(), B_cur.data_ptr(),
-                    k_prev_p, v_prev_p, g_prev_p, b_prev_p,
-                    r_prev_ptr, self.gdn_rec_state[gi].data_ptr(),
-                    self.gdn_norm_w[li].data_ptr(), self.eps,
-                    gdn_o.data_ptr(), q_scale, T, commit_now, stream,
-                )
+                if commit_now and T > 1:
+                    prep = torch.empty((T, 16, 4), device=self.device, dtype=torch.float32)
+                    q_p, k_p, v_p, b_p, g_p = (t.data_ptr() for t in (gdn_q, K_cur, V_cur, B_cur, G_cur))
+                    self.shared.gdn_conv_gate(
+                        qkv.data_ptr(), ab.data_ptr(), self.gdn_conv_state[gi].data_ptr(), self.gdn_conv_w[li].data_ptr(), q_p, k_p, v_p,
+                        self.gdn_A_log[li].data_ptr(), self.gdn_dt_bias[li].data_ptr(), b_p, g_p, 16, 32, T, qkv.stride(0),
+                    )
+                    self.shared.gdn_prompt(
+                        q_p, k_p, v_p, z.data_ptr(), g_p, b_p, self.gdn_rec_state[gi].data_ptr(), self.gdn_norm_w[li].data_ptr(),
+                        self.eps, gdn_o.data_ptr(), q_scale, 16, 32, T, z.stride(0), prep.data_ptr(), sigmoid_gate=True,
+                    )
+                else:
+                    self.lib.launch_qwen4_gdn_conv_gate_deferred(
+                        qkv.data_ptr(), ab.data_ptr(),
+                        self.gdn_conv_state[gi].data_ptr(),
+                        0 if commit_now else self.gdn_conv_prev[gi].data_ptr(),
+                        r_prev_ptr, self.gdn_conv_w[li].data_ptr(),
+                        gdn_q.data_ptr(), K_cur.data_ptr(), V_cur.data_ptr(),
+                        self.gdn_A_log[li].data_ptr(), self.gdn_dt_bias[li].data_ptr(),
+                        B_cur.data_ptr(), G_cur.data_ptr(),
+                        T, commit_now, stream,
+                    )
+                    self.lib.launch_qwen4_gdn_recurrent_deferred_fusednorm(
+                        gdn_q.data_ptr(), K_cur.data_ptr(), V_cur.data_ptr(), z.data_ptr(),
+                        G_cur.data_ptr(), B_cur.data_ptr(),
+                        k_prev_p, v_prev_p, g_prev_p, b_prev_p,
+                        r_prev_ptr, self.gdn_rec_state[gi].data_ptr(),
+                        self.gdn_norm_w[li].data_ptr(), self.eps,
+                        gdn_o.data_ptr(), q_scale, T, commit_now, stream,
+                    )
                 block_out = gdn.out_proj(gdn_o)
             else:
                 ai = self.attn_idx[li]
