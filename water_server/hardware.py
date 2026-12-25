@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import time
-from typing import Tuple
+from typing import Optional, Tuple
 
 from water_server.paths import default_output_dir
 from water_server.types import HardwareSnapshot, QuantJobConfig, QuantPreflight

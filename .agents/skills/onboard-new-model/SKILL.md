@@ -11,7 +11,7 @@ Use this procedure whenever adding a new model family (including unseen architec
 
 Keep the codebase decoupled, composable, and fast:
 - **Pure functional math core:** All rate-distortion, SNR, Shannon gap, Everett gain, KKT gap, Pinsker bound, decode roofline, and KV sizing formulas live as stateless, side-effect-free functions in `water/planning/rd_math.py`, `water/planning/kv_math.py`, and `water/planning/size_math.py` (re-exported cleanly from `water/__init__.py`). Never duplicate or inline formulas in runners, servers, or scripts.
-- **Composition over copy-paste runners:** Compose new model runtimes from shared CUDA-Graph-safe primitives in `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`, `precompute_rope_tables`, `allocate_kv_caches`, `verify_decode_parity`), `water/runtime/model_loader.py`, and `Trellis2DLinear` (`forward_from_rmsnorm`, `residual=`, `forward_silu_mul_fused`).
+- **Extend the shared decoder first:** `water/runtime/decoder.py` runs every model made of attention, gated delta, short convolution and gated MLP layers. A family that only renames its modules is one row of `LAYOUTS` in `water/runtime/decoder_layout.py`. A new kind of layer is one mixer class with its state, plus its kernel in `kernels/decoder.cu`, sized by `#define`s. It then gets chunked prefill, CUDA graphs, fused norms and prefix reuse without more code.
 - **Thin, modular files:** Keep each model adapter and kernel module focused and under ~500 lines; isolate architecture-specific kernels (e.g., GDN, GDP, short-conv) from generic graph capture, loading, and HTTP serving.
 
 ## Stage 1: Structural Scout & Preflight Audit (Zero GPU)
@@ -52,8 +52,10 @@ Keep the codebase decoupled, composable, and fast:
 
 1. **Bit-exact loader check:** Load a restored-BF16 / `16.0b` checkpoint through `water/runtime/model_loader.py::load_water_model` and confirm `max_abs_diff == 0.0` and `100.0%` Top-1 against native HF BF16. Fix any uninitialized `meta` buffers (such as prefixed RoPE `inv_freq`) via `_reinit_module_meta_buffers`.
 2. **Fused CUDA-graphed decode path:**
-   - Standard RoPE + RMSNorm + SwiGLU models automatically use `water/runtime/generic_runner.py`'s `flat_flash_decode_graph` (vertical `QKV` + `Gate+Up` fusion, `Trellis2DLinear.forward_from_rmsnorm`, `residual=` epilogue, `forward_silu_mul_fused`, and Split-K GQA `flash_decode_bf16`).
-   - For novel hybrid/MoE/SSM architectures, build a clean, modular first-party runner (< 500 lines/file) on `water/unified_runtime.py` (`DecodeBuffers`, `CUDAGraphRunner`, `fuse_vertical_group`) with NVRTC CUDA kernels. Never leave a flagship model on an unfused eager fallback.
+   - Loading the model through `GenericWaterRunner` either works at full speed or raises `UnsupportedArchitecture` with the missing part. Add that part to the shared decoder.
+   - Never catch that error to run transformers, `torch.compile` or a PyTorch forward instead. A slow path nobody asked for hides a missing kernel, and a wrong one hides a bug.
+   - Write a separate runner only when the model does not fit a list of (mixer, MLP) layers, as with the routed experts and wide residual of NemoChonk. Look for its kernels in the existing runners before writing one, and size them by `#define`s so the next model can use them.
+   - Add the family to `tests/test_decoder_cpu.py` and to `tiny` in `tests/check_decoder_gpu.py`; both build it with random weights and compare it with transformers.
 3. **Decode parity gate:** Verify single-step and 8-step decode vs `forward_logits` (`cos >= 0.9998`, `top1 >= 7/8`, zero NaNs/Infs).
 
 ## Stage 5: Held-Out Calibration & Prediction Reconciliation

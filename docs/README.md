@@ -1,54 +1,55 @@
-# Water Research & Engineering Handoff
+# Water docs
 
-> "Water takes the shape of the memory that holds it, and gives back every drop where the curvature is steepest."
+## Use it
 
-## Current State (Water-v2)
+- [Get started](../README.md)
+- [Water on a Mac](METAL.md)
 
-Water compresses any LLM or multimodal text backbone to an arbitrary continuous GPU VRAM
-budget with one Lagrange multiplier (`lean/Water/Allocation/Lagrangian.lean`, `EnergyDensity.lean`),
-pairing Hadamard preconditioning with fixed-rate 2D Bitshift-Trellis LUT (`1.0-4.0 bpw`) and
-clipped scalar RHT (`5.0-8.0 bpw`) Tensor Core kernels synthesized on demand via NVRTC
-(`water/codecs/codegen.py`, `water/codecs/trellis2d.py`), plus lossless `16.0 bpw` BF16 passthrough and
-bit-plane KV cache compression (`water/kv/bitplane.py`, `water/planning/kv_math.py`).
+## Understand it
 
-- **Pure functional math core:** `water/planning/rd_math.py`, `water/planning/kv_math.py`, `water/planning/size_math.py`
-  (single source of truth; re-exported from `water/__init__.py`).
-- **Unified composable runtimes:** `water/unified_runtime.py`, `water/runtime/model_loader.py`,
-  `water/runtime/generic_runner.py` (`flat_flash_decode_graph` with vertical `QKV`/`Gate+Up` fusion,
-  `forward_from_rmsnorm` prologue, and `residual=` epilogue), plus first-party fused runners
-  for `Qwen3.5` (`water/qwen3_5_runner.py`), `LFM3/d1-Omni` (`water/lfm3_runner.py`),
-  `Muse-Glimmer-1.5` (`water/serving/muse.py`), `Qwen4-35B-A3B` (`water/models/qwen4_runner.py`),
-  and `NemoChonk-Nano-95B` (`water/models/nemochonk_runner.py`, about 165 decode steps/s at short context, 155 at 16k).
-- **Published unified Hugging Face repos (`OhRats/*-Water`):** `MiniCPM5-2B-Water`,
-  `LFM3-Omni-2B-Water`, `d1-Omni-2B-Water`, `Qwen3.5-9B-Water`, `Muse-Glimmer-1.5-30B-Water`,
-  `Qwen4-35B-A3B-Water` (with `Qwen3.5-{0.8B,2B,4B}-Water` onboarding).
-- **Preprint:** `paper/main.tex` / `paper/main.pdf` (*Water: Optimal Mixed-Precision
-  Quantization for Large Language Models*, 8 pages, zero warnings).
+- [The paper](../paper/main.pdf) and the [proofs](../lean/Water/README.md)
+- [Philosophy](PHILOSOPHY.md)
+- [Negative results](DEAD_ENDS.md): ideas that did not work, and why. Read the relevant part before trying one again.
 
-## Open Work
+## Work on it
 
-1. **SealKV comparison.** Run the KV bit-plane codec under SealKV's protocol (Qwen3-8B and
-   GPT-OSS models, their task suites, vLLM decode throughput at 64K) and build the fused
-   XOR plus popcount decode-attention kernel.
-2. **Async pinned-host DMA staging ring for >VRAM models.** Extend `--cpu-embed` with a
-   4-slot asynchronous pinned-host DMA ring to stage spilled cold projections or routed
-   experts on 12-16 GB GPUs without stalling decode.
-3. **NemoChonk-95B long-context KL eval.** The 4-head sparse indexer now runs past 2048
-   tokens (`water/models/nemochonk_dsa.py`, activations in BF16 where the reference rounds to FP8).
-   Record a matched held-out KL/Top-1 JSON beyond 2048 tokens against the MXFP4 reference.
-4. **Muse-Glimmer-1.5-30B `2.5b` (12 GB tier).** Pack and publish `2.5b` (`~7.6 GiB` GPU
-   weights with `--cpu-embed`) for 12 GiB cards.
+- [One engine for every architecture](notes/engine.md): how the shared decoder is built, and what is still per model
+- [Metal notes](notes/metal.md): kernel design, measurements and limits on Apple GPUs
+- [NemoChonk kernels](notes/nemochonk_kernels.md): state and next steps
+- [Web interface](web/ARCHITECTURE.md): architecture, [pages](web/PAGES.md), [design system](web/DESIGN_SYSTEM.md)
+- [Serving benchmarks](../benchmarks/serving/README.md)
 
-5. **NemoChonk kernels.** Ranked next steps and the hardcoded constants to remove are in
-   [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
+## Where things are
 
-6. **Metal backend.** Muse-Glimmer-1.5-30B `3.0b` runs natively on a 16 GB M5 with DFlash-2 drafting and a K4V2 cache; its logits
-   match the CPU reference with an exact cache. opencode completes a small coding task. A short file edit decodes at 56.7 tok/s,
-   the same at 256k tokens at 15.5; a cold 256k prompt takes 75 minutes. MiniCPM5-2B decode,
-   prefill and chat work. The CUDA checks of the backend split are open, with no NVIDIA GPU available. See [METAL.md](METAL.md).
+| Folder | Content |
+|---|---|
+| `water/planning` | rate per tensor, memory and speed estimates. The only place for these formulas |
+| `water/codecs` | weight codecs, packed formats, the CUDA layers on packed weights |
+| `water/kv` | BF16 and packed key/value caches with their attention |
+| `water/runtime` | the shared decoder, loading, sessions, sampling, speculative decoding |
+| `water/models` | code of one family: Qwen4, NemoChonk, chat formats and tokenizers |
+| `water/metal` | inference on Apple GPUs |
+| `water/targets` | kernel generators for CUDA and Metal |
+| `water/serving` | the OpenAI-compatible server |
 
-## Required Checks
+## Open work
 
-- `PYTHONPATH=. .venv-qwen4/bin/python tests/test_water.py` (codec, RHT, rANS round-trip)
-- `PYTHONPATH=. .venv-qwen4/bin/python -m water.planning.hw_bench --check` (all 19 synthesized dense + MoE kernels parity + HBM calibration)
-- `export PATH="$HOME/.elan/bin:$PATH" && ./scripts/verify_lean.sh` (147 theorems, zero `sorry`, standard axioms `[propext, Classical.choice, Quot.sound]` only)
+1. **Muse, Qwen4 and NemoChonk on the shared decoder.** See [the engine notes](notes/engine.md).
+2. **SealKV comparison.** Run the bit-plane cache under SealKV's protocol and build the fused XOR and popcount attention.
+3. **Models larger than GPU memory.** Extend `--cpu-embed` with asynchronous transfers of rarely used weights.
+4. **NemoChonk at long context.** Record held-out KL beyond 2,048 tokens against the MXFP4 reference.
+5. **Muse Glimmer `2.5b`** for 12 GB cards.
+6. **Audio input and output other than text.** The published packs of LFM3 Omni and d1 Omni run as text models.
+
+## Checks
+
+```bash
+export PYTHONPATH=.
+python tests/test_decoder_cpu.py                      # shared decoder against transformers, no GPU
+python tests/test_serving_multimodal.py               # image and video input, no GPU
+python tests/check_decoder_gpu.py tiny                # every family with random weights, NVIDIA GPU
+python tests/check_decoder_gpu.py serve <model dir>   # any model through the server, NVIDIA GPU
+python tests/test_water.py                            # codecs and packing, NVIDIA GPU
+python -m water.planning.hw_bench --check             # generated kernels, NVIDIA GPU
+./scripts/verify_lean.sh                              # proofs
+```

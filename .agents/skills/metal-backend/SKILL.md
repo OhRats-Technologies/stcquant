@@ -5,7 +5,7 @@ description: Work on Water's Metal target or its backend interface (water/target
 
 # Metal backend and multi-target work
 
-Read [the Metal handoff](../../../docs/METAL.md) first: it has the current status and next steps.
+Read [the Metal notes](../../../docs/notes/metal.md) first: it has the current status and next steps.
 
 ## Running and committing on a Mac
 

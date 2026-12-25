@@ -135,10 +135,6 @@ def capture_act_rms(model, ctx: torch.Tensor, exclude_regex: str | None, out_npz
         _ = model(input_ids=ctx[si:si + 1].to(dev), use_cache=False)
     for h in hooks:
         h.remove()
-    if emb_direct and emb is not None:
-        emb.weight.requires_grad_(False)
-        emb.weight.grad = None
-
     rms_dict = {
         wname: np.sqrt(np.maximum((s2_acc[wname] / max(cnt_acc[wname], 1)).numpy(), 1e-30)).astype(np.float32)
         for wname in s2_acc

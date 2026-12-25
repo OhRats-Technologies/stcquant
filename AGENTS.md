@@ -95,6 +95,19 @@ Distilled from session reviews; these prevent repeated failure modes.
   a failed API call with a fabricated fallback number; surface the error.
 - Keep the web UI a true MPA (real `<a href>` links and per-route entry
   bundles) so browser reloads and server restarts preserve the current page.
+- No silent fallbacks. A serving path runs on Water's kernels at full speed, or it stops
+  with an error that names the missing part (`UnsupportedArchitecture`). Do not catch a
+  kernel or loader error to continue on transformers, `torch.compile`, a PyTorch
+  attention or token-at-a-time prefill. "It produces text" is not a finished port.
+- Extend what is shared before writing something new. A model whose layers are attention,
+  gated delta, short convolution and gated MLP is a row in `water/runtime/decoder_layout.py`;
+  a new kind of layer is one mixer in `water/runtime/decoder.py` with a kernel in
+  `kernels/decoder.cu` sized by `#define`s. Search the kernels of the other families
+  first: NemoChonk's batched recurrence became the Qwen3.5 one. Write a family runner
+  only when the model is not a list of such layers.
+- A kernel is done when it matches transformers in FP32 as closely as BF16 transformers
+  does, a chunk of tokens matches the same tokens one at a time, and a profile of both
+  shows where the time goes (`tests/check_decoder_gpu.py`). Say what was not run.
 - Never force a slower path (such as quantized KV disabling CUDA Graphs)
   as a global default when the fast path (BF16 + CUDA Graphs) fits VRAM.
 - Canonical Water quant naming: use `<Model>-Water/<bpw>b` for dense models
