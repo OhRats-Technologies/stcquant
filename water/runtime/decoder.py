@@ -19,23 +19,10 @@ import torch.nn as nn
 from water.runtime.decoder_kernels import DecoderKernels
 from water.runtime.decoder_layout import DecoderLayout, LayerParts, UnsupportedArchitecture, norm_weight, read_layout
 from water.planning.kv_math import RING_EXTRA
-from water.kv.flash_decode import attention_tile, causal_attention
+from water.kv.flash_decode import attention_lengths, causal_attention
 from water.codecs.trellis2d import Trellis2DLinear, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16
 
 PREFILL_CHUNK = RING_EXTRA  # the largest chunk whose rows fit a sliding-window ring beside the window
-_WHOLE_TOKENS = 16  # a prompt's rest is cut at a multiple of this, which attention handles in blocks
-
-
-def prefill_chunks(n: int, largest: int) -> Iterator[int]:
-    """Split `n` tokens into chunks of `largest`, then the rest as a multiple of 16, then what is left."""
-    if largest > _WHOLE_TOKENS:
-        largest -= largest % _WHOLE_TOKENS
-    while n >= largest:
-        yield largest
-        n -= largest
-    for size in (n - n % _WHOLE_TOKENS, n % _WHOLE_TOKENS):
-        if size:
-            yield size
 
 
 def _apply(linear: nn.Module, x: torch.Tensor, residual: Optional[torch.Tensor]) -> torch.Tensor:
@@ -323,7 +310,6 @@ class Decoder:
         if len(rope_dims) > 1 or len(conv_widths) > 1 or max(rope_dims) > lay.head_dim:
             raise UnsupportedArchitecture(f"mixed sizes: rotary {sorted(rope_dims)}, convolution {sorted(conv_widths)}")
         self.kernels = DecoderKernels(device, lay.head_dim, rope_dims.pop(), conv_widths.pop(), lay.act)
-        self._processors = torch.cuda.get_device_properties(device).multi_processor_count if device.type == "cuda" else 1
 
         self.mixers = [MIXERS[p.kind](self, p) for p in lay.layers]
         self.gate_up = [Projections(p.mlp, (lay.names.gate, lay.names.up)) for p in lay.layers]
@@ -425,7 +411,8 @@ class Decoder:
         if pos0 + total > self.max_seq_len:
             raise ValueError(f"{pos0 + total} tokens exceed the {self.max_seq_len}-token KV capacity")
         done = 0
-        for n in prefill_chunks(total, min(chunk, PREFILL_CHUNK)):
+        while done < total:
+            n = min(total - done, chunk, PREFILL_CHUNK)
             positions = self._positions[pos0 + done : pos0 + done + n]
             h = self._forward(embeds[:, done : done + n], positions, Workspace(self.device, n))
             done += n
@@ -441,27 +428,20 @@ class Decoder:
     ) -> Optional[torch.Tensor]:
         """Append `embeds` `(1, T, H)` at `pos0` and return the logits `(1, V)` of the last token.
 
-        `on_chunk(end)` runs after each whole chunk and at the end, with the caches at `end`; False stops
-        and returns None. The smaller pieces of the last chunk are skipped, because callers copy the state there.
+        `on_chunk(end)` runs after each chunk, with the caches at `end`; False stops and returns None.
         """
-        total = embeds.shape[1]
         h = embeds
-        for n, done, h in self._chunks(embeds, pos0, chunk):
-            if on_chunk is not None and (n > chunk // 2 or done == total) and not on_chunk(pos0 + done):
+        for _, done, h in self._chunks(embeds, pos0, chunk):
+            if on_chunk is not None and not on_chunk(pos0 + done):
                 return None
         return self.layout.lm_head(h[:, -1:])[0]
 
+    @torch.no_grad()
     def warm_up(self) -> None:
-        """Compile the attention kernel of every tile now, and not during someone's first prompts. Clears the caches."""
+        """Compile every attention kernel a prompt can need. Clears the caches."""
         lay = self.layout
-        sizes = {}
-        for n in (*range(1, _WHOLE_TOKENS), *range(_WHOLE_TOKENS, min(PREFILL_CHUNK, self.max_seq_len) + 1, _WHOLE_TOKENS)):
-            per_block, splits = attention_tile(lay.heads, lay.kv_heads, lay.head_dim, n, self._processors)
-            # Triton also compiles apart for arguments that are 1 or a multiple of 16.
-            sizes[(per_block, splits, n == 1, n % 16 == 0, n * splits % 16 == 0)] = n
-        for n in sizes.values():
-            h = self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long))
-            self._forward(h, self._positions[:n], Workspace(self.device, n))
+        for n in attention_lengths(lay.heads, lay.kv_heads, lay.head_dim, min(PREFILL_CHUNK, self.max_seq_len)):
+            self.prefill(self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long)))
         self.reset()
 
     @torch.no_grad()
@@ -475,4 +455,4 @@ class Decoder:
         return torch.cat(rows)
 
 
-__all__ = ["Decoder", "PREFILL_CHUNK", "UnsupportedArchitecture", "prefill_chunks"]
+__all__ = ["Decoder", "PREFILL_CHUNK", "UnsupportedArchitecture"]

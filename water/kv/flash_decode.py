@@ -24,7 +24,8 @@ from water.planning.kv_math import BLOCK_B, RING_CAP, SINK
 # ---------------------------------------------------------------------------
 # 1. BF16 Split-K GQA FlashDecode (Full Attention + Sliding-Window Ring)
 # ---------------------------------------------------------------------------
-@triton.jit
+# Where the positions start in memory follows from the prompt, and must not decide which kernel is compiled.
+@triton.jit(do_not_specialize_on_alignment=["POS0_PTR", "Q_POS_PTR"])
 def _flash_decode_bf16_splitk(
     Q,          # (H_q, L, D) BF16
     K_CACHE,    # (H_kv, CAP, D) BF16
@@ -324,6 +325,7 @@ _TILE_ROWS = 128  # query rows of one block: the fastest of 16, 32, 64 and 128 o
 _TILE_VALUES = 128 * 128  # rows times head size: a block of 128 rows of 256 does not fit shared memory
 _TILE_KEYS = 32
 _MAX_SPLITS = 16  # parts of the key range the reduction can join
+_WHOLE_TOKENS = 16  # a chunk is cut at a multiple of this, so that only its last few tokens need small blocks
 
 
 def attention_tile(heads: int, kv_heads: int, head_dim: int, n: int, processors: int) -> Tuple[int, int]:
@@ -336,6 +338,20 @@ def attention_tile(heads: int, kv_heads: int, head_dim: int, n: int, processors:
         per_block //= 2
     want = min(_MAX_SPLITS, max(1, processors * per_block // (kv_heads * n)))
     return per_block, 1 << (want.bit_length() - 1)
+
+
+def attention_lengths(heads: int, kv_heads: int, head_dim: int, largest: int) -> List[int]:
+    """Token counts up to `largest` that together use every kernel `causal_attention` compiles for such heads.
+
+    A runner puts one prompt of each through its layers at the start, so that no request waits for a compiler.
+    """
+    processors = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
+    lengths = {}
+    for n in (*range(1, _WHOLE_TOKENS), *range(_WHOLE_TOKENS, largest + 1, _WHOLE_TOKENS)):
+        per_block, splits = attention_tile(heads, kv_heads, head_dim, n, processors)
+        # Triton also compiles apart for arguments that are 1 or a multiple of 16.
+        lengths[(per_block, splits, n == 1, n % 16 == 0, n * splits % 16 == 0)] = n
+    return sorted(n for n in lengths.values() if n <= largest)
 
 
 @torch.no_grad()
@@ -353,6 +369,15 @@ def causal_attention(
     if q.shape[0] != 1:
         raise ValueError(f"attention takes one sequence, not {q.shape[0]}")
     n = q.shape[2]
+    if n > _WHOLE_TOKENS and n % _WHOLE_TOKENS:
+        if out is None:
+            out = torch.empty((1, q.shape[1], n, q.shape[3]), device=q.device, dtype=q.dtype)
+        cut = n - n % _WHOLE_TOKENS
+        for part in (slice(0, cut), slice(cut, n)):
+            causal_attention(
+                q[:, :, part], k_cache, v_cache, positions[part], scale, sliding_window=sliding_window, is_ring=is_ring, out=out[:, :, part]
+            )
+        return out
     per_block, splits = attention_tile(q.shape[1], k_cache.shape[1], q.shape[3], n, torch.cuda.get_device_properties(q.device).multi_processor_count)
     if out is None:
         out = torch.empty((1, q.shape[1], n, q.shape[3]), device=q.device, dtype=q.dtype)

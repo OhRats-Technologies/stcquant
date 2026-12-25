@@ -17,6 +17,7 @@ from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_PAR
 from water.planning.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
 from water.models.qwen4_runner import Qwen4FastRunner
 from water.serving.chat import reply_opening_token
+from water.kv.flash_decode import attention_lengths
 from water.kv.kv_cache import StaticKVCache
 from water.serving.loaders import OnDemandNgramEmbedding, base_weight_maps
 from water.serving.muse import MuseTextCausalLM, _embed_ids
@@ -461,6 +462,13 @@ class WaterEngine:
         if self._is_muse and self.kv is None:
             self._allocate_muse_kv(device)
             self.target.capture_verify_graph(self.kv, None, 1, device=device)
+        if self._is_muse:
+            # Compile every attention kernel a prompt can need, so that no request waits for it.
+            largest = min(self._prefill_chunk, self.max_seq_len)
+            for n in attention_lengths(self.target.num_heads, self.target.num_kv_heads, self.target.head_dim, largest):
+                self.kv.reset()
+                self.target.forward_fast(torch.zeros((1, n), device=device, dtype=torch.long), self.kv)
+            self.kv.reset()
 
     def _allocate_muse_kv(self, device: torch.device) -> None:
         tc = self._muse_tc

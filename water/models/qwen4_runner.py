@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from water.kv.flash_decode import causal_attention
+from water.kv.flash_decode import attention_lengths, causal_attention
 from water.models.qwen4_kernels import Qwen4Kernels
 from water.runtime.decode_graph import CUDAGraphRunner
 from water.runtime.decoder_layout import UnsupportedArchitecture
@@ -624,6 +624,12 @@ class Qwen4FastRunner:
         if end > self.max_seq_len:
             raise ValueError(f"{end} tokens exceed the {self.max_seq_len}-token KV capacity")
 
+    def warm_up(self) -> None:
+        """Compile every attention kernel a prompt can need. Clears the caches."""
+        for n in attention_lengths(16, *self.k_caches[0].shape[::2], min(PREFILL_CHUNK, self.max_seq_len)):
+            self.prefill([0] * n)
+        self.reset()
+
     @torch.no_grad()
     def capture_decode_graph(self) -> str:
         """Capture the one-token step, which commits the recurrent state at once."""
@@ -636,6 +642,7 @@ class Qwen4FastRunner:
                 return self._forward_body(buffers.tok_buf[0], embs, 1, 0, 0, 1, [], None, lm_last_only=True)
 
             self._decode_graph.capture(step, self.reset)
+            self.warm_up()
         return self.decode_backend
 
     @torch.no_grad()
@@ -678,7 +685,7 @@ class Qwen4FastRunner:
             with torch.cuda.graph(g):
                 outputs = _body()
             self._verify_graphs.append((g, *outputs))
-        self.reset()
+        self.warm_up()
 
     @torch.no_grad()
     def verify_step_graphed(self, block_ids: List[int], r_prev: int) -> Tuple[List[int], Optional[torch.Tensor], torch.Tensor]:

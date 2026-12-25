@@ -193,7 +193,7 @@ def attention() -> None:
         gen = torch.Generator(dev).manual_seed(0)
         k, v = (torch.randn((1, kv_heads, past + 2048, d), device=dev, generator=gen).bfloat16() for _ in range(2))
         errors, ms = {}, {}
-        for n in (1, 13, 2048):
+        for n in (1, 13, 1005, 2048):
             q = torch.randn((1, heads, n, d), device=dev, generator=gen).bfloat16()
             pos = torch.arange(past, past + n, device=dev, dtype=torch.int32)
             keys = torch.arange(past + n, device=dev)
@@ -292,6 +292,18 @@ def long_prompt(engine) -> None:
     report("where an 8000-token prompt goes", ms={e.key[:60]: [round(e.device_time_total / 1000, 2), e.count] for e in rows})
 
 
+def first_tokens(engine) -> None:
+    """Short prompts of many lengths, each the first of its kind: none may wait for a kernel to compile."""
+    ms = {}
+    for n in (3, 5, 15, 19, 23, 38, 41, 60, 85, 156, 333, 1001):
+        ids = [1000 + n] + list(range(2000, 2000 + n - 1))
+        for more in (ids, ids + list(range(3000, 3007))):  # the second one starts after the first
+            t0 = time.perf_counter()
+            for _ in engine.generate_stream(more, max_new_tokens=1, temperature=0.0):
+                ms.setdefault(len(more), round((time.perf_counter() - t0) * 1000, 1))
+    report("first tokens", max(ms.values()) < 10 * sorted(ms.values())[len(ms) // 2], ms=ms)
+
+
 def steps_against_prompts(engine) -> None:
     """Greedy tokens from the decode step must be those that the same text gives as a prompt."""
     ids = engine.tokenizer.encode("The history of the printing press begins in the fifteenth century, when")
@@ -330,6 +342,7 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
     vision = engine.supports_vision
     template = str(getattr(engine.tokenizer, "chat_template", ""))
     can_stop = "enable_thinking" in template  # the others always think, less or more
+    first_tokens(engine)
     steps_against_prompts(engine)
     long_prompt(engine)
     report("health", get("/health") == '{"status": "ok"}', body=get("/health"))

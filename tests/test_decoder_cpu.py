@@ -225,11 +225,6 @@ def close(a: torch.Tensor, b: torch.Tensor, what: str) -> None:
     assert worst < 1e-4, f"{what}: relative error {worst:.1e}"
 
 
-def test_chunks() -> None:
-    assert list(decoder_module.prefill_chunks(2048 + 77, 2048)) == [2048, 64, 13]
-    assert list(decoder_module.prefill_chunks(5000, 3000)) == [2992, 2000, 8]
-
-
 @torch.no_grad()
 def test_text(model, runner) -> None:
     runner.reset_state()
@@ -342,7 +337,6 @@ FAMILIES = {
 }
 
 if __name__ == "__main__":
-    test_chunks()
     reference, runner = tiny_qwen35(), Runner(tiny_qwen35())
     test_text(reference, runner)
     test_images(reference, runner)

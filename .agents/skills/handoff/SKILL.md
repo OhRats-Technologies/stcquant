@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write, update, or audit an engineering or research handoff (such as docs/INFERENCE_HANDOFF.md or docs/README.md) before switching agents, ending a session, or proposing a multi-stage experimental plan. Prevents missing paths, ambiguous targets, unverified numbers, and model-name carryovers.
+description: Write, update, or audit an engineering or research handoff (docs/README.md) before switching agents, ending a session, or proposing a multi-stage experimental plan. Prevents missing paths, ambiguous targets, unverified numbers, and model-name carryovers.
 ---
 
 # Handoff discipline

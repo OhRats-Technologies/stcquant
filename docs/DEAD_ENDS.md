@@ -121,3 +121,4 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 87 | [Cheaper decoding in the 16-token weight product on Apple M5](dead_ends/decode_kernels_and_lmhead.md#87-cheaper-decoding-in-the-16-token-weight-product-on-apple-m5) | `decode_kernels_and_lmhead` |
 | 88 | [Decoding packed K4V2 rows inside the attention kernel on Apple M5](dead_ends/decode_kernels_and_lmhead.md#88-decoding-packed-k4v2-rows-inside-the-attention-kernel-on-apple-m5) | `decode_kernels_and_lmhead` |
 | 89 | [K4V2 keys and values within the Metal parity limits](dead_ends/kv_and_transforms.md#89-k4v2-keys-and-values-within-the-metal-parity-limits) | `kv_and_transforms` |
+| 90 | [One attention block of 128 query rows for every head size](dead_ends/decode_kernels_and_lmhead.md#90-one-attention-block-of-128-query-rows-for-every-head-size) | `decode_kernels_and_lmhead` |

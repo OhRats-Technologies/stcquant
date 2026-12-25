@@ -21,7 +21,7 @@ import torch.nn.functional as F
 from safetensors import safe_open
 
 from water.models import nemochonk_kernels as nk
-from water.kv.flash_decode import causal_attention
+from water.kv.flash_decode import attention_lengths, causal_attention
 from water.codecs.codegen import (
     get_moe_grouped_prefill_fn,
     get_moe_grouped_prefill_i8_fn,
@@ -695,6 +695,9 @@ class NemoChonkRunner:
         torch.cuda.synchronize(self.dev)
         self._graph = g
         self.decode_backend = "cuda_graph"
+        # Compile every attention kernel a prompt can need. Longer prompts select their keys with kernels that exist by now.
+        for n in attention_lengths(16, 1, 256, min(2048, self.cfg.dsa_top_k, self.max_seq_len)):
+            self.prefill([0] * n)
         self.reset_state()
 
     @torch.no_grad()

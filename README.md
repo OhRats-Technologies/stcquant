@@ -62,6 +62,10 @@ Two packs leave some weights in the original checkpoint. Download those files an
   `hf download Qwen/Qwen4-35B-A3B --include "model.safetensors.index.json" --include "model-0000*" --include "model-0001[01]*" --local-dir qwen4-source`
 - Muse needs its vision tower for images and video. Without it, Muse answers text only.
 
+Muse and Qwen4 can also guess several tokens at a time with a small second model, passed with `--draft-dir`.
+It has to be made for exactly that model: `meta-models/Muse-Glimmer-1.5-30B-assistant` for Muse 1.5 and
+`incoai/Qwen4-35B-A3B-DFlash2` for Qwen4. One made for another version runs, but never guesses right.
+
 ## On a Mac
 
 Apple silicon has its own kernels. MiniCPM5 and Muse Glimmer run there today; the

@@ -378,3 +378,11 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
     depending on the addresses of its buffers.
 - **Verdict:** decode each row once per pass, in chunks, and attend to the next chunk meanwhile (`packed_attention` in
   `water/metal/muse.py`).
+
+## 90. One attention block of 128 query rows for every head size
+
+- **Assumption:** the block of 128 query rows that was fastest for heads of 128 values suits every model.
+- **Measurement:** with heads of 256 values (Qwen3.5 0.8B, Qwen4, NemoChonk) the kernel asks for 106,496 bytes of shared
+  memory, and the A10G allows 101,376. It fails to load.
+- **Verdict:** bound rows times head size, not rows (`_TILE_VALUES` in `water/kv/flash_decode.py`). A kernel shared by
+  families is only done when `tests/check_decoder_gpu.py attention` passes for the shapes of all of them.
