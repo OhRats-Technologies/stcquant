@@ -40,7 +40,7 @@ sys.path.insert(0, ROOT)
 from water.models.triton_causal_conv1d import install_triton_causal_conv1d  # noqa: E402
 install_triton_causal_conv1d()
 
-from water.models.qwen4 import (  # noqa: E402
+from benchmarks.qwen4.harness import (  # noqa: E402
     ENGRAM_NUMEL,
     NUM_EXPERTS,
     NUM_LAYERS,

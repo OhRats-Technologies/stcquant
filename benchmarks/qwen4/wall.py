@@ -31,7 +31,7 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from water.models.qwen4 import (  # noqa: E402
+from benchmarks.qwen4.harness import (  # noqa: E402
     ENGRAM_NUMEL,
     NUM_EXPERTS,
     NUM_LAYERS,
@@ -201,8 +201,8 @@ def main():
 def run(args, units: Units, plans):
     from water.models.triton_causal_conv1d import install_triton_causal_conv1d
     install_triton_causal_conv1d()
-    from water.models.qwen4 import Qwen4StreamingHarness, eval_metrics_rich
-    from water.models.qwen4 import eval_matched_2046
+    from benchmarks.qwen4.harness import Qwen4StreamingHarness, eval_metrics_rich
+    from benchmarks.qwen4.harness import eval_matched_2046
     from water.codecs.ectcq import encode_group_at_slope, encode_at_slope
     slopes = [float(x) for x in args.expert_slopes.split(",")]
 

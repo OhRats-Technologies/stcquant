@@ -13,7 +13,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from water.models.qwen4 import (
+from benchmarks.qwen4.harness import (
     ENGRAM_NUMEL, Qwen4StreamingHarness,
 )
 

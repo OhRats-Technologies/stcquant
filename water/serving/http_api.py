@@ -700,7 +700,9 @@ def main():
     registry_path = _resolve_arg(args.registry, cfg, "registry", None)
     host = str(_resolve_arg(args.host, cfg, "host", "127.0.0.1"))
     port = int(_resolve_arg(args.port, cfg, "port", 8000))
-    model_name = str(_resolve_arg(args.model_name, cfg, "model_name", "muse-glimmer-1.5-30b"))
+    # A pack is <model>/<rate>, so the default name is both.
+    folder = "-".join(os.path.abspath(model_dir).split(os.sep)[-2:]).lower() if model_dir else ""
+    model_name = str(_resolve_arg(args.model_name, cfg, "model_name", folder))
     max_seq_len = int(_resolve_arg(args.max_seq_len, cfg, "max_seq_len", 0))
     default_max_tokens = int(_resolve_arg(args.default_max_tokens, cfg, "default_max_tokens", 0))
     queue_timeout_s = float(_resolve_arg(args.queue_timeout, cfg, "queue_timeout", 600.0))
@@ -714,29 +716,9 @@ def main():
         if registry_path:
             registry = json.load(open(registry_path))
         else:
-            registry = {}
-            muse_dir = "/models/muse-trellis-12g-m4"
-            muse_df = "/models/dflash2-trellis3-m4"
-            if os.path.isdir(muse_dir):
-                registry["muse-glimmer-1.5-30b"] = {
-                    "model_dir": muse_dir,
-                    "draft_dir": muse_df if os.path.isdir(muse_df) else None,
-                    "max_seq_len": max_seq_len,
-                }
-            q4_dir = "/models/Qwen4-35B-A3B-Water-m3.0d4.0"
-            q4_df = os.path.expanduser(os.environ.get("WATER_QWEN4_DRAFT_DIR", "~/water_qwen4_out/dflash2-qwen4-trellis3-m4"))
-            if os.path.isdir(q4_dir):
-                registry["qwen4-35b-a3b"] = {
-                    "model_dir": q4_dir,
-                    "draft_dir": q4_df if os.path.isdir(q4_df) else None,
-                    "max_seq_len": max_seq_len,
-                }
-            if not registry and model_dir:
-                registry[model_name] = {
-                    "model_dir": model_dir,
-                    "draft_dir": draft_dir,
-                    "max_seq_len": max_seq_len,
-                }
+            if not model_dir:
+                ap.error("--daemon needs --registry (a JSON file of model ids and folders) or --model-dir")
+            registry = {model_name: {"model_dir": model_dir, "draft_dir": draft_dir, "max_seq_len": max_seq_len, "source_dir": args.source_dir}}
         mgr = WaterModelManager(
             registry,
             device=dev,
