@@ -8,7 +8,6 @@ import itertools
 import json
 import math
 import os
-import struct
 import subprocess
 import tempfile
 import threading
@@ -21,6 +20,8 @@ import torch
 import torch.nn as nn
 from PIL import Image
 from safetensors import safe_open
+
+from water.serving.loaders import base_weight_maps
 
 
 def smart_resize(height: int, width: int, patch_size: int, max_tokens: int) -> Tuple[int, int]:
@@ -358,38 +359,11 @@ def preprocess_muse_videos(
     return pixel_values_videos, video_grid_thw, metas
 
 
-def find_muse_vision_source(model_dir: str) -> Optional[str]:
+def find_muse_vision_source(model_dir: str, source_dir: Optional[str] = None) -> Optional[str]:
     """Return the directory containing Muse-Glimmer vision weights, or None if unavailable."""
-    candidates = [model_dir]
-    manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
-    if os.path.isfile(manifest_path):
-        try:
-            with open(manifest_path, "r", encoding="utf-8") as f:
-                src = json.load(f).get("source_model")
-            if isinstance(src, str) and src and os.path.isdir(src):
-                candidates.append(src)
-        except Exception:
-            pass
-    for cand in candidates:
-        idx_path = os.path.join(cand, "model.safetensors.index.json")
-        if os.path.isfile(idx_path):
-            try:
-                with open(idx_path, "r", encoding="utf-8") as f:
-                    wm = json.load(f).get("weight_map", {})
-                if any(k.startswith("model.vision_tower.") for k in wm):
-                    return cand
-            except Exception:
-                continue
-        single_path = os.path.join(cand, "model.safetensors")
-        if os.path.isfile(single_path):
-            try:
-                with open(single_path, "rb") as f:
-                    hlen = struct.unpack("<Q", f.read(8))[0]
-                    hdr = json.loads(f.read(hlen))
-                if any(k.startswith("model.vision_tower.") for k in hdr):
-                    return cand
-            except Exception:
-                continue
+    for path, weight_map in base_weight_maps(model_dir, source_dir):
+        if any(k.startswith("model.vision_tower.") for k in weight_map):
+            return path
     return None
 
 

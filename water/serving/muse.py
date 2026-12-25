@@ -9,7 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from water.runtime.dflash2 import TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
-from water.kv.flash_decode import flash_decode_bf16, flash_decode_k4v2
+from water.kv.flash_decode import causal_attention, flash_decode_bf16, flash_decode_k4v2
 from water.kv.kv_cache import SlotKVCache, StaticKVCache
 from water.codecs.trellis2d import (
     Trellis2DLinear,
@@ -17,7 +17,6 @@ from water.codecs.trellis2d import (
     fused_rmsnorm_bf16,
     fused_sigmoid_mul_bf16,
     fused_silu_mul_bf16,
-    load_trellis2d_into_model,
 )
 
 
@@ -71,18 +70,6 @@ def _embed_ids(lm, input_ids: torch.Tensor) -> torch.Tensor:
         raw = F.embedding(ids_cpu, emb.weight).to(device=input_ids.device, non_blocking=False)
         return emb.embed_norm(raw)
     return emb(input_ids)
-
-
-def _masked_gqa(q, k, v, mask, scale: float, rep: int) -> torch.Tensor:
-    """Masked GQA attention with KV heads expanded.
-
-    With `enable_gqa` and a mask only the math backend applies, which stores every attention weight
-    (heads x queries x context). Expanded heads can use the memory-efficient backend.
-    """
-    if rep > 1:
-        k = k.repeat_interleave(rep, dim=1)
-        v = v.repeat_interleave(rep, dim=1)
-    return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=False, scale=scale)
 
 
 class MuseTextCausalLM(nn.Module):
@@ -149,90 +136,6 @@ class MuseTextCausalLM(nn.Module):
             logits = torch.tanh(logits / self.softcap) * self.softcap
         return logits
 
-    def _sliding_ring_attention(
-        self,
-        qkvg: torch.Tensor,
-        qk_w: Optional[torch.Tensor],
-        cos: torch.Tensor,
-        sin: torch.Tensor,
-        cache_k: torch.Tensor,
-        cache_v: torch.Tensor,
-        pos0: int,
-        L: int,
-        attn,
-        qk_eps: float,
-        rep: int,
-        B: int,
-        do_rope: bool,
-    ) -> torch.Tensor:
-        """Chunked sliding-window attention over a modulo ring KV buffer (no full-length allocation)."""
-        dev = qkvg.device
-        cap = cache_k.shape[2]
-        chunk = max(1, min(cache_k.shape[2] - self.sliding_window, 512))
-        attn_dim = self.num_heads * self.head_dim
-        out = torch.empty((B, L, attn_dim), device=dev, dtype=torch.bfloat16)
-        for s in range(0, L, chunk):
-            e = min(L, s + chunk)
-            slots = torch.arange(pos0 + s, pos0 + e, device=dev, dtype=torch.long) % cap
-            q_c = fused_qkv_norm_rope_kv_bf16(
-                qkvg[:, s:e, :], qk_w, cos[:, :, s:e, :], sin[:, :, s:e, :], cache_k, cache_v,
-                self.num_heads, self.num_kv_heads, do_rope,
-                float(attn.qk_scale_factor), eps=qk_eps, write_idx=slots,
-            )
-            q_end = pos0 + e
-            view_len = min(cap, q_end)
-            slot_ids = torch.arange(view_len, device=dev, dtype=torch.long)
-            k_stored = (q_end - 1) - torch.remainder((q_end - 1) - slot_ids, cap)
-            q_pos = torch.arange(pos0 + s, pos0 + e, device=dev, dtype=torch.long)[:, None]
-            mask = (
-                (k_stored[None, :] >= 0)
-                & (k_stored[None, :] <= q_pos)
-                & (k_stored[None, :] > (q_pos - self.sliding_window))
-            )
-            out_c = _masked_gqa(q_c, cache_k[:, :, :view_len, :], cache_v[:, :, :view_len, :], mask, attn.scaling, rep)
-            out[:, s:e, :] = out_c.transpose(1, 2).contiguous().view(B, e - s, attn_dim)
-        return out
-
-    def _sliding_attention(
-        self,
-        q: torch.Tensor,
-        k_cache: torch.Tensor,
-        v_cache: torch.Tensor,
-        pos0: int,
-        pos1: int,
-        scale: float,
-        rep: int,
-    ) -> torch.Tensor:
-        """Sliding-window causal attention without materializing an L x window mask for long prefills."""
-        L = q.shape[2]
-        dev = q.device
-        if L <= 64:
-            sw_start = max(0, pos1 - self.sliding_window)
-            k_all = k_cache[:, :, sw_start:pos1, :]
-            v_all = v_cache[:, :, sw_start:pos1, :]
-            q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
-            k_pos = torch.arange(sw_start, pos1, device=dev, dtype=torch.long)[None, :]
-            mask_sw = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-            return F.scaled_dot_product_attention(
-                q, k_all, v_all, attn_mask=mask_sw, scale=scale, enable_gqa=(rep > 1)
-            )
-        chunk = 512
-        parts: List[torch.Tensor] = []
-        for s in range(0, L, chunk):
-            e = min(L, s + chunk)
-            q_part = q[:, :, s:e, :]
-            q_start = pos0 + s
-            q_end = pos0 + e
-            k_start = max(0, q_end - self.sliding_window)
-            k_end = q_end
-            k_part = k_cache[:, :, k_start:k_end, :]
-            v_part = v_cache[:, :, k_start:k_end, :]
-            q_pos = torch.arange(q_start, q_end, device=dev, dtype=torch.long)[:, None]
-            k_pos = torch.arange(k_start, k_end, device=dev, dtype=torch.long)[None, :]
-            mask = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-            parts.append(_masked_gqa(q_part, k_part, v_part, mask, scale, rep))
-        return torch.cat(parts, dim=2)
-
     @torch.no_grad()
     def forward_fast(
         self,
@@ -240,8 +143,6 @@ class MuseTextCausalLM(nn.Module):
         kv: StaticKVCache,
         capture_layer_ids: Optional[List[int]] = None,
         capture_tail: Optional[int] = None,
-        pos_override: Optional[torch.Tensor] = None,
-        tree_mask: Optional[torch.Tensor] = None,
         commit_quant: bool = False,
         inputs_embeds: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[int, torch.Tensor]]:
@@ -251,66 +152,16 @@ class MuseTextCausalLM(nn.Module):
         pos0 = kv.seq_len
         pos1 = pos0 + L
         dev = input_ids.device
-        tree_mode = tree_mask is not None
 
         h = inputs_embeds if inputs_embeds is not None else _embed_ids(lm, input_ids)
-        if pos_override is not None:
-            pos_ids = pos_override.to(device=dev, dtype=torch.long).view(1, L)
-        else:
-            pos_ids = torch.arange(pos0, pos1, device=dev, dtype=torch.long).unsqueeze(0)
-        q_pos_abs = pos_ids.reshape(-1)
+        pos_ids = torch.arange(pos0, pos1, device=dev, dtype=torch.long).unsqueeze(0)
+        positions = pos_ids[0].to(torch.int32)
         cos, sin = lm.rotary_emb(h, pos_ids)
         cos = cos.unsqueeze(1)  # (1, 1, L, D)
         sin = sin.unsqueeze(1)
 
-        # Use native FlashAttention (is_causal=True, attn_mask=None) during prefill when pos0 == 0
-        use_flash_full = (pos0 == 0 and L > 1)
-        use_flash_sw = (pos0 == 0 and L > 1 and L <= self.sliding_window)
-        sw_start = max(0, pos1 - self.sliding_window)
-        if L > 1 and not use_flash_full and not tree_mode:
-            q_pos = torch.arange(pos0, pos1, device=dev)[:, None]
-            k_full = torch.arange(0, pos1, device=dev)[None, :]
-            mask_full = k_full <= q_pos
-        else:
-            mask_full = None
-        mask_sw = None
-
         capture_set = set(capture_layer_ids) if capture_layer_ids else set()
         captured: Dict[int, torch.Tensor] = {}
-        tree_mask_t = tree_mask.to(device=dev, dtype=torch.bool) if tree_mode else None
-        full_attn_mask = None
-        ring_tree_mask = None
-        ring_tree_view_len = 0
-        ring_tree_slots = None
-        if kv.has_quantized_full and pos0 > 0:
-            if tree_mode:
-                full_attn_mask = torch.cat(
-                    [torch.ones((L, pos0), device=dev, dtype=torch.bool), tree_mask_t], dim=1
-                )
-            elif L > 1:
-                q_pos = torch.arange(pos0, pos0 + L, device=dev, dtype=torch.long)[:, None]
-                k_pos = torch.arange(0, pos0 + L, device=dev, dtype=torch.long)[None, :]
-                full_attn_mask = k_pos <= q_pos
-        if tree_mode and any(kv.is_ring):
-            ring_idx = next(i for i in range(len(kv.is_ring)) if kv.is_ring[i])
-            cap = kv.cache_len[ring_idx]
-            ring_tree_view_len = min(cap, pos1)
-            ring_tree_slots = torch.arange(pos0, pos1, device=dev, dtype=torch.long) % cap
-            slot_ids = torch.arange(ring_tree_view_len, device=dev, dtype=torch.long)
-            k_stored = (pos1 - 1) - torch.remainder((pos1 - 1) - slot_ids, cap)
-            qp = q_pos_abs[:, None]
-            past = (
-                (k_stored[None, :] >= 0)
-                & (k_stored[None, :] <= qp)
-                & (k_stored[None, :] > (qp - self.sliding_window))
-            )
-            j = torch.remainder(slot_ids - pos0, cap)
-            is_block = j < L
-            bidx = j.clamp(max=L - 1)
-            block_valid = tree_mask_t[:, bidx]
-            ring_tree_mask = torch.where(is_block[None, :], block_valid, past)
-
-        rep = self.num_heads // self.num_kv_heads
         for i, layer in enumerate(lm.layers):
             residual = h
             hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
@@ -332,20 +183,14 @@ class MuseTextCausalLM(nn.Module):
                 )
                 gate_val = qkvg[:, :, -attn.qkvg_splits[-1] :]
                 if pos0 == 0:
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_tmp, v_tmp, is_causal=(L > 1), scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
+                    heads_out = causal_attention(q, k_tmp, v_tmp, positions, attn.scaling)
                     kv.prefill_full_layer(i, k_tmp, v_tmp, L)
                 else:
                     k_hist, v_hist = kv.decode_full_layer(i, pos0)
                     k_all = torch.cat([k_hist, k_tmp], dim=2)
                     v_all = torch.cat([v_hist, v_tmp], dim=2)
                     k_hist = v_hist = None
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_all, v_all,
-                        attn_mask=full_attn_mask,
-                        is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1),
-                    )
+                    heads_out = causal_attention(q, k_all, v_all, positions, attn.scaling)
                     k_all = v_all = None
                     if commit_quant:
                         kv.prefill_append_full_layer(i, k_tmp, v_tmp, pos0)
@@ -363,52 +208,34 @@ class MuseTextCausalLM(nn.Module):
                     and hasattr(attn, "qkvg_proj")
                     and B == 1
                     and self.head_dim == 128
-                    and not (pos0 == 0 and L > 1 and L <= self.sliding_window)
                 )
                 if ring_fused:
                     qk_w = getattr(attn.qk_norm, "weight", None)
                     qk_eps = float(getattr(attn.qk_norm, "variance_epsilon", getattr(attn.qk_norm, "eps", 1e-6)))
-                    if tree_mode:
-                        qkvg = attn.qkvg_proj(hn)
-                        q = fused_qkv_norm_rope_kv_bf16(
-                            qkvg, qk_w, cos, sin, kv.k[i], kv.v[i],
-                            self.num_heads, self.num_kv_heads,
-                            bool(self.layer_rope_theta[i]), float(attn.qk_scale_factor),
-                            eps=qk_eps, write_idx=ring_tree_slots,
+                    chunk = max(1, kv.ring_chunk)
+                    h_next = torch.empty_like(h)
+                    for s in range(0, L, chunk):
+                        e = min(L, s + chunk)
+                        hn_c = fused_rmsnorm_bf16(
+                            h[:, s:e, :], layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps
                         )
-                        heads = F.scaled_dot_product_attention(
-                            q, kv.k[i][:, :, :ring_tree_view_len, :], kv.v[i][:, :, :ring_tree_view_len, :],
-                            attn_mask=ring_tree_mask, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1),
+                        qkvg_c = attn.qkvg_proj(hn_c)
+                        q_c = fused_qkv_norm_rope_kv_bf16(
+                            qkvg_c, qk_w, cos[:, :, s:e, :], sin[:, :, s:e, :], kv.k[i], kv.v[i],
+                            self.num_heads, self.num_kv_heads, bool(self.layer_rope_theta[i]),
+                            float(attn.qk_scale_factor), eps=qk_eps, write_idx=pos_ids[0, s:e] % kv.cache_len[i],
                         )
-                        heads_flat = heads.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
-                        gate_val = qkvg[:, :, -attn.qkvg_splits[-1] :]
-                        attn_out = attn.o_proj(fused_sigmoid_mul_bf16(heads_flat, gate_val))
-                        h = fused_rmsnorm_bf16(
-                            attn_out, layer.post_attention_layernorm._fused_w,
-                            layer.post_attention_layernorm._fused_eps, residual=residual,
+                        attn_heads_c = causal_attention(
+                            q_c, kv.k[i], kv.v[i], positions[s:e], attn.scaling, sliding_window=self.sliding_window, is_ring=True
+                        ).transpose(1, 2).reshape(B, e - s, self.num_heads * self.head_dim)
+                        gate_c = qkvg_c[:, :, -attn.qkvg_splits[-1] :]
+                        attn_out_c = attn.o_proj(fused_sigmoid_mul_bf16(attn_heads_c, gate_c))
+                        h_next[:, s:e, :] = fused_rmsnorm_bf16(
+                            attn_out_c, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps,
+                            residual=h[:, s:e, :],
                         )
-                        qkvg = q = heads = heads_flat = gate_val = attn_out = residual = hn = None
-                    else:
-                        chunk = max(1, min(kv.ring_chunk, 512))
-                        h_next = torch.empty_like(h)
-                        for s in range(0, L, chunk):
-                            e = min(L, s + chunk)
-                            hn_c = fused_rmsnorm_bf16(
-                                h[:, s:e, :], layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps
-                            )
-                            qkvg_c = attn.qkvg_proj(hn_c)
-                            attn_heads_c = self._sliding_ring_attention(
-                                qkvg_c, qk_w, cos[:, :, s:e, :], sin[:, :, s:e, :], kv.k[i], kv.v[i],
-                                pos0 + s, e - s, attn, qk_eps, rep, B, bool(self.layer_rope_theta[i]),
-                            )
-                            gate_c = qkvg_c[:, :, -attn.qkvg_splits[-1] :]
-                            attn_out_c = attn.o_proj(fused_sigmoid_mul_bf16(attn_heads_c, gate_c))
-                            h_next[:, s:e, :] = fused_rmsnorm_bf16(
-                                attn_out_c, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps,
-                                residual=h[:, s:e, :],
-                            )
-                        h = h_next
-                        h_next = hn_c = qkvg_c = attn_heads_c = gate_c = attn_out_c = residual = None
+                    h = h_next
+                    h_next = hn_c = qkvg_c = q_c = attn_heads_c = gate_c = attn_out_c = residual = None
                 else:
                     if hasattr(attn, "qkvg_proj") and B == 1 and self.head_dim == 128:
                         qkvg = attn.qkvg_proj(hn)
@@ -442,32 +269,8 @@ class MuseTextCausalLM(nn.Module):
                         kv.k[i][:, :, pos0:pos1, :] = k
                         kv.v[i][:, :, pos0:pos1, :] = v
 
-                    if self.layer_types[i] == "sliding_attention":
-                        if use_flash_sw:
-                            k_all = kv.k[i][:, :, sw_start:pos1, :]
-                            v_all = kv.v[i][:, :, sw_start:pos1, :]
-                            attn_out = F.scaled_dot_product_attention(
-                                q, k_all, v_all, is_causal=True, scale=attn.scaling, enable_gqa=(rep > 1)
-                            )
-                        else:
-                            attn_out = self._sliding_attention(
-                                q, kv.k[i], kv.v[i], pos0, pos1, attn.scaling, rep
-                            )
-                    else:
-                        k_all = kv.k[i][:, :, :pos1, :]
-                        v_all = kv.v[i][:, :, :pos1, :]
-                        if use_flash_full:
-                            attn_out = F.scaled_dot_product_attention(
-                                q, k_all, v_all, is_causal=True, scale=attn.scaling, enable_gqa=(rep > 1)
-                            )
-                        else:
-                            attn_out = (
-                                _masked_gqa(q, k_all, v_all, mask_full, attn.scaling, rep)
-                                if mask_full is not None
-                                else F.scaled_dot_product_attention(
-                                    q, k_all, v_all, scale=attn.scaling, enable_gqa=(rep > 1)
-                                )
-                            )
+                    window = self.sliding_window if self.layer_types[i] == "sliding_attention" else 0
+                    attn_out = causal_attention(q, kv.k[i], kv.v[i], positions, attn.scaling, sliding_window=window)
 
                     if gate_raw is not None and B == 1 and hasattr(attn.o_proj, "forward_sigmoid_mul_trans_fused") and attn_out.is_contiguous():
                         attn_out = attn.o_proj.forward_sigmoid_mul_trans_fused(attn_out, gate_raw, qkvg.shape[-1])
@@ -478,7 +281,7 @@ class MuseTextCausalLM(nn.Module):
                     h = fused_rmsnorm_bf16(
                         attn_out, layer.post_attention_layernorm._fused_w, layer.post_attention_layernorm._fused_eps, residual=residual
                     )
-                    attn_out = qkvg = gate_raw = gate_val = q = k_all = v_all = residual = hn = None
+                    attn_out = qkvg = gate_raw = gate_val = q = residual = hn = None
 
             residual = h
             mlp_chunk = 2048
@@ -792,6 +595,11 @@ class MuseTextCausalLM(nn.Module):
         return [int(x) for x in self._verify_preds_out.tolist()], self._verify_cat_out
 
 
+    def _slot_attention(self, q, k_all, v_all, windowed: bool, scale: float) -> torch.Tensor:
+        """Attention of the last `q.shape[2]` positions over contiguous rows that end with them."""
+        rows = torch.arange(k_all.shape[2] - q.shape[2], k_all.shape[2], device=q.device, dtype=torch.int32)
+        return causal_attention(q, k_all, v_all, rows, scale, sliding_window=self.sliding_window if windowed else 0)
+
     @torch.no_grad()
     def forward_slot_prefill(
         self,
@@ -813,7 +621,6 @@ class MuseTextCausalLM(nn.Module):
         cos = cos.unsqueeze(1)
         sin = sin.unsqueeze(1)
 
-        rep = self.num_heads // self.num_kv_heads
         for i, layer in enumerate(lm.layers):
             residual = h
             hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
@@ -834,29 +641,9 @@ class MuseTextCausalLM(nn.Module):
 
             if slot.is_ring[i]:
                 k_all, v_all = slot.read_sliding_kv(i, pos1, pos0)
-                kv_len = k_all.shape[2]
-                if kv_len == L:
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_all, v_all, is_causal=(L > 1), scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
-                else:
-                    q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
-                    k_start = pos1 - kv_len
-                    k_pos = torch.arange(k_start, pos1, device=dev, dtype=torch.long)[None, :]
-                    mask = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-                    heads_out = _masked_gqa(q, k_all, v_all, mask, attn.scaling, rep)
             else:
                 k_all, v_all = slot.read_full_kv(i, pos1, shared_prefix_cache=shared_prefix_cache)
-                kv_len = k_all.shape[2]
-                if kv_len == L:
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_all, v_all, is_causal=(L > 1), scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
-                else:
-                    q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
-                    k_pos = torch.arange(0, pos1, device=dev, dtype=torch.long)[None, :]
-                    mask = k_pos <= q_pos
-                    heads_out = _masked_gqa(q, k_all, v_all, mask, attn.scaling, rep)
+            heads_out = self._slot_attention(q, k_all, v_all, slot.is_ring[i], attn.scaling)
 
             attn_out = heads_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
             attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
@@ -918,7 +705,6 @@ class MuseTextCausalLM(nn.Module):
         cos = cos.unsqueeze(1)
         sin = sin.unsqueeze(1)
 
-        rep = self.num_heads // self.num_kv_heads
         for i, layer in enumerate(lm.layers):
             residual = h
             hn = fused_rmsnorm_bf16(h, layer.input_layernorm._fused_w, layer.input_layernorm._fused_eps)
@@ -951,22 +737,7 @@ class MuseTextCausalLM(nn.Module):
                 else:
                     k_all, v_all = slot.read_full_kv(i, pos1_s, shared_prefix_cache=shared_prefix_cache)
 
-                if r_i == 1:
-                    out_s = F.scaled_dot_product_attention(
-                        qs, k_all, v_all, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
-                else:
-                    kv_len = k_all.shape[2]
-                    q_pos = torch.arange(pos0_s, pos1_s, device=dev, dtype=torch.long)[:, None]
-                    k_start = pos1_s - kv_len
-                    k_pos = torch.arange(k_start, pos1_s, device=dev, dtype=torch.long)[None, :]
-                    if slot.is_ring[i] and self.sliding_window > 0:
-                        mask_s = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-                    else:
-                        mask_s = k_pos <= q_pos
-                    out_s = F.scaled_dot_product_attention(
-                        qs, k_all, v_all, attn_mask=mask_s, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
+                out_s = self._slot_attention(qs, k_all, v_all, slot.is_ring[i], attn.scaling)
                 head_parts.append(out_s)
                 off += r_i
 

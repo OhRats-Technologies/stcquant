@@ -2,11 +2,11 @@
 """The shared decoder on an NVIDIA GPU: parity of the kernels, speed, and the server.
 
   PYTHONPATH=. python tests/check_decoder_gpu.py tiny                       # each family, random weights, against transformers
-  PYTHONPATH=. python tests/check_decoder_gpu.py attention                  # tile sizes, against PyTorch's attention
+  PYTHONPATH=. python tests/check_decoder_gpu.py attention                  # every family's shape, against PyTorch's attention
   PYTHONPATH=. python tests/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
   PYTHONPATH=. python tests/check_decoder_gpu.py speed  <pack or checkpoint>
-  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint> [drafter]   # any engine family
+  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint> [drafter] [source]   # any engine family
 
 Each prints one JSON line per result and exits with 1 if a check failed.
 """
@@ -168,12 +168,12 @@ def tiny() -> None:
 
 
 def attention() -> None:
-    """A 2048-token chunk after `past` tokens: result and time of our kernel by tile size, and of PyTorch."""
+    """Our attention against PyTorch's, for the shapes of every family: one token, a rest, a whole chunk."""
     import torch.nn.functional as F
 
-    from water.kv.flash_decode import flash_decode_bf16
+    from water.kv.flash_decode import causal_attention, flash_decode_bf16
 
-    dev, n, d = torch.device("cuda"), 2048, 128
+    dev = torch.device("cuda")
 
     def best_ms(run) -> float:
         run()
@@ -186,36 +186,32 @@ def attention() -> None:
             times.append(time.perf_counter() - t0)
         return round(min(times) * 1000, 2)
 
-    # heads, key heads, past tokens, window: MiniCPM5, Qwen3.5 and Qwen4, Muse full and sliding, LFM3 sliding
-    for heads, kv_heads, past, window in ((16, 2, 0, 0), (16, 2, 6144, 0), (16, 8, 6144, 0), (64, 4, 6144, 0), (64, 4, 6144, 2048), (16, 4, 6144, 256)):
+    # heads, key heads, head size, past tokens, window
+    shapes = {"MiniCPM5": (16, 2, 128, 6144, 0), "Qwen3.5": (16, 8, 128, 6144, 0), "Muse": (32, 2, 128, 6144, 0),
+              "Muse sliding": (32, 2, 128, 6144, 2048), "Qwen4": (16, 2, 256, 6144, 0), "NemoChonk": (16, 1, 256, 0, 0)}
+    for name, (heads, kv_heads, d, past, window) in shapes.items():
         gen = torch.Generator(dev).manual_seed(0)
-        q = torch.randn((1, heads, n, d), device=dev, generator=gen).bfloat16()
-        k, v = (torch.randn((1, kv_heads, past + n, d), device=dev, generator=gen).bfloat16() for _ in range(2))
-        pos = torch.arange(past, past + n, device=dev, dtype=torch.int32)
-        keys = torch.arange(past + n, device=dev)
-        seen = keys[None] <= pos[:, None]
-        if window:
-            seen &= keys[None] > pos[:, None] - window
-        torch_run = lambda: F.scaled_dot_product_attention(q, k, v, attn_mask=seen, scale=d**-0.5, enable_gqa=True)  # noqa: E731
-        want = torch_run().float()
-        row = {"pytorch": best_ms(torch_run)}
+        k, v = (torch.randn((1, kv_heads, past + 2048, d), device=dev, generator=gen).bfloat16() for _ in range(2))
+        errors, ms = {}, {}
+        for n in (1, 13, 2048):
+            q = torch.randn((1, heads, n, d), device=dev, generator=gen).bfloat16()
+            pos = torch.arange(past, past + n, device=dev, dtype=torch.int32)
+            keys = torch.arange(past + n, device=dev)
+            seen = keys[None] <= pos[:, None]
+            if window:
+                seen &= keys[None] > pos[:, None] - window
+            kn, vn = k[:, :, : past + n], v[:, :, : past + n]
+            torch_run = lambda: F.scaled_dot_product_attention(q, kn, vn, attn_mask=seen, scale=d**-0.5, enable_gqa=True)  # noqa: E731
+            run = lambda: causal_attention(q, k, v, pos, d**-0.5, sliding_window=window)  # noqa: E731
+            want = torch_run().float()
+            errors[n] = float((run().float() - want).norm() / want.norm())
+            ms[n] = {"ours": best_ms(run), "pytorch": best_ms(torch_run)}
         group = heads // kv_heads
-        for rows in (16, 32, 64, 128):
-            for block_n in (32, 64):
-                if rows < group:
-                    continue
-                run = lambda: flash_decode_bf16(  # noqa: E731
-                    q, k, v, pos[:1], pos, None, d**-0.5, sliding_window=window, num_splits=1, q_per_cta=rows // group,
-                    block_n=block_n)
-                try:
-                    error = float((run().float() - want).norm() / want.norm())
-                except Exception as exc:  # a tile that does not fit shared memory is an answer here
-                    row[f"{rows}x{block_n}"] = type(exc).__name__
-                    continue
-                row[f"{rows}x{block_n}"] = best_ms(run)
-                if error > 0.02:
-                    report("attention result", False, tile=f"{rows}x{block_n}", relative_error=error)
-        report("attention", heads=heads, key_heads=kv_heads, past=past, window=window, ms=row)
+        for rows in (32, 64, 128):  # q and pos are those of the whole chunk now
+            if rows >= group:
+                ms[f"{rows} rows"] = best_ms(lambda: flash_decode_bf16(
+                    q, k, v, pos[:1], pos, None, d**-0.5, sliding_window=window, num_splits=1, q_per_cta=rows // group, block_n=32))
+        report("attention", max(errors.values()) < 0.02, shape=name, relative_error=errors, ms=ms)
 
 
 def to_bf16(model):
@@ -296,12 +292,26 @@ def long_prompt(engine) -> None:
     report("where an 8000-token prompt goes", ms={e.key[:60]: [round(e.device_time_total / 1000, 2), e.count] for e in rows})
 
 
-def serve(model_dir: str, drafter: str = "") -> None:
+def steps_against_prompts(engine) -> None:
+    """Greedy tokens from the decode step must be those that the same text gives as a prompt."""
+    ids = engine.tokenizer.encode("The history of the printing press begins in the fifteenth century, when")
+    reuse, engine.enable_prefix_cache = engine.enable_prefix_cache, False
+    made = [t for tokens, _ in engine.generate_stream(list(ids), max_new_tokens=40) for t in tokens]
+    same = []
+    for cut in range(3, len(made), 6):
+        tokens, _ = next(iter(engine.generate_stream(list(ids) + made[:cut], max_new_tokens=1)))
+        same.append(tokens[0] == made[cut])
+    engine.enable_prefix_cache = reuse
+    # Two evaluations in BF16 may pick another token where two are equally likely.
+    report("steps against prompts", len(same) > 2 and same.count(False) <= 1, same=same, text=engine.tokenizer.decode(made))
+
+
+def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
     from water.serving.engine import WaterEngine
     from water.serving.http_api import _FIFORequestQueue, _make_handler
     from water.serving.scheduler import WaterContinuousScheduler
 
-    engine = WaterEngine(model_dir, drafter or None, device=torch.device("cuda"))
+    engine = WaterEngine(model_dir, drafter or None, device=torch.device("cuda"), source_dir=source_dir or None)
     handler = _make_handler(None, engine, "m", _FIFORequestQueue(), 0, "[check]", single_scheduler=WaterContinuousScheduler(engine))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -317,9 +327,11 @@ def serve(model_dir: str, drafter: str = "") -> None:
         return reply["choices"][0]["message"], reply, round(time.perf_counter() - t0, 2)
 
     vision = engine.supports_vision
-    thinks = "think" in str(engine.tokenizer.chat_template)
-    if engine.device.type == "cuda":
-        long_prompt(engine)
+    template = str(engine.tokenizer.chat_template)
+    thinks = "think" in template or "reasoning_effort" in template
+    can_stop = "reasoning_effort_map" not in template  # Muse always thinks, less or more
+    steps_against_prompts(engine)
+    long_prompt(engine)
     report("health", get("/health") == '{"status": "ok"}', body=get("/health"))
     model = json.loads(get("/v1/models"))["data"][0]
     report("models", model["context_length"] > 8192, **model)
@@ -328,7 +340,7 @@ def serve(model_dir: str, drafter: str = "") -> None:
     for effort in ("none", "high"):
         message, _, s = chat(ask, reasoning_effort=effort)
         thought = message.get("reasoning_content", "")
-        ok = bool(thought) is (effort == "high" and thinks) and "think>" not in (message["content"] or "")
+        ok = bool(thought) is (thinks and (effort == "high" or not can_stop)) and "think>" not in (message["content"] or "")
         report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=message["content"][:200])
 
     if not vision:

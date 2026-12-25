@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
-import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from water.kv.flash_decode import causal_attention
 from water.models.qwen4_kernels import Qwen4Kernels
+from water.runtime.decode_graph import CUDAGraphRunner
+from water.runtime.decoder_layout import UnsupportedArchitecture
 from water.codecs.trellis2d import Trellis2DLinear, Trellis2DMoEExperts, fused_silu_mul_bf16
 
+PREFILL_CHUNK = 2048  # tokens of one prompt step, which bounds the memory of a long prompt
 
 class Qwen4FastRunner:
-    """Zero-HF-overhead, vertically-fused, ping-pong CUDA-graphed runner for Qwen4MoeForCausalLM."""
+    """Fused kernels and caches of Qwen4MoeForCausalLM.
+
+    Without a drafter it serves through `PrefixSession`: `prefill`, `decode_step`, `attention_kv` and
+    `recurrent_state`. With one, `verify_step_graphed` checks a block and commits the accepted part of the
+    recurrent state at the start of the next block.
+    """
 
     def __init__(
         self,
@@ -43,6 +51,10 @@ class Qwen4FastRunner:
         self.attn_idx = {li: ai for ai, li in enumerate(self.attn_layers)}
         self.ple_layers = [i for i, layer in enumerate(self.layers) if getattr(layer, "ple", None) is not None]
 
+        for i, layer in enumerate(self.layers):
+            if not isinstance(layer.mlp.experts, Trellis2DMoEExperts):
+                raise UnsupportedArchitecture(f"layer {i}: the Qwen4 kernels read packed experts, not {type(layer.mlp.experts).__name__}")
+
         # 1. Pre-fold weights and vertically fuse sibling Trellis2D linears
         self._fuse_and_prefold()
 
@@ -56,14 +68,10 @@ class Qwen4FastRunner:
 
         # 3. Allocate static KV caches for the 10 full-attention layers
         n_attn = len(self.attn_layers)
-        self.k_caches = [
-            torch.zeros((2, self.max_seq_len, 256), device=device, dtype=self.dtype)
-            for _ in range(n_attn)
-        ]
-        self.v_caches = [
-            torch.zeros((2, self.max_seq_len, 256), device=device, dtype=self.dtype)
-            for _ in range(n_attn)
-        ]
+        # Positions are dimension 1. Layer i owns rows 4i to 4i + 3: two key heads, then two value heads.
+        self.attention_kv = torch.zeros((4 * n_attn, self.max_seq_len, 256), device=device, dtype=self.dtype)
+        self.k_caches = [self.attention_kv[4 * i : 4 * i + 2] for i in range(n_attn)]
+        self.v_caches = [self.attention_kv[4 * i + 2 : 4 * i + 4] for i in range(n_attn)]
 
         # 4. Allocate static deferred-commit states for the 30 GDN layers + ping-pong buffers (0/1)
         n_gdn = len(self.gdn_layers)
@@ -76,14 +84,15 @@ class Qwen4FastRunner:
         self.gdn_G_buf = [torch.zeros((n_gdn, B, 32), device=device, dtype=torch.float32) for _ in range(2)]
         self.gdn_B_buf = [torch.zeros((n_gdn, B, 32), device=device, dtype=self.dtype) for _ in range(2)]
 
-        # 5. Allocate static PLE conv states + token context ring
+        # 5. PLE conv states, and the tokens before the next one that its n-grams reach (CPU)
         self.ple_conv_state: Dict[int, torch.Tensor] = {}
         self.ple_conv_prev: Dict[int, torch.Tensor] = {}
-        self.ple_ctx: Dict[int, List[int]] = {}
+        self.ple_ctx: Dict[int, torch.Tensor] = {}
         for li in self.ple_layers:
             self.ple_conv_state[li] = torch.zeros((8192, 9), device=device, dtype=self.dtype)
             self.ple_conv_prev[li] = torch.zeros((B, 8192), device=device, dtype=self.dtype)
-            self.ple_ctx[li] = []
+            pe = self.layers[li].ple.ple_embedding
+            self.ple_ctx[li] = torch.full((int(pe.context_len),), int(pe.eos_token_id), dtype=torch.long)
 
         # 6. Preallocate static workspaces for verify/decode (T <= block_size)
         self.ws_streams = torch.empty((B, 8192), device=device, dtype=self.dtype)
@@ -109,7 +118,7 @@ class Qwen4FastRunner:
         self._g_r_prev = torch.zeros(1, device=device, dtype=torch.int32)
         self._g_ids = torch.zeros((B,), device=device, dtype=torch.long)
         self._g_ple_embs = {li: torch.zeros((B, 2048), device=device, dtype=self.dtype) for li in self.ple_layers}
-        self._tril_B = torch.tril(torch.ones((B, B), device=device, dtype=torch.bool))
+        self._offsets = torch.arange(PREFILL_CHUNK, device=device, dtype=torch.int32)
         self._ple_meta = {}
         for li in self.ple_layers:
             pe = self.layers[li].ple.ple_embedding
@@ -124,7 +133,8 @@ class Qwen4FastRunner:
         # State tracking
         self.seq_len = 0
         self._phase = 0
-        self._verify_graphs: Dict[int, dict] = {}
+        self._verify_graphs: List[Tuple[torch.cuda.CUDAGraph, torch.Tensor, Optional[torch.Tensor], torch.Tensor]] = []
+        self._decode_graph = CUDAGraphRunner(device)
         self._capture_ids: List[int] = []
         self._g_cap_buf: Optional[torch.Tensor] = None
 
@@ -252,18 +262,13 @@ class Qwen4FastRunner:
         for li in self.ple_layers:
             self.ple_conv_state[li].zero_()
             self.ple_conv_prev[li].zero_()
-            self.ple_ctx[li] = []
+            self.ple_ctx[li].fill_(int(self.layers[li].ple.ple_embedding.eos_token_id))
 
     @torch.no_grad()
     def _compute_ple_emb(self, li: int, tokens: List[int]) -> torch.Tensor:
         """Zero-overhead pure-Python n-gram hash + OnDemandNgramEmbedding gather -> (T, 2048) BF16 on GPU."""
         ctx_len, eos, ngram_size, hpn, mult, vsizes, voffs, ng_mod = self._ple_meta[li]
-        prev = self.ple_ctx[li]
-        if len(prev) < ctx_len:
-            prev = [eos] * (ctx_len - len(prev)) + prev
-        else:
-            prev = prev[-ctx_len:]
-        hist = prev + list(tokens)
+        hist = self.ple_ctx[li].tolist() + list(tokens)
         L = len(hist)
         T = len(tokens)
         # Segment start after each EOS (matches _shift_right_ignore_eos bit-for-bit)
@@ -293,16 +298,9 @@ class Qwen4FastRunner:
             return rows.view(T, -1).to(device=self.device, dtype=self.dtype, non_blocking=True)
         return ng_mod(torch.tensor(out_ids, device=self.device, dtype=torch.long)).view(T, -1).to(self.dtype)
 
-    def _advance_ple_ctx(self, tokens: List[int]) -> None:
-        for li in self.ple_layers:
-            ple_emb = self.layers[li].ple.ple_embedding
-            ctx_len = ple_emb.context_len
-            eos = ple_emb.eos_token_id
-            prev = self.ple_ctx[li]
-            if not prev and len(tokens) < ctx_len:
-                prev = [eos] * (ctx_len - len(tokens))
-            seq = prev + list(tokens)
-            self.ple_ctx[li] = seq[-ctx_len:]
+    def _advance_ple_ctx(self, tokens: Sequence[int]) -> None:
+        for ctx in self.ple_ctx.values():
+            ctx.copy_(torch.cat([ctx, torch.tensor(tokens, dtype=torch.long)])[-len(ctx) :])
 
     def _hc_mix(
         self,
@@ -379,10 +377,6 @@ class Qwen4FastRunner:
         ids_t: torch.Tensor,
         ple_embs: Dict[int, torch.Tensor],
         T: int,
-        kv_len_or_bucket: int,
-        attn_mask: Optional[torch.Tensor],
-        is_causal: bool,
-        past_ptr: int,
         r_prev_ptr: int,
         phase: int,
         commit_now: int,
@@ -391,7 +385,10 @@ class Qwen4FastRunner:
         lm_last_only: bool,
         debug_layers: Optional[Dict[int, torch.Tensor]] = None,
     ) -> torch.Tensor:
+        """`T` tokens at position `_g_past`. `commit_now` updates the recurrent state in place."""
         stream = torch.cuda.current_stream(self.device).cuda_stream
+        past_ptr = self._g_past.data_ptr()
+        positions = self._offsets[:T] + self._g_past
         emb = F.embedding(ids_t, self.lm.embed_tokens.weight)  # (T, 2048)
 
         if T <= self.block_size and not commit_now:
@@ -505,16 +502,11 @@ class Qwen4FastRunner:
                     self.k_caches[ai].data_ptr(), self.v_caches[ai].data_ptr(),
                     self.eps, T, q_stride, self.max_seq_len, stream,
                 )
-                q_sdpa = attn_q[:, :T, :].unsqueeze(0)
-                k_sdpa = self.k_caches[ai][:, :kv_len_or_bucket, :].unsqueeze(0)
-                v_sdpa = self.v_caches[ai][:, :kv_len_or_bucket, :].unsqueeze(0)
-                sdpa_out = F.scaled_dot_product_attention(
-                    q_sdpa, k_sdpa, v_sdpa,
-                    attn_mask=attn_mask, is_causal=is_causal,
-                    scale=attn.scaling, enable_gqa=True,
+                heads = causal_attention(
+                    attn_q[:, :T, :].unsqueeze(0), self.k_caches[ai].unsqueeze(0), self.v_caches[ai].unsqueeze(0), positions, attn.scaling
                 )
                 self.lib.launch_qwen4_attn_gate_out(
-                    sdpa_out[0].contiguous().data_ptr(), attn_gate.data_ptr(), attn_flat.data_ptr(), T, stream
+                    heads.data_ptr(), attn_gate.data_ptr(), attn_flat.data_ptr(), T, stream
                 )
                 block_out = attn.o_proj(attn_flat)
 
@@ -540,21 +532,18 @@ class Qwen4FastRunner:
             sh_out = sh.down_proj(sh_act)
             sg = F.linear(mixed_ws, mlp.shared_expert_gate.weight)
 
-            if isinstance(mlp.experts, Trellis2DMoEExperts):
-                r_logits = F.linear(mixed_ws, mlp.gate.weight)
-                self.lib.launch_qwen4_router_top8(
-                    r_logits.data_ptr(), r_idx_ws.data_ptr(), r_w_ws.data_ptr(),
-                    int(bool(mlp.gate.norm_topk_prob)), T, stream,
-                )
-                dn_raw = mlp.experts.forward_raw(mixed_ws, r_idx_ws)
-                self.lib.launch_qwen4_moe_accum_shared(
-                    dn_raw.data_ptr(), r_w_ws.data_ptr(),
-                    sg.contiguous().data_ptr(), sh_out.contiguous().data_ptr(),
-                    moe_out.data_ptr(), T, stream,
-                )
-                mlp_out = moe_out
-            else:
-                mlp_out = mlp.experts(mixed_ws, r_idx, r_w) + torch.sigmoid(sg) * sh_out
+            r_logits = F.linear(mixed_ws, mlp.gate.weight)
+            self.lib.launch_qwen4_router_top8(
+                r_logits.data_ptr(), r_idx_ws.data_ptr(), r_w_ws.data_ptr(),
+                int(bool(mlp.gate.norm_topk_prob)), T, stream,
+            )
+            dn_raw = mlp.experts.forward_raw(mixed_ws, r_idx_ws)
+            self.lib.launch_qwen4_moe_accum_shared(
+                dn_raw.data_ptr(), r_w_ws.data_ptr(),
+                sg.contiguous().data_ptr(), sh_out.contiguous().data_ptr(),
+                moe_out.data_ptr(), T, stream,
+            )
+            mlp_out = moe_out
 
             if T <= 8:
                 self.lib.launch_qwen4_hc_inject_preact(streams.data_ptr(), mlp_out.data_ptr(), inj_m.data_ptr(), T, stream)
@@ -570,141 +559,136 @@ class Qwen4FastRunner:
             return self.model.lm_head(mixed_ws[-1:].contiguous()).unsqueeze(0)
         return self.model.lm_head(mixed_ws).unsqueeze(0)
 
+    # -- the interface of PrefixSession ---------------------------------------------------------
+    @property
+    def decode_backend(self) -> str:
+        return "cuda_graph" if self._decode_graph.is_captured else "uncaptured"
+
+    def reset_state(self) -> None:
+        self.reset()
+
+    def recurrent_state(self) -> Tuple[torch.Tensor, ...]:
+        return (self.gdn_conv_state, self.gdn_rec_state, *self.ple_conv_state.values(), *self.ple_ctx.values())
+
+    def _prompt(self, ids: Sequence[int], pos0: int, cap_out: Optional[torch.Tensor], debug_layers=None) -> torch.Tensor:
+        """One chunk of a prompt; returns the logits `(1, 1, V)` of its last token."""
+        n = len(ids)
+        self._g_past.fill_(pos0)
+        ids_t = torch.tensor(ids, device=self.device, dtype=torch.long)
+        ple_embs = {li: self._compute_ple_emb(li, ids) for li in self.ple_layers}
+        logits = self._forward_body(
+            ids_t, ple_embs, n, 0, 0, 1, self._capture_ids if cap_out is not None else [], cap_out, lm_last_only=True, debug_layers=debug_layers
+        )
+        self._advance_ple_ctx(ids)
+        self.seq_len = pos0 + n
+        return logits
+
     @torch.no_grad()
     def prefill(
         self,
-        prompt_ids: List[int],
-        capture_ids: Optional[List[int]] = None,
+        token_ids: Sequence[int],
+        pos0: int = 0,
+        on_chunk: Optional[Callable[[int], bool]] = None,
         debug_layers: Optional[Dict[int, torch.Tensor]] = None,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        T = len(prompt_ids)
-        past = self.seq_len
-        self._g_past.fill_(past)
-        self._g_r_prev.zero_()
-        ids_t = torch.tensor(prompt_ids, device=self.device, dtype=torch.long)
-        ple_embs = {li: self._compute_ple_emb(li, prompt_ids) for li in self.ple_layers}
-        cids = list(capture_ids) if capture_ids else []
-        cap_out = torch.empty((len(cids), T, 2048), device=self.device, dtype=self.dtype) if cids else None
-
-        kv_len = past + T
-        if T == 1:
-            mask, is_causal = None, False
-        elif past == 0:
-            mask, is_causal = None, True
-        else:
-            mask = torch.ones((1, 1, T, kv_len), device=self.device, dtype=torch.bool)
-            mask[:, :, :, past:] = torch.tril(torch.ones((T, T), device=self.device, dtype=torch.bool))
-            is_causal = False
-
-        logits = self._forward_body(
-            ids_t, ple_embs, T, kv_len, mask, is_causal,
-            self._g_past.data_ptr(), 0, 0, 1, cids, cap_out, lm_last_only=True, debug_layers=debug_layers,
-        )
-        self._advance_ple_ctx(prompt_ids)
-        self.seq_len = past + T
-        cat_h = torch.cat([cap_out[i] for i in range(len(cids))], dim=-1).unsqueeze(0) if cap_out is not None else None
-        return logits, cat_h
+    ) -> Optional[torch.Tensor]:
+        """Append the tokens at `pos0` and return the logits of the last. `on_chunk(end)` returning False stops."""
+        self._check_room(pos0 + len(token_ids))
+        logits = None
+        for s in range(0, len(token_ids), PREFILL_CHUNK):
+            chunk = token_ids[s : s + PREFILL_CHUNK]
+            logits = self._prompt(chunk, pos0 + s, None, debug_layers)
+            if on_chunk is not None and not on_chunk(pos0 + s + len(chunk)):
+                return None
+        return logits
 
     @torch.no_grad()
+    def prefill_captured(self, token_ids: Sequence[int], capture_ids: List[int]) -> Tuple[torch.Tensor, torch.Tensor]:
+        """A whole prompt from empty caches: its last logits, and the features `(1, T, layers * H)` a drafter reads."""
+        self._check_room(len(token_ids))
+        self._capture_ids = list(capture_ids)
+        logits, parts = None, []
+        for s in range(0, len(token_ids), PREFILL_CHUNK):
+            chunk = token_ids[s : s + PREFILL_CHUNK]
+            cap_out = torch.empty((len(capture_ids), len(chunk), 2048), device=self.device, dtype=self.dtype)
+            logits = self._prompt(chunk, s, cap_out)
+            parts.append(torch.cat(list(cap_out), dim=-1))
+        return logits, torch.cat(parts).unsqueeze(0)
+
+    def _check_room(self, end: int) -> None:
+        if end > self.max_seq_len:
+            raise ValueError(f"{end} tokens exceed the {self.max_seq_len}-token KV capacity")
+
+    @torch.no_grad()
+    def capture_decode_graph(self) -> str:
+        """Capture the one-token step, which commits the recurrent state at once."""
+        if not self._decode_graph.is_captured:
+            buffers = self._decode_graph.buffers
+            embs = {li: emb[:1] for li, emb in self._g_ple_embs.items()}
+
+            def step() -> torch.Tensor:
+                self._g_past.copy_(buffers.pos0_i32)
+                return self._forward_body(buffers.tok_buf[0], embs, 1, 0, 0, 1, [], None, lm_last_only=True)
+
+            self._decode_graph.capture(step, self.reset)
+        return self.decode_backend
+
+    @torch.no_grad()
+    def decode_step(self, token_id: int, pos: int) -> torch.Tensor:
+        """Append one token at `pos`. The logits stay valid until the next step."""
+        self._check_room(pos + 1)
+        for li in self.ple_layers:
+            self._g_ple_embs[li][:1].copy_(self._compute_ple_emb(li, [token_id]))
+        logits = self._decode_graph.replay(token_id, pos)
+        self._advance_ple_ctx([token_id])
+        self.seq_len = pos + 1
+        return logits
+
+    # -- blocks of a drafter --------------------------------------------------------------------
+    @torch.no_grad()
     def capture_verify_graphs(self, capture_ids: List[int]) -> None:
-        """Capture ping-pong (phase 0 & 1) CUDA graphs per bucket for B = block_size."""
+        """Capture the check of a block of `block_size` tokens, once for each half of the state buffers."""
         self._capture_ids = list(capture_ids)
         B = self.block_size
-        ncap = len(self._capture_ids)
-        self._g_cap_buf = torch.empty((ncap, B, 2048), device=self.device, dtype=self.dtype) if ncap else None
-
-        buckets = sorted(set([b for b in (512, self.max_seq_len) if b <= self.max_seq_len]))
-        self._verify_graphs = {}
-
-        # Snapshot clean state before warmup/capture
+        self._g_cap_buf = torch.empty((len(capture_ids), B, 2048), device=self.device, dtype=self.dtype) if capture_ids else None
+        self._verify_graphs = []
         self.reset()
-        self._g_ids.fill_(100)
-        self._g_past.fill_(16)
-        self._g_r_prev.fill_(0)
-        for li in self.ple_layers:
-            self._g_ple_embs[li].zero_()
 
         s = torch.cuda.Stream(device=self.device)
         s.wait_stream(torch.cuda.current_stream(self.device))
+        for phase in (0, 1):
+            def _body(ph=phase):
+                logits = self._forward_body(
+                    self._g_ids, self._g_ple_embs, B, self._g_r_prev.data_ptr(), ph, 0, self._capture_ids, self._g_cap_buf, lm_last_only=False
+                )
+                cat_h = torch.cat(list(self._g_cap_buf), dim=-1).unsqueeze(0) if self._g_cap_buf is not None else None
+                return logits[0].argmax(dim=-1), cat_h, logits[0]
 
-        for m_seq in buckets:
-            g_mask = torch.zeros((1, 1, B, m_seq), device=self.device, dtype=torch.bool)
-            g_mask[:, :, :, :16] = True
-            g_mask[:, :, :, 16 : 16 + B] = torch.tril(torch.ones((B, B), device=self.device, dtype=torch.bool))
-            graphs = []
-            preds_list = []
-            cat_list = []
-            for phase in (0, 1):
-                def _body(ph=phase):
-                    logits = self._forward_body(
-                        self._g_ids, self._g_ple_embs, B, m_seq, g_mask, False,
-                        self._g_past.data_ptr(), self._g_r_prev.data_ptr(), ph, 0,
-                        self._capture_ids, self._g_cap_buf, lm_last_only=False,
-                    )
-                    preds = logits[0].argmax(dim=-1)
-                    cat_h = (
-                        torch.cat([self._g_cap_buf[i] for i in range(ncap)], dim=-1).unsqueeze(0)
-                        if self._g_cap_buf is not None else None
-                    )
-                    return preds, cat_h
-
-                with torch.cuda.stream(s):
-                    for _ in range(2):
-                        _ = _body()
-                torch.cuda.current_stream(self.device).wait_stream(s)
-                torch.cuda.synchronize(self.device)
-
-                g = torch.cuda.CUDAGraph()
-                with torch.cuda.graph(g):
-                    g_preds, g_cat = _body()
-                graphs.append(g)
-                preds_list.append(g_preds)
-                cat_list.append(g_cat)
-
-            self._verify_graphs[m_seq] = {
-                "graphs": graphs,
-                "mask": g_mask,
-                "preds": preds_list,
-                "cat_h": cat_list,
-            }
-
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    _body()
+            torch.cuda.current_stream(self.device).wait_stream(s)
+            torch.cuda.synchronize(self.device)
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):
+                outputs = _body()
+            self._verify_graphs.append((g, *outputs))
         self.reset()
 
     @torch.no_grad()
-    def verify_step_graphed(
-        self,
-        block_ids: List[int],
-        r_prev: int,
-    ) -> Tuple[List[int], Optional[torch.Tensor]]:
-        B = self.block_size
-        assert len(block_ids) == B
-        past = self.seq_len
-        pos1 = past + B
-        bucket_sz = next(b for b in sorted(self._verify_graphs.keys()) if pos1 <= b)
-        bk = self._verify_graphs[bucket_sz]
-
-        # 1. CPU PLE n-gram gather for the 8 candidate tokens -> copy into static GPU buf
+    def verify_step_graphed(self, block_ids: List[int], r_prev: int) -> Tuple[List[int], Optional[torch.Tensor], torch.Tensor]:
+        """Run a block after the `r_prev` accepted tokens of the last one: predictions, drafter features and logits."""
+        assert len(block_ids) == self.block_size
         for li in self.ple_layers:
             self._g_ple_embs[li].copy_(self._compute_ple_emb(li, block_ids))
-
-        # 2. Update static inputs + causal mask
         self._g_ids.copy_(torch.tensor(block_ids, device=self.device, dtype=torch.long))
-        self._g_past.fill_(past)
+        self._g_past.fill_(self.seq_len)
         self._g_r_prev.fill_(int(r_prev))
-
-        gm = bk["mask"]
-        gm.zero_()
-        if past > 0:
-            gm[:, :, :, :past] = True
-        gm[:, :, :, past:pos1] = self._tril_B
-
-        # 3. Replay active ping-pong graph and flip phase
-        ph = self._phase
-        bk["graphs"][ph].replay()
-        self._phase = 1 - ph
-        return bk["preds"][ph].tolist(), bk["cat_h"][ph]
+        graph, preds, cat_h, logits = self._verify_graphs[self._phase]
+        self._phase = 1 - self._phase
+        graph.replay()
+        return preds.tolist(), cat_h, logits
 
     def commit_accepted(self, accepted_tokens: List[int]) -> None:
-        """Advance logical seq_len and PLE token context by the accepted prefix (GDN/PLE states commit lazily on next verify)."""
+        """Advance by the accepted tokens. The recurrent states follow at the start of the next block."""
         self._advance_ple_ctx(accepted_tokens)
         self.seq_len += len(accepted_tokens)

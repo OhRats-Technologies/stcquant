@@ -243,18 +243,16 @@ def _benchmark_q4_runner(target: nn.Module, tok, dev: torch.device, n_steps: int
 
     prompt_ids = tok.encode("The future of neural network quantization relies on", add_special_tokens=False)
     trial_rates: List[float] = []
-    for ti in range(trials):
+    runner.capture_decode_graph()
+    warm = 8
+    for _ in range(trials):
         runner.reset()
-        logits, _ = runner.prefill(prompt_ids)
-        nxt = int(logits[0, -1].argmax())
-        for _ in range(8 if ti == 0 else 4):
-            logits, _ = runner.prefill([nxt])
-            nxt = int(logits[0, -1].argmax())
-        torch.cuda.synchronize(dev)
-        t0 = time.perf_counter()
-        for _ in range(n_steps):
-            logits, _ = runner.prefill([nxt])
-            nxt = int(logits[0, -1].argmax())
+        nxt = int(runner.prefill(prompt_ids)[0, -1].argmax())
+        for step in range(warm + n_steps):
+            if step == warm:
+                torch.cuda.synchronize(dev)
+                t0 = time.perf_counter()
+            nxt = int(runner.decode_step(nxt, runner.seq_len)[0, -1].argmax())
         torch.cuda.synchronize(dev)
         dt = time.perf_counter() - t0
         trial_rates.append(round(n_steps / dt, 2))

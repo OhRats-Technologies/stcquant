@@ -127,9 +127,8 @@ class StandInKernels:
         at(out, tokens, width).copy_(transformers.activations.ACT2FN[self.act](gate) * up)
 
 
-def stand_in_attention(q, k_cache, v_cache, pos0, q_pos, mask, scale, sliding_window, is_ring, num_splits, q_per_cta, out):
-    start, n, cap = int(pos0), q.shape[2], k_cache.shape[2]
-    assert mask is None and n % q_per_cta == 0 and num_splits & (num_splits - 1) == 0
+def stand_in_attention(q, k_cache, v_cache, q_pos, scale, sliding_window, is_ring, out):
+    start, n, cap = int(q_pos[0]), q.shape[2], k_cache.shape[2]
     first = max(0, start + 1 - sliding_window) if sliding_window else 0
     slots = torch.arange(first, start + n)
     seen = slots[None] <= q_pos[:, None]
@@ -151,7 +150,7 @@ def rms_norm(x, weight, eps=1e-6):
 
 
 decoder_module.DecoderKernels = StandInKernels
-decoder_module.flash_decode_bf16 = stand_in_attention
+decoder_module.causal_attention = stand_in_attention
 decoder_module.fused_rmsnorm_bf16 = rms_norm
 decoder_module.fused_sigmoid_mul_bf16 = lambda a, g: a * g.sigmoid()
 decoder_module.fused_silu_mul_bf16 = silu_mul

@@ -222,6 +222,7 @@ class WaterModelManager:
                 kv_quant_bits_v=int(spec.get("kv_bits_v", self.kv_bits_v)),
                 enable_prefix_cache=bool(spec.get("enable_prefix_cache", self.enable_prefix_cache)),
                 cpu_embed=bool(spec.get("cpu_embed", self.cpu_embed)),
+                source_dir=spec.get("source_dir"),
             )
             self.active_id = model_id
             self.active_engine = eng
@@ -488,11 +489,10 @@ def _describe_model(model_id: str, engine: Optional[WaterEngine]) -> dict:
     """One `/v1/models` entry. What only a loaded model knows is present only while it is loaded."""
     entry = {"id": model_id, "object": "model", "owned_by": "water", "loaded": engine is not None}
     if engine is not None:
-        runner = getattr(engine, "generic_runner", None)
         entry.update(
             model_type=engine.model_type,
             context_length=int(engine.max_seq_len),
-            decode_backend=getattr(runner, "decode_backend", None),
+            decode_backend=engine.decode_backend,
             capabilities={"vision": engine.supports_vision, "video": engine.supports_video},
         )
     return entry
@@ -660,6 +660,7 @@ def main():
     ap.add_argument("--config", default=None, help="Optional TOML config file (precedence: CLI > config > defaults)")
     ap.add_argument("--model-dir", default=None)
     ap.add_argument("--draft-dir", default=None)
+    ap.add_argument("--source-dir", default=None, help="Original checkpoint, for tensors the pack leaves out (Qwen4 n-gram table, Muse vision tower)")
     ap.add_argument("--daemon", action="store_true", help="Run LM Studio-style JIT multi-model Water daemon")
     ap.add_argument("--registry", default=None, help="JSON file mapping model_id -> {model_dir, draft_dir, max_seq_len}")
     ap.add_argument("--host", default=None)
@@ -761,6 +762,7 @@ def main():
         kv_quant_bits_v=kv_bits_v,
         enable_prefix_cache=enable_prefix_cache,
         cpu_embed=cpu_embed,
+        source_dir=args.source_dir,
     )
     if args.bench:
         run_benchmark(engine, max_new_tokens=args.max_new_tokens)

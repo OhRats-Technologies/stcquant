@@ -21,6 +21,7 @@ import torch.nn.functional as F
 from safetensors import safe_open
 
 from water.models import nemochonk_kernels as nk
+from water.kv.flash_decode import causal_attention
 from water.codecs.codegen import (
     get_moe_grouped_prefill_fn,
     get_moe_grouped_prefill_i8_fn,
@@ -747,13 +748,9 @@ class NemoChonkRunner:
         tok_base = torch.arange(T, device=self.dev, dtype=torch.int32).repeat_interleave(c.moe_top_k)
         offsets_buf = torch.zeros((c.moe_num_experts + 1,), device=self.dev, dtype=torch.int32)
 
-        dsa_mask: Optional[torch.Tensor] = None
         total_len = pos0 + T
         sparse = total_len > c.dsa_top_k
-        if pos0 > 0 and not sparse:
-            q_pos = torch.arange(pos0, total_len, device=self.dev)[:, None]
-            k_pos = torch.arange(total_len, device=self.dev)[None, :]
-            dsa_mask = k_pos <= q_pos
+        positions = torch.arange(pos0, total_len, device=self.dev, dtype=torch.int32)
 
         nk.launch(k["wide_init_bf16"], ((H + 255) // 256, T, 1), (256, 1, 1), (emb, res, T, H), stream=st)
 
@@ -862,12 +859,12 @@ class NemoChonkRunner:
                         k, q, *blk.indexer.queries(x), self._dsa_kv[si], pos0, c.dsa_top_k, st
                     )
                 else:
-                    q_4d = q.view(1, T, 16, 256).transpose(1, 2)
-                    k_4d = self._dsa_kv[si, :total_len, :256].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
-                    v_4d = self._dsa_kv[si, :total_len, 256:512].view(1, 1, total_len, 256).expand(1, 16, total_len, 256)
-                    attn_out = F.scaled_dot_product_attention(
-                        q_4d, k_4d, v_4d, attn_mask=dsa_mask, is_causal=dsa_mask is None, scale=0.0625
-                    ).transpose(1, 2).reshape(T, 4096)
+                    cache = self._dsa_kv[si, None, None]
+                    attn_out = torch.empty((T, 4096), device=self.dev, dtype=torch.bfloat16)
+                    causal_attention(
+                        q.view(1, T, 16, 256).transpose(1, 2), cache[..., :256], cache[..., 256:512], positions, 0.0625,
+                        out=attn_out.view(1, T, 16, 256).transpose(1, 2),
+                    )
                 y_mix = blk.wo(attn_out)  # type: ignore[misc]
                 pending = (blk.attn_write, blk.attn_ret, y_mix, None)  # type: ignore[assignment]
             else:

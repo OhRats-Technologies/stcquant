@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import threading
 import types
 import urllib.error
@@ -148,9 +149,33 @@ def test_placeholders_are_not_wrapped_twice() -> None:
     assert chat.expand_image_placeholders("<|patch|>b", [2]) == "<|image_start|><|patch|><|patch|><|image_end|>b"
 
 
+def test_base_weights() -> None:
+    """Tensors a pack leaves out come from --source-dir first, then the pack, then where it was made."""
+    from water.serving.loaders import base_weight_maps
+
+    with tempfile.TemporaryDirectory() as root:
+        pack, made_from, given = (os.path.join(root, d) for d in ("pack", "made_from", "given"))
+        for d in (pack, made_from, given):
+            os.mkdir(d)
+        with open(os.path.join(pack, "trellis2d_manifest.json"), "w") as f:
+            json.dump({"source_model": made_from}, f)
+        assert list(base_weight_maps(pack)) == []
+        for d in (made_from, given):
+            with open(os.path.join(d, "model.safetensors.index.json"), "w") as f:
+                json.dump({"weight_map": {"w": "a.safetensors"}}, f)
+        assert [d for d, _ in base_weight_maps(pack)] == [made_from]
+        assert [d for d, _ in base_weight_maps(pack, given)] == [given, made_from]
+        try:
+            list(base_weight_maps(made_from, pack))
+        except FileNotFoundError as exc:
+            assert "--source-dir" in str(exc)
+        else:
+            raise AssertionError("a --source-dir without weights must stop the start")
+
+
 def test_endpoints() -> None:
     engine = types.SimpleNamespace(model_type="qwen3_5", max_seq_len=4096, supports_vision=True, supports_video=False,
-                                   generic_runner=types.SimpleNamespace(decode_backend="graph"))
+                                   decode_backend="cuda_graph")
     scheduler = types.SimpleNamespace(is_alive=True, depth=2)
     handler = http_api._make_handler(None, engine, "m", None, 0, "", single_scheduler=scheduler)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -210,6 +235,7 @@ if __name__ == "__main__":
     test_think_tags_become_reasoning()
     test_template_options()
     test_placeholders_are_not_wrapped_twice()
+    test_base_weights()
     test_endpoints()
     if args.qwen35_tokenizer:
         test_qwen35_prompts(args.qwen35_tokenizer)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 import time
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
@@ -12,15 +11,14 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
+from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_PARENTS
 from water.planning.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
 from water.models.qwen4_runner import Qwen4FastRunner
 from water.serving.chat import reply_opening_token
 from water.kv.kv_cache import StaticKVCache
-from water.serving.loaders import OnDemandNgramEmbedding
+from water.serving.loaders import OnDemandNgramEmbedding, base_weight_maps
 from water.serving.muse import MuseTextCausalLM, _embed_ids
 from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder
 from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
@@ -130,7 +128,9 @@ class WaterEngine:
         kv_quant_bits_v: int = -1,
         enable_prefix_cache: bool = True,
         cpu_embed: bool = False,
+        source_dir: Optional[str] = None,
     ):
+        """`source_dir` holds the original checkpoint, for tensors that a pack leaves out."""
         self.device = device
         self.sampling_defaults = _generation_defaults(model_dir)
         self.dtype = torch.bfloat16
@@ -235,7 +235,7 @@ class WaterEngine:
         if self.model_type == "muse_glimmer":
             self._image_token_id = int(getattr(cfg, "image_token_id", 200092))
             self._video_token_id = int(getattr(cfg, "video_token_id", 200091))
-            vision_source = find_muse_vision_source(model_dir)
+            vision_source = find_muse_vision_source(model_dir, source_dir)
             if vision_source is not None:
                 self.media = MediaEncoder(
                     MUSE, lambda: MuseVisionEncoder(vision_source, cfg, dtype=self.dtype), device, self.dtype, self._lock
@@ -316,19 +316,16 @@ class WaterEngine:
 
                 self.target.model.rotary_emb = Qwen4MoeTextRotaryEmbedding(config=self.target.config).to(device)
 
-                manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
-                manifest = {}
-                if os.path.isfile(manifest_path):
-                    with open(manifest_path) as mf:
-                        manifest = json.load(mf)
-                source_dir = manifest.get("source_model") or model_dir
-                index_path = os.path.join(source_dir, "model.safetensors.index.json")
-                if not os.path.isfile(index_path):
-                    raise RuntimeError(
-                        f"Qwen4 PLE ngram table needs source_model shards; missing {index_path}"
+                found = next(
+                    ((d, m) for d, m in base_weight_maps(model_dir, source_dir) if any(".ngram_embedding." in k for k in m)), None
+                )
+                if found is None:
+                    raise FileNotFoundError(
+                        "Qwen4 reads its n-gram table from the original checkpoint, which this pack does not contain. "
+                        "Download model.safetensors.index.json and the files it names for `ngram_embedding`, "
+                        "and pass their folder with --source-dir (see docs/README.md)."
                     )
-                with open(index_path) as xf:
-                    weight_map = json.load(xf)["weight_map"]
+                source_dir, weight_map = found
                 for ple_layer_num in (tc.ple_layer_ids or []):
                     ple_num = int(ple_layer_num)
                     layer_idx = ple_num - 1
@@ -403,6 +400,12 @@ class WaterEngine:
                     flush=True,
                 )
             self.q4_runner = Qwen4FastRunner(self.target, max_seq_len=max_seq_len, block_size=8, device=device) if self.model_type == 'qwen4_moe' else None
+            if draft_dir is None or not draft_dir:
+                from water.runtime.prefix_session import PrefixSession
+                backend = self.q4_runner.capture_decode_graph()
+                self.session = PrefixSession(self.q4_runner, self.eos_ids)
+                self._reply_token = reply_opening_token(self.tokenizer)
+                print(f"[engine] Qwen4 decode ready (backend={backend})", flush=True)
 
         vram_t = torch.cuda.memory_allocated(device) / 1e9
         print(
@@ -455,20 +458,6 @@ class WaterEngine:
                 graph_note = "target + DFlash-2 CUDA Graphs (K4V2)" if self.kv.has_quantized_full else "target + DFlash-2 CUDA Graphs"
                 print(f"[engine] Captured {graph_note} in {time.time()-tg:.2f}s!", flush=True)
             else:
-                self._captured: Dict[int, torch.Tensor] = {}
-                self._hook_handles = []
-                lm_layers = self.target.model.layers
-                for lid in self.drafter.target_layer_ids:
-                    def _make_hook(layer_id: int):
-                        def _hook(_mod, _inp, out):
-                            self._captured[layer_id] = out[0] if isinstance(out, tuple) else out
-                        return _hook
-                    if self.model_type == "qwen4_moe":
-                        # Qwen4 DFlash taps the attention-read mixed stream (hidden_size, not hc_count*hidden_size).
-                        target_mod = lm_layers[lid].attn_hyper_connection
-                    else:
-                        target_mod = lm_layers[lid]
-                    self._hook_handles.append(target_mod.register_forward_hook(_make_hook(lid)))
                 tg = time.time()
                 if self.model_type == "qwen4_moe":
                     # Qwen4 DFlash taps the mixed residual output AFTER layers [19,23,27,31,35],
@@ -490,6 +479,7 @@ class WaterEngine:
                 print(f"[engine] Captured Qwen4 + DFlash-2 CUDA Graphs in {time.time()-tg:.2f}s!", flush=True)
         if self._is_muse and self.kv is None:
             self._allocate_muse_kv(device)
+            self.target.capture_verify_graph(self.kv, None, 1, device=device)
 
     def _allocate_muse_kv(self, device: torch.device) -> None:
         tc = self._muse_tc
@@ -555,27 +545,6 @@ class WaterEngine:
             ),
             flush=True,
         )
-
-    def _target_step(
-        self,
-        input_ids: torch.Tensor,
-        cache,
-        capture_ids: Optional[List[int]],
-        capture_tail: Optional[int] = None,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        if self._is_muse:
-            last_h, cap = self.target.forward_fast(
-                input_ids, self.kv, capture_layer_ids=capture_ids, capture_tail=capture_tail
-            )
-            logits = self.target.project_logits(last_h)
-            cat_h = torch.cat([cap[lid] for lid in capture_ids], dim=-1) if capture_ids else None
-            return logits, cat_h
-        out = self.target(input_ids=input_ids, cache=cache, use_cache=True)
-        cat_h = (
-            torch.cat([self._captured[lid] for lid in capture_ids], dim=-1)
-            if capture_ids else None
-        )
-        return out.logits, cat_h
 
     def _embed_fn(self):
         emb = self.target.model.language_model.embed_tokens if self._is_muse else self.target.get_input_embeddings()
@@ -645,6 +614,11 @@ class WaterEngine:
         for scratch in (t2d._SCRATCH_XP_PREFILL, t2d._SCRATCH_W_DEQ, t2d._SCRATCH_W_I8, t2d._SCRATCH_X_I8, t2d._SCRATCH_X_SC):
             scratch.clear()
         torch.cuda.empty_cache()
+
+    @property
+    def decode_backend(self) -> str:
+        """How one step runs: through a session's runner, or the captured check of Muse and of drafted blocks."""
+        return self.session.runner.decode_backend if self.session is not None else "cuda_graph"
 
     @property
     def supports_vision(self) -> bool:
@@ -877,7 +851,7 @@ class WaterEngine:
             capture_ids = self.drafter.target_layer_ids if self.drafter is not None else None
             t_prefill = time.perf_counter()
             if self.q4_runner is not None:
-                logits, cat_h = self.q4_runner.prefill(prompt_ids, capture_ids=self._q4_capture_ids or capture_ids)
+                logits, cat_h = self.q4_runner.prefill_captured(prompt_ids, self._q4_capture_ids)
                 last_logits = logits[0, -1]
             elif self._is_muse:
                 # Chunked prefill (2048 tokens) caps peak activation & KV-encode VRAM regardless of prompt length
@@ -968,10 +942,6 @@ class WaterEngine:
                 else:
                     cat_h = None
                 self._cached_ids = list(prompt_ids)
-            else:
-                inp = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
-                logits, cat_h = self._target_step(inp, cache, capture_ids)
-                last_logits = logits[0, -1]
             sp = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
             rng = None if sp.is_greedy else make_generator(dev, sp.seed)
             tok_counts: Optional[Dict[int, int]] = None
@@ -1020,13 +990,13 @@ class WaterEngine:
                     if self.q4_runner.seq_len + block_need > self.q4_runner.max_seq_len:
                         break
                 if self.drafter is None:
-                    step_inp = torch.tensor([[anchor]], device=dev, dtype=torch.long)
-                    logits, _ = self._target_step(step_inp, cache, None)
-                    if self._is_muse:
-                        self._cached_ids.append(anchor)
-                        if self.kv.has_quantized_full:
-                            self.kv.commit_pending(1)
-                    nxt = sample_token(logits[0, 0], sp, token_counts=tok_counts, generator=rng)
+                    # Only Muse gets here; the other families without a drafter use a PrefixSession.
+                    self.target.verify_step_graphed([anchor], self.kv)
+                    self._cached_ids.append(anchor)
+                    if self.kv.has_quantized_full:
+                        self.kv.commit_pending(1)
+                    logits = self.target._verify_logits_out
+                    nxt = sample_token(logits[0], sp, token_counts=tok_counts, generator=rng)
                     if tok_counts is not None:
                         tok_counts[nxt] = tok_counts.get(nxt, 0) + 1
                     generated.append(nxt)
@@ -1104,24 +1074,13 @@ class WaterEngine:
                         anchor, embed_fn=embed_fn, lm_head_fn=lm_head_fn, use_selector=self.use_selector
                     )
                     block_ids = [anchor] + draft_toks
-                    v_logits = None
-                    if self._is_muse and hasattr(self.target, "_verify_graph") and (self.kv.seq_len + len(block_ids) <= self.kv.max_seq_len):
+                    if self._is_muse:
                         preds, cat_h = self.target.verify_step_graphed(block_ids, self.kv)
-                        if not sp.is_greedy:
-                            v_logits = getattr(self.target, "_verify_logits_out", None)
-                    elif self.q4_runner is not None and (self.q4_runner.seq_len + len(block_ids) <= self.q4_runner.max_seq_len):
-                        preds, cat_h = self.q4_runner.verify_step_graphed(block_ids, r_prev=r_prev)
-                        if not sp.is_greedy:
-                            v_logits = getattr(self.q4_runner, "_verify_logits_out", None)
+                        v_logits = self.target._verify_logits_out
                     else:
-                        if not self._is_muse and cache is not None:
-                            cache.activate_past_recording(recurrent_states_to_keep=len(block_ids))
-                        block_t = torch.tensor([block_ids], device=dev, dtype=torch.long)
-                        block_logits, cat_h = self._target_step(block_t, cache, capture_ids)
-                        v_logits = block_logits[0]
-                        preds = v_logits.argmax(dim=-1).tolist()
+                        preds, cat_h, v_logits = self.q4_runner.verify_step_graphed(block_ids, r_prev=r_prev)
 
-                    if sp.is_greedy or v_logits is None:
+                    if sp.is_greedy:
                         n_acc = 0
                         for k in range(len(draft_toks)):
                             if preds[k] == draft_toks[k]:
@@ -1142,9 +1101,6 @@ class WaterEngine:
                     if self.q4_runner is not None:
                         self.q4_runner.commit_accepted(block_ids[: n_acc + 1])
                         r_prev = n_acc + 1
-                    elif not self._is_muse:
-                        # Also shrinks recorded conv/recurrent/compressed states back to their working size.
-                        cache.crop(-n_reject)
                     elif n_reject > 0:
                         cache.crop(-n_reject)
                     if self._is_muse:

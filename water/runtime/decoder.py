@@ -19,22 +19,21 @@ import torch.nn as nn
 from water.runtime.decoder_kernels import DecoderKernels
 from water.runtime.decoder_layout import DecoderLayout, LayerParts, UnsupportedArchitecture, norm_weight, read_layout
 from water.planning.kv_math import RING_EXTRA
-from water.kv.flash_decode import flash_decode_bf16
+from water.kv.flash_decode import attention_tile, causal_attention
 from water.codecs.trellis2d import Trellis2DLinear, fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16
 
 PREFILL_CHUNK = RING_EXTRA  # the largest chunk whose rows fit a sliding-window ring beside the window
-_TILE_ROWS = 16  # query rows of one tensor core tile
-_MAX_SPLITS = 16  # parts of the key range the attention reduction can join
+_WHOLE_TOKENS = 16  # a prompt's rest is cut at a multiple of this, which attention handles in blocks
 
 
 def prefill_chunks(n: int, largest: int) -> Iterator[int]:
-    """Split `n` tokens into chunks of `largest`, then the rest in whole attention tiles, then what is left."""
-    if largest > _TILE_ROWS:
-        largest -= largest % _TILE_ROWS
+    """Split `n` tokens into chunks of `largest`, then the rest as a multiple of 16, then what is left."""
+    if largest > _WHOLE_TOKENS:
+        largest -= largest % _WHOLE_TOKENS
     while n >= largest:
         yield largest
         n -= largest
-    for size in (n - n % _TILE_ROWS, n % _TILE_ROWS):
+    for size in (n - n % _WHOLE_TOKENS, n % _WHOLE_TOKENS):
         if size:
             yield size
 
@@ -197,11 +196,9 @@ class Attention:
             lay.eps, self.cap, self.ring, lay.heads, lay.kv_heads, n, _row_stride(q), _row_stride(k), self.round_norm,
         )
         heads = ws("attention", n, lay.heads, lay.head_dim, dtype=dec.dtype)
-        per_block, splits = dec.tile(n)
-        flash_decode_bf16(
-            queries.transpose(0, 1).unsqueeze(0), self.k_cache, self.v_cache, positions[:1], positions, None,
-            self.scale, sliding_window=self.window, is_ring=self.ring, num_splits=splits,
-            q_per_cta=per_block, out=heads.transpose(0, 1).unsqueeze(0),
+        causal_attention(
+            queries.transpose(0, 1).unsqueeze(0), self.k_cache, self.v_cache, positions, self.scale,
+            sliding_window=self.window, is_ring=self.ring, out=heads.transpose(0, 1).unsqueeze(0),
         )
         flat = heads.view(1, n, width)
         if self.head_gate is not None:
@@ -375,18 +372,6 @@ class Decoder:
         for rope in self.ropes.values():
             rope.set_positions(positions)
 
-    def tile(self, n: int) -> Tuple[int, int]:
-        """How attention over `n` tokens is cut: query tokens per block, and parts of the key range per block.
-
-        The parts are the power of two that comes closest to one block per processor.
-        """
-        lay = self.layout
-        per_block = max(1, _TILE_ROWS * lay.kv_heads // lay.heads)
-        if n % per_block:
-            per_block = 1
-        want = min(_MAX_SPLITS, max(1, self._processors * per_block // (lay.kv_heads * n)))
-        return per_block, 1 << (want.bit_length() - 1)
-
     # -- forward --------------------------------------------------------------------------------
     def _mlp(self, i: int, h, normed, norm, residual) -> torch.Tensor:
         gu, down = self.gate_up[i].joined(h, normed, norm, self.layout.eps), self.down[i]
@@ -468,7 +453,12 @@ class Decoder:
 
     def warm_up(self) -> None:
         """Compile the attention kernel of every tile now, and not during someone's first prompts. Clears the caches."""
-        sizes = {self.tile(n): n for n in (*range(1, _TILE_ROWS), *range(_TILE_ROWS, PREFILL_CHUNK + 1, _TILE_ROWS)) if n <= self.max_seq_len}
+        lay = self.layout
+        sizes = {}
+        for n in (*range(1, _WHOLE_TOKENS), *range(_WHOLE_TOKENS, min(PREFILL_CHUNK, self.max_seq_len) + 1, _WHOLE_TOKENS)):
+            per_block, splits = attention_tile(lay.heads, lay.kv_heads, n, self._processors)
+            # Triton also compiles apart for arguments that are 1 or a multiple of 16.
+            sizes[(per_block, splits, n == 1, n % 16 == 0, n * splits % 16 == 0)] = n
         for n in sizes.values():
             h = self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long))
             self._forward(h, self._positions[:n], Workspace(self.device, n))

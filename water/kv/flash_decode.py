@@ -32,14 +32,16 @@ def _flash_decode_bf16_splitk(
     POS0_PTR,   # (1,) int32: number of past tokens [0, pos0)
     Q_POS_PTR,  # (L,) int32: absolute position of each query token
     TREE_MASK,  # (L, L) int8/bool: tree_mask[l, j] == 1 iff query l attends to block token j
-    MID_O,      # (H_q, L, NUM_SPLITS, D) FP32
-    MID_LSE,    # (H_q, L, NUM_SPLITS) FP32
+    MID_O,      # (H_q, L, NUM_SPLITS, D) FP32, unused with one split
+    MID_LSE,    # (H_q, L, NUM_SPLITS) FP32, unused with one split
+    OUT,        # (H_q, L, D) BF16, written with one split
     sm_scale,
     stride_qh, stride_ql, stride_qd,
     stride_kh, stride_kt, stride_kd,
     stride_vh, stride_vt, stride_vd,
     stride_moh, stride_mol, stride_mos, stride_mod,
     stride_mlh, stride_mll, stride_mls,
+    stride_oh, stride_ol, stride_od,
     CAP: tl.constexpr,
     SLIDING_WINDOW: tl.constexpr,  # 0 for full attention, >0 for sliding window
     IS_RING: tl.constexpr,
@@ -93,8 +95,8 @@ def _flash_decode_bf16_splitk(
     h_abs = h_kv * G + g_off        # 0..H_q-1
     d_idx = tl.arange(0, HEAD_DIM)
 
-    # Early exit if this split has no tokens
-    if s_start >= s_end:
+    # Early exit if this split has no tokens. A single split always has some.
+    if NUM_SPLITS > 1 and s_start >= s_end:
         ml_ptrs = MID_LSE + h_abs * stride_mlh + l_abs * stride_mll + split_id * stride_mls
         tl.store(ml_ptrs, tl.full((M,), float("-inf"), tl.float32))
         mo_ptrs = MID_O + h_abs[:, None] * stride_moh + l_abs[:, None] * stride_mol + split_id * stride_mos + d_idx[None, :] * stride_mod
@@ -170,12 +172,15 @@ def _flash_decode_bf16_splitk(
     # Normalize and write partial output + log2-sum-exp
     inv_l = tl.where(l_i > 0.0, 1.0 / l_i, 0.0)
     acc = acc * inv_l[:, None]
-    lse = tl.where(l_i > 0.0, m_i + tl.math.log2(l_i), float("-inf"))
-
-    ml_ptrs = MID_LSE + h_abs * stride_mlh + l_abs * stride_mll + split_id * stride_mls
-    tl.store(ml_ptrs, lse)
-    mo_ptrs = MID_O + h_abs[:, None] * stride_moh + l_abs[:, None] * stride_mol + split_id * stride_mos + d_idx[None, :] * stride_mod
-    tl.store(mo_ptrs, acc)
+    if NUM_SPLITS == 1:
+        out_ptrs = OUT + h_abs[:, None] * stride_oh + l_abs[:, None] * stride_ol + d_idx[None, :] * stride_od
+        tl.store(out_ptrs, acc.to(tl.bfloat16))
+    else:
+        lse = tl.where(l_i > 0.0, m_i + tl.math.log2(l_i), float("-inf"))
+        ml_ptrs = MID_LSE + h_abs * stride_mlh + l_abs * stride_mll + split_id * stride_mls
+        tl.store(ml_ptrs, lse)
+        mo_ptrs = MID_O + h_abs[:, None] * stride_moh + l_abs[:, None] * stride_mol + split_id * stride_mos + d_idx[None, :] * stride_mod
+        tl.store(mo_ptrs, acc)
 
 
 @triton.jit
@@ -261,8 +266,10 @@ def flash_decode_bf16(
     causal = tree_mask_u8 is None
     if L_Q % q_per_cta:
         raise ValueError(f"q_per_cta={q_per_cta} does not divide the {L_Q} query tokens")
-    mid_o, mid_lse, scratch_out = _get_flash_scratch(q.device, H_q, L_Q, num_splits, D, with_out=out is None)
-    out = scratch_out if out is None else out
+    # One split writes the result itself. A token count of 1 then gives it a small buffer it never touches.
+    mid_o, mid_lse, scratch_out = _get_flash_scratch(q.device, H_q, L_Q if num_splits > 1 else 1, num_splits, D, with_out=num_splits > 1 and out is None)
+    if out is None:
+        out = scratch_out if scratch_out is not None else torch.empty_like(q, memory_format=torch.contiguous_format)
 
     q3 = q[0]
     k3 = k_cache[0]
@@ -273,14 +280,15 @@ def flash_decode_bf16(
     _flash_decode_bf16_splitk[grid1](
         q3, k3, v3,
         pos0_t, q_pos_t, q_pos_t if causal else tree_mask_u8,
-        mid_o, mid_lse,
+        mid_o, mid_lse, out3,
         scale,
         q3.stride(0), q3.stride(1), q3.stride(2),
         k3.stride(0), k3.stride(1), k3.stride(2),
         v3.stride(0), v3.stride(1), v3.stride(2),
         mid_o.stride(0), mid_o.stride(1), mid_o.stride(2), mid_o.stride(3),
         mid_lse.stride(0), mid_lse.stride(1), mid_lse.stride(2),
-        CAP=CAP,
+        out3.stride(0), out3.stride(1), out3.stride(2),
+        CAP=CAP if is_ring else 0,
         SLIDING_WINDOW=sliding_window,
         IS_RING=is_ring,
         CAUSAL=causal,
@@ -296,6 +304,8 @@ def flash_decode_bf16(
         num_stages=2,
     )
 
+    if num_splits == 1:
+        return out
     grid2 = (H_q * L_Q,)
     _flash_decode_reduce[grid2](
         mid_o, mid_lse, out3,
@@ -308,6 +318,47 @@ def flash_decode_bf16(
         num_warps=4,
     )
     return out
+
+
+_TILE_ROWS = 128  # query rows of one block: the fastest of 16, 32, 64 and 128 on a 2048-token chunk
+_TILE_KEYS = 32
+_MAX_SPLITS = 16  # parts of the key range the reduction can join
+
+
+def attention_tile(heads: int, kv_heads: int, n: int, processors: int) -> Tuple[int, int]:
+    """How attention over `n` tokens is cut: query tokens per block, and parts of the key range per block.
+
+    The parts are the power of two that comes closest to one block per processor.
+    """
+    per_block = max(1, _TILE_ROWS * kv_heads // heads)
+    while n % per_block:
+        per_block //= 2
+    want = min(_MAX_SPLITS, max(1, processors * per_block // (kv_heads * n)))
+    return per_block, 1 << (want.bit_length() - 1)
+
+
+@torch.no_grad()
+def causal_attention(
+    q: torch.Tensor,          # (1, H_q, L, D) BF16
+    k_cache: torch.Tensor,    # (1, H_kv, CAP, D) BF16, any strides
+    v_cache: torch.Tensor,
+    positions: torch.Tensor,  # (L,) int32 on the GPU, consecutive
+    scale: float,
+    sliding_window: int = 0,
+    is_ring: bool = False,
+    out: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Attention of consecutive tokens over the cached rows up to themselves, on every family's prompts and steps."""
+    if q.shape[0] != 1:
+        raise ValueError(f"attention takes one sequence, not {q.shape[0]}")
+    n = q.shape[2]
+    per_block, splits = attention_tile(q.shape[1], k_cache.shape[1], n, torch.cuda.get_device_properties(q.device).multi_processor_count)
+    if out is None:
+        out = torch.empty((1, q.shape[1], n, q.shape[3]), device=q.device, dtype=q.dtype)
+    return flash_decode_bf16(
+        q, k_cache, v_cache, positions[:1], positions, None, scale, sliding_window=sliding_window, is_ring=is_ring,
+        num_splits=splits, q_per_cta=per_block, out=out, block_n=64 if per_block == 1 else _TILE_KEYS,
+    )
 
 
 # ---------------------------------------------------------------------------

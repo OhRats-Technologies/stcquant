@@ -4,11 +4,33 @@ from __future__ import annotations
 
 import json
 import os
-import struct
-from typing import Dict, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
 import torch
 import torch.nn as nn
+from safetensors import safe_open
+
+
+def base_weight_maps(model_dir: str, source_dir: Optional[str] = None) -> Iterator[Tuple[str, Dict[str, str]]]:
+    """Folders that may hold tensors a pack leaves out, each with its tensor name to file map.
+
+    In order: `source_dir` as the caller gave it, the pack itself, and the folder the pack was made from.
+    """
+    dirs = [source_dir, model_dir]
+    manifest = os.path.join(model_dir, "trellis2d_manifest.json")
+    if os.path.isfile(manifest):
+        with open(manifest, encoding="utf-8") as f:
+            dirs.append(json.load(f).get("source_model"))
+    for path in dict.fromkeys(d for d in dirs if d):
+        index = os.path.join(path, "model.safetensors.index.json")
+        if os.path.isfile(index):
+            with open(index, encoding="utf-8") as f:
+                yield path, json.load(f)["weight_map"]
+        elif os.path.isfile(single := os.path.join(path, "model.safetensors")):
+            with safe_open(single, framework="pt") as f:
+                yield path, dict.fromkeys(f.keys(), "model.safetensors")
+        elif path == source_dir:
+            raise FileNotFoundError(f"--source-dir {source_dir} has neither model.safetensors.index.json nor model.safetensors")
 
 
 class OnDemandNgramEmbedding(nn.Module):
