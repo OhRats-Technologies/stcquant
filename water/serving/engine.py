@@ -474,9 +474,10 @@ class WaterEngine:
         self._warm_up()
 
     def _warm_up(self) -> None:
-        """Answer one short prompt, so that what loads on first use does so before the first request, and forget it."""
-        for _ in self.generate_stream(list(range(1000, 1020)), max_new_tokens=8):
-            pass
+        """Answer a short prompt and a second turn, so that what loads on first use does so now, and forget them."""
+        for end in (1020, 1027):
+            for _ in self.generate_stream(list(range(1000, end)), max_new_tokens=8):
+                pass
         if self.session is not None:
             self.session.clear()
         if self.kv is not None:
