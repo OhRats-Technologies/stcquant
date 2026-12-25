@@ -1,7 +1,10 @@
+// Water: kernels of the Qwen4 runner (water/models/qwen4_runner.py), compiled with NVRTC by
+// water/models/qwen4_kernels.py, which also holds the launch grids.
 #include <cuda_bf16.h>
-#include <cuda_runtime.h>
-#include <math.h>
-#include <stdint.h>
+
+typedef signed char int8_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
 
 constexpr int GDN_CONV_W = 4;
 constexpr int PLE_CONV_W = 4;
@@ -16,7 +19,7 @@ __device__ __forceinline__ float bf16_r(float v) {
 //    w_folded is pre-folded (1.0f + weight) in float32 (8192,).
 //    Grid: (T * 4), Block: 256 threads (each thread owns 8 elements).
 // ============================================================================
-__global__ void qwen4_hc_norm_kernel(
+extern "C" __global__ void qwen4_hc_norm_kernel(
     const __nv_bfloat16* __restrict__ X,
     const float* __restrict__ W_folded,
     __nv_bfloat16* __restrict__ OUT,
@@ -64,7 +67,7 @@ __global__ void qwen4_hc_norm_kernel(
 // 2. Hyper-Connection Mix Reduce:
 //    mixed[t, d] = 0.25 * sum_{s=0..3} sigmoid(up[t, s, d]) * normed[t, s, d]
 // ============================================================================
-__global__ void qwen4_hc_mix_kernel(
+extern "C" __global__ void qwen4_hc_mix_kernel(
     const __nv_bfloat16* __restrict__ UP,
     const __nv_bfloat16* __restrict__ NORMED,
     __nv_bfloat16* __restrict__ MIXED,
@@ -92,7 +95,7 @@ __global__ void qwen4_hc_mix_kernel(
 //     Replaces slow cuBLAS 64x64 WMMA (77 us/call) with 1.5 us coalesced dot!
 //     Grid: (T * 4) blocks, 256 threads (32 elements/thread = 8192).
 // ============================================================================
-__global__ void qwen4_hc_inj_proj_kernel(
+extern "C" __global__ void qwen4_hc_inj_proj_kernel(
     const __nv_bfloat16* __restrict__ NORMED,    // (T, 8192)
     const __nv_bfloat16* __restrict__ INJ_W,     // (4, 8192)
     __nv_bfloat16* __restrict__ INJ_OUT,         // (T, 4)
@@ -133,7 +136,7 @@ __global__ void qwen4_hc_inj_proj_kernel(
 // 3. Hyper-Connection Inject (in-place on streams):
 //    streams[t, s, d] += (2 * sigmoid(inj_logits[t, s] * 0.25)) * block_out[t, d]
 // ============================================================================
-__global__ void qwen4_hc_inject_kernel(
+extern "C" __global__ void qwen4_hc_inject_kernel(
     __nv_bfloat16* __restrict__ STREAMS,
     const __nv_bfloat16* __restrict__ BLOCK_OUT,
     const __nv_bfloat16* __restrict__ INJ_LOGITS, // (T, 4)
@@ -157,7 +160,7 @@ __global__ void qwen4_hc_inject_kernel(
 //    Proved in STCQuant.ParetoWall (conv_deferred_commit_exact).
 //    Supports both commit_now=0 (speculative verify with r_prev_ptr) and commit_now=1 (prefill/AR).
 // ============================================================================
-__global__ void qwen4_gdn_conv_gate_deferred_kernel(
+extern "C" __global__ void qwen4_gdn_conv_gate_deferred_kernel(
     const __nv_bfloat16* __restrict__ QKV,       // (T, 8192)
     const __nv_bfloat16* __restrict__ AB,        // (T, 64) [a(32), b(32)]
     __nv_bfloat16* __restrict__ conv_state,      // (8192, 4)
@@ -253,7 +256,7 @@ __global__ void qwen4_gdn_conv_gate_deferred_kernel(
 //    Grid: HV (32) blocks, 256 threads (kw in {0,1} owns 64 K-rows, v_col in 0..127).
 //    Matches Qwen4 output_gate_type="sigmoid" (1 / (1 + exp(-z)))!
 // ============================================================================
-__global__ void qwen4_gdn_recurrent_deferred_fusednorm_kernel(
+extern "C" __global__ void qwen4_gdn_recurrent_deferred_fusednorm_kernel(
     const __nv_bfloat16* __restrict__ Q,         // (T, 16, 128)
     const __nv_bfloat16* __restrict__ K_cur,     // (T, 16, 128)
     const __nv_bfloat16* __restrict__ V_cur,     // (T, 32, 128)
@@ -411,7 +414,7 @@ __global__ void qwen4_gdn_recurrent_deferred_fusednorm_kernel(
 //    gate extract + direct KV cache scatter at pos = *past_ptr + t!
 //    Grid: (T * 18) blocks (h in 0..15 => Q+gate, h in 16..17 => K+V), 256 threads.
 // ============================================================================
-__global__ void qwen4_attn_qkv_prep_kernel(
+extern "C" __global__ void qwen4_attn_qkv_prep_kernel(
     const __nv_bfloat16* __restrict__ QKV_raw,   // (T, 9216) = [Q+Gate(8192), K(512), V(512)]
     const float* __restrict__ q_norm_w,          // (256,) folded 1+w
     const float* __restrict__ k_norm_w,          // (256,) folded 1+w
@@ -499,7 +502,7 @@ __global__ void qwen4_attn_qkv_prep_kernel(
 // ============================================================================
 // 7. Attention Output Gate + Reorder: (16, T, 256) * sigmoid(gate(T, 4096)) -> (T, 4096)
 // ============================================================================
-__global__ void qwen4_attn_gate_out_kernel(
+extern "C" __global__ void qwen4_attn_gate_out_kernel(
     const __nv_bfloat16* __restrict__ ATTN,      // (16, T, 256)
     const __nv_bfloat16* __restrict__ GATE,      // (T, 4096)
     __nv_bfloat16* __restrict__ OUT,             // (T, 4096)
@@ -521,7 +524,7 @@ __global__ void qwen4_attn_gate_out_kernel(
 // 8. PLE Dilated (dil=3, k=4, state_len=9) Deferred-Commit Conv1d + SiLU + Residual Add
 //    streams[t, c] += gated_val[t, c] + silu(conv1d(normed_gv)[t, c])
 // ============================================================================
-__global__ void qwen4_ple_conv_deferred_kernel(
+extern "C" __global__ void qwen4_ple_conv_deferred_kernel(
     const __nv_bfloat16* __restrict__ GV_NORMED, // (T, 8192)
     const __nv_bfloat16* __restrict__ GV_RAW,    // (T, 8192)
     __nv_bfloat16* __restrict__ STREAMS,         // (T, 8192) in-place!
@@ -586,7 +589,7 @@ __global__ void qwen4_ple_conv_deferred_kernel(
 // 9. Fused MoE Weighted Sum + Shared Expert Sigmoid Gate Merge
 //    out[t, d] = sum_{k=0..7}(W[t,k] * DN[t,k,d]) + sigmoid(SG[t]) * SH[t,d]
 // ============================================================================
-__global__ void qwen4_moe_accum_shared_kernel(
+extern "C" __global__ void qwen4_moe_accum_shared_kernel(
     const __nv_bfloat16* __restrict__ DN,        // (T, 8, 2048)
     const __nv_bfloat16* __restrict__ W,         // (T, 8)
     const __nv_bfloat16* __restrict__ SG,        // (T,)
@@ -620,7 +623,7 @@ __global__ void qwen4_moe_accum_shared_kernel(
 //     Grid: (T * 8) blocks, 256 threads (8 warps/block, 1 warp per output col).
 //     Each thread sums 32 bfloat162 pairs (= 64 elems * 32 lanes = 2048).
 // ============================================================================
-__global__ void qwen4_gdn_ab_proj_kernel(
+extern "C" __global__ void qwen4_gdn_ab_proj_kernel(
     const __nv_bfloat16* __restrict__ X,         // (T, 2048)
     const __nv_bfloat16* __restrict__ W,         // (64, 2048)
     __nv_bfloat16* __restrict__ OUT,             // (T, 64)
@@ -654,7 +657,7 @@ __global__ void qwen4_gdn_ab_proj_kernel(
 // 11. Fused Router Softmax + Order-Statistic Top-8 + Renorm -> (int32 idx, bf16 w)
 //     Grid: T blocks, 256 threads (1 thread per expert, E = 256).
 // ============================================================================
-__global__ void qwen4_router_top8_kernel(
+extern "C" __global__ void qwen4_router_top8_kernel(
     const __nv_bfloat16* __restrict__ LOGITS,    // (T, 256)
     int32_t* __restrict__ IDX_OUT,               // (T, 8) int32
     __nv_bfloat16* __restrict__ W_OUT,           // (T, 8) bf16
@@ -770,7 +773,7 @@ __device__ __forceinline__ void q4_mma_m16n8k16_bf16(
 //     Writes M (T, 256) = silu(WD @ HN) and INJ (T, 4) = 2 * sigmoid(0.25 * WI @ HN)
 //     (if INJ != nullptr). Uses self-resetting atomic counters (100% CUDA Graph safe).
 // ============================================================================
-__global__ void qwen4_hc_prep_tc_splitk_kernel(
+extern "C" __global__ void qwen4_hc_prep_tc_splitk_kernel(
     const __nv_bfloat16* __restrict__ HN,        // (T, 8192)
     const __nv_bfloat16* __restrict__ WD,        // (256, 8192) pre-scaled by 0.25
     const __nv_bfloat16* __restrict__ WI,        // (4, 8192) or nullptr
@@ -877,7 +880,7 @@ __global__ void qwen4_hc_prep_tc_splitk_kernel(
 //     Grid = 128 blocks (16 output indices/block), 128 threads (4 warps = 4 streams).
 //     Zero UP (T, 8192) global memory materialization!
 // ============================================================================
-__global__ void qwen4_hc_up_mixed_tc_kernel(
+extern "C" __global__ void qwen4_hc_up_mixed_tc_kernel(
     const __nv_bfloat16* __restrict__ Mv,        // (T, 256)
     const __nv_bfloat16* __restrict__ WU,        // (8192, 256)
     const __nv_bfloat16* __restrict__ HN,        // (T, 8192)
@@ -951,7 +954,7 @@ __global__ void qwen4_hc_up_mixed_tc_kernel(
 // 14. Pre-activated HC Inject (when INJ already contains 2*sigmoid(0.25*lg)):
 //     streams[t, s, d] += INJ[t, s] * block_out[t, d]  (no expf!)
 // ============================================================================
-__global__ void qwen4_hc_inject_preact_kernel(
+extern "C" __global__ void qwen4_hc_inject_preact_kernel(
     __nv_bfloat16* __restrict__ STREAMS,
     const __nv_bfloat16* __restrict__ BLOCK_OUT,
     const __nv_bfloat16* __restrict__ INJ_W,     // (T, 4) already 2*sigmoid(...)
@@ -978,7 +981,7 @@ __device__ __forceinline__ uint32_t q4_i8x2_to_bf16x2(int8_t a, int8_t b) {
     return out;
 }
 
-__global__ void qwen4_hc_prep_i8tc_splitk_kernel(
+extern "C" __global__ void qwen4_hc_prep_i8tc_splitk_kernel(
     const __nv_bfloat16* __restrict__ HN,        // (T, 8192)
     const int8_t* __restrict__ WD,               // (256, 8192) int8
     const float* __restrict__ SD,                // (256,) pre-scaled by 0.25
@@ -1103,7 +1106,7 @@ __global__ void qwen4_hc_prep_i8tc_splitk_kernel(
     if (threadIdx.x == 0) counters[rb] = 0u;
 }
 
-__global__ void qwen4_hc_up_mixed_i8tc_kernel(
+extern "C" __global__ void qwen4_hc_up_mixed_i8tc_kernel(
     const __nv_bfloat16* __restrict__ Mv,        // (T, 256)
     const int8_t* __restrict__ WU,               // (8192, 256) int8
     const float* __restrict__ SU,                // (8192,)
@@ -1191,155 +1194,3 @@ __global__ void qwen4_hc_up_mixed_i8tc_kernel(
         }
     }
 }
-
-extern "C" {
-
-void launch_qwen4_hc_norm(const void* X, const void* W_folded, void* OUT, float eps, int T, void* stream) {
-    qwen4_hc_norm_kernel<<<T * 4, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)X, (const float*)W_folded, (__nv_bfloat16*)OUT, eps, T);
-}
-
-void launch_qwen4_hc_mix(const void* UP, const void* NORMED, void* MIXED, int T, void* stream) {
-    int blocks = (T * 2048 + 255) / 256;
-    qwen4_hc_mix_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)UP, (const __nv_bfloat16*)NORMED, (__nv_bfloat16*)MIXED, T);
-}
-
-void launch_qwen4_hc_inj_proj(const void* NORMED, const void* INJ_W, void* INJ_OUT, int T, void* stream) {
-    qwen4_hc_inj_proj_kernel<<<T * 4, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)NORMED, (const __nv_bfloat16*)INJ_W, (__nv_bfloat16*)INJ_OUT, T);
-}
-
-void launch_qwen4_hc_inject(void* STREAMS, const void* BLOCK_OUT, const void* INJ_LOGITS, int T, void* stream) {
-    int blocks = (T * 8192 + 255) / 256;
-    qwen4_hc_inject_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        (__nv_bfloat16*)STREAMS, (const __nv_bfloat16*)BLOCK_OUT, (const __nv_bfloat16*)INJ_LOGITS, T);
-}
-
-void launch_qwen4_gdn_conv_gate_deferred(
-    const void* QKV, const void* AB, void* conv_state, void* prev_x, const void* r_prev_ptr,
-    const void* weight, void* Q_out, void* K_out, void* V_out,
-    const void* A_log, const void* dt_bias, void* beta_out, void* g_out,
-    int T, int commit_now, void* stream)
-{
-    qwen4_gdn_conv_gate_deferred_kernel<<<33, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)QKV, (const __nv_bfloat16*)AB,
-        (__nv_bfloat16*)conv_state, (__nv_bfloat16*)prev_x, (const int32_t*)r_prev_ptr,
-        (const __nv_bfloat16*)weight, (__nv_bfloat16*)Q_out, (__nv_bfloat16*)K_out, (__nv_bfloat16*)V_out,
-        (const float*)A_log, (const float*)dt_bias, (__nv_bfloat16*)beta_out, (float*)g_out,
-        T, commit_now);
-}
-
-void launch_qwen4_gdn_recurrent_deferred_fusednorm(
-    const void* Q, const void* K_cur, const void* V_cur, const void* Z_cur,
-    const void* G_cur, const void* B_cur,
-    const void* K_prev, const void* V_prev, const void* G_prev, const void* B_prev,
-    const void* r_prev_ptr, void* S, const void* NW, float norm_eps,
-    void* O_out, float q_scale, int T, int commit_now, void* stream)
-{
-    qwen4_gdn_recurrent_deferred_fusednorm_kernel<<<32, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)Q, (const __nv_bfloat16*)K_cur, (const __nv_bfloat16*)V_cur,
-        (const __nv_bfloat16*)Z_cur, (const float*)G_cur, (const __nv_bfloat16*)B_cur,
-        (const __nv_bfloat16*)K_prev, (const __nv_bfloat16*)V_prev,
-        (const float*)G_prev, (const __nv_bfloat16*)B_prev,
-        (const int32_t*)r_prev_ptr, (float*)S, (const float*)NW, norm_eps,
-        (__nv_bfloat16*)O_out, q_scale, T, commit_now);
-}
-
-void launch_qwen4_attn_qkv_prep(
-    const void* QKV_raw, const void* q_norm_w, const void* k_norm_w,
-    const void* cos_table, const void* sin_table, const void* past_ptr,
-    void* Q_out, void* gate_out, void* K_cache, void* V_cache,
-    float eps, int T, int T_stride, int max_seq, void* stream)
-{
-    qwen4_attn_qkv_prep_kernel<<<T * 18, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)QKV_raw, (const float*)q_norm_w, (const float*)k_norm_w,
-        (const float*)cos_table, (const float*)sin_table, (const int32_t*)past_ptr,
-        (__nv_bfloat16*)Q_out, (__nv_bfloat16*)gate_out,
-        (__nv_bfloat16*)K_cache, (__nv_bfloat16*)V_cache,
-        eps, T, T_stride, max_seq);
-}
-
-void launch_qwen4_attn_gate_out(const void* ATTN, const void* GATE, void* OUT, int T, void* stream) {
-    int blocks = (T * 4096 + 255) / 256;
-    qwen4_attn_gate_out_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)ATTN, (const __nv_bfloat16*)GATE, (__nv_bfloat16*)OUT, T);
-}
-
-void launch_qwen4_ple_conv_deferred(
-    const void* GV_NORMED, const void* GV_RAW, void* STREAMS,
-    void* conv_state, void* prev_x, const void* r_prev_ptr, const void* weight,
-    int T, int commit_now, void* stream)
-{
-    qwen4_ple_conv_deferred_kernel<<<32, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)GV_NORMED, (const __nv_bfloat16*)GV_RAW, (__nv_bfloat16*)STREAMS,
-        (__nv_bfloat16*)conv_state, (__nv_bfloat16*)prev_x, (const int32_t*)r_prev_ptr,
-        (const __nv_bfloat16*)weight, T, commit_now);
-}
-
-void launch_qwen4_moe_accum_shared(
-    const void* DN, const void* W, const void* SG, const void* SH, void* OUT, int T, void* stream)
-{
-    int blocks = (T * 2048 + 255) / 256;
-    qwen4_moe_accum_shared_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)DN, (const __nv_bfloat16*)W, (const __nv_bfloat16*)SG,
-        (const __nv_bfloat16*)SH, (__nv_bfloat16*)OUT, T);
-}
-
-
-void launch_qwen4_gdn_ab_proj(const void* X, const void* W, void* OUT, int T, void* stream) {
-    qwen4_gdn_ab_proj_kernel<<<T * 8, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)X, (const __nv_bfloat16*)W, (__nv_bfloat16*)OUT, T);
-}
-
-void launch_qwen4_router_top8(const void* LOGITS, void* IDX_OUT, void* W_OUT, int norm_topk, int T, void* stream) {
-    qwen4_router_top8_kernel<<<T, 256, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)LOGITS, (int32_t*)IDX_OUT, (__nv_bfloat16*)W_OUT, norm_topk, T);
-}
-
-
-void launch_qwen4_hc_prep_tc(
-    const void* HN, const void* WD, const void* WI, void* M_out, void* INJ_out,
-    void* scratch, void* counters, int T, int SK, void* stream)
-{
-    int n_rb = (WI != nullptr) ? 17 : 16;
-    qwen4_hc_prep_tc_splitk_kernel<<<dim3(n_rb, SK), 128, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)HN, (const __nv_bfloat16*)WD, (const __nv_bfloat16*)WI,
-        (__nv_bfloat16*)M_out, (__nv_bfloat16*)INJ_out, (float*)scratch, (unsigned int*)counters, T);
-}
-
-void launch_qwen4_hc_up_mixed_tc(
-    const void* Mv, const void* WU, const void* HN, void* OUT, int T, void* stream)
-{
-    qwen4_hc_up_mixed_tc_kernel<<<128, 128, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)Mv, (const __nv_bfloat16*)WU, (const __nv_bfloat16*)HN, (__nv_bfloat16*)OUT, T);
-}
-
-void launch_qwen4_hc_inject_preact(
-    void* STREAMS, const void* BLOCK_OUT, const void* INJ_W, int T, void* stream)
-{
-    int blocks = (T * 8192 + 255) / 256;
-    qwen4_hc_inject_preact_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        (__nv_bfloat16*)STREAMS, (const __nv_bfloat16*)BLOCK_OUT, (const __nv_bfloat16*)INJ_W, T);
-}
-
-
-void launch_qwen4_hc_prep_i8tc(
-    const void* HN, const void* WD, const void* SD, const void* WI, void* M_out, void* INJ_out,
-    void* scratch, void* counters, int T, int SK, void* stream)
-{
-    int n_rb = (WI != nullptr) ? 17 : 16;
-    qwen4_hc_prep_i8tc_splitk_kernel<<<dim3(n_rb, SK), 128, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)HN, (const int8_t*)WD, (const float*)SD, (const __nv_bfloat16*)WI,
-        (__nv_bfloat16*)M_out, (__nv_bfloat16*)INJ_out, (float*)scratch, (unsigned int*)counters, T);
-}
-
-void launch_qwen4_hc_up_mixed_i8tc(
-    const void* Mv, const void* WU, const void* SU, const void* HN, void* OUT, int T, void* stream)
-{
-    qwen4_hc_up_mixed_i8tc_kernel<<<128, 128, 0, (cudaStream_t)stream>>>(
-        (const __nv_bfloat16*)Mv, (const int8_t*)WU, (const float*)SU,
-        (const __nv_bfloat16*)HN, (__nv_bfloat16*)OUT, T);
-}
-
-} // extern "C"

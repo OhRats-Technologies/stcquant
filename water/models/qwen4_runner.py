@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from water.models.qwen4_kernels import get_qwen4_lib
+from water.models.qwen4_kernels import Qwen4Kernels
 from water.codecs.trellis2d import Trellis2DLinear, Trellis2DMoEExperts, fused_silu_mul_bf16
 
 
@@ -35,7 +35,7 @@ class Qwen4FastRunner:
         self.eps = float(getattr(self.tc, "rms_norm_eps", 1e-6))
         self.num_layers = len(self.layers)
         self.layer_types = list(self.tc.layer_types)
-        self.lib = get_qwen4_lib()
+        self.lib = Qwen4Kernels(torch.device(device))
 
         self.gdn_layers = [i for i, t in enumerate(self.layer_types) if t == "linear_attention"]
         self.attn_layers = [i for i, t in enumerate(self.layer_types) if t != "linear_attention"]

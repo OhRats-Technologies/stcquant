@@ -13,63 +13,23 @@ allocations.
 from __future__ import annotations
 
 import ctypes
-import glob
-import os
 
 import torch
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_CU_PATH = os.path.join(_ROOT, "kernels", "k4v2_flash.cu")
-
 _BACKEND = None
-
-
-def _include_dirs() -> list:
-    dirs = ["/usr/local/cuda/include", "/usr/include"]
-    torch_dir = os.path.dirname(os.path.dirname(os.path.abspath(torch.__file__)))
-    dirs += sorted(glob.glob(os.path.join(torch_dir, "nvidia", "*", "include")))
-    return [d for d in dirs if os.path.isdir(d)]
 
 
 class _K4V2CudaBackend:
     """In-memory NVRTC compiler + CUDA driver launcher for kernels/k4v2_flash.cu."""
 
-    def __init__(self, cu_path: str):
-        from cuda.bindings import driver, nvrtc
+    def __init__(self) -> None:
+        from cuda.bindings import driver
+
+        from water.targets.cuda_load import compile_file, module_fns
 
         self.driver = driver
-        if not torch.cuda.is_initialized():
-            torch.cuda.init()
-        # Force the CUDA primary context so the driver API can load the module.
-        torch.empty(1, device="cuda")
-        maj, minor = torch.cuda.get_device_capability()
-        src = open(cu_path, "rb").read()
-        err, prog = nvrtc.nvrtcCreateProgram(src, b"k4v2_flash.cu", 0, [], [])
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            raise RuntimeError(f"nvrtcCreateProgram(k4v2) failed: {err}")
-        opts = [f"--gpu-architecture=compute_{maj}{minor}".encode(), b"--use_fast_math"]
-        opts += [f"-I{d}".encode() for d in _include_dirs()]
-        err, = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
-            log = bytearray(log_sz)
-            nvrtc.nvrtcGetProgramLog(prog, log)
-            nvrtc.nvrtcDestroyProgram(prog)
-            raise RuntimeError(f"NVRTC compile(k4v2) failed:\n{log.decode(errors='replace')}")
-        _, ptx_sz = nvrtc.nvrtcGetPTXSize(prog)
-        ptx = bytearray(ptx_sz)
-        nvrtc.nvrtcGetPTX(prog, ptx)
-        nvrtc.nvrtcDestroyProgram(prog)
-
-        err, self.mod = driver.cuModuleLoadData(bytes(ptx))
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleLoadData(k4v2) failed: {err}")
-        self.fns = {}
-        for name in (b"k4v2_nm_w4", b"k4v2_nm_w8", b"k4v2_nm_w16", b"k4v2_nm_reduce_cuda"):
-            err, fn = driver.cuModuleGetFunction(self.mod, name)
-            if err != driver.CUresult.CUDA_SUCCESS:
-                raise RuntimeError(f"cuModuleGetFunction({name.decode()}) failed: {err}")
-            self.fns[name.decode()] = fn
+        self.mod = compile_file("k4v2_flash", torch.device("cuda"))
+        self.fns = module_fns(self.mod, ("k4v2_nm_w4", "k4v2_nm_w8", "k4v2_nm_w16", "k4v2_nm_reduce_cuda"))
         self.w16_dsmem = 16 * 16 * 128 * 2
         res_attr = driver.cuFuncSetAttribute(
             self.fns["k4v2_nm_w16"],
@@ -93,7 +53,7 @@ class _K4V2CudaBackend:
 def _get_backend() -> _K4V2CudaBackend:
     global _BACKEND
     if _BACKEND is None:
-        _BACKEND = _K4V2CudaBackend(_CU_PATH)
+        _BACKEND = _K4V2CudaBackend()
     return _BACKEND
 
 

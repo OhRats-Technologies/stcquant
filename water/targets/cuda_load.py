@@ -111,6 +111,22 @@ def compile_source(src: str, tag: str, dev: torch.device, fast_math: bool = True
     return mod, key
 
 
+def compile_file(name: str, dev: torch.device, fast_math: bool = True):
+    """Compile `kernels/<name>.cu` (or load its cached PTX) and return the module."""
+    path = Path(__file__).resolve().parents[2] / "kernels" / f"{name}.cu"
+    return compile_source(path.read_text(encoding="utf-8"), name, dev, fast_math)[0]
+
+
+def module_fns(mod, names: Sequence[str]) -> Dict[str, object]:
+    """The kernels `names` of a compiled module."""
+    fns: Dict[str, object] = {}
+    for name in names:
+        err, fns[name] = driver.cuModuleGetFunction(mod, name.encode("utf-8"))
+        if err != driver.CUresult.CUDA_SUCCESS:
+            raise RuntimeError(f"kernel {name} is missing: {err}")
+    return fns
+
+
 def get_synthesized_fn(rate: float, fn_name: str, device: Optional[torch.device] = None):
     return _module_fn(*compile_rate_module(rate, device=device), fn_name)
 
@@ -120,10 +136,13 @@ def get_source_fn(src: str, tag: str, fn_name: str, dev: torch.device, fast_math
     return _module_fn(*compile_source(src, tag, dev, fast_math), fn_name)
 
 
-def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: torch.device) -> None:
-    """Launch a kernel on the current stream (also while a CUDA graph is captured). `args` are ctypes values."""
+def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: torch.device, rows: int = 1) -> None:
+    """Launch `rows` rows of `blocks` blocks on the current stream (also while a CUDA graph is captured).
+
+    `args` are ctypes values.
+    """
     ptrs = (ctypes.c_void_p * len(args))(*[ctypes.addressof(a) for a in args])
-    err = driver.cuLaunchKernel(fn, blocks, 1, 1, threads, 1, 1, 0, torch.cuda.current_stream(dev).cuda_stream, ptrs, 0)
+    err = driver.cuLaunchKernel(fn, blocks, rows, 1, threads, 1, 1, 0, torch.cuda.current_stream(dev).cuda_stream, ptrs, 0)
     err = err[0] if isinstance(err, tuple) else err
     if err != driver.CUresult.CUDA_SUCCESS:
         raise RuntimeError(f"cuLaunchKernel failed: {err}")

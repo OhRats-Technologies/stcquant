@@ -12,7 +12,6 @@ Rates:
 from __future__ import annotations
 
 import ctypes
-import glob
 import math
 import os
 from typing import Dict, List, Optional, Tuple
@@ -533,40 +532,10 @@ def _get_cuda_fns():
     global _CUDA_MOD, _CUDA_FNS
     if _CUDA_FNS:
         return _CUDA_FNS
-    from cuda.bindings import driver, nvrtc
+    from water.targets.cuda_load import compile_file, module_fns
 
-    cu_path = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "kernels",
-        "trellis2d.cu",
-    )
-    with open(cu_path, "r") as f:
-        src = f.read()
-
-    venv_inc = glob.glob(
-        os.path.join(os.path.dirname(os.path.dirname(torch.__file__)), "nvidia", "*", "include")
-    )
-    inc_dirs = ["/usr/local/cuda/include", "/usr/include"] + venv_inc
-    inc_opts = [f"-I{d}".encode() for d in inc_dirs if os.path.isdir(d)]
-
-    maj, minor = torch.cuda.get_device_capability()
-    err, prog = nvrtc.nvrtcCreateProgram(src.encode(), b"trellis2d.cu", 0, [], [])
-    opts = [f"--gpu-architecture=compute_{maj}{minor}".encode(), b"--use_fast_math"] + inc_opts
-    (err,) = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-    if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-        _, sz = nvrtc.nvrtcGetProgramLogSize(prog)
-        buf = bytearray(sz)
-        nvrtc.nvrtcGetProgramLog(prog, buf)
-        raise RuntimeError(f"NVRTC compile error in trellis2d.cu:\n{buf.decode()}")
-    _, sz = nvrtc.nvrtcGetPTXSize(prog)
-    ptx = bytearray(sz)
-    nvrtc.nvrtcGetPTX(prog, ptx)
-    nvrtc.nvrtcDestroyProgram(prog)
-    err, mod = driver.cuModuleLoadData(bytes(ptx))
-    assert err == driver.CUresult.CUDA_SUCCESS
-    _CUDA_MOD = mod
-
-    for name in (
+    _CUDA_MOD = compile_file("trellis2d", torch.device("cuda"))
+    _CUDA_FNS.update(module_fns(_CUDA_MOD, (
         "trellis2d_r2_n8", "trellis2d_r2_n16", "trellis2d_r2_bf16_n8", "trellis2d_r2_bf16_n16",
         "trellis2d_r2_bf16_n8_res", "trellis2d_r2_bf16_n16_res",
         "trellis2d_r25_n8", "trellis2d_r25_n16", "trellis2d_r25_bf16_n8", "trellis2d_r25_bf16_n16",
@@ -587,10 +556,7 @@ def _get_cuda_fns():
         "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r35_i8", "trellis2d_dequant_r4_i8",
         "fp16_to_i8_row_quant", "i32_dequant_to_bf16", "i32_dequant_silu_mul_bf16",
         "grouped_dynamic_conv_bf16", "qkv_norm2_rope_kv_bf16",
-    ):
-        e, fn = driver.cuModuleGetFunction(mod, name.encode())
-        assert e == driver.CUresult.CUDA_SUCCESS, name
-        _CUDA_FNS[name] = fn
+    )))
     return _CUDA_FNS
 
 

@@ -3,8 +3,7 @@
 To set up a Mac and run a model, read [the guide](../METAL.md). These are the design, measurements and open work.
 
 Updated 2026-12-25. On `main`. Skill: [metal-backend](../../.agents/skills/metal-backend/SKILL.md).
-**Muse-Glimmer-1.5-30B `3.0b` runs on the M5 with DFlash-2 drafting, and MiniCPM5-2B with a chat command. The CUDA checks are
-open: no NVIDIA GPU is available.**
+**Muse-Glimmer-1.5-30B `3.0b` runs on the M5 with DFlash-2 drafting, and MiniCPM5-2B with a chat command.**
 
 ## Current goal: Muse Glimmer for opencode
 

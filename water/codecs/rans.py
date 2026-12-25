@@ -25,44 +25,20 @@ from water.codecs.ectcq import (
 )
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_RANS_CU = os.path.join(_ROOT, "kernels", "rans.cu")
 _RANS_LIB = None
 
 
 class _NVRTCRansBackend:
     """In-memory NVRTC compiler + CUDA driver launcher for `kernels/rans.cu`."""
 
-    def __init__(self, cu_path: str):
-        from cuda.bindings import driver, nvrtc
+    def __init__(self) -> None:
+        from cuda.bindings import driver
+
+        from water.targets.cuda_load import compile_file, module_fns
 
         self.driver = driver
-        maj, minor = torch.cuda.get_device_capability()
-        src = open(cu_path, "rb").read()
-        err, prog = nvrtc.nvrtcCreateProgram(src, b"rans.cu", 0, [], [])
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            raise RuntimeError(f"nvrtcCreateProgram(rans) failed: {err}")
-        opts = [f"--gpu-architecture=compute_{maj}{minor}".encode()]
-        err, = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
-            log = bytearray(log_sz)
-            nvrtc.nvrtcGetProgramLog(prog, log)
-            nvrtc.nvrtcDestroyProgram(prog)
-            raise RuntimeError(f"NVRTC compile(rans) failed:\n{log.decode(errors='replace')}")
-        _, ptx_sz = nvrtc.nvrtcGetPTXSize(prog)
-        ptx = bytearray(ptx_sz)
-        nvrtc.nvrtcGetPTX(prog, ptx)
-        nvrtc.nvrtcDestroyProgram(prog)
-
-        err, self.mod = driver.cuModuleLoadData(bytes(ptx))
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleLoadData(rans) failed: {err}")
-        err, self.fn_enc = driver.cuModuleGetFunction(self.mod, b"rans_encode_kernel")
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleGetFunction(enc) failed: {err}")
-        err, self.fn_dec = driver.cuModuleGetFunction(self.mod, b"rans_decode_kernel")
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleGetFunction(dec) failed: {err}")
+        self.mod = compile_file("rans", torch.device("cuda"), fast_math=False)
+        self.fn_enc, self.fn_dec = module_fns(self.mod, ("rans_encode_kernel", "rans_decode_kernel")).values()
 
     def launch_encode(
         self, u_ptr, prev_ptr, k_ptr, cs_ptr, M, T, kmax, stride_k, k_bits, n_lanes,
@@ -108,7 +84,7 @@ class _NVRTCRansBackend:
 def _get_rans_lib() -> _NVRTCRansBackend:
     global _RANS_LIB
     if _RANS_LIB is None:
-        _RANS_LIB = _NVRTCRansBackend(_RANS_CU)
+        _RANS_LIB = _NVRTCRansBackend()
     return _RANS_LIB
 
 

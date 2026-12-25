@@ -5,10 +5,6 @@ CUDA-Graph-safe: zero host-device syncs, zero dynamic allocations, GPU-resident 
 from __future__ import annotations
 
 import ctypes
-import glob
-import hashlib
-import os
-from pathlib import Path
 from typing import Dict, Optional
 
 import torch
@@ -16,8 +12,6 @@ import torch
 from water.models.nemochonk_dsa import DSA_CUDA_SRC, DSA_KERNEL_NAMES
 from water.models.nemochonk_fast import FAST_CUDA_SRC, FAST_KERNEL_NAMES
 
-_CACHE_DIR = Path.home() / ".cache" / "water" / "nemochonk_kernels"
-_MOD_CACHE: Dict[str, object] = {}
 _FN_CACHE: Dict[tuple, object] = {}
 
 _CUDA_SRC = r"""
@@ -847,63 +841,13 @@ _KERNEL_NAMES = (
 ) + DSA_KERNEL_NAMES + FAST_KERNEL_NAMES
 
 
-def _find_cuda_include() -> list[str]:
-    import sys
-    out = []
-    for sp in sys.path:
-        if sp and os.path.isdir(sp):
-            out.extend(sorted(glob.glob(os.path.join(sp, "nvidia", "*", "include")), reverse=True))
-    out.extend(("/opt/cuda/include", "/usr/local/cuda/include", "/usr/include"))
-    return [d for d in out if os.path.isdir(d)]
-
-
 def get_kernels(device: Optional[torch.device] = None) -> Dict[str, object]:
-    from cuda.bindings import driver, nvrtc
+    from water.targets.cuda_load import compile_source, module_fns
 
-    dev = device or torch.device("cuda")
-    maj, minr = torch.cuda.get_device_capability(dev)
-    arch = f"sm_{maj}{minr}"
-    key = hashlib.sha1(f"{arch}|{_CUDA_SRC}".encode("utf-8")).hexdigest()[:16]
-    if key in _FN_CACHE:
-        return _FN_CACHE[key]  # type: ignore[return-value]
-
-    _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    ptx_path = _CACHE_DIR / f"nemochonk_{arch}_{key}.ptx"
-    if ptx_path.is_file():
-        ptx_bytes = ptx_path.read_bytes()
-    else:
-        inc_opts = [f"-I{d}".encode("utf-8") for d in _find_cuda_include()]
-        err, prog = nvrtc.nvrtcCreateProgram(_CUDA_SRC.encode("utf-8"), b"nemochonk.cu", 0, [], [])
-        assert err == nvrtc.nvrtcResult.NVRTC_SUCCESS
-        opts = [f"--gpu-architecture={arch}".encode("utf-8")] + inc_opts
-        (err,) = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            _, sz = nvrtc.nvrtcGetProgramLogSize(prog)
-            buf = bytearray(sz)
-            nvrtc.nvrtcGetProgramLog(prog, buf)
-            nvrtc.nvrtcDestroyProgram(prog)
-            raise RuntimeError(f"NVRTC compile error in nemochonk.cu:\n{buf.decode('utf-8', 'replace')}")
-        _, sz = nvrtc.nvrtcGetPTXSize(prog)
-        ptx = bytearray(sz)
-        nvrtc.nvrtcGetPTX(prog, ptx)
-        nvrtc.nvrtcDestroyProgram(prog)
-        ptx_bytes = bytes(ptx)
-        try:
-            ptx_path.write_bytes(ptx_bytes)
-        except OSError:
-            pass
-
-    torch.empty(1, device=dev)
-    err, mod = driver.cuModuleLoadData(ptx_bytes)
-    assert err == driver.CUresult.CUDA_SUCCESS, f"cuModuleLoadData failed: {err}"
-    _MOD_CACHE[key] = mod
-    fns: Dict[str, object] = {}
-    for name in _KERNEL_NAMES:
-        err, fn = driver.cuModuleGetFunction(mod, name.encode("utf-8"))
-        assert err == driver.CUresult.CUDA_SUCCESS, f"Missing kernel {name}: {err}"
-        fns[name] = fn
-    _FN_CACHE[key] = fns
-    return fns
+    mod, key = compile_source(_CUDA_SRC, "nemochonk", device or torch.device("cuda"), fast_math=False)
+    if key not in _FN_CACHE:
+        _FN_CACHE[key] = module_fns(mod, _KERNEL_NAMES)
+    return _FN_CACHE[key]  # type: ignore[return-value]
 
 
 def launch(fn, grid: tuple, block: tuple, args: tuple, smem: int = 0, stream: int = 0) -> None:

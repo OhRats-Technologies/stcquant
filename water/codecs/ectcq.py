@@ -19,13 +19,9 @@ row-chunk size (one table per chunk, charged in full).
 """
 import ctypes
 import json
-import hashlib
 import math
 import os
 import struct
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
@@ -67,42 +63,14 @@ class _NVRTCBackend:
     """In-memory NVRTC compiler + CUDA driver launcher for `kernels/ectcq.cu`.
     Zero .so binaries on disk and zero `nvcc` required; targets the active GPU arch."""
 
-    def __init__(self, cu_path: str):
-        from cuda.bindings import driver, nvrtc
+    def __init__(self) -> None:
+        from cuda.bindings import driver
+
+        from water.targets.cuda_load import compile_file, module_fns
 
         self.driver = driver
-        # The driver API loads modules into the thread's current context; make the
-        # PyTorch primary context current before cuModuleLoadData.
-        torch.cuda.init()
-        torch.empty(1, device="cuda")
-        maj, minor = torch.cuda.get_device_capability()
-        src = open(cu_path, "rb").read()
-        err, prog = nvrtc.nvrtcCreateProgram(src, b"ectcq.cu", 0, [], [])
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            raise RuntimeError(f"nvrtcCreateProgram failed: {err}")
-        opts = [f"--gpu-architecture=compute_{maj}{minor}".encode(), b"--use_fast_math"]
-        err, = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-        if err != nvrtc.nvrtcResult.NVRTC_SUCCESS:
-            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
-            log = bytearray(log_sz)
-            nvrtc.nvrtcGetProgramLog(prog, log)
-            nvrtc.nvrtcDestroyProgram(prog)
-            raise RuntimeError(f"NVRTC compile failed:\n{log.decode(errors='replace')}")
-        _, ptx_sz = nvrtc.nvrtcGetPTXSize(prog)
-        ptx = bytearray(ptx_sz)
-        nvrtc.nvrtcGetPTX(prog, ptx)
-        nvrtc.nvrtcDestroyProgram(prog)
-
-        err, self.mod = driver.cuModuleLoadData(bytes(ptx))
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleLoadData failed: {err}")
-        err, self.fn_emp = driver.cuModuleGetFunction(self.mod, b"ectcq_nu8_emp_kernel")
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleGetFunction(emp) failed: {err}")
-        err, self.fn_gauss = driver.cuModuleGetFunction(self.mod, b"ectcq_nu8_gauss_kernel")
-        if err != driver.CUresult.CUDA_SUCCESS:
-            raise RuntimeError(f"cuModuleGetFunction(gauss) failed: {err}")
-        print(f"[water.codecs.ectcq] NVRTC compiled ectcq.cu in-memory for sm_{maj}{minor} (zero .so)", flush=True)
+        self.mod = compile_file("ectcq", torch.device("cuda"))
+        self.fn_emp, self.fn_gauss = module_fns(self.mod, ("ectcq_nu8_emp_kernel", "ectcq_nu8_gauss_kernel")).values()
 
     def launch_ectcq_nu8_emp(
         self, X_ptr, M, T, delta, lam, len_k_ptr, kmax, ru0_ptr, ru1_ptr,
@@ -146,7 +114,7 @@ def _get_lib():
     if not os.path.isfile(_CU_PATH):
         return None
     try:
-        _LIB = _NVRTCBackend(_CU_PATH)
+        _LIB = _NVRTCBackend()
     except Exception as e:
         print(f"[water.codecs.ectcq] NVRTC unavailable ({e}); using vectorized PyTorch GPU fallback", flush=True)
         _LIB = None
