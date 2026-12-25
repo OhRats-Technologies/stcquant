@@ -307,6 +307,7 @@ def steps_against_prompts(engine) -> None:
 
 
 def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
+    from water.serving.chat import _render_chat_prompt
     from water.serving.engine import WaterEngine
     from water.serving.http_api import _FIFORequestQueue, _make_handler
     from water.serving.scheduler import WaterContinuousScheduler
@@ -328,8 +329,7 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
 
     vision = engine.supports_vision
     template = str(getattr(engine.tokenizer, "chat_template", ""))
-    thinks = "think" in template or "reasoning_effort" in template
-    can_stop = "reasoning_effort_map" not in template  # Muse always thinks, less or more
+    can_stop = "enable_thinking" in template  # the others always think, less or more
     steps_against_prompts(engine)
     long_prompt(engine)
     report("health", get("/health") == '{"status": "ok"}', body=get("/health"))
@@ -337,11 +337,22 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
     report("models", model["context_length"] > 8192, **model)
 
     ask = [{"role": "user", "content": "What is 17 + 25? Reply with the number."}]
+    # A model may answer without a thought when asked to think, so this checks what the engine decides: the
+    # prompt follows the effort, thinking stops where it can, and no thought ends up in the answer.
+    prompts = [_render_chat_prompt(engine.tokenizer, ask, [], {"reasoning_effort": effort}) for effort in ("none", "high")]
+    report("effort reaches the prompt", prompts[0] != prompts[1])
     for effort in ("none", "high"):
-        message, _, s = chat(ask, reasoning_effort=effort)
-        thought = message.get("reasoning_content", "")
-        ok = bool(thought) is (thinks and (effort == "high" or not can_stop)) and "think>" not in (message["content"] or "")
-        report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=message["content"][:200])
+        message, reply, s = chat(ask, reasoning_effort=effort)
+        thought, content = message.get("reasoning_content") or "", message["content"] or ""
+        ok = len(content) < 60 and "think" not in content.lower() and not (thought and effort == "none" and can_stop)
+        report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=content[:200])
+    if drafter:
+        long_answer = [{"role": "user", "content": "Write a Python class for a least recently used cache, with comments."}]
+        _, reply, s = chat(long_answer)
+        stats = reply["water_stats"]
+        # A drafter made for another model runs without an error and never guesses right.
+        report("drafts accepted", stats["accepted_drafts"] > stats["steps"] // 2, seconds=s, stats=stats,
+               tok_s=round(stats["total_tokens"] / stats["decode_s"], 1))
 
     if not vision:
         talk = [{"role": "user", "content": "Name three fruits."}]

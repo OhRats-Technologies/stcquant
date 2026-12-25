@@ -26,6 +26,10 @@ def next_logits(r, s):
     return r.decode_step(1000, len(s.path.ids))[-1].float().clone()
 
 
+def divergence(p, q):
+    return (p.softmax(-1) * (p.log_softmax(-1) - q.log_softmax(-1))).sum().item()
+
+
 def check(r, s, prompt, label, want_reuse):
     toks, st = generate(s, prompt, 8)
     warm = next_logits(r, s)
@@ -34,13 +38,21 @@ def check(r, s, prompt, label, want_reuse):
     r.reset_state()
     r.prefill(s.path.ids)
     cold = next_logits(r, s)
+    # The same tokens without a session, the last ones as steps. Rounding alone can send a token to other
+    # experts, so a session may differ from a cold prompt by about as much as this does.
+    r.reset_state()
+    n = len(prompt)
+    r.prefill(s.path.ids[:n])
+    for i in range(n, len(s.path.ids)):
+        r.decode_step(s.path.ids[i], i)
+    noise = divergence(cold, next_logits(r, s))
     r.attention_kv[:, :saved[0].shape[1]].copy_(saved[0])
     for d, v in zip(r.recurrent_state(), saved[1]):
         d.copy_(v)
-    kl = (cold.softmax(-1) * (cold.log_softmax(-1) - warm.log_softmax(-1))).sum().item()
-    print(f"{label}: cached {st['prefix_cached_tokens']} of {len(prompt)}, prefill {st['prefill_ms']} ms, warm-vs-cold KL {kl:.1e}")
+    kl = divergence(cold, warm)
+    print(f"{label}: cached {st['prefix_cached_tokens']} of {len(prompt)}, prefill {st['prefill_ms']} ms, warm-vs-cold KL {kl:.1e}, without a session {noise:.1e}")
     assert st["prefix_cached_tokens"] == want_reuse, (label, st, want_reuse)
-    assert kl < 2e-3, label
+    assert kl < max(2e-3, 3 * noise), label
     return toks
 
 

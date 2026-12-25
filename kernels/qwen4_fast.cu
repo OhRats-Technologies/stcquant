@@ -5,6 +5,7 @@
 typedef signed char int8_t;
 typedef int int32_t;
 typedef unsigned int uint32_t;
+#define INFINITY __int_as_float(0x7f800000)  // NVRTC has no math.h
 
 constexpr int GDN_CONV_W = 4;
 constexpr int PLE_CONV_W = 4;
