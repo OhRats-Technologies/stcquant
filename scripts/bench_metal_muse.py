@@ -63,6 +63,7 @@ def main() -> None:
     filler = chat.tokenizer.encode(source(args.filler_revision), add_special_tokens=False) if max(args.lengths) else []
     rows: List[Dict[str, Any]] = []
     for length in args.lengths:
+        session.forget()  # the first run of a length reads its prompt from scratch
         for task in args.tasks:
             question = TASKS[task].replace("{file}", file)
             bare = len(chat.encode([{"role": "user", "content": question}], [], "low")[0])

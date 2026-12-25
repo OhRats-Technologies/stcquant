@@ -147,15 +147,22 @@ int wm_hold(void* ctx, void** buffers, int n) {
     return 0;
 }
 
-void wm_refresh(void* ctx) { [((Context*)ctx)->held requestResidency]; }
+void wm_refresh(void* ctx) {
+    @autoreleasepool { [((Context*)ctx)->held requestResidency]; }
+}
 
 void wm_unhold(void* ctx) {
     Context* c = (Context*)ctx;
-    [c->held endResidency];
-    c->held = nil;
+    @autoreleasepool {
+        [c->held endResidency];
+        c->held = nil;
+    }
 }
 
-void* wm_contents(void* buffer) { return ((__bridge id<MTLBuffer>)buffer).contents; }
+// Python never drains an autorelease pool. Without one here, `contents` keeps a reference to the buffer forever.
+void* wm_contents(void* buffer) {
+    @autoreleasepool { return ((__bridge id<MTLBuffer>)buffer).contents; }
+}
 
 void wm_release(void* object) { if (object) CFRelease(object); }
 
@@ -202,7 +209,9 @@ int wm_graph_replay(void* ctx, void* graph, int times) {
 // Wait for everything enqueued. Returns -1 if any replay since the last call failed.
 int wm_synchronize(void* ctx, double* gpu_seconds) {
     Context* c = (Context*)ctx;
-    if (c->last) { [c->last waitUntilCompleted]; c->last = nil; }
+    if (c->last) {
+        @autoreleasepool { [c->last waitUntilCompleted]; c->last = nil; }
+    }
     std::lock_guard<std::mutex> g(c->lock);
     *gpu_seconds = c->gpu_seconds;
     c->gpu_seconds = 0.0;

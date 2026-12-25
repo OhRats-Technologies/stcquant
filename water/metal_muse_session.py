@@ -200,6 +200,10 @@ class MuseSession:
             token = new[-1]
             yield new
 
+    def forget(self) -> None:
+        """Drop the live cache, so that the next prompt is read from the start or from a saved state."""
+        self._cached = []
+
     def complete(self, prompt: Sequence[int], max_new_tokens: int, how: Sampling, checkpoints: Sequence[int] = (),
                  cancelled: Callable[[], bool] = lambda: False) -> Iterator[int]:
         """Yield new tokens until a stop token (not yielded), `max_new_tokens`, the end of the context, or `cancelled()`.

@@ -351,3 +351,30 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
   drafter's probabilities are right.
 - **Verdict:** shape the tree every round. A 24-token pass keeps 5 to 18% more tokens than 16 and costs about 16% more time
   (interpolated), so it is not clearly worth it.
+
+## 87. Cheaper decoding in the 16-token weight product on Apple M5
+
+- **Assumption:** the 16-token product of Muse Glimmer (19968 x 6656, 3.0 bpw) loses most of its time to decoding, so a leaner
+  decoder makes a pass clearly faster.
+- **Measurement:** session log of 2026-12-25, interleaved medians against the shipped kernel at 3.0 / 2.5 bpw. The product alone
+  takes 0.345 ms and the whole kernel 0.60 ms, so a free decoder could save about 40%.
+  - 16-bit indices with bit-field operations: -1.4% / +3.3%.
+  - Two weight operands, so that one decodes while the other multiplies: +1.2% / +3.0%.
+  - One bit field per index and a larger, sparse table: +5.0% / +11.9%.
+  - Two symbols per lookup, at 2.0 / 1.5 bpw: -0.6% / +8.2%.
+  - Eight tokens per product: 0.68 ms against 0.35 ms for 16.
+  - 128 tokens as two or four smaller products: within 1.4% at 3.0 bpw in the best shapes, 5% slower or worse at 4.0. Only 2.0 bpw gained, up to 9%.
+- **Verdict:** keep the kernel. Speed has to come from more accepted tokens per pass and from the attention.
+
+## 88. Decoding packed K4V2 rows inside the attention kernel on Apple M5
+
+- **Assumption:** decoding packed keys and values straight into the operands of the matrix units, as the weights do, is fastest.
+- **Measurement:** one layer, 63,000 packed rows, random data, session log of 2026-12-25. Milliseconds for 16 / 128 query tokens:
+  - Decode in the attention loop, 16 or 32 SIMD groups in all: 75 / 362. Every block of queries decodes the same rows again, and
+    each group mostly waits for its own products.
+  - The same, with the rows split over 16 groups: 27 / 267. Sharing a decode between two query blocks: 24 / 205.
+  - Decode once into plain rows, then attend: 15 / 57. With the transforms written out instead of loops over an array: 7.7 / 46.
+  - 64 keys per product instead of 128, one query block per group: 7.5 / 30. With 128 keys the same kernel took 24 or 45 ms
+    depending on the addresses of its buffers.
+- **Verdict:** decode each row once per pass, in chunks, and attend to the next chunk meanwhile (`packed_attention` in
+  `water/metal_muse.py`).

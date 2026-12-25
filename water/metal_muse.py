@@ -23,14 +23,17 @@ from water.targets.base import Buffer, Graph, Launch
 from water.targets.metal import MetalBackend
 from water.targets.metal_kv_synth import (
     BLOCK,
+    CHUNK,
     SEAL,
+    SEGMENTS,
     SINK,
     level_table,
     pack_layout,
     packed_attention_name,
     signs,
+    synthesize_attention_part,
+    synthesize_codec,
     synthesize_packed_attention,
-    synthesize_seal,
 )
 from water.targets.metal_muse_synth import QUERY_ROWS, attention_name, synthesize_batch_attention, synthesize_blocks
 from water.targets.metal_narrow_synth import OPERAND_COLUMN, RegisterShape, register_gemm_name, synthesize_layout_probe, synthesize_register_gemm
@@ -225,6 +228,35 @@ class Embedding:
         return x / np.sqrt((x * x).mean(-1, keepdims=True) + self._eps)
 
 
+class PackedScratch:
+    """Buffers of `packed_attention`: two decoded chunks, and the sums of each segment."""
+
+    def __init__(self, be: MetalBackend, tokens: int, heads: int, kv_heads: int, head_dim: int, chunk: int) -> None:
+        self.chunk = chunk  # rows
+        self.chunks = [[be.alloc(2 * chunk * kv_heads * head_dim) for _ in "kv"] for _ in range(2)]
+        self.sums = be.alloc(4 * tokens * heads * head_dim * SEGMENTS), be.alloc(8 * tokens * heads * SEGMENTS)
+
+
+def packed_attention(be: MetalBackend, codec: int, t: int, view: str, queries: Buffer, rings: Sequence[Buffer], sinks: Sequence[Buffer],
+                     packed: Sequence[Buffer], state: Buffer, tables: Buffer, scratch: PackedScratch, out: Buffer, extra: Sequence[Buffer],
+                     heads: int, kv_heads: int, ring_rows: int, rows: int) -> List[Launch]:
+    """Attention of one layer: each chunk of packed rows is decoded while the one before it is added up, then the exact rows."""
+    blocks, shape = heads // kv_heads * t // QUERY_ROWS, (_u32(heads), _u32(heads // kv_heads))
+    decode = be.kernel(codec, "decode_rows")
+    part = be.kernel(be.compile(synthesize_attention_part(t, SEGMENTS, scratch.chunk)), "attention_part")
+    attend = be.kernel(be.compile(synthesize_packed_attention(t, view, SEGMENTS)), packed_attention_name(t, view))
+    launches, chunks = [], -(-rows // scratch.chunk)
+    for chunk in range(chunks + 1):
+        if chunk:
+            launches.append(Launch(part, (queries, *scratch.chunks[(chunk - 1) % 2], state, *scratch.sums, *shape, _u32(scratch.chunk), _u32(chunk - 1)),
+                                   (kv_heads, blocks, SEGMENTS), (32, 1, 1)))
+        if chunk < chunks:
+            launches.append(Launch(decode, (*packed, *sinks, state, tables, *scratch.chunks[chunk % 2], _u32(kv_heads), _u32(rows), _u32(chunk)),
+                                   (scratch.chunk // 32, kv_heads, 1), (32, 1, 1), wait=chunk == 0))
+    launches.append(Launch(attend, (queries, *rings, state, *scratch.sums, out, *extra, *shape, _u32(ring_rows), _u32(0)), (kv_heads, blocks, 1), (32, 1, 1)))
+    return launches
+
+
 def write_positions(be: MetalBackend, batch: Any, base: int, depths: np.ndarray, cfg: dict) -> None:
     """The first cache position of a batch and the rotation of each row."""
     d = cfg["head_dim"]
@@ -265,7 +297,7 @@ class MetalMuse:
             if c["num_key_value_heads"] != 2 or c["head_dim"] != 128:
                 raise NotImplementedError("the packed attention kernel covers two key/value heads of 128 elements")
             self._kv_tables = self.ops.put(np.concatenate([signs().reshape(-1), level_table()]))
-            self._seal_kernels = self.be.compile(synthesize_seal())
+            self._codec = self.be.compile(synthesize_codec(CHUNK))
             self._seal_first = self.be.alloc(4)
         self.layers = [self._layer(i) for i in range(c["num_hidden_layers"])]
         self.norm = self.ops.put(self.pack.passthrough(PREFIX + "norm.weight").float())
@@ -316,7 +348,7 @@ class MetalMuse:
             for side, cache, packed in zip("kv", (layer.k_cache, layer.v_cache), layer.packed):
                 at = pack_layout(self.rows, n_kv, side)
                 views = [packed.view(at[i], at[i + 1] - at[i]) for i in range(3)]
-                out.append(Launch(self.be.kernel(self._seal_kernels, f"seal_{side}"),
+                out.append(Launch(self.be.kernel(self._codec, f"seal_{side}"),
                                   (cache, self._seal_first, *views, tables, tables.view(2048, 1024), _u32(n_kv), _u32(layer.rows), _u32(self.rows)),
                                   (n_kv, SEAL // BLOCK, 1), (BLOCK, 1, 1), wait=False))
         return out
@@ -330,10 +362,12 @@ class MetalMuse:
         c, be = self.cfg, self.be
         hidden, inner, d = c["hidden_size"], c["intermediate_size"], c["head_dim"]
         heads, kv = c["num_attention_heads"] * d, c["num_key_value_heads"] * d
-        half = {"q": heads, "k": kv, "v": kv, "gate": heads, "queries": heads, "queries1": heads, "queries2": heads, "g": inner, "u": inner, "y": hidden}
+        half = {"q": heads, "k": kv, "v": kv, "gate": heads, "queries": heads, "g": inner, "u": inner, "y": hidden}
         out = {name: be.alloc(2 * t * width) for name, width in half.items()}
         out.update(attn=be.alloc(4 * t * heads), factor=be.alloc(4 * t), h=be.alloc(4 * t * hidden),
                    x=[be.alloc(2 * t * max(hidden, inner, heads)) for _ in range(4)])
+        if self.packed_cache:
+            out["kv"] = PackedScratch(be, t, c["num_attention_heads"], c["num_key_value_heads"], d, CHUNK)
         return out
 
     def _batch(self, t: int, tree: bool, head: bool) -> Batch:
@@ -363,14 +397,8 @@ class MetalMuse:
                                              *head_params(n_kv, layer.rows, layer.rope, 1.0)), (n_kv, t, 1), wait=False))
             extra = (ancestors, depths) if tree else ()
             if layer.packed:
-                q1, q2 = b["queries1"], b["queries2"]
-                out.append(Launch(be.kernel(self._seal_kernels, "rotate_queries"), (b["queries"], q1, q2, self._kv_tables),
-                                  (n_h * t // 32, 1, 1), (32, 1, 1)))
-                shared = 2 if t > QUERY_ROWS else 1  # query blocks per SIMD group
-                kernel = be.kernel(be.compile(synthesize_packed_attention(t, view, shared)), packed_attention_name(t, view))
-                out.append(Launch(kernel, (b["queries"], q1, q2, layer.k_cache, layer.v_cache, *layer.sinks, *layer.packed, base,
-                                           self._kv_tables, b["attn"], *extra, _u32(n_h), _u32(n_h // n_kv), _u32(layer.rows), _u32(self.rows)),
-                                  (n_kv, n_h // n_kv * t // (QUERY_ROWS * shared), 1), (32, 1, 1)))
+                out += packed_attention(be, self._codec, t, view, b["queries"], (layer.k_cache, layer.v_cache), layer.sinks, layer.packed, base,
+                                        self._kv_tables, b["kv"], b["attn"], extra, n_h, n_kv, layer.rows, self.rows)
             else:
                 out.append(Launch(attend, (b["queries"], layer.k_cache, layer.v_cache, base, b["attn"], *extra,
                                            _u32(n_h), _u32(n_h // n_kv), _u32(layer.rows), _u32(layer.window)),

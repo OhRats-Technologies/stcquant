@@ -2,11 +2,11 @@
 
 Same codec as `water/serving/quant_kv.py`: blocks of 16 tokens, a 128-point RHT, a block mean in 4 bits per element, and
 64-state trellis stages of 2 bits per element with one scale per row. Keys have two stages, values one. One thing
-differs. The first stage codes the residual in the basis of the mean, which is already mixed, so mean and first stage
-form one operand and a key costs two products instead of three.
+differs. The first stage codes the residual in the basis of the mean, which is already mixed, so a row needs one inverse
+transform per stage.
 
-A packed row decodes straight into the registers of the matrix units, like the weights in `metal_narrow_synth.py`.
-Queries are rotated once, and values are summed in the rotated basis and rotated back at the end.
+Attention reads the packed rows in chunks. `decode_rows` writes one chunk as plain rows, once for all queries, and
+`attention_part` adds it to running sums while the next chunk is decoded. The last kernel adds the exact rows.
 """
 
 from __future__ import annotations
@@ -18,13 +18,14 @@ import torch
 
 from water.rht import get_rht_signs
 from water.targets.metal_muse_synth import QUERY_ROWS, VISIBLE
-from water.targets.metal_narrow_synth import operand_element
-from water.targets.metal_prefill_synth import KEY_BLOCK, MATRIX_PREAMBLE
+from water.targets.metal_prefill_synth import MATRIX_PREAMBLE
 
 BLOCK = 16  # tokens per mean
 SEAL = 128  # tokens per run of the encoder
 SINK = 128  # first tokens, which stay exact
-PACKED_KEYS = 32  # packed keys decoded at a time
+CHUNK = 32768  # packed rows decoded at a time
+KEYS = 64  # per product. With 128 the time doubled for some buffer addresses
+SEGMENTS = 8  # parts of a chunk that are summed side by side
 STAGES = {"k": 2, "v": 1}
 MASKS = (5442, 5441, 5380, 1044, 5184, 1348)  # `water/bitplane.py`: planes and levels of the 2-bit stage
 LEVELS = (0.6983228630246261, 0.4042140335893276, 0.3750915985473308, 0.3681861609577376, 0.36289190556234896, 0.22031256308358704)
@@ -58,29 +59,42 @@ def side_bytes(rows: int, heads: int, side: str) -> Dict[str, int]:
     return {"codes": rows * heads * 32 * STAGES[side], "scales": rows * heads * 2 * STAGES[side], "means": rows // BLOCK * heads * 68}
 
 
-_FWHT = """
-static inline void fwht128(thread float4* x) {
-    for (uint i = 0; i < 32u; ++i) { float4 v = float4(x[i].xy + x[i].zw, x[i].xy - x[i].zw); x[i] = float4(v.x + v.y, v.x - v.y, v.z + v.w, v.z - v.w); }
-    for (uint h = 1; h < 32u; h <<= 1) for (uint i = 0; i < 32u; ++i) if (!(i & h)) { float4 a = x[i], b = x[i | h]; x[i] = a + b; x[i | h] = a - b; }
-}
+def _butterflies() -> str:
+    """One 128-point transform on 32 float4. Written out, because the compiler leaves an array that loops index in memory."""
+    lines = [f"v = x[{i}]; v = float4(v.xy + v.zw, v.xy - v.zw); x[{i}] = float4(v.x + v.y, v.x - v.y, v.z + v.w, v.z - v.w);" for i in range(32)]
+    for h in (1, 2, 4, 8, 16):
+        lines += [f"v = x[{i}]; x[{i}] = v + x[{i | h}]; x[{i | h}] = v - x[{i | h}];" for i in range(32) if not i & h]
+    return "\n    ".join(lines)
+
+
+_FWHT = f"""
+static inline void fwht128(thread float4* x) {{
+    float4 v;
+    {_butterflies()}
+}}
+""" + """
 // H s1 H s0 x, orthonormal. The inverse swaps the two diagonals and applies them last.
 static inline void rotate_in(thread float4* x, constant float4* s) {
+    #pragma clang loop unroll(full)
     for (uint i = 0; i < 32u; ++i) x[i] *= s[i];
     fwht128(x);
+    #pragma clang loop unroll(full)
     for (uint i = 0; i < 32u; ++i) x[i] *= s[32u + i] / 128.0f;
     fwht128(x);
 }
 static inline void rotate_out(thread float4* x, constant float4* s) {
     fwht128(x);
+    #pragma clang loop unroll(full)
     for (uint i = 0; i < 32u; ++i) x[i] *= s[32u + i] / 128.0f;
     fwht128(x);
+    #pragma clang loop unroll(full)
     for (uint i = 0; i < 32u; ++i) x[i] *= s[i];
 }
 """
 
 
-def synthesize_seal() -> str:
-    """Encode SEAL cached tokens of one side of a layer. A group holds one block of one head, one thread per token."""
+def synthesize_codec(chunk: int) -> str:
+    """`seal_k` and `seal_v` encode SEAL cached tokens of a layer, one block of one head per group. `decode_rows` decodes `chunk` rows."""
     def kernel(side: str) -> str:
         stages = STAGES[side]
         return f"""
@@ -165,225 +179,209 @@ kernel void seal_{side}(
     }}
 }}
 """
-    return MATRIX_PREAMBLE + _FWHT + kernel("k") + kernel("v") + """
-// Query heads in the bases of the mean and of the second stage. One SIMD group per eight heads would save nothing: this is
-// a small part of a step, so one thread rotates one head.
-kernel void rotate_queries(
-    device const half4* q [[buffer(0)]], device half4* first [[buffer(1)]], device half4* second [[buffer(2)]],
-    constant float4* rotation [[buffer(3)]], uint row [[thread_position_in_grid]]
+    constants = {"CHUNK": chunk, "SINK": SINK, "BLOCK": BLOCK, "KEY_STAGES": STAGES["k"], "VALUE_STAGES": STAGES["v"]}
+    header = "".join(f"constant uint {name} = {value}u;\n" for name, value in constants.items())
+    return MATRIX_PREAMBLE + header + _FWHT + kernel("k") + kernel("v") + """
+static inline void add_stage(thread float4* x, device const uint* line, float scale, threadgroup const half* level) {
+    uint planes = 0xC000u;  // the start state
+    #pragma clang loop unroll(full)
+    for (uint b = 0; b < 8u; ++b) {
+        uint word = line[b], state = word & 0x55555555u;
+        state = (state | (state >> 1)) & 0x33333333u; state = (state | (state >> 2)) & 0x0f0f0f0fu;
+        state = (state | (state >> 4)) & 0x00ff00ffu; state = (state | (state >> 8)) & 0xffffu;
+        planes |= state << 16;
+        #pragma clang loop unroll(full)
+        for (uint t = 0; t < 16u; ++t) {
+            const uint i = t / 4u, e = t % 4u;
+            x[4u * b + i][e] += scale * level[((planes >> (10u + t)) & 127u) | (((word >> (2u * t + 1u)) & 1u) << 7)];
+        }
+        planes >>= 16;
+    }
+}
+struct DecodeParams { uint heads, rows, chunk; };  // packed rows per head; the chunk to decode
+kernel void decode_rows(
+    device const uint* packed_keys [[buffer(0)]], device const uint* packed_values [[buffer(1)]],
+    device const half4* k_sink [[buffer(2)]], device const half4* v_sink [[buffer(3)]],
+    device const uint2& state [[buffer(4)]],  // (position of the first batch token, end of the packed rows)
+    constant uchar* tables [[buffer(5)]], device half4* keys [[buffer(6)]], device half4* values [[buffer(7)]],
+    constant DecodeParams& p [[buffer(8)]], uint2 at [[thread_position_in_grid]],
+    uint lane [[thread_index_in_threadgroup]]
 ) {
-    float4 x[32];
-    for (uint i = 0; i < 32u; ++i) x[i] = float4(q[row * 32u + i]);
-    rotate_in(x, rotation);
-    for (uint i = 0; i < 32u; ++i) first[row * 32u + i] = half4(x[i]);
-    rotate_in(x, rotation + 64);
-    for (uint i = 0; i < 32u; ++i) second[row * 32u + i] = half4(x[i]);
+    threadgroup half level[256];
+    constant float4* rotation = (constant float4*)tables;
+    for (uint i = lane; i < 256u; i += 32u) level[i] = half(((constant float*)(tables + 2048))[i]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const uint row = p.chunk * CHUNK + at.x;
+    if (row >= state.y) return;
+    const ulong out = (ulong(at.y) * CHUNK + at.x) * 32u;
+    if (row < SINK) {  // these rows are stored exactly
+        for (uint i = 0; i < 32u; ++i) { keys[out + i] = k_sink[(at.y * SINK + row) * 32u + i]; values[out + i] = v_sink[(at.y * SINK + row) * 32u + i]; }
+        return;
+    }
+    const ulong total = ulong(p.heads) * p.rows, line = ulong(at.y) * p.rows + row, block = line / BLOCK * 68u;
+    for (uint side = 0; side < 2u; ++side) {
+        const uint stages = side == 0u ? KEY_STAGES : VALUE_STAGES;
+        device const uint* codes = side == 0u ? packed_keys : packed_values;
+        device const half* scales = (device const half*)(codes + total * stages * 8u);
+        device const uchar* mean = (device const uchar*)(scales + total * stages) + block;
+        float4 x[32];
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < 32u; ++i) x[i] = 0.0f;
+        for (uint stage = stages - 1u; stage > 0u; --stage) {
+            add_stage(x, codes + (line * stages + stage) * 8u, scales[line * stages + stage], level);
+            rotate_out(x, rotation + 64);
+        }
+        add_stage(x, codes + line * stages * 8u, scales[line * stages], level);
+        const float unit = *(device const half*)(mean + 64);
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < 32u; ++i) { uint n = *(device const ushort*)(mean + 2u * i); x[i] += unit * (float4(n & 15u, (n >> 4) & 15u, (n >> 8) & 15u, n >> 12) - 8.0f); }
+        rotate_out(x, rotation);
+        device half4* to = side == 0u ? keys : values;
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < 32u; ++i) to[out + i] = half4(x[i]);
+    }
 }
 """
-
-
-def _operand(name: str, stage: int, stages: int, mean: bool) -> str:
-    """Fill cooperative tensor `name` with PACKED_KEYS decoded rows of one stage."""
-    fill = []
-    for g in range(PACKED_KEYS // 8):
-        at = operand_element("b", g, PACKED_KEYS, 128, transposed=name[0] == "k")
-        fill.append(f"""        {{
-            const uint key_row = home_row + {8 * g}u;
-            device const uint* line = codes_{name[0]} + ((packed + key_row) * {stages}u + {stage}u) * 8u;
-            const half scale = scales_{name[0]}[(packed + key_row) * {stages}u + {stage}u];
-            {f'device const uchar* block = means_{name[0]} + (mean_base + (key + key_row) / {BLOCK}u) * 68u; const half unit = *(device const half*)(block + 64);' if mean else ''}
-            uint planes = 0xC000u;  // the start state
-            #pragma clang loop unroll(full)
-            for (ushort b = 0; b < 8; ++b) {{
-                uint word = line[b], state = word & 0x55555555u;
-                state = (state | (state >> 1)) & 0x33333333u; state = (state | (state >> 2)) & 0x0f0f0f0fu;
-                state = (state | (state >> 4)) & 0x00ff00ffu; state = (state | (state >> 8)) & 0xffffu;
-                planes |= state << 16;
-                {f'uint nibbles = *(device const ushort*)(block + b * 8u + home_col / 2u);' if mean else ''}
-                #pragma clang loop unroll(full)
-                for (ushort j = 0; j < 4; ++j) {{
-                    uint t = home_col + j;
-                    half value = level[((planes >> (10u + t)) & 127u) | (((word >> (2u * t + 1u)) & 1u) << 7)] * scale;
-                    {name}[{at} + j] = value{' + unit * (half((nibbles >> (4u * j)) & 15u) - 8.0h)' if mean else ''};
-                }}
-                planes >>= 16;
-            }}
-        }}""")
-    return "\n".join(fill)
 
 
 def packed_attention_name(tokens: int, view: str) -> str:
     return f"attention_packed_{view}_t{tokens}"
 
 
-def synthesize_packed_attention(tokens: int, view: str, products: int) -> str:
-    """Attention over an exact sink, packed rows [SINK, state.y) and an exact ring for the rest.
-
-    One SIMD group serves `products` blocks of 32 query rows, so they share the decode of each packed key.
-    """
-    r, n_k, n_p, seen, tree = QUERY_ROWS, KEY_BLOCK, PACKED_KEYS, VISIBLE[view], view == "tree"
-    slots = 14 if tree else 12
-    each = range(products)
-
-    def softmax(count: int, i: int, visible: str) -> str:
-        """Fold `count` new scores of query block i into its running softmax; leaves the weights in `weights`."""
-        return f"""
-            {{
-            threadgroup const float* line = logits + lane * {count}u;
-            threadgroup half4* weight = (threadgroup half4*)(weights + lane * {count}u);
-            const uint token = (first + {i * r}u + lane) % {tokens}u;
-            {"const uint depth = depths[token];" if tree else ""}
-            float4 w[{count // 4}];
-            float4 best = top[{i}];
-            for (uint j = 0; j < {count // 4}u; ++j) {{
-                for (uint e = 0; e < 4u; ++e) {{ uint at = key + 4u * j + e; w[j][e] = ({visible}) ? line[4u * j + e] : LOWEST; }}
-                best = max(best, w[j]);
-            }}
-            float new_top = max(max(best.x, best.y), max(best.z, best.w)), keep = exp(top[{i}] - new_top);
-            float4 add = 0.0f;
-            for (uint j = 0; j < {count // 4}u; ++j) {{ w[j] = exp(w[j] - new_top); add += w[j]; weight[j] = half4(w[j]); }}
-            top[{i}] = new_top;
-            sum[{i}] = sum[{i}] * keep + add.x + add.y + add.z + add.w;
-            scale[lane] = keep;
-            }}
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-            #pragma clang loop unroll(full)
-            for (ushort j = 0; j < exact{i}.get_capacity(); ++j) if (exact{i}.is_valid_element(j)) {{
-                float keep = scale[exact{i}.get_multidimensional_index(j)[1]];
-                exact{i}[j] *= keep; rotated{i}[j] *= keep;
-            }}"""
-
-    def store_scores(count: int, value: str) -> str:
-        return f"""
-            #pragma clang loop unroll(full)
-            for (ushort j = 0; j < scores.get_capacity(); ++j) if (scores.is_valid_element(j)) {{
-                auto at = scores.get_multidimensional_index(j);
-                logits[at[1] * {count} + at[0]] = {value} * {128 ** -0.5!r}f;
-            }}
-            simdgroup_barrier(mem_flags::mem_threadgroup);"""
-
-    def exact_keys(begin: str, end: str, rows: str, k: str, v: str) -> str:
-        body = "".join(f"""
-            {{ Q queries(q + (first + {i * r}u) * 128u, extents<int, 128, {r}>()); auto scores = score.get_destination_cooperative_tensor<Q, C, float>();
-            score.run(queries, keys, scores);{store_scores(n_k, "scores[j]")}{softmax(n_k, i, seen)}
-            W mixed(weights, extents<int, {n_k}, {r}>()); mix.run(mixed, values, exact{i}); simdgroup_barrier(mem_flags::mem_threadgroup); }}""" for i in each)
-        return f"""
-    for (uint key = {begin}; key < {end}; key += {n_k}u) {{
-            ulong slot = (ulong(group.x) * {rows} + key % {rows}) * 128u;
-            C keys({k} + slot, extents<int, 128, {n_k}>()), values({v} + slot, extents<int, 128, {n_k}>());{body}
-    }}"""
-
-    score_packed = "".join(f"""
-            {{ Q queries(q1 + (first + {i * r}u) * 128u, extents<int, 128, {r}>()); Q more(q2 + (first + {i * r}u) * 128u, extents<int, 128, {r}>());
-            packed_score.run(queries, k_first, part{i}); packed_score.run(more, k_second, part{i}); }}""" for i in each)
-    mix_packed = "".join(f"""
-            {{ auto scores = part{i};{store_scores(n_p, "scores[j]")}{softmax(n_p, i, "true")}
-            WP mixed(weights, extents<int, {n_p}, {r}>()); packed_mix.run(mixed, v_first, rotated{i}); simdgroup_barrier(mem_flags::mem_threadgroup); }}""" for i in each)
-    finish = "".join(f"""
-    {{
-        threadgroup float* rows = logits;  // reused: rows of the rotated sums, 16 at a time
-        float inverse = 1.0f / sum[{i}];
-        for (uint half_block = 0; half_block < 2u; ++half_block) {{
-            #pragma clang loop unroll(full)
-            for (ushort j = 0; j < rotated{i}.get_capacity(); ++j) if (rotated{i}.is_valid_element(j)) {{
-                auto at = rotated{i}.get_multidimensional_index(j);
-                if (uint(at[1]) / 16u == half_block) rows[(at[1] % 16) * 128 + at[0]] = rotated{i}[j];
-            }}
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-            if (lane < 16u && state.y > {SINK}u) {{
-                float4 x[32];
-                for (uint j = 0; j < 32u; ++j) x[j] = ((threadgroup float4*)rows)[lane * 32u + j];
-                rotate_out(x, rotation);
-                for (uint j = 0; j < 32u; ++j) ((threadgroup float4*)rows)[lane * 32u + j] = x[j];
-            }}
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-            #pragma clang loop unroll(full)
-            for (ushort j = 0; j < exact{i}.get_capacity(); ++j) if (exact{i}.is_valid_element(j)) {{
-                auto at = exact{i}.get_multidimensional_index(j);
-                if (uint(at[1]) / 16u == half_block) exact{i}[j] += rows[(at[1] % 16) * 128 + at[0]];
-            }}
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-        }}
-        scale[lane] = inverse;
-        simdgroup_barrier(mem_flags::mem_threadgroup);
-        #pragma clang loop unroll(full)
-        for (ushort j = 0; j < exact{i}.get_capacity(); ++j) if (exact{i}.is_valid_element(j)) {{
-            auto at = exact{i}.get_multidimensional_index(j);
-            uint row = first + {i * r}u + at[1], head = row / {tokens}u;
-            if (head < p.x) out[((row % {tokens}u) * p.x + head) * 128u + at[0]] = exact{i}[j] * scale[at[1]];
-        }}
-        simdgroup_barrier(mem_flags::mem_threadgroup);
-    }}""" for i in each)
-    declare = "\n".join(f"    auto exact{i} = mix.get_destination_cooperative_tensor<W, C, float>(); auto rotated{i} = mix.get_destination_cooperative_tensor<W, C, float>();"
-                        for i in each)
-    zero = " ".join(f"exact{i}[j] = 0.0f; rotated{i}[j] = 0.0f;" for i in each)
-    parts = " ".join(f"auto part{i} = packed_score.get_destination_cooperative_tensor<Q, decltype(k_first), float>();" for i in each)
-    zero_parts = " ".join(f"part{i}[j] = 0.0f;" for i in each)
-    return MATRIX_PREAMBLE + _FWHT + f"""
+def _attention_source(name: str, tokens: int, arguments: str, params: str, group: str, before: str, loops: str, after: str) -> str:
+    """The parts that the kernels below share: the running softmax sum of one block of query rows per SIMD group."""
+    r, n_k = QUERY_ROWS, KEYS
+    return MATRIX_PREAMBLE + f"""
 constant float LOWEST = -1e30f;  // finite, because fast math does not define exp(-INFINITY)
-
-kernel void {packed_attention_name(tokens, view)}(
-    device half* q [[buffer(0)]], device half* q1 [[buffer(1)]], device half* q2 [[buffer(2)]],
-    device half* k_cache [[buffer(3)]], device half* v_cache [[buffer(4)]],
-    device half* k_sink [[buffer(5)]], device half* v_sink [[buffer(6)]],
-    device const uint* packed_keys [[buffer(7)]], device const uint* packed_values [[buffer(8)]],
-    device const uint2& state [[buffer(9)]],  // (position of the first batch token, end of the packed rows)
-    constant uchar* tables [[buffer(10)]], device float* out [[buffer(11)]],
-    {"device const uint* ancestors [[buffer(12)]], device const uint* depths [[buffer(13)]]," if tree else ""}
-    constant packed_uint4& p [[buffer({slots})]],  // (query heads, query heads per kv head, ring rows, packed rows per head)
-    uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]
+kernel void {name}(
+    device half* q [[buffer(0)]], device half* k_cache [[buffer(1)]], device half* v_cache [[buffer(2)]],
+    device const uint2& state [[buffer(3)]],  // (position of the first batch token, end of the packed rows)
+    {arguments}
+    constant packed_uint4& p [[buffer({params})]],  // (query heads, query heads per kv head, rows of the cache, chunk)
+    {group} [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]
 ) {{
+    const uint base = state.x, last = base + {tokens - 1}u, first = group.x * p.y * {tokens}u + group.y * {r}u;
+{before}
     threadgroup float logits[{r} * {n_k}];
     threadgroup half weights[{r} * {n_k}];
     threadgroup float scale[{r}];
-    threadgroup half level[256];
-    constant float4* rotation = (constant float4*)tables;
-    for (uint i = lane; i < 256u; i += 32u) level[i] = half(((constant float*)(tables + 2048))[i]);
-    simdgroup_barrier(mem_flags::mem_threadgroup);
     using Q = tensor<device half, extents<int, 128, {r}>, tensor_inline>;
     using C = tensor<device half, extents<int, 128, {n_k}>, tensor_inline>;
     using W = tensor<threadgroup half, extents<int, {n_k}, {r}>, tensor_inline>;
-    using WP = tensor<threadgroup half, extents<int, {n_p}, {r}>, tensor_inline>;
     constexpr auto score_desc = matmul2d_descriptor({r}, {n_k}, 128, false, true);
     constexpr auto mix_desc = matmul2d_descriptor({r}, 128, {n_k}, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
-    constexpr auto packed_score_desc = matmul2d_descriptor({r}, {n_p}, 128, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
-    constexpr auto packed_mix_desc = matmul2d_descriptor({r}, 128, {n_p}, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<score_desc, execution_simdgroup> score;
     matmul2d<mix_desc, execution_simdgroup> mix;
-    matmul2d<packed_score_desc, execution_simdgroup> packed_score;
-    matmul2d<packed_mix_desc, execution_simdgroup> packed_mix;
-{declare}
+    auto sum = mix.get_destination_cooperative_tensor<W, C, float>();
     #pragma clang loop unroll(full)
-    for (ushort j = 0; j < exact0.get_capacity(); ++j) {{ {zero} }}
-    const uint base = state.x, last = base + {tokens - 1}u, first = group.x * p.y * {tokens}u + group.y * {products * r}u;
-    float top[{products}], sum[{products}];
-    for (uint i = 0; i < {products}u; ++i) {{ top[i] = LOWEST; sum[i] = 0.0f; }}
-    if (state.y > 0u) {{{exact_keys("0u", f"{SINK}u", f"{SINK}u", "k_sink", "v_sink")}
-    ulong heads = ulong(group.x) * p.w;
-    device const uint* codes_k = packed_keys; device const half* scales_k = (device const half*)(codes_k + 2ul * p.w * {STAGES["k"] * 8}u);
-    device const uchar* means_k = (device const uchar*)(scales_k + 2ul * p.w * {STAGES["k"]}u);
-    device const uint* codes_v = packed_values; device const half* scales_v = (device const half*)(codes_v + 2ul * p.w * {STAGES["v"] * 8}u);
-    device const uchar* means_v = (device const uchar*)(scales_v + 2ul * p.w * {STAGES["v"]}u);
-    const uint mean_base = group.x * (p.w / {BLOCK}u);
-    for (uint key = {SINK}u; key < state.y; key += {n_p}u) {{
-        ulong packed = heads + key;
-        auto k_first = packed_score.get_right_input_cooperative_tensor<half, half, float>();
-        auto k_second = packed_score.get_right_input_cooperative_tensor<half, half, float>();
-        auto v_first = packed_mix.get_right_input_cooperative_tensor<half, half, float>();
-        auto home = k_first.get_multidimensional_index(ushort(0));
-        const uint home_col = home[0], home_row = home[1];
-{_operand("k_first", 0, STAGES["k"], True)}
-{_operand("k_second", 1, STAGES["k"], False)}
-        {parts}
-        #pragma clang loop unroll(full)
-        for (ushort j = 0; j < part0.get_capacity(); ++j) {{ {zero_parts} }}{score_packed}
-{_operand("v_first", 0, STAGES["v"], True)}{mix_packed}
-    }}
-    }}
-    const uint exact_from = state.y;{exact_keys("exact_from", "last + 1u", "p.z", "k_cache", "v_cache").replace("p.w > base", "p.z > base")}
-{finish}
+    for (ushort j = 0; j < sum.get_capacity(); ++j) sum[j] = 0.0f;
+    float top = LOWEST, total = 0.0f;
+{loops}
+{after}
 }}
 """
+
+
+def _add_keys(tokens: int, begin: str, end: str, visible: str, tree: bool) -> str:
+    """Loop over cached rows [begin, end) and fold them into the running softmax."""
+    r, n_k = QUERY_ROWS, KEYS
+    body = f"""
+        {{
+            Q queries(q + first * 128u, extents<int, 128, {r}>()); auto scores = score.get_destination_cooperative_tensor<Q, C, float>();
+            score.run(queries, keys, scores);
+            #pragma clang loop unroll(full)
+            for (ushort j = 0; j < scores.get_capacity(); ++j) if (scores.is_valid_element(j)) {{
+                auto at = scores.get_multidimensional_index(j);
+                logits[at[1] * {n_k} + at[0]] = scores[j] * {128 ** -0.5!r}f;
+            }}
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            {{
+                threadgroup const float* line = logits + lane * {n_k}u;
+                threadgroup half4* weight = (threadgroup half4*)(weights + lane * {n_k}u);
+                const uint token = (first + lane) % {tokens}u;
+                {"const uint depth = depths[token];" if tree else ""}
+                float4 w[{n_k // 4}];
+                float4 best = top;
+                for (uint j = 0; j < {n_k // 4}u; ++j) {{
+                    for (uint e = 0; e < 4u; ++e) {{ uint at = key + 4u * j + e; w[j][e] = ({visible}) ? line[4u * j + e] : LOWEST; }}
+                    best = max(best, w[j]);
+                }}
+                float new_top = max(max(best.x, best.y), max(best.z, best.w)), keep = exp(top - new_top);
+                float4 add = 0.0f;
+                for (uint j = 0; j < {n_k // 4}u; ++j) {{ w[j] = exp(w[j] - new_top); add += w[j]; weight[j] = half4(w[j]); }}
+                top = new_top;
+                total = total * keep + add.x + add.y + add.z + add.w;
+                scale[lane] = keep;
+            }}
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma clang loop unroll(full)
+            for (ushort j = 0; j < sum.get_capacity(); ++j) if (sum.is_valid_element(j)) sum[j] *= scale[sum.get_multidimensional_index(j)[1]];
+            W mixed(weights, extents<int, {n_k}, {r}>()); mix.run(mixed, values, sum); simdgroup_barrier(mem_flags::mem_threadgroup);
+        }}"""
+    return f"""
+    for (uint key = {begin}; key < {end}; key += {n_k}u) {{
+        ulong slot = (ulong(group.x) * p.z + key % p.z) * 128u;
+        C keys(k_cache + slot, extents<int, 128, {n_k}>()), values(v_cache + slot, extents<int, 128, {n_k}>());{body}
+    }}"""
+
+
+def _merge(row: str) -> str:
+    """Add the sums stored at `row` to the running ones."""
+    return f"""
+        {{
+            const float2 part = stats[{row} + lane];
+            const float new_top = max(top, part.x), keep = exp(top - new_top), add = exp(part.x - new_top);
+            top = new_top; total = total * keep + part.y * add;
+            scale[lane] = keep; logits[lane] = add;
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma clang loop unroll(full)
+            for (ushort j = 0; j < sum.get_capacity(); ++j) if (sum.is_valid_element(j)) {{
+                auto at = sum.get_multidimensional_index(j);
+                sum[j] = sum[j] * scale[at[1]] + parts[({row} + at[1]) * 128u + at[0]] * logits[at[1]];
+            }}
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+        }}"""
+
+
+def synthesize_attention_part(tokens: int, segments: int, chunk: int) -> str:
+    """Add one segment of a decoded chunk to the sums of its group: weighted values, and for each query row the largest score
+    and the total weight relative to it. A SIMD group mostly waits for its own products, so the segments run side by side."""
+    write = f"""
+    stats[row + lane] = float2(top, total);
+    #pragma clang loop unroll(full)
+    for (ushort j = 0; j < sum.get_capacity(); ++j) if (sum.is_valid_element(j)) {{
+        auto at = sum.get_multidimensional_index(j);
+        parts[(row + at[1]) * 128u + at[0]] = sum[j];
+    }}"""
+    return _attention_source(
+        "attention_part", tokens, "device float* parts [[buffer(4)]], device float2* stats [[buffer(5)]],", "6", "uint3 group", f"""
+    const uint steps = state.y > p.w * {chunk}u ? (min(state.y - p.w * {chunk}u, {chunk}u) + {KEYS - 1}u) / {KEYS}u : 0u;
+    const uint begin = steps * group.z / {segments}u * {KEYS}u, end = steps * (group.z + 1u) / {segments}u * {KEYS}u;
+    if (p.w > 0u && begin == end) return;
+    const uint row = group.z * p.x * {tokens}u + first;""",
+        f"    if (p.w > 0u) {{{_merge('row')}\n    }}" + _add_keys(tokens, "begin", "end", "true", False), write)
+
+
+def synthesize_packed_attention(tokens: int, view: str, segments: int) -> str:
+    """Attention over the packed rows, already summed in `segments` parts, and the exact ring for the rest."""
+    r, tree = QUERY_ROWS, view == "tree"
+    finish = f"""
+    scale[lane] = 1.0f / total;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(full)
+    for (ushort j = 0; j < sum.get_capacity(); ++j) if (sum.is_valid_element(j)) {{
+        auto at = sum.get_multidimensional_index(j);
+        uint row = first + at[1], head = row / {tokens}u;
+        if (head < p.x) out[((row % {tokens}u) * p.x + head) * 128u + at[0]] = sum[j] * scale[at[1]];
+    }}
+    simdgroup_barrier(mem_flags::mem_threadgroup);"""
+    extra = " device const uint* ancestors [[buffer(7)]], device const uint* depths [[buffer(8)]]," if tree else ""
+    return _attention_source(
+        packed_attention_name(tokens, view), tokens,
+        "device const float* parts [[buffer(4)]], device const float2* stats [[buffer(5)]], device float* out [[buffer(6)]]," + extra, "9" if tree else "7", "uint2 group", "", f"""
+    for (uint segment = 0; state.y > 0u && segment < {segments}u; ++segment) {{
+        const uint row = segment * p.x * {tokens}u + first;{_merge('row')}
+    }}""" + _add_keys(tokens, "state.y", "last + 1u", VISIBLE[view].replace("p.w", "p.z"), tree), finish)
 
 
 def pack_layout(rows: int, heads: int, side: str) -> Tuple[int, int, int, int]:

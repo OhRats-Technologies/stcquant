@@ -11,12 +11,14 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from water.metal_muse import PackedScratch, packed_attention  # noqa: E402
 from water.targets.base import Launch  # noqa: E402
 from water.targets.metal import MetalBackend  # noqa: E402
 from water.targets.metal_kv_synth import (  # noqa: E402
-    BLOCK, SEAL, SINK, STAGES, level_table, pack_layout, packed_attention_name, signs, synthesize_packed_attention, synthesize_seal)
+    BLOCK, SEAL, SINK, STAGES, level_table, pack_layout, signs, synthesize_codec)
 
 HEADS, QUERY_HEADS, RING, ROWS, D = 2, 32, 1024, 4096, 128
+CHUNK = 1280  # small, so that the packed rows span three chunks and end inside the last
 u32 = ctypes.c_uint32
 
 
@@ -74,7 +76,7 @@ def main() -> None:
     drift = np.repeat(rng.standard_normal((2, HEADS, ROWS // 32, D)), 32, axis=2)
     exact = (0.7 * drift + 0.7 * rng.standard_normal((2, HEADS, ROWS, D))).astype(np.float16)
     tables = put(np.concatenate([signs().reshape(-1), level_table()]))
-    seal, first = be.compile(synthesize_seal()), be.alloc(4)
+    seal, first = be.compile(synthesize_codec(CHUNK)), be.alloc(4)
     rings = [be.alloc(2 * HEADS * RING * D) for _ in "kv"]
     packed = [be.alloc(pack_layout(ROWS, HEADS, side)[3]) for side in "kv"]
     end = ROWS - 512
@@ -99,13 +101,11 @@ def main() -> None:
 
     sinks = [put(exact[side][:, :SINK]) for side in range(2)]
     mixed = [np.concatenate([exact[s][:, :SINK], decoded[s][:, SINK:end], exact[s][:, end:]], axis=1) for s in range(2)]
-    for tokens, view, products in ((16, "chain", 1), (16, "chain", 2), (16, "tree", 1), (128, "chain", 1), (128, "chain", 2)):
+    for tokens, view in ((16, "chain"), (16, "tree"), (128, "chain")):
         base = ROWS - 120 - tokens  # the last batch of keys then runs 120 rows past the tokens
         q = (2.0 * rng.standard_normal((QUERY_HEADS, tokens, D))).astype(np.float16)
         q[:, :, :] += exact[0][np.arange(QUERY_HEADS) // 16][:, rng.integers(0, base, tokens)]  # sharp attention somewhere
-        bufs = [put(q), be.alloc(q.nbytes), be.alloc(q.nbytes)]
         out, state = be.alloc(4 * q.size), put(np.array([base, end], np.uint32))
-        rotated = Launch(be.kernel(seal, "rotate_queries"), (*bufs, tables), (QUERY_HEADS * tokens // 32, 1, 1), (32, 1, 1))
         causal = np.arange(ROWS)[None] <= base + np.arange(tokens)[:, None]
         for ring in rings:  # rows after the batch are left from guesses that were dropped: seeing one must show
             rows = np.frombuffer(be.host_view(ring), np.float16).reshape(HEADS, RING, D)
@@ -119,9 +119,8 @@ def main() -> None:
                 depth.append(depth[parent] + 1 if i else 0)
                 causal[i, base:base + tokens] = [(bits[i] >> j) & 1 for j in range(tokens)]
             extra = (put(np.array(bits, np.uint32)), put(np.array(depth, np.uint32)))
-        kernel = be.kernel(be.compile(synthesize_packed_attention(tokens, view, products)), packed_attention_name(tokens, view))
-        be.capture([rotated, Launch(kernel, (*bufs, *rings, *sinks, *packed, state, tables, out, *extra, u32(QUERY_HEADS), u32(QUERY_HEADS // HEADS), u32(RING), u32(ROWS)),
-                                    (HEADS, QUERY_HEADS // HEADS * tokens // (32 * products), 1), (32, 1, 1))]).replay()
+        be.capture(packed_attention(be, seal, tokens, view, put(q), rings, sinks, packed, state, tables, PackedScratch(be, tokens, QUERY_HEADS, HEADS, D, CHUNK), out,
+                                    extra, QUERY_HEADS, HEADS, RING, ROWS)).replay()
         be.synchronize()
         got = np.frombuffer(be.read(out), np.float32).reshape(tokens, QUERY_HEADS, D)
         want = np.empty_like(got, np.float64)
@@ -130,7 +129,7 @@ def main() -> None:
             z = np.where(causal, z, -np.inf)
             w = np.exp(z - z.max(-1, keepdims=True))
             want[:, h] = (w / w.sum(-1, keepdims=True)) @ mixed[1][h // 16]
-        report(f"packed attention, {tokens} tokens, {view}, {products} query blocks", float(np.linalg.norm(got - want) / np.linalg.norm(want)), 2e-2)
+        report(f"packed attention, {tokens} tokens, {view}, packed up to {end}", float(np.linalg.norm(got - want) / np.linalg.norm(want)), 2e-2)
     print("all KV checks passed" if not failed else f"{failed} KV checks FAILED")
     sys.exit(bool(failed))
 

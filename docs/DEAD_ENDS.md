@@ -19,7 +19,7 @@ Read the relevant category before launching any sweep or kernel prototype.
 | KV Cache, Rotations, and Spectral Transforms | 12 | [docs/dead_ends/kv_and_transforms.md](dead_ends/kv_and_transforms.md) |
 | Trellis Encoders, Codebooks, and Bit-Plane Representations | 32 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
 | Rate Allocation Surrogates and Dense Weight Codes | 17 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
-| Decode Kernels, Speculative Branching, and lm_head Acceleration | 24 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
+| Decode Kernels, Speculative Branching, and lm_head Acceleration | 27 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
 
 ## How to Add a New Entry
 
@@ -118,3 +118,5 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 84 | [Four ways to speed up the packed prefill kernels on Apple M5](dead_ends/decode_kernels_and_lmhead.md#84-four-ways-to-speed-up-the-packed-prefill-kernels-on-apple-m5) | `decode_kernels_and_lmhead` |
 | 85 | [Four ways to run a 16-token batch of Muse Glimmer on Apple M5](dead_ends/decode_kernels_and_lmhead.md#85-four-ways-to-run-a-16-token-batch-of-muse-glimmer-on-apple-m5) | `decode_kernels_and_lmhead` |
 | 86 | [Converting a trained model to another execution format, and the fixed `TREE16` draft tree](dead_ends/decode_kernels_and_lmhead.md#86-converting-a-trained-model-to-another-execution-format-and-the-fixed-tree16-draft-tree) | `decode_kernels_and_lmhead` |
+| 87 | [Cheaper decoding in the 16-token weight product on Apple M5](dead_ends/decode_kernels_and_lmhead.md#87-cheaper-decoding-in-the-16-token-weight-product-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 88 | [Decoding packed K4V2 rows inside the attention kernel on Apple M5](dead_ends/decode_kernels_and_lmhead.md#88-decoding-packed-k4v2-rows-inside-the-attention-kernel-on-apple-m5) | `decode_kernels_and_lmhead` |
