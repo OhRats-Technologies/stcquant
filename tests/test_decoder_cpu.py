@@ -129,11 +129,12 @@ class StandInKernels:
 
 def stand_in_attention(q, k_cache, v_cache, pos0, q_pos, mask, scale, sliding_window, is_ring, num_splits, q_per_cta, out):
     start, n, cap = int(pos0), q.shape[2], k_cache.shape[2]
-    assert n % q_per_cta == 0 and num_splits & (num_splits - 1) == 0
-    first = max(0, start - sliding_window) if sliding_window else 0
+    assert mask is None and n % q_per_cta == 0 and num_splits & (num_splits - 1) == 0
+    first = max(0, start + 1 - sliding_window) if sliding_window else 0
     slots = torch.arange(first, start + n)
-    past = slots[: start - first][None] > q_pos[:, None] - sliding_window if sliding_window else torch.ones(n, start, dtype=torch.bool)
-    seen = torch.cat([past, mask.bool()], dim=1)
+    seen = slots[None] <= q_pos[:, None]
+    if sliding_window:
+        seen &= slots[None] > q_pos[:, None] - sliding_window
     slots = slots % cap if is_ring else slots
     rep = q.shape[1] // k_cache.shape[1]
     k, v = (c[:, :, slots].repeat_interleave(rep, dim=1) for c in (k_cache, v_cache))
@@ -226,8 +227,8 @@ def close(a: torch.Tensor, b: torch.Tensor, what: str) -> None:
 
 
 def test_chunks() -> None:
-    assert list(decoder_module.prefill_chunks(2048 + 77, 2048)) == [2048, 64, 8, 4, 1]
-    assert list(decoder_module.prefill_chunks(5000, 3000)) == [2048, 2048, 512, 256, 128, 8]
+    assert list(decoder_module.prefill_chunks(2048 + 77, 2048)) == [2048, 64, 13]
+    assert list(decoder_module.prefill_chunks(5000, 3000)) == [2992, 2000, 8]
 
 
 @torch.no_grad()

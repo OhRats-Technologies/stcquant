@@ -31,6 +31,14 @@ def _host_available_bytes() -> int:
     raise RuntimeError("MemAvailable missing from /proc/meminfo")
 
 
+def _host_copy(t: torch.Tensor) -> torch.Tensor:
+    """A CPU copy of `t`. From a GPU it goes to pinned memory, in stream order and without waiting for it."""
+    if t.device.type != "cuda":
+        return t.clone()
+    out = torch.empty(t.shape, dtype=t.dtype, pin_memory=True)
+    return out.copy_(t, non_blocking=True)
+
+
 def common_prefix(a: Sequence[int], b: Sequence[int]) -> int:
     n = 0
     for x, y in zip(a, b):
@@ -90,7 +98,7 @@ class PrefixSession:
             return
         n = len(self.path.ids)
         if n not in self.path.states:
-            self.path.states[n] = tuple(t.to("cpu", copy=True) for t in self.runner.recurrent_state())
+            self.path.states[n] = tuple(_host_copy(t) for t in self.runner.recurrent_state())
         if prompt_end:
             self.path.prompt_ends.add(n)
         # State copies may take an eighth of the RAM the host can still give.
@@ -109,7 +117,7 @@ class PrefixSession:
             held.pop(0)
             self.parked.pop(0)
         if need <= limit:
-            self.path.kv = kv[:, :n].to("cpu", copy=True) if kv is not None else None
+            self.path.kv = _host_copy(kv[:, :n]) if kv is not None else None
             self.parked.append(self.path)
 
     def _resume(self, prompt: Sequence[int]) -> int:
@@ -130,7 +138,7 @@ class PrefixSession:
                 best = TokenPath(list(best.ids), dict(best.states), set(best.prompt_ends))
             else:
                 if best.kv is not None:
-                    self.runner.attention_kv[:, :n].copy_(best.kv[:, :n])
+                    self.runner.attention_kv[:, :n].copy_(best.kv[:, :n], non_blocking=True)
                 best.kv = None
             self.path = best
         self.path.truncate(n)
@@ -138,7 +146,7 @@ class PrefixSession:
             self.runner.reset_state()
         elif self.recurrent:
             for dst, src in zip(self.runner.recurrent_state(), self.path.states[n]):
-                dst.copy_(src)
+                dst.copy_(src, non_blocking=True)
         return n
 
     def clear(self) -> None:

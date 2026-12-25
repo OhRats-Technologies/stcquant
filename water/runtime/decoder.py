@@ -28,13 +28,15 @@ _MAX_SPLITS = 16  # parts of the key range the attention reduction can join
 
 
 def prefill_chunks(n: int, largest: int) -> Iterator[int]:
-    """Split `n` tokens into powers of two, so that few block shapes are ever compiled."""
-    size = 1 << (largest.bit_length() - 1)
-    while n:
-        while size > n:
-            size >>= 1
-        yield size
-        n -= size
+    """Split `n` tokens into chunks of `largest`, then the rest in whole attention tiles, then what is left."""
+    if largest > _TILE_ROWS:
+        largest -= largest % _TILE_ROWS
+    while n >= largest:
+        yield largest
+        n -= largest
+    for size in (n - n % _TILE_ROWS, n % _TILE_ROWS):
+        if size:
+            yield size
 
 
 def _apply(linear: nn.Module, x: torch.Tensor, residual: Optional[torch.Tensor]) -> torch.Tensor:
@@ -195,10 +197,10 @@ class Attention:
             lay.eps, self.cap, self.ring, lay.heads, lay.kv_heads, n, _row_stride(q), _row_stride(k), self.round_norm,
         )
         heads = ws("attention", n, lay.heads, lay.head_dim, dtype=dec.dtype)
-        per_block = min(n, max(1, _TILE_ROWS * lay.kv_heads // lay.heads))
+        per_block, splits = dec.tile(n)
         flash_decode_bf16(
-            queries.transpose(0, 1).unsqueeze(0), self.k_cache, self.v_cache, positions[:1], positions, dec.mask(n, self.window),
-            self.scale, sliding_window=self.window, is_ring=self.ring, num_splits=dec.splits(lay.kv_heads * n // per_block),
+            queries.transpose(0, 1).unsqueeze(0), self.k_cache, self.v_cache, positions[:1], positions, None,
+            self.scale, sliding_window=self.window, is_ring=self.ring, num_splits=splits,
             q_per_cta=per_block, out=heads.transpose(0, 1).unsqueeze(0),
         )
         flat = heads.view(1, n, width)
@@ -335,7 +337,6 @@ class Decoder:
 
         self._step_ws = Workspace(device, 1)  # fixed addresses for the decode graph
         self._positions = torch.arange(self.max_seq_len, device=device, dtype=torch.int32)
-        self._masks: Dict[Tuple[int, int], torch.Tensor] = {}
         fused = sum(p.fused for p in self.gate_up), len(self.gate_up)
         print(f"[decoder] {len(self.mixers)} layers, gate and up fused in {fused[0]} of {fused[1]}", flush=True)
 
@@ -374,19 +375,17 @@ class Decoder:
         for rope in self.ropes.values():
             rope.set_positions(positions)
 
-    # -- attention shapes -----------------------------------------------------------------------
-    def mask(self, n: int, window: int) -> torch.Tensor:
-        """Which tokens of a chunk see which: `(n, n)`, causal and at most `window` back."""
-        window = window if 0 < window < n else 0
-        if (n, window) not in self._masks:
-            m = torch.ones((n, n), device=self.device, dtype=torch.uint8).tril_()
-            self._masks[n, window] = (m.triu_(1 - window) if window else m).contiguous()
-        return self._masks[n, window]
+    def tile(self, n: int) -> Tuple[int, int]:
+        """How attention over `n` tokens is cut: query tokens per block, and parts of the key range per block.
 
-    def splits(self, blocks: int) -> int:
-        """Parts of the key range per query block: the power of two that comes closest to one block per processor."""
-        want = min(_MAX_SPLITS, max(1, self._processors // max(1, blocks)))
-        return 1 << (want.bit_length() - 1)
+        The parts are the power of two that comes closest to one block per processor.
+        """
+        lay = self.layout
+        per_block = max(1, _TILE_ROWS * lay.kv_heads // lay.heads)
+        if n % per_block:
+            per_block = 1
+        want = min(_MAX_SPLITS, max(1, self._processors * per_block // (lay.kv_heads * n)))
+        return per_block, 1 << (want.bit_length() - 1)
 
     # -- forward --------------------------------------------------------------------------------
     def _mlp(self, i: int, h, normed, norm, residual) -> torch.Tensor:
@@ -463,14 +462,16 @@ class Decoder:
         total = embeds.shape[1]
         h = embeds
         for n, done, h in self._chunks(embeds, pos0, chunk):
-            if on_chunk is not None and (2 * n > chunk or done == total) and not on_chunk(pos0 + done):
+            if on_chunk is not None and (n > chunk // 2 or done == total) and not on_chunk(pos0 + done):
                 return None
         return self.layout.lm_head(h[:, -1:])[0]
 
     def warm_up(self) -> None:
-        """Compile the kernels of every chunk size now, and not during someone's first prompts. Clears the caches."""
-        n = min(2 * PREFILL_CHUNK - 1, self.max_seq_len)
-        self.prefill(self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long)))
+        """Compile the attention kernel of every tile now, and not during someone's first prompts. Clears the caches."""
+        sizes = {self.tile(n): n for n in (*range(1, _TILE_ROWS), *range(_TILE_ROWS, PREFILL_CHUNK + 1, _TILE_ROWS)) if n <= self.max_seq_len}
+        for n in sizes.values():
+            h = self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long))
+            self._forward(h, self._positions[:n], Workspace(self.device, n))
         self.reset()
 
     @torch.no_grad()

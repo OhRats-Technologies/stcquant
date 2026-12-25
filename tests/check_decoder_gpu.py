@@ -2,6 +2,7 @@
 """The shared decoder on an NVIDIA GPU: parity of the kernels, speed, and the server.
 
   PYTHONPATH=. python tests/check_decoder_gpu.py tiny                       # each family, random weights, against transformers
+  PYTHONPATH=. python tests/check_decoder_gpu.py attention                  # tile sizes, against PyTorch's attention
   PYTHONPATH=. python tests/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
   PYTHONPATH=. python tests/check_decoder_gpu.py speed  <pack or checkpoint>
@@ -166,6 +167,57 @@ def tiny() -> None:
         del m, dec, want, got
 
 
+def attention() -> None:
+    """A 2048-token chunk after `past` tokens: result and time of our kernel by tile size, and of PyTorch."""
+    import torch.nn.functional as F
+
+    from water.kv.flash_decode import flash_decode_bf16
+
+    dev, n, d = torch.device("cuda"), 2048, 128
+
+    def best_ms(run) -> float:
+        run()
+        times = []
+        for _ in range(8):
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            run()
+            torch.cuda.synchronize()
+            times.append(time.perf_counter() - t0)
+        return round(min(times) * 1000, 2)
+
+    # heads, key heads, past tokens, window: MiniCPM5, Qwen3.5 and Qwen4, Muse full and sliding, LFM3 sliding
+    for heads, kv_heads, past, window in ((16, 2, 0, 0), (16, 2, 6144, 0), (16, 8, 6144, 0), (64, 4, 6144, 0), (64, 4, 6144, 2048), (16, 4, 6144, 256)):
+        gen = torch.Generator(dev).manual_seed(0)
+        q = torch.randn((1, heads, n, d), device=dev, generator=gen).bfloat16()
+        k, v = (torch.randn((1, kv_heads, past + n, d), device=dev, generator=gen).bfloat16() for _ in range(2))
+        pos = torch.arange(past, past + n, device=dev, dtype=torch.int32)
+        keys = torch.arange(past + n, device=dev)
+        seen = keys[None] <= pos[:, None]
+        if window:
+            seen &= keys[None] > pos[:, None] - window
+        torch_run = lambda: F.scaled_dot_product_attention(q, k, v, attn_mask=seen, scale=d**-0.5, enable_gqa=True)  # noqa: E731
+        want = torch_run().float()
+        row = {"pytorch": best_ms(torch_run)}
+        group = heads // kv_heads
+        for rows in (16, 32, 64, 128):
+            for block_n in (32, 64):
+                if rows < group:
+                    continue
+                run = lambda: flash_decode_bf16(  # noqa: E731
+                    q, k, v, pos[:1], pos, None, d**-0.5, sliding_window=window, num_splits=1, q_per_cta=rows // group,
+                    block_n=block_n)
+                try:
+                    error = float((run().float() - want).norm() / want.norm())
+                except Exception as exc:  # a tile that does not fit shared memory is an answer here
+                    row[f"{rows}x{block_n}"] = type(exc).__name__
+                    continue
+                row[f"{rows}x{block_n}"] = best_ms(run)
+                if error > 0.02:
+                    report("attention result", False, tile=f"{rows}x{block_n}", relative_error=error)
+        report("attention", heads=heads, key_heads=kv_heads, past=past, window=window, ms=row)
+
+
 def to_bf16(model):
     """BF16 weights; the rotary frequencies stay FP32, as a checkpoint load leaves them."""
     for p in model.parameters():
@@ -203,7 +255,7 @@ def speed(model_dir: str) -> None:
         torch.cuda.synchronize()
         return time.perf_counter() - t0
 
-    for n in (1024, 8192):
+    for n in (27, 1000, 8192):
         for chunk in (512, 2048):
             run = lambda: r.prefill(corpus[:n], chunk_size=chunk)  # noqa: E731
             first = seconds(run)  # compiles the attention kernel of each shape
@@ -303,6 +355,6 @@ def serve(model_dir: str, drafter: str = "") -> None:
 
 
 if __name__ == "__main__":
-    {"tiny": tiny, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
+    {"tiny": tiny, "attention": attention, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
     print("FAILED: " + ", ".join(FAILED) if FAILED else "all checks passed")
     sys.exit(bool(FAILED))

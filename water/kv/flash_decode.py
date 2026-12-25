@@ -43,10 +43,11 @@ def _flash_decode_bf16_splitk(
     CAP: tl.constexpr,
     SLIDING_WINDOW: tl.constexpr,  # 0 for full attention, >0 for sliding window
     IS_RING: tl.constexpr,
+    CAUSAL: tl.constexpr,          # query l sits at pos0 + l and sees nothing after itself; TREE_MASK is unused
     BLK_BASE: tl.constexpr,
     H_KV: tl.constexpr,
     G: tl.constexpr,               # H_q // H_kv (16 for Muse)
-    L_Q: tl.constexpr,             # 16 for TREE16 / block verify, or 1 for single-token decode
+    L_Q,                           # query tokens: 1 to decode, 16 to verify a tree, a chunk of a prompt
     Q_TOKENS_PER_CTA: tl.constexpr,# 4 tokens * 16 heads = 64 rows per CTA
     NUM_SPLITS: tl.constexpr,
     BLOCK_N: tl.constexpr,         # 64 KV tokens per tile
@@ -65,7 +66,11 @@ def _flash_decode_bf16_splitk(
     # Determine active KV range [kv_lo, kv_hi) across this split
     # Total tokens = pos0 (past) + L_Q (current block/tree)
     total_len = pos0 + L_Q
-    if SLIDING_WINDOW > 0:
+    if CAUSAL:
+        total_len = pos0 + l_base + Q_TOKENS_PER_CTA  # later keys are masked for every query of this block
+    if CAUSAL and SLIDING_WINDOW > 0:
+        kv_lo = tl.maximum(0, pos0 + l_base + 1 - SLIDING_WINDOW)
+    elif SLIDING_WINDOW > 0:
         # Earliest token needed by any query in [l_base, l_base + Q_TOKENS_PER_CTA)
         # Conservatively start at max(0, pos0 - SLIDING_WINDOW)
         kv_lo = tl.maximum(0, pos0 - SLIDING_WINDOW)
@@ -140,7 +145,11 @@ def _flash_decode_bf16_splitk(
             past_ok = is_past
 
         # Check if this tile overlaps the current block [pos0, pos0 + L_Q)
-        if start_n + BLOCK_N > pos0:
+        if CAUSAL:
+            valid = in_range[None, :] & (k_pos[None, :] <= q_pos[:, None])
+            if SLIDING_WINDOW > 0:
+                valid = valid & (k_pos[None, :] > (q_pos[:, None] - SLIDING_WINDOW))
+        elif start_n + BLOCK_N > pos0:
             blk_j = tl.minimum(tl.maximum(k_pos - pos0, 0), L_Q - 1)
             tm = tl.load(TREE_MASK + l_abs[:, None] * L_Q + blk_j[None, :]) != 0
             valid = in_range[None, :] & tl.where(is_past, past_ok, tm)
@@ -177,7 +186,7 @@ def _flash_decode_reduce(
     stride_moh, stride_mol, stride_mos, stride_mod,
     stride_mlh, stride_mll, stride_mls,
     stride_oh, stride_ol, stride_od,
-    L_Q: tl.constexpr,
+    L_Q,
     NUM_SPLITS: tl.constexpr,
     HEAD_DIM: tl.constexpr,
 ):
@@ -202,7 +211,9 @@ def _flash_decode_reduce(
     tl.store(out_ptrs, out.to(tl.bfloat16))
 
 
-# Static scratch pool keyed by (device, H_q, L_Q, NUM_SPLITS, D) so CUDA graphs reuse fixed addresses
+# Static scratch pool keyed by (device, H_q, L_Q, NUM_SPLITS, D) so CUDA graphs reuse fixed addresses.
+# Prompt chunks can have any length and are not captured, so theirs is not kept.
+_SCRATCH_MAX_TOKENS = 16
 _FLASH_SCRATCH: Dict[Tuple[str, int, int, int, int, bool], Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]] = {}
 
 
@@ -214,7 +225,8 @@ def _get_flash_scratch(device: torch.device, H_q: int, L_Q: int, num_splits: int
     mid_o = torch.empty((H_q, L_Q, num_splits, D), device=device, dtype=torch.float32)
     mid_lse = torch.empty((H_q, L_Q, num_splits), device=device, dtype=torch.float32)
     out = torch.empty((1, H_q, L_Q, D), device=device, dtype=torch.bfloat16) if with_out else None
-    _FLASH_SCRATCH[key] = (mid_o, mid_lse, out)
+    if L_Q <= _SCRATCH_MAX_TOKENS:
+        _FLASH_SCRATCH[key] = (mid_o, mid_lse, out)
     return mid_o, mid_lse, out
 
 
@@ -225,7 +237,7 @@ def flash_decode_bf16(
     v_cache: torch.Tensor,      # (1, H_kv, CAP, D) BF16
     pos0_t: torch.Tensor,       # (1,) int32 on GPU
     q_pos_t: torch.Tensor,      # (L,) int32 on GPU
-    tree_mask_u8: torch.Tensor, # (L, L) uint8/bool on GPU
+    tree_mask_u8: Optional[torch.Tensor],  # (L, L) uint8/bool on GPU; None for consecutive causal tokens
     scale: float,
     sliding_window: int = 0,
     is_ring: bool = False,
@@ -233,16 +245,20 @@ def flash_decode_bf16(
     blk_base: int = 0,
     q_per_cta: int = 1,
     out: Optional[torch.Tensor] = None,
+    block_n: int = 64,
 ) -> torch.Tensor:
     """Split-K GQA FlashDecoding over BF16 full or modulo-ring KV cache (CUDA-Graph safe).
 
     `q_per_cta` query tokens share one pass over the keys; it must divide L. `out` `(1, H_q, L, D)`, a view in
     any layout, receives the result; without it the result is a scratch tensor that the next call overwrites.
+    Without a mask the tokens are causal at consecutive positions, and each block of queries reads only the
+    keys it can see. `block_n` keys form one tile. Kernels are compiled per tile and split, not per length.
     """
     _, H_q, L_Q, D = q.shape
     H_kv = k_cache.shape[1]
     CAP = k_cache.shape[2]
     G = H_q // H_kv
+    causal = tree_mask_u8 is None
     if L_Q % q_per_cta:
         raise ValueError(f"q_per_cta={q_per_cta} does not divide the {L_Q} query tokens")
     mid_o, mid_lse, scratch_out = _get_flash_scratch(q.device, H_q, L_Q, num_splits, D, with_out=out is None)
@@ -256,7 +272,7 @@ def flash_decode_bf16(
     grid1 = (H_kv * (L_Q // q_per_cta), num_splits)
     _flash_decode_bf16_splitk[grid1](
         q3, k3, v3,
-        pos0_t, q_pos_t, tree_mask_u8,
+        pos0_t, q_pos_t, q_pos_t if causal else tree_mask_u8,
         mid_o, mid_lse,
         scale,
         q3.stride(0), q3.stride(1), q3.stride(2),
@@ -267,13 +283,14 @@ def flash_decode_bf16(
         CAP=CAP,
         SLIDING_WINDOW=sliding_window,
         IS_RING=is_ring,
+        CAUSAL=causal,
         BLK_BASE=blk_base,
         H_KV=H_kv,
         G=G,
         L_Q=L_Q,
         Q_TOKENS_PER_CTA=q_per_cta,
         NUM_SPLITS=num_splits,
-        BLOCK_N=64,
+        BLOCK_N=block_n,
         HEAD_DIM=D,
         num_warps=4,
         num_stages=2,
