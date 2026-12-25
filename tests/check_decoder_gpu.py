@@ -407,7 +407,9 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
         first, _, _ = chat(talk, max_tokens=60)
         talk += [{"role": "assistant", "content": first["content"] or ""}, {"role": "user", "content": "And one more."}]
         message, reply, s = chat(talk, max_tokens=60)
-        report("second turn", reply["water_stats"]["prefix_cached_tokens"] > 0, seconds=s, content=message["content"], stats=reply["water_stats"])
+        # Qwen4 with a drafter is the one case that reads a conversation again on every turn.
+        reuses = engine.session is not None or engine.kv is not None
+        report("second turn", (reply["water_stats"]["prefix_cached_tokens"] > 0) is reuses, seconds=s, content=message["content"], stats=reply["water_stats"])
         return
     out = io.BytesIO()
     picture().save(out, "PNG")

@@ -169,6 +169,7 @@ class WaterEngine:
                     f"[engine] NemoChonkRunner ready (backend={nc.decode_backend}) in {time.time() - t0:.2f}s",
                     flush=True,
                 )
+                self._warm_up()
                 return
         try:
             self.tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
@@ -213,6 +214,7 @@ class WaterEngine:
                 f"(backend={self.generic_runner.decode_backend}) in {time.time() - t0:.2f}s",
                 flush=True,
             )
+            self._warm_up()
             return
 
         if self.model_type == "muse_glimmer":
@@ -469,6 +471,18 @@ class WaterEngine:
                 self.kv.reset()
                 self.target.forward_fast(torch.zeros((1, n), device=device, dtype=torch.long), self.kv)
             self.kv.reset()
+        self._warm_up()
+
+    def _warm_up(self) -> None:
+        """Answer one short prompt, so that what loads on first use does so before the first request, and forget it."""
+        for _ in self.generate_stream(list(range(1000, 1020)), max_new_tokens=8):
+            pass
+        if self.session is not None:
+            self.session.clear()
+        if self.kv is not None:
+            self.kv.reset()
+        self._cached_ids = []
+        self._kv_snapshots = []
 
     def _allocate_muse_kv(self, device: torch.device) -> None:
         tc = self._muse_tc
