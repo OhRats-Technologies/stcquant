@@ -1,11 +1,13 @@
-"""Prefix reuse and sampled generation for runners with recurrent state.
+"""Prefix reuse and sampled generation on a runner's caches.
 
-The recurrent state cannot be rolled back by position, so a path of tokens carries CPU copies of it
-at some positions. A request resumes from the deepest copy inside the prefix it shares with the
-path. The attention cache is indexed by position, and its rows below that point stay valid.
+The attention cache is indexed by position, so its rows below any point stay valid. Recurrent state
+cannot be cut back, so a path of tokens carries CPU copies of it at some positions, and a request resumes
+from the deepest copy inside the prefix it shares with the path. A runner without recurrent state resumes
+from any position.
 
 A runner provides `recurrent_state()`, `attention_kv` (rows of positions in dimension 1), `prefill`,
-`decode_step`, `reset_state`, `max_seq_len` and `decode_backend`.
+`decode_step`, `reset_state`, `max_seq_len` and `decode_backend`. `attention_kv` is None when every
+cache is recurrent.
 """
 from __future__ import annotations
 
@@ -47,9 +49,11 @@ class TokenPath:
     prompt_ends: Set[int] = field(default_factory=set)
     kv: Optional[torch.Tensor] = None  # CPU copy of the attention rows while parked
 
-    def reusable(self, prompt: Sequence[int]) -> int:
+    def reusable(self, prompt: Sequence[int], any_position: bool = False) -> int:
         """Deepest resumable position that leaves at least one prompt token to compute."""
         limit = min(common_prefix(self.ids, prompt), len(prompt) - 1)
+        if any_position:
+            return limit
         return max((p for p in self.states if p <= limit), default=0)
 
     def truncate(self, n: int) -> None:
@@ -72,6 +76,7 @@ class PrefixSession:
 
     def __init__(self, runner, eos_ids: Collection[int]) -> None:
         self.runner = runner
+        self.recurrent = bool(runner.recurrent_state())
         self.eos_ids = set(int(t) for t in eos_ids)
         self.path = TokenPath()
         self.parked: List[TokenPath] = []  # least recently used first
@@ -81,9 +86,11 @@ class PrefixSession:
         return sum(t.nbytes for t in self.runner.recurrent_state())
 
     def _save(self, prompt_end: bool = False) -> None:
+        if not self.recurrent:
+            return
         n = len(self.path.ids)
         if n not in self.path.states:
-            self.path.states[n] = tuple(t.to("cpu") for t in self.runner.recurrent_state())
+            self.path.states[n] = tuple(t.to("cpu", copy=True) for t in self.runner.recurrent_state())
         if prompt_end:
             self.path.prompt_ends.add(n)
         # State copies may take an eighth of the RAM the host can still give.
@@ -95,22 +102,22 @@ class PrefixSession:
         kv = self.runner.attention_kv
         n = len(self.path.ids)
         state_b = self._state_bytes()
-        need = n * kv[:, 0].nbytes + len(self.path.states) * state_b
-        held = [p.kv.nbytes + len(p.states) * state_b for p in self.parked]
+        need = (n * kv[:, 0].nbytes if kv is not None else 0) + len(self.path.states) * state_b
+        held = [(p.kv.nbytes if p.kv is not None else 0) + len(p.states) * state_b for p in self.parked]
         limit = (_host_available_bytes() + sum(held)) // 4
         while held and sum(held) + need > limit:
             held.pop(0)
             self.parked.pop(0)
         if need <= limit:
-            self.path.kv = kv[:, :n].to("cpu")
+            self.path.kv = kv[:, :n].to("cpu", copy=True) if kv is not None else None
             self.parked.append(self.path)
 
     def _resume(self, prompt: Sequence[int]) -> int:
         """Make the caches hold the longest reusable prefix of `prompt` and return its length."""
         best = self.path
-        n = best.reusable(prompt)
+        n = best.reusable(prompt, not self.recurrent)
         for cand in self.parked:
-            m = cand.reusable(prompt)
+            m = cand.reusable(prompt, not self.recurrent)
             if m > n:
                 best, n = cand, m
         if best is not self.path or n < len(self.path.ids) // 2:
@@ -122,13 +129,14 @@ class PrefixSession:
                 # The parked object keeps this path. Continue on a copy that shares its state tensors.
                 best = TokenPath(list(best.ids), dict(best.states), set(best.prompt_ends))
             else:
-                self.runner.attention_kv[:, :n].copy_(best.kv[:, :n])
+                if best.kv is not None:
+                    self.runner.attention_kv[:, :n].copy_(best.kv[:, :n])
                 best.kv = None
             self.path = best
         self.path.truncate(n)
         if n == 0:
             self.runner.reset_state()
-        else:
+        elif self.recurrent:
             for dst, src in zip(self.runner.recurrent_state(), self.path.states[n]):
                 dst.copy_(src)
         return n
@@ -146,12 +154,16 @@ class PrefixSession:
         max_new_tokens: int,
         sampling: SamplingParams,
         cancel: Optional[Event] = None,
-        prefill: Optional[Callable[[int, Callable[[int], bool]], Optional[torch.Tensor]]] = None,
+        prefill: Optional[Callable[[int, int, Callable[[int], bool]], Optional[torch.Tensor]]] = None,
+        reply_start: Optional[int] = None,
     ) -> Iterator[Tuple[List[int], Dict[str, object]]]:
         """Yield ([token], stats) for each sampled token. The caches match `path` at every yield.
 
-        `prefill(start, on_chunk)` computes `prompt[start:]` when token ids alone do not determine it.
+        `prefill(start, end, on_chunk)` computes `prompt[start:end]` when token ids alone do not determine it.
         `prompt` then carries a negative id, unique to the content, in place of each such token.
+
+        `reply_start` is where the chat template opened the reply. The next turn may write that part in
+        another way, for example without the thinking, so the state is also kept there.
         """
         r = self.runner
         t0 = time.perf_counter()
@@ -161,17 +173,23 @@ class PrefixSession:
 
             def on_chunk(end: int) -> bool:
                 self.path.ids = prompt[:end]
-                self._save(prompt_end=end == len(prompt))
+                self._save(prompt_end=end in ends)
                 return cancel is None or not cancel.is_set()
 
-            if prefill is not None:
-                logits = prefill(reused, on_chunk)
-            else:
-                logits = r.prefill(prompt[reused:], pos0=reused, on_chunk=on_chunk)
-            if logits is None:
-                return
-            if len(self.path.ids) < len(prompt):  # a single-token prefill has no chunk
-                on_chunk(len(prompt))
+            ends = [len(prompt)]
+            if self.recurrent and reply_start is not None and reused < reply_start < len(prompt):
+                ends.insert(0, reply_start)
+            start = reused
+            for end in ends:
+                if prefill is not None:
+                    logits = prefill(start, end, on_chunk)
+                else:
+                    logits = r.prefill(prompt[start:end], pos0=start, on_chunk=on_chunk)
+                if logits is None:
+                    return
+                if len(self.path.ids) < end:  # a single-token prefill has no chunk
+                    on_chunk(end)
+                start = end
         except BaseException:
             # The caches may hold a partial chunk.
             self.path = TokenPath()

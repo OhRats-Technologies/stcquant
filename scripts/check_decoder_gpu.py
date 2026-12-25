@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Qwen3.5 on an NVIDIA GPU: parity of the kernels, prefill speed and the server with images.
+"""The shared decoder on an NVIDIA GPU: parity of the kernels, speed, and the server.
 
-  PYTHONPATH=. python scripts/check_qwen35_gpu.py parity <bf16 checkpoint>   # against transformers
-  PYTHONPATH=. python scripts/check_qwen35_gpu.py speed  <pack or checkpoint>
-  PYTHONPATH=. python scripts/check_qwen35_gpu.py serve  <pack or checkpoint>
+  PYTHONPATH=. python scripts/check_decoder_gpu.py tiny                       # each family, random weights, against transformers
+  PYTHONPATH=. python scripts/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
+  PYTHONPATH=. python scripts/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
+  PYTHONPATH=. python scripts/check_decoder_gpu.py speed  <pack or checkpoint>
+  PYTHONPATH=. python scripts/check_decoder_gpu.py serve  <pack or checkpoint>
 
 Each prints one JSON line per result and exits with 1 if a check failed.
 """
@@ -24,8 +26,8 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from water.generic_runner import GenericWaterRunner  # noqa: E402
-from water.qwen3_5_runner import image_positions  # noqa: E402
-from water.serving.vision_qwen35 import Qwen35VisionEncoder, preprocess_qwen35_images  # noqa: E402
+from water.decoder import Decoder  # noqa: E402
+from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions, preprocess_qwen35_images  # noqa: E402
 
 FAILED = []
 # Two BF16 evaluations of one model with different matrix kernels differ by about this much.
@@ -96,7 +98,7 @@ def parity(model_dir: str) -> None:
     embeds = r.embed_tokens(prompt).clone()
     embeds[0, kinds[0].bool()] = encoder.encode(pixels, thw, r.device, torch.bfloat16)
     grid = (int(thw[0, 1]) // 2, int(thw[0, 2]) // 2)
-    decoder = r.recurrent_decoder
+    decoder = r.decoder
     kls = {}
     for name, positions in (("grid", image_positions(prompt, slot, [grid])), ("plain", None)):
         r.reset_state()
@@ -105,13 +107,72 @@ def parity(model_dir: str) -> None:
     report("image against transformers", kls["grid"] < MAX_KL, max_kl=kls["grid"], max_kl_with_plain_positions=kls["plain"])
 
 
+def tiny() -> None:
+    """Random weights reach every kernel path of a family without a download. FP32 transformers is the reference."""
+    import transformers
+
+    def model(family: str, **config):
+        torch.manual_seed(0)
+        base = dict(vocab_size=512, hidden_size=256, intermediate_size=512, num_hidden_layers=4, num_attention_heads=8, num_key_value_heads=2,
+                    head_dim=128, max_position_embeddings=8192, pad_token_id=0, bos_token_id=1, eos_token_id=2, attn_implementation="eager")
+        return getattr(transformers, f"{family}ForCausalLM")(getattr(transformers, f"{family}Config")(**{**base, **config})).eval()
+
+    window = dict(sliding_window=100, layer_types=["conv", "sliding_attention", "conv", "full_attention"])
+    cases = {
+        "Qwen3": ("Qwen3", {}),
+        "Llama with GELU and head size 64": ("Llama", dict(hidden_act="gelu", head_dim=64)),
+        "LFM3": ("Lfm3", {**window, "rope_parameters": {k: dict(rope_type="default", rope_theta=1e4) for k in window["layer_types"] if k != "conv"}}),
+        "Qwen3 with a window": ("Qwen3", {**window, "use_sliding_window": True, "layer_types": ["full_attention", "sliding_attention"] * 2}),
+    }
+    n = 2500  # past the end of the ring of 100 + 2048 rows
+    ids = torch.randint(3, 512, (n,)).tolist()
+    for name, (family, config) in cases.items():
+        m = model(family, **config)
+        with torch.no_grad():
+            want = m.cuda()(input_ids=torch.tensor([ids], device="cuda")).logits[0]
+        cfg = m.config
+        types = getattr(cfg, "layer_types", None) or ["full_attention"] * cfg.num_hidden_layers
+        dec = Decoder(to_bf16(m), cfg, types, getattr(cfg, "sliding_window", 0) or 0, 4096, torch.device("cuda"))
+        got = {"chunks": dec.forward_logits(torch.tensor([ids]))[0]}
+        dec.reset()
+        first = dec.prefill(dec.layout.embed(torch.tensor([ids[:-20]], device="cuda")), 0, 512)
+        steps = [first] + [dec.step(torch.tensor([[t]], device="cuda"), torch.tensor([n - 20 + i], device="cuda", dtype=torch.int32))[0] for i, t in enumerate(ids[-20:])]
+        got["steps"] = torch.cat(steps)
+        for how, x in got.items():
+            y = want[-x.shape[0]:].float()
+            err = float((x.float() - y).norm() / y.norm())
+            report(f"{name}, {how}", err < 0.03, relative_error=round(err, 5))
+        del m, dec, want, got
+
+
+def to_bf16(model):
+    """BF16 weights; the rotary frequencies stay FP32, as a checkpoint load leaves them."""
+    for p in model.parameters():
+        p.data = p.data.bfloat16()
+    return model
+
+
+def pack(model_dir: str) -> None:
+    """The captured one-token graph against chunks of the prompt, on Water-coded weights."""
+    from transformers import AutoTokenizer
+
+    r = GenericWaterRunner(model_dir, max_seq_len=4096)
+    ids = text_ids(AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True), 1200)
+    whole = r.forward_logits(torch.tensor([ids]))[0]
+    steps = torch.stack([r.decode_step(t, i)[0, -1].clone() for i, t in enumerate(ids)])
+    x = kl(whole[-256:], steps[-256:])
+    ppl = [float(torch.nn.functional.cross_entropy(y[:-1].float(), torch.tensor(ids[1:], device=y.device)).exp()) for y in (whole, steps)]
+    report("one token at a time against chunks", x < 2e-2 and max(ppl) < 200, max_kl=x, perplexity=[round(p, 2) for p in ppl])
+
+
 def speed(model_dir: str) -> None:
     from transformers import AutoTokenizer
 
     r = GenericWaterRunner(model_dir, max_seq_len=16384)
     r.capture_decode_graph()
-    corpus = text_ids(AutoTokenizer.from_pretrained(model_dir), 8192)
+    corpus = text_ids(AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True), 8192)
     corpus = (corpus * (8192 // len(corpus) + 1))[:8192]
+    report("decode", tok_s=[round(r.benchmark_decode(256)[0], 1) for _ in range(3)])
 
     def seconds(run) -> float:
         r.reset_state()
@@ -121,19 +182,19 @@ def speed(model_dir: str) -> None:
         torch.cuda.synchronize()
         return time.perf_counter() - t0
 
-    one = corpus[:1024]
-    report("one token at a time", tok_s=round(1024 / min(seconds(lambda: [r.decode_step(t, i) for i, t in enumerate(one)]) for _ in range(2))))
-    decoder = r.recurrent_decoder
     for n in (1024, 8192):
-        for chunk in (128, 512, 2048):
-            for block in (1, 4, 16):
-                decoder.queries_per_block = block
-                run = lambda: r.prefill(corpus[:n], chunk_size=chunk)  # noqa: E731
-                first = seconds(run)  # compiles the attention kernel of each shape
-                times = [seconds(run) for _ in range(3)]
-                report("prefill", tokens=n, chunk=chunk, queries_per_block=block, tok_s=round(n / min(times)),
-                       slowest_tok_s=round(n / max(times)), first_run_s=round(first, 2), peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 2))
-    report("decode", tok_s=[round(r.benchmark_decode(256)[0], 1) for _ in range(3)])
+        for chunk in (512, 2048):
+            run = lambda: r.prefill(corpus[:n], chunk_size=chunk)  # noqa: E731
+            first = seconds(run)  # compiles the attention kernel of each shape
+            times = [seconds(run) for _ in range(3)]
+            report("prefill", tokens=n, chunk=chunk, tok_s=round(n / min(times)), slowest_tok_s=round(n / max(times)),
+                   first_run_s=round(first, 2), peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 2))
+    from torch.profiler import ProfilerActivity, profile
+    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+        r.prefill(corpus[:2048])
+        torch.cuda.synchronize()
+    rows = sorted(prof.key_averages(), key=lambda e: -e.device_time_total)[:12]
+    report("where a 2048-token chunk goes", ms={e.key[:60]: [round(e.device_time_total / 1000, 2), e.count] for e in rows})
 
 
 def serve(model_dir: str) -> None:
@@ -156,9 +217,10 @@ def serve(model_dir: str) -> None:
         reply = json.load(urllib.request.urlopen(urllib.request.Request(url + "/v1/chat/completions", data, {"Content-Type": "application/json"})))
         return reply["choices"][0]["message"], reply, round(time.perf_counter() - t0, 2)
 
+    vision = engine.supports_vision
     report("health", get("/health") == '{"status": "ok"}', body=get("/health"))
     model = json.loads(get("/v1/models"))["data"][0]
-    report("models", model["capabilities"]["vision"] and model["context_length"] > 8192, **model)
+    report("models", model["context_length"] > 8192, **model)
 
     ask = [{"role": "user", "content": "What is 17 + 25? Reply with the number."}]
     for effort in ("none", "high"):
@@ -167,6 +229,13 @@ def serve(model_dir: str) -> None:
         ok = bool(thought) is (effort == "high") and "think>" not in (message["content"] or "")
         report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=message["content"][:200])
 
+    if not vision:
+        talk = [{"role": "user", "content": "Name three fruits."}]
+        first, _, _ = chat(talk, max_tokens=60)
+        talk += [{"role": "assistant", "content": first["content"] or ""}, {"role": "user", "content": "And one more."}]
+        message, reply, s = chat(talk, max_tokens=60)
+        report("second turn", reply["water_stats"]["prefix_cached_tokens"] > 0, seconds=s, content=message["content"], stats=reply["water_stats"])
+        return
     out = io.BytesIO()
     picture().save(out, "PNG")
     uri = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
@@ -177,12 +246,13 @@ def serve(model_dir: str) -> None:
     report("image chat", -1 < words.find("red") < words.find("blue"), seconds=s, content=message["content"][:300])
     talk += [{"role": "assistant", "content": message["content"]}, {"role": "user", "content": "Which color is the round one? One word."}]
     message, reply, s = chat(talk, reasoning_effort="none")
-    report("second turn", "blue" in message["content"].lower(), seconds=s, content=message["content"][:100],
+    cached = reply["water_stats"]["prefix_cached_tokens"]
+    report("second turn", "blue" in message["content"].lower() and cached > 140, seconds=s, content=message["content"][:100],
            stats={k: v for k, v in reply.items() if k not in ("choices", "id", "object", "created", "model")})
     report("memory", peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 2), vision_on_cpu=next(engine.target.model.visual.parameters()).device.type == "cpu")
 
 
 if __name__ == "__main__":
-    {"parity": parity, "speed": speed, "serve": serve}[sys.argv[1]](sys.argv[2])
+    {"tiny": tiny, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
     print("FAILED: " + ", ".join(FAILED) if FAILED else "all checks passed")
     sys.exit(bool(FAILED))

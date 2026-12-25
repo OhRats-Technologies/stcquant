@@ -17,14 +17,14 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
 from water.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
-from water.qwen3_5_runner import image_positions
 from water.qwen4_runner import Qwen4FastRunner
+from water.serving.chat import reply_opening_token
 from water.serving.kv_cache import StaticKVCache
 from water.serving.loaders import OnDemandNgramEmbedding
 from water.serving.muse import MuseTextCausalLM, _embed_ids
 from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder
 from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
-from water.serving.vision_qwen35 import Qwen35VisionEncoder
+from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions
 from water.serving.sampling import (
     SamplingParams,
     make_generator,
@@ -148,6 +148,7 @@ class WaterEngine:
         self._lock = threading.Lock()
         self.kv: Optional[StaticKVCache] = None
         self._cached_ids: List[int] = []
+        self._reply_token: Optional[int] = None  # opens a reply in the chat template
         self.session = None  # PrefixSession of runners whose recurrent state cannot be rolled back
         self._active_session_id: Optional[str] = None
         self._kv_has_images: bool = False
@@ -219,9 +220,10 @@ class WaterEngine:
             self.drafter = None
             self.kv = None
             self.generic_runner.capture_decode_graph()
-            if self.generic_runner.recurrent_decoder is not None:
-                from water.prefix_session import PrefixSession
-                self.session = PrefixSession(self.generic_runner, self.eos_ids)
+            from water.prefix_session import PrefixSession
+            self.session = PrefixSession(self.generic_runner, self.eos_ids)
+            self._reply_token = reply_opening_token(self.tokenizer)
+            if self.model_type == "qwen3_5":
                 self._enable_qwen35_vision(model_dir)
             print(
                 f"[engine] GenericWaterRunner ready for {self.model_type!r} "
@@ -617,23 +619,26 @@ class WaterEngine:
         """Generate on the runner's own caches, reusing the prefix it shares with an earlier request."""
         if not self.enable_prefix_cache:
             self.session.clear()
-        decoder = getattr(self.generic_runner, "recurrent_decoder", None)
+        decoder = getattr(self.generic_runner, "decoder", None)
+        reply_start = None
+        if self._reply_token in prompt_ids:
+            reply_start = len(prompt_ids) - 1 - prompt_ids[::-1].index(self._reply_token)
         if images is None:
             if decoder is not None:
                 decoder.set_positions(None)
-            yield from self.session.generate(prompt_ids, max_new_tokens, params, cancel=cancel)
+            yield from self.session.generate(prompt_ids, max_new_tokens, params, cancel=cancel, reply_start=reply_start)
             return
         decoder.set_positions(image_positions(prompt_ids, self._image_token_id, images.grids))
         embeds = self.generic_runner.embed_tokens(prompt_ids).clone()
         slots = torch.tensor(prompt_ids, device=self.device) == self._image_token_id
         embeds[0, slots] = images.embeds.to(device=self.device, dtype=embeds.dtype)
 
-        def prefill(start: int, on_chunk: Callable[[int], bool]) -> Optional[torch.Tensor]:
-            return decoder.prefill(embeds[:, start:], start, self._prefill_chunk, on_chunk)
+        def prefill(start: int, end: int, on_chunk: Callable[[int], bool]) -> Optional[torch.Tensor]:
+            return decoder.prefill(embeds[:, start:end], start, on_chunk=on_chunk)
 
         # The slots of every image share one token id, so the prefix is compared by image content.
         keys = images.content_ids(prompt_ids, self._image_token_id)
-        yield from self.session.generate(keys, max_new_tokens, params, cancel=cancel, prefill=prefill)
+        yield from self.session.generate(keys, max_new_tokens, params, cancel=cancel, prefill=prefill, reply_start=reply_start)
 
     def release_request_memory(self) -> None:
         """Release large prefill scratch tensors so idle VRAM stays near model + KV footprint."""
@@ -784,46 +789,6 @@ class WaterEngine:
             if self.session is not None:
                 params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
                 yield from self._generate_session(prompt_ids, int(max_new_tokens), params, images, cancel_event)
-                return
-            if self.generic_runner is not None:
-                self.generic_runner.reset_state()
-                t_start = time.perf_counter()
-                gen_tokens: List[int] = []
-                params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
-                gen_rng = make_generator(dev, params.seed)
-                counts: Dict[int, int] = {}
-                if params.has_penalties:
-                    for tid in prompt_ids:
-                        counts[int(tid)] = counts.get(int(tid), 0) + 1
-                # Prefill prompt via generic_runner.decode_step so static KV cache is populated
-                logits = None
-                for pos, tid in enumerate(prompt_ids):
-                    if cancel_event is not None and cancel_event.is_set():
-                        return
-                    logits = self.generic_runner.decode_step(int(tid), pos)
-                t_prefill = time.perf_counter() - t_start
-                cur_pos = len(prompt_ids)
-                for _step in range(int(max_new_tokens)):
-                    if cancel_event is not None and cancel_event.is_set():
-                        return
-                    if cur_pos >= self.max_seq_len or logits is None:
-                        break
-                    last_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
-                    nxt = sample_token(last_logits, params, counts, gen_rng)
-                    if params.has_penalties:
-                        counts[nxt] = counts.get(nxt, 0) + 1
-                    gen_tokens.append(nxt)
-                    elapsed = max(time.perf_counter() - t_start - t_prefill, 1e-6)
-                    yield [nxt], {
-                        "prefill_ms": round(t_prefill * 1000.0, 2),
-                        "decode_tok_s": round(len(gen_tokens) / elapsed, 1),
-                        "n_generated": len(gen_tokens),
-                        "backend": self.generic_runner.decode_backend,
-                    }
-                    if nxt in self.eos_ids:
-                        break
-                    logits = self.generic_runner.decode_step(nxt, cur_pos)
-                    cur_pos += 1
                 return
             prefix_reuse = 0
             if self._is_muse:

@@ -359,6 +359,17 @@ def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body
         raise ValueError(f"The chat template rejected the request: {exc}") from exc
 
 
+def reply_opening_token(tokenizer) -> Optional[int]:
+    """First token the chat template writes to open a reply, or None if it opens none."""
+    if getattr(tokenizer, "chat_as_ids", False) or not getattr(tokenizer, "chat_template", None):
+        return None
+    turn = [{"role": "user", "content": "x"}]
+    asked, opened = (tokenizer.apply_chat_template(turn, tokenize=False, add_generation_prompt=g) for g in (False, True))
+    if not opened.startswith(asked) or opened == asked:
+        return None
+    return int(tokenizer.encode(opened[len(asked):], add_special_tokens=False)[0])
+
+
 def _has_response_parser(tokenizer) -> bool:
     return bool(getattr(tokenizer, "response_template", None)) and hasattr(tokenizer, "get_response_parser")
 

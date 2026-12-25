@@ -28,7 +28,6 @@ import torch.nn.functional as F
 from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
 
 from water.generic_runner import GenericWaterRunner
-from water.qwen3_runner import Qwen3WaterRunner
 from water.rd_math import RATE_MSE
 from water.size_math import scan_model_tensor_specs
 from water.trellis2d import load_trellis2d_into_model
@@ -213,7 +212,7 @@ def main() -> None:
     ap.add_argument("--packed-dirs", nargs="+", required=True)
     ap.add_argument("--out-json", required=True)
     ap.add_argument("--parquet", default=DEFAULT_PARQUET)
-    ap.add_argument("--runner", default="generic", choices=["generic", "qwen3", "hf"])
+    ap.add_argument("--runner", default="generic", choices=["generic", "hf"])
     ap.add_argument("--model-class", default="auto", choices=["auto", "causal", "img2txt", "model"])
     ap.add_argument("--exclude", default=None, help="Regex excluded from source_gib preflight")
     ap.add_argument("--n-seqs", type=int, default=8)
@@ -238,14 +237,12 @@ def main() -> None:
     def make_runner(path: str):
         if args.runner == "generic":
             return GenericWaterRunner(path, max_seq_len=max(2048, args.seq_len + args.decode_steps + 64))
-        if args.runner == "qwen3":
-            return Qwen3WaterRunner(path, max_seq_len=max(2048, args.seq_len + args.decode_steps + 64))
         return HFGenericRunner(path, model_class=args.model_class)
 
     print(f"[eval] Loading BF16 reference ({args.bf16_dir}, src={src_gib:.2f} GiB)...", flush=True)
     bf16_runner = make_runner(args.bf16_dir)
     bf16_tok_s, bf16_ms = bf16_runner.benchmark_decode(n_steps=args.decode_steps)
-    decode_backend = getattr(bf16_runner, "decode_backend", "cuda_graph" if args.runner == "qwen3" else "hf_eager_kv")
+    decode_backend = getattr(bf16_runner, "decode_backend", "hf_eager_kv")
     print(f"[eval] BF16 decode ({args.runner}/{decode_backend}): {bf16_tok_s:.1f} tok/s ({bf16_ms:.2f} ms/tok)", flush=True)
 
     ref_log_probs: List[torch.Tensor] = []

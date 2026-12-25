@@ -219,11 +219,7 @@ def main() -> None:
             except Exception as exc:
                 print(f"[muse-eval] cpu_embed decode benchmark failed for {name}: {exc}", flush=True)
         else:
-            try:
-                tok_s, ms_tok = runner.benchmark_decode(n_steps=args.decode_steps, warmup=8)
-                decode_backend = runner.decode_backend
-            except Exception as exc:
-                print(f"[muse-eval] decode benchmark failed for {name}: {exc}", flush=True)
+            print(f"[muse-eval] {name}: decode speed is measured with WaterEngine, which has Muse's kernels", flush=True)
 
         row = {
             "name": name,

@@ -5,12 +5,41 @@ from __future__ import annotations
 import json
 import math
 import os
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 from PIL import Image
+
+
+def image_positions(ids: Sequence[int], image_token_id: int, grids: Sequence[Tuple[int, int]]) -> torch.Tensor:
+    """Rotary positions `(3, len(ids))` for time, height and width.
+
+    Text advances all three together. The slots of an image with `(h, w)` merged patches share one time
+    and take the row and column as height and width. The text after it continues from the largest
+    position used, so an image advances the sequence by max(h, w) and not by h * w.
+    """
+    out = torch.empty((3, len(ids)), dtype=torch.long)
+    pos = i = 0
+    left = list(grids)
+    while i < len(ids):
+        if ids[i] != image_token_id:
+            out[:, i] = pos
+            pos, i = pos + 1, i + 1
+            continue
+        if not left:
+            raise ValueError("The prompt has more image slots than the attached images.")
+        h, w = left.pop(0)
+        n = h * w
+        if i + n > len(ids) or any(t != image_token_id for t in ids[i : i + n]):
+            raise ValueError(f"The prompt has fewer image slots than the {h}x{w} image needs.")
+        cell = torch.arange(n)
+        out[:, i : i + n] = pos + torch.stack([torch.zeros_like(cell), cell // w, cell % w])
+        pos, i = pos + max(h, w), i + n
+    if left:
+        raise ValueError(f"{len(left)} attached images have no slots in the prompt.")
+    return out
 
 
 def preprocess_qwen35_images(

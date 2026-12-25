@@ -203,17 +203,17 @@ def _flash_decode_reduce(
 
 
 # Static scratch pool keyed by (device, H_q, L_Q, NUM_SPLITS, D) so CUDA graphs reuse fixed addresses
-_FLASH_SCRATCH: Dict[Tuple[str, int, int, int, int], Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+_FLASH_SCRATCH: Dict[Tuple[str, int, int, int, int, bool], Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]] = {}
 
 
-def _get_flash_scratch(device: torch.device, H_q: int, L_Q: int, num_splits: int, D: int):
-    key = (str(device), H_q, L_Q, num_splits, D)
+def _get_flash_scratch(device: torch.device, H_q: int, L_Q: int, num_splits: int, D: int, with_out: bool = True):
+    key = (str(device), H_q, L_Q, num_splits, D, with_out)
     hit = _FLASH_SCRATCH.get(key)
     if hit is not None:
         return hit
     mid_o = torch.empty((H_q, L_Q, num_splits, D), device=device, dtype=torch.float32)
     mid_lse = torch.empty((H_q, L_Q, num_splits), device=device, dtype=torch.float32)
-    out = torch.empty((1, H_q, L_Q, D), device=device, dtype=torch.bfloat16)
+    out = torch.empty((1, H_q, L_Q, D), device=device, dtype=torch.bfloat16) if with_out else None
     _FLASH_SCRATCH[key] = (mid_o, mid_lse, out)
     return mid_o, mid_lse, out
 
@@ -232,10 +232,12 @@ def flash_decode_bf16(
     num_splits: int = 16,
     blk_base: int = 0,
     q_per_cta: int = 1,
+    out: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Split-K GQA FlashDecoding over BF16 full or modulo-ring KV cache (CUDA-Graph safe).
 
-    `q_per_cta` query tokens share one pass over the keys; it must divide L.
+    `q_per_cta` query tokens share one pass over the keys; it must divide L. `out` `(1, H_q, L, D)`, a view in
+    any layout, receives the result; without it the result is a scratch tensor that the next call overwrites.
     """
     _, H_q, L_Q, D = q.shape
     H_kv = k_cache.shape[1]
@@ -243,7 +245,8 @@ def flash_decode_bf16(
     G = H_q // H_kv
     if L_Q % q_per_cta:
         raise ValueError(f"q_per_cta={q_per_cta} does not divide the {L_Q} query tokens")
-    mid_o, mid_lse, out = _get_flash_scratch(q.device, H_q, L_Q, num_splits, D)
+    mid_o, mid_lse, scratch_out = _get_flash_scratch(q.device, H_q, L_Q, num_splits, D, with_out=out is None)
+    out = scratch_out if out is None else out
 
     q3 = q[0]
     k3 = k_cache[0]
