@@ -1,0 +1,48 @@
+{
+ "what": "Replay of recorded DFlash-2 guesses against greedy output: mean tokens kept per round, drafter only. No model ran here.",
+ "scores": "log-softmax over the 16 best guesses of the uncapped head logits (scale 1/output_multiplier)",
+ "output_tokens": {
+  "edit": 600,
+  "explain": 600,
+  "tool": 114,
+  "write": 600
+ },
+ "tokens_per_round": {
+  "fixed TREE16": {
+   "edit": 6.742,
+   "explain": 3.109,
+   "tool": 7.6,
+   "write": 3.947
+  },
+  "chain of 15": {
+   "edit": 7.595,
+   "explain": 2.655,
+   "tool": 7.6,
+   "write": 3.614
+  },
+  "best-first 16": {
+   "edit": 8.696,
+   "explain": 3.448,
+   "tool": 8.769,
+   "write": 4.348
+  },
+  "best-first 24": {
+   "edit": 9.375,
+   "explain": 3.636,
+   "tool": 10.364,
+   "write": 4.545
+  },
+  "best-first 32": {
+   "edit": 9.524,
+   "explain": 3.727,
+   "tool": 10.364,
+   "write": 4.615
+  },
+  "best-first 16, capped logits": {
+   "edit": 4.762,
+   "explain": 2.206,
+   "tool": 4.385,
+   "write": 2.542
+  }
+ }
+}

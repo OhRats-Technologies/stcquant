@@ -287,3 +287,67 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
   7.25 ms against 6.42 and 6.49 ms at position 16000.
 - **Likely cause, not profiled.** The transform ran on 3 to 6 of the block's 24 warps, and the router had to wait for
   the mixer's transform. With separate launches the two transforms overlap on different streams.
+
+## 83. Fusing RoPE and KV store into the QKV GEMVs, and the final RMSNorm into `lm_head`, on Apple M5
+
+- **Assumption:** removing 43 of 549 launches and their barriers shortens the MiniCPM5-2B 4.0b decode step on Metal.
+- **Measurement:** 40 interleaved rounds against two identical unfused graphs (14.88 ms per step). Median gains: RoPE and KV
+  store -0.034 ms (quartiles -0.094, 0.004), RMSNorm 0.024 ms (-0.023, 0.073), both 0.001 ms (-0.032, 0.042). The null
+  difference had quartiles -0.044 and 0.021. Outputs were unchanged.
+- **Raw result:** `benchmarks/results/minicpm5_2b_metal_fusion_m5.json`.
+- **Verdict:** no measurable gain on this device. The rules stay in `water/targets/metal_fusion.py` and are timed at load on
+  other devices.
+
+## 84. Four ways to speed up the packed prefill kernels on Apple M5
+
+- **Assumption:** the batched RHT is limited by table reads, and the prefill GEMM by its tile decode.
+- **Measurement:** interleaved medians on 512 tokens of MiniCPM5-2B 4.0b, session log only (no JSON).
+  - Keeping the permutation and sign tables in registers for 1, 2, 4, 8, 16 or 32 tokens per threadgroup: 48.8, 50.0, 50.7,
+    52.7, 53.8 and 59.3 ms for all RHTs of a chunk. More sharing was slower.
+  - Splitting one tile's symbol chain over 8, 16 or 32 SIMD groups (a trellis state is the previous symbol, so a chain can
+    start anywhere): 1.34, 1.39 and 1.51 ms for a 6144 x 2048 GEMM against 1.32 ms unsplit.
+  - Skipping the softmax rescale when the running maximum did not move: 122 ms against 112 ms for all attention.
+  - Decode GEMV launch shapes per matrix size, codebook in constant memory: 1 to 16 SIMD groups differ by at most 4% on
+    matrices of 2048 and 6144 rows, except one 6.0 bpw point (86 against 115 GB/s, not repeated). The 256-row key and
+    value matrices prefer 4 or fewer, but take about 9 us each and overlap the query matrix. One shape per rate is enough.
+- **What worked instead:** explicit registers in the RHT butterflies. Written as loops over an array, the compiler kept the
+  array in memory and the kernel ran half as fast. Half-precision queries and weights made prefill attention 2.5x faster.
+- **Verdict:** the matrix units alone reach 6.35T multiply-adds per second on this layout and the packed GEMM 4.9T.
+
+## 85. Four ways to run a 16-token batch of Muse Glimmer on Apple M5
+
+- **Assumption:** the prefill GEMM scaled down to 16 tokens, or a GEMV widened to a few tokens, checks a draft at close to the
+  cost of one token, and half or BF16 storage is precise enough for a 52-layer model.
+- **Measurement:** M5, session log of 2026-12-25 (no JSON). Speeds are for the packed weights of the whole model; one token takes
+  125 ms. Errors are relative L2 of the logits on a 5-layer test pack, 2,400 tokens, limit 0.02 for a whole model.
+  - Decoding tiles into threadgroup memory before the matrix units: 280 ms for 16 tokens.
+  - Multiplying in each lane's own registers without the matrix units: 562 ms for 8 tokens.
+  - BF16 caches: error 0.0177 after only 5 layers. Half caches gave 0.0128.
+  - Half sums in the GEMM: 0.0128. Float32 sums gave 0.0039 for about 3% more time.
+- **What worked instead:** decoding straight into the registers that hold the matrix unit's right operand: 114 ms for 16 tokens.
+  With half caches and float32 sums the full model passes parity (relative L2 0.0023,
+  `benchmarks/results/muse_glimmer_3.0b_metal_parity_m5.json`).
+- **Verdict:** use `water/targets/metal_narrow_synth.py` for batches of 16 or more tokens. It depends on an undocumented
+  register order, which `check_layout` tests at load.
+
+## 86. Converting a trained model to another execution format, and the fixed `TREE16` draft tree
+
+- **Assumption:** a trained transformer can be turned, without retraining, into a format that is cheaper to run on the M5; and
+  one tree shape suits every round of DFlash-2.
+- **Method:** a reading round of a few minutes on 2026-12-25, most papers only in part, plus arithmetic. No conversion was tried.
+  These paths are closed for that reason only, not by an experiment here:
+  - Plato's Key (Hazy Research) and arXiv 2610.39302: they align hidden states between models. Every layer still runs.
+  - Looping over shared layers (arXiv 2612.37755, neural cellular automata): the multiplications stay the same. With 13 shared
+    layers the corrections must stay under 2.25 bits per weight to save any storage. Published conversions use finetuning.
+  - Hyena, WaveNet, minGRU or minLSTM instead of attention: trained architectures, not conversions. At 4k context attention is
+    about 5% of a pass (calculated from an assumed 2 TFLOP/s), so removing it gains little there.
+  - Layer skipping as a drafter: a draft step would have to cost under a quarter of a full pass, even with every guess right.
+- **Measurement:** recorded guesses on four coding tasks, 1,914 greedy tokens, replayed
+  (`benchmarks/results/muse_glimmer_draft_tree_replay_m5.json`). Tokens per round for edit, explain, tool calls, new code:
+  - fixed `TREE16`: 6.74, 3.11, 7.60, 3.95.
+  - the 15 most probable guesses, from the uncapped logits: 8.70, 3.45, 8.77, 4.35.
+  - the same with soft-capped logits: 4.76, 2.21, 4.39, 2.54. The cap flattens the scores, so the tree grows wide and short.
+- **What worked instead:** `water/draft_tree.py`. `Water/Speculative/DraftTree.lean` proves that this choice is optimal when the
+  drafter's probabilities are right.
+- **Verdict:** shape the tree every round. A 24-token pass keeps 5 to 18% more tokens than 16 and costs about 16% more time
+  (interpolated), so it is not clearly worth it.

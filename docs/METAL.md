@@ -1,46 +1,138 @@
 # Metal backend handoff
 
-Written 2026-12-23. Branch `metal-backend`, not merged. Skill: [metal-backend](../.agents/skills/metal-backend/SKILL.md).
-**End-to-end parity is not confirmed. Do not merge or quote speeds.**
+Updated 2026-12-25. Branch `metal-backend`, not merged. Skill: [metal-backend](../.agents/skills/metal-backend/SKILL.md).
+**Muse-Glimmer-1.5-30B `3.0b` runs on the M5 with DFlash-2 drafting, and MiniCPM5-2B with a chat command. The CUDA checks are
+open: no NVIDIA GPU is available.** All work since `4813984` is uncommitted.
 
-## Goal
+## Current goal: Muse Glimmer for opencode
 
-Agreed with the user. To resume in a clean session, paste this after `/goal`:
+Set by the user on 2026-12-25: run the published `3.0b` pack, text only, as a local model for opencode, then make it fast.
 
-```text
-Refactor Water so CUDA and Metal are both backends behind one interface, working on a Mac (M5), with
-MiniCPM5-2B-Water/4.0b as the test model, then add measured kernel fusion on Metal. Keep all work already done.
-Read docs/METAL.md first.
+| Item | State |
+|---|---|
+| 1 Native decoder on the published pack, within the parity limits | Done |
+| 2 DFlash-2 drafting, greedy output equal to decoding without it | Done with an exact cache; see "Drafting" for the packed one |
+| 3 OpenAI-compatible server; opencode completes a real multi-step coding task | Open: server written, not yet run with the full model or opencode |
+| 4 256k context without heavy swapping, K4V2 logit error, time to first token at 4k, 32k, 256k | Open: cache written and tested; long measurements missing |
+| 5 45 tok/s on a stated coding workload (median of 3), speeds at 4k, 32k, 256k, or the limit shown by profiling | Open |
+| 6 Mac tests pass, results in JSON, docs current | Open: all suites must be rerun at the end |
 
-Done when:
-1. codegen.py is split into a shared codec part and per-target code in water/targets/. The generated CUDA source
-   is byte-identical before and after for every rate (SHA-256), and hand-written CUDA kernels are unchanged.
-2. A backend interface covers compile, buffers, launch, graph/replay and memory probe. The CUDA backend wraps
-   today's code path; the Metal backend is native Metal.
-3. Metal kernels run the existing 4.0b pack without re-encoding. Each hot kernel is written as input stage,
-   handwritten core and output stage, unless that measures slower. Each matches a CPU reference within a tolerance
-   stated before the test.
-4. MiniCPM5-2B decodes end to end on Metal with no torch in the decode loop. Logits are checked against the CPU
-   reference. ms/token and GB/s (3-run medians) are reported against measured M5 copy bandwidth and MLX 4-bit on the
-   same model. Save this unfused result as the baseline before starting step 5.
-5. At model load, valid fusions of neighbouring kernels are proposed automatically and timed. One is kept only if the
-   full decode step is faster than the baseline by more than the measured noise and the logits stay within the step 4
-   tolerance. Choices are cached per model and device. Finding no faster fusion is a valid result: report it.
-6. Tests that run without CUDA pass. Results are saved as JSON in benchmarks/results/. Every CUDA check still needing
-   the 3090 is listed as unverified, with its command.
+Constraints: no CUDA work, no weaker model or lower bitrate without saying so, no commits or pushes without asking.
 
-Constraints: hot loops handwritten per platform; no fusion kept without a measured win; no hidden constants; no
-commits or pushes without asking; log failed approaches in docs/DEAD_ENDS.md.
+## Muse: run it
+
+```bash
+export PYTHONCASEOK=1 PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
+$PY scripts/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
+$PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
+    --copy-match N --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
 ```
+
+- PENDING: recommended server flags (`--copy-match`, `--cache-gib`, `--reasoning-effort`).
+- The pack is `OhRats/Muse-Glimmer-1.5-30B-Water`, folder `3.0b` (11.79 GiB). The drafter source is
+  `meta-models/Muse-Glimmer-1.5-30B-assistant` (5.5 GB, 0.93 GiB once packed).
+- `GET /v1/models`, `GET /health`, `POST /v1/chat/completions`. It listens on 127.0.0.1 only and runs one request at a time.
+- In opencode, add a provider with `settings.baseURL` `http://127.0.0.1:8017/v1` and model `muse-glimmer`.
+
+## Muse: code map
+
+- `water/metal_muse.py`: the model. Three batches share one set of buffers: `check` (16 tokens in a row), `tree` (16 tokens with
+  parents) and `prompt` (128). `run`, `run_tree`, `keep_path` and `rewind` move the cache. The embedding stays on the SSD.
+- `water/targets/metal_narrow_synth.py`: the register GEMM. `metal_muse_synth.py`: norms, RoPE, cache writes, attention for
+  the chain, tree and drafter views, drafter convolutions. `metal_kv_synth.py`: the K4V2 encoder and its attention.
+- `water/targets/metal_encode.py`: Viterbi encoder for the trellis rates except 2.0 and 4.0, so a Mac can make packs.
+- `water/metal_dflash.py`: the drafter. `water/metal_muse_session.py`: prefix reuse, guesses, sampling.
+  `water/metal_muse_state.py`: saved conversations. `water/muse_chat.py`: chat format and tool calls.
+- `water/muse_reference.py`: float32 CPU reference, one layer in memory at a time (about 6 minutes for 2,400 tokens).
+- `scripts/serve_metal.py`, `bench_metal_muse.py`, `pack_drafter_metal.py`, and the tests below.
+
+## Muse: design
+
+- **Register GEMM.** `matmul2d` takes its right operand as a tensor held in registers. Each SIMD lane decodes exactly the
+  weights the matrix unit wants from it, so decoded weights never pass through threadgroup memory. The packed bytes stay as they
+  are: lanes are renumbered and the RHT writes its output in a fixed column order. In scratch benchmarks (2026-12-25) the weights
+  of the whole model took 114 ms for 16 tokens, against 280 ms through threadgroup memory and 125 ms for a one-token GEMV.
+- **Layout probe.** Where the matrix units keep an operand is not documented. `check_layout` tests it at load and refuses
+  to run if a new GPU or macOS changes it. A transposed operand and a plain one use different orders.
+- **Precision.** Caches are half, sums float32. See dead end 85.
+- **Cache.** All 52 layers keep exact rows in a ring (4096 rows in the server). The 13 full-attention layers also keep the
+  first 128 tokens exact and pack everything older than the last 2,176 to 2,303 tokens with K4V2, 128 tokens at a time.
+- **K4V2 on Metal.** Same codec as `water/serving/quant_kv.py`, except that the first stage codes the residual in the basis of
+  the block mean. Mean and first stage then form one operand, so a key costs two products instead of three. It is a cache
+  format only; nothing in a pack depends on it.
+- **Drafting.** Each round runs the last token and 15 guesses, then keeps the path the model itself would have chosen. Guesses
+  come from the drafter (the 15 most probable ones, `water/draft_tree.py`) or, when the last `--copy-match` tokens occurred before, from the text after that place.
+- **Packed cache and equality.** The border between exact and packed rows depends on where a batch starts. On the 5-layer test
+  pack this moved logits by up to 1.9%, so with a packed cache a near-tie can go the other way with and without a drafter.
+- **Saved states.** The model leaves no memory for other conversations, so `StateStore` writes them to disk: the exact rows a
+  new batch can see, the packed rows, and the drafter's context. It saves at the end of the system message and before switching
+  conversations. States are tied to the pack, drafter and cache settings, and the oldest are dropped at the size limit.
+- **Chat format.** Tool arguments follow the tool's schema, so a JSON file passed as a string stays a string. The server keeps the
+  tokens and reasoning of its own answers, so the next prompt matches the cache even if the client drops the reasoning.
+
+## Muse: results
+
+From JSON:
+
+| Check | KL (nats) | Relative L2 | Top-1 | File |
+|---|---|---|---|---|
+| Model, exact cache, 2,400 tokens, 64 positions | 3.4e-4 | 0.0023 | 64 of 64 | `muse_glimmer_3.0b_metal_parity_m5.json` |
+| Same, last 1,024 exact, 1,280 tokens packed | 9.2e-4 | 0.0190 | 63 of 64 | same |
+| Same, last 256 exact, 2,048 tokens packed | 0.072 | 0.0590 | 61 of 64 | same |
+| Drafter 3.0 bpw, 15 positions | 2.9e-5 | 0.0020 | 15 of 15 | `muse_glimmer_dflash2_3.0b_metal_parity_m5.json` |
+
+- Limits: KL 0.001, relative L2 0.02. The packed rows are measured with less exact context than the server uses; the
+  default setting packed nothing at this length. **Ignore the timings and `gpu_gib` of the packed rows**: two models were loaded
+  at once and the Mac swapped. That is fixed in the test.
+- PENDING: K4V2 logit error at long context with the server's setting.
+
+Measured in the session of 2026-12-25, on AC power, not saved as JSON:
+
+- One round: check 128 to 145 ms, draft 19 to 22 ms. A 128-token prompt batch takes 675 ms cool, 5.3 ms per token.
+- GPU memory: 9.5 GiB for the model with a 4k exact cache, 10.6 GiB with the drafter and an 8k packed one. The working-set limit
+  is 11.84 GiB. By size, the packed rows add 2.9 KB per token, about 0.7 GiB at 256k.
+- One run of `bench_metal_muse.py` at 700 new tokens, drafter only, without a rest: `edit` 29.9 tok/s (7.1 tokens per round),
+  `write` 16.4 (4.1 per round). Rounds averaged over 230 ms on `edit` because the Mac was hot.
+- PENDING: decode speed at 4k, 32k and 256k, median of 3 runs, for `edit` and `write`.
+- PENDING: time to first token at 4k, 32k and 256k, cold and with a reused prefix.
+- PENDING: the opencode task and its outcome.
+
+**Heat sets sustained speed.** The MacBook Air has no fan. Under constant load a check takes 127 to 141 ms for the first 30 s,
+164 at 46 s and 232 at 71 s. After 20 s of rest it is back at 127. `bench_metal_muse.py` therefore needs `--rest`; report it with every speed.
+
+## Muse: tests
+
+| Script | Covers |
+|---|---|
+| `test_metal_kv.py` | K4V2 encoder against a NumPy decoder; packed attention, chain and tree; needs no pack |
+| `test_metal_muse.py` | logits against the CPU reference, exact and packed cache, with wrong values in the cache first |
+| `test_metal_dflash.py` | drafter logits against `water/dflash2.py` on the CPU, same packed weights and context |
+| `test_metal_muse_session.py` | greedy output unchanged by the drafter, copies, rewinds and saved states (13 of 13 on 2026-12-25) |
+
+**Two bugs had the same cause.** Attention reads keys in groups, so it runs past the end of the batch. The drafter view had no
+upper bound (7.8% logit error), and the tree view shifted a 32-bit mask by 32 or more, which wraps. Both let queries see rows left from
+earlier, rejected guesses. The tree tests on the small pack passed because those rows were still empty. A cache test must put
+extreme values in the rows after the batch, and leave many of them before the next group of keys.
+
+## Run MiniCPM5-2B
+
+```bash
+$PY scripts/chat_metal.py --pack-dir $D/pack_head6 --no-think
+```
+
+`--prompt "..."` answers once, `--context` sets the context (8192 by default, 43 KB per token). The first run on a machine
+measures launch shapes. `pack_head6` is `4.0b` with a 6 bpw head from `scripts/quantize_head.py`.
+
+## Earlier goal: backend split and fusion (MiniCPM5-2B)
 
 | Step | State |
 |---|---|
 | 1 Codegen split | Done; `scripts/test_targets.py` passes |
 | 2 Backend interface | Written; Metal works, `CudaBackend` has never run |
-| 3 Metal kernels | Written; 52 checks passed before the `rmsnorm` fix; staged GEMV speed not settled |
-| 4 End-to-end decode | Runs; parity, baseline and MLX comparison open |
-| 5 Fusion | Not started |
-| 6 Results and CUDA checks | No JSON saved yet |
+| 3 Metal kernels | Done; 62 decode and 52 prefill checks pass; staged and unstaged GEMV are equal within noise |
+| 4 End-to-end decode | Done: parity passes, baseline and MLX comparison saved |
+| 5 Fusion | Done: two fusions proposed at load, timed and checked against the parity limits; neither is faster, none kept |
+| 6 Results and CUDA checks | JSON saved for kernels, parity, baseline, profile and fusion; CUDA checks open |
 
 ## Host and artifacts
 
@@ -74,50 +166,128 @@ Versions used: torch 2.16.0, MLX 0.33.0, mlx-lm 0.32.2. Launch shapes are cached
 - `water/codec_emit.py`: codec ladder, pack layout, bit-stream emission. Shared by all targets.
 - `water/targets/base.py`: the backend interface. `cuda*.py`: the previous CUDA path; `water/codegen.py` re-exports it.
 - `water/targets/metal.py`, `kernels/metal_host.mm`: native host. `metal_synth.py`: kernels. `metal_bench.py`: tuning.
+- `scripts/profile_metal_decode.py`: decode time by kernel. `test_metal_kernels.py --only` runs one test group.
 - `water/metal_decoder.py`: launch list and decode loop. `water/cpu_reference.py`: independent float32 oracle.
+- `water/metal_prefill.py`, `water/targets/metal_prefill_synth.py`: prompt chunks and their kernels.
+- `water/metal_session.py`, `scripts/chat_metal.py`: prefix reuse, sampling, stop tokens, streamed text, the command.
+- Tests: `test_targets.py`, `test_metal_kernels.py`, `test_metal_prefill.py`, `test_metal_session.py`.
 
-## Measured so far
+## Parity: resolved
 
-From session logs on the M5; no JSON exists yet, so treat these as unverified until rerun.
+- 256 tokens: mean KL 0.000019 nats (limit 0.001), mean relative L2 0.0024 (limit 0.02), top-1 agreement 255 of 256.
+  Saved in `benchmarks/results/minicpm5_2b_metal_parity_m5.json`; kernels in `metal_kernels_m5.json`.
+- Cause: `rmsnorm` before `lm_head` read `eps` from an unbound slot. Putting the bug back gives mean KL 0.0146 on 128
+  tokens, and the new `rmsnorm` kernel test fails it (0.229 against a 0.000015 tolerance).
 
-- CPU reference against the original BF16 weights: relative MSE within about 10% of `CODEC_SPECS` at all seven rates in
-  the pack (2.5 to 8.0), one tensor per rate.
-- Copy and read bandwidth about 128 GB/s. Best GEMV: 65 GB/s at 2.5 bpw, 98 at 3.0, 113 at 3.5, 124 at 4.0 and 5.0,
-  125 at 6.0, 130 at 8.0. The 2.5 figure was 83 in an earlier run, so re-measure it.
-- `lm_head` 4.2 ms, attention 0.035 ms per layer at 1024 tokens, a 2048-point RHT about 6.5 us.
+## Speed baseline
 
-## Open bug: end-to-end parity
+Battery power, Low Power Mode **off**, 3-run medians, 128 steps. `benchmarks/results/minicpm5_2b_metal_m5.json`; a second
+run agreed within 0.2% for Water and 2.6% for MLX.
 
-- **Symptom.** Mean KL 0.0125 nats and mean relative L2 0.048 over 256 tokens. Limits: 0.001 and 0.02, set in advance.
-- **Ruled out.** Float32 accumulation, RHT output and KV cache, alone and together, left it at 0.0125. BF16 KV rounding
-  inside the CPU reference costs only 0.000013.
-- **Found and fixed.** `rmsnorm`, used before `lm_head`, read `eps` from an unbound slot. Not yet shown to be the cause.
-- **After the fix.** Models truncated to 1, 2, 4, 8, 16, 24, 30, 34, 38 and 40 layers stay within 0.8% relative logit
-  error on 48 tokens. 41 and 42 layers, and tokens past 48, were not checked.
-- **If it still fails, suspect in order:** layers 41 and 42; growth with position past 48 tokens (cache, RoPE,
-  attention); large activations in the fast-math `exp` of the SiLU stage.
+| Start position | Water 4.0b ms per token | Water weights and KV GB/s | MLX 4-bit ms per token |
+|---|---|---|---|
+| 0 | 15.18 | 100.9 | 10.71 |
+| 512 | 15.63 | 99.4 | 11.17 |
+| 4096 | 20.23 | 84.4 | 12.52 |
 
-## Next steps
+- Copy bandwidth is 134 GB/s, so Water runs at 75%, 74% and 63% of it. GPU time equals wall time.
+- **Turn Low Power Mode off before timing** (`pmset -g`). It gives 26.6 ms for Water and 20 for MLX, with copy bandwidth
+  almost unchanged. The JSON records it.
+- Quality is not matched: this compares speed only. Water reads 1.53 GB of weights per token, MLX 1.27 GB.
+- By kernel at 512 tokens (`minicpm5_2b_metal_profile_m5.json`): packed GEMVs 8.5 ms, BF16 `lm_head` 3.9, RHTs 1.3,
+  attention 0.55; about 1 ms appears only in the full list.
+- Staged against unstaged GEMV: no difference established (measured in Low Power Mode). Keep the staged form.
 
-1. **Parity.** `$PY scripts/bench_metal.py --pack-dir $PACK --work-dir $D/work --parity`.
-   Pass: go to 2. Fail: `$PY scripts/scan_metal_layers.py --pack-dir $PACK --layers 40 41 42 --tokens 48`, then
-   `--layers 42 --tokens 256`.
-2. **Test gap.** Add an `rmsnorm` case to `scripts/test_metal_kernels.py` and rerun it. An `eps` large enough to
-   change the result would have caught the bug.
-3. **Speed.** One unwarmed run gave 38 tok/s (26 ms), while kernel timings project to about 16 ms. Run `--speed` on an
-   idle machine. If the gap remains, compare `gpu_ms_per_token` with wall time to separate host from GPU cost.
-4. **Staged GEMV.** Compare it with an unstaged version, interleaved and idle. The first 4.0 bpw comparison read 79
-   against 88 GB/s with an interquartile range of 23. RHT was equal. Keep the faster form.
-5. **Baseline.** `--parity --speed --mlx-dir $D/mlx4 --json benchmarks/results/minicpm5_2b_metal_m5.json`.
-6. **Fusion.** Join one kernel's output stage to the next one's input stage at load, and time the whole step. RHT into
-   GEMV is the obvious candidate, but each GEMV group would then need the full transform, so it may lose.
+## Fusion
 
-## Unverified on CUDA (needs the RTX 3090, `ferpc`)
+Latest load-time decision, with the logit check: `minicpm5_2b_metal_load_fusion_m5.json`. `water/targets/metal_fusion.py`, on with `MetalDecoder(..., fuse=True)` or `bench_metal.py --fuse`. Outputs stay in the
+parity tolerance, checked at load on 32 tokens. A fusion is kept only if its median gain exceeds the largest difference
+between two identical graphs.
 
-- `PYTHONPATH=. .venv-qwen4/bin/python scripts/test_water.py`
-- `PYTHONPATH=. .venv-qwen4/bin/python -m water.hw_bench --check`
-- `CudaBackend` in `water/targets/cuda.py`: no test exists yet. Launch one synthesized kernel through it and through
-  `get_synthesized_fn`, and compare outputs and replay time.
+- Over 40 rounds (`minicpm5_2b_metal_fusion_m5.json`), RoPE and KV store in the GEMV output stage gained -0.03 ms, the
+  final RMSNorm in the head +0.02, both together 0.001. The interquartile range is about 0.1. Dead end 83.
+- RHT into GEMV was not built. Each 128-row group would repeat a transform of about 6 us: roughly 41 us more GPU time for
+  a 6144-row matrix, to save about 9.
+
+## Prefill
+
+A chunk of up to 512 tokens runs each layer once. The packed GEMM decodes a 64 x 128 tile into threadgroup memory and
+multiplies it with 256 tokens on the M5 matrix units; attention uses them too. The logits of a prefilled prompt match the CPU
+reference as well as one-by-one decoding does (KL at most 2.7e-5, `minicpm5_2b_metal_prefill_checks_m5.json`).
+
+| Prompt tokens | Water 4.0b, ms | MLX 4-bit, ms |
+|---|---|---|
+| 32 | 66 | 21 |
+| 128 | 89 | 53 |
+| 512 | 265 | 198 |
+| 2048 | 1122 | 871 |
+| 4096 | 2498 | 1926 |
+
+- Time to the first token, medians of 3 runs, one model after the other, session log only (no JSON). One-by-one decoding would
+  take about 60 s for 4096 tokens. A clean alternating comparison (`scripts/compare_metal_mlx.py`) is still to be saved: two
+  attempts were disturbed by macOS photo analysis and indexing.
+- In the one undisturbed alternating run (also not saved), decode with the 6 bpw head ran at 0.93, 0.96 and 0.98 of the MLX
+  4-bit speed at 0, 512 and 4096 tokens.
+- The RHT was rewritten on the way (explicit registers, one pass through threadgroup memory instead of two). It takes about
+  half the time in decode as well: 0.60 ms per step against 1.1.
+- What did not help is dead end 84. The GEMM is the largest part: 215 of about 265 ms for 512 tokens.
+
+## After the baseline: attention, quantized head, quality
+
+- **Attention** (`synthesize_attention`, shape set by `--tune`). Two query heads share one KV read and keys are scored in
+  blocks of 8. The step went from 15.63 to 15.50 ms at 512 tokens and from 20.23 to 16.79 at 4096. Parity passes.
+  `benchmarks/results/minicpm5_2b_metal_attention_m5.json`. The baseline table above predates this.
+- **Quantized `lm_head`** (`scripts/quantize_head.py`, 5, 6 or 8 bpw, no CUDA, no data). The step at 512 tokens took
+  13.47, 12.65 and 12.58 ms at 8, 6 and 5 bpw. Session-log numbers from an idle GPU; no JSON yet.
+- **Quality** (`scripts/eval_metal_quality.py`, `minicpm5_2b_metal_quality_m5.json`). 4088 held-out predictions against a
+  float32 reference (perplexity 17.24):
+
+| Model | GB read per token | GB stored | KL (nats) | Top-1 % | Perplexity |
+|---|---|---|---|---|---|
+| Water 4.0b | 1.53 | 2.06 | 0.115 | 83.3 | 18.29 |
+| Water 4.0b, head 8 bpw | 1.26 | 1.80 | 0.115 | 83.4 | 18.31 |
+| Water 4.0b, head 6 bpw | 1.20 | 1.73 | 0.118 | 82.6 | 18.38 |
+| Water 4.0b, head 5 bpw | 1.16 | 1.70 | 0.127 | 81.6 | 18.50 |
+| Water 8.0b | 2.52 | 3.05 | 0.002 | 98.2 | 17.30 |
+| Water 8.0b, head 8 bpw | 2.25 | 2.79 | 0.002 | 98.0 | 17.32 |
+| MLX 4-bit | 1.27 | 1.42 | 0.200 | 77.3 | 19.91 |
+| MLX 5-bit | 1.55 | 1.73 | 0.048 | 88.2 | 17.90 |
+| MLX 6-bit | 1.83 | 2.05 | 0.012 | 93.5 | 17.45 |
+| MLX 8-bit | 2.39 | 2.67 | 0.002 | 97.6 | 17.24 |
+
+- With a 6 bpw head Water reads less than MLX 4-bit at 41% lower KL. It stores as much as MLX 5-bit, which has 60% lower
+  KL than Water, because Water keeps the embedding table in BF16 (0.53 GB).
+
+## Next steps for MiniCPM5-2B
+
+1. **Short prompts.** 32 new tokens take about 60 ms, because the GEMM shape is tuned for 256 tokens per threadgroup. The register
+   GEMM of the Muse decoder is the likely fix.
+2. **Water 5.0b and 6.0b** with a quantized head: MLX 5-bit has 60% lower KL than Water 4.0b.
+3. **Embedding table.** Stored in BF16 and read one row per token, so a quantized one saves 0.4 GB, not time.
+
+## Unverified on CUDA
+
+Nobody has run these since the codegen split; they need an NVIDIA GPU (the RTX 3090 is no longer available). The generated
+sources are byte-identical to `main` for all 10 rates and no `.cu` file changed, so the risk is in loading and launching.
+Prefix each with `PYTHONPATH=. .venv-qwen4/bin/python`.
+
+| Command | Covers |
+|---|---|
+| `scripts/test_cuda_backend.py` | `CudaBackend` launch, graph, replay, buffers and memory against the direct path |
+| `scripts/test_water.py` | codec, planner and packer on the GPU |
+| `-m water.hw_bench --check` | the kernels loaded through `water/codegen.py` |
+| `scripts/test_k4v2_cuda.py` | the K4V2 decode path of `water/serving` |
+| `scripts/test_nemochonk_dsa.py` | NemoChonk attention kernels |
+| `scripts/test_nemochonk_session.py <model_dir> <max_seq_len>` | the NemoChonk runner, which uses the MoE loaders |
+
+`scripts/test_mistral_chat.py` is a CPU test but imports `cuda.bindings`, so it does not run on a Mac either.
+
+Two suspected CUDA bugs, found by reading and not confirmed on a GPU:
+
+- `water/trellis2d.py`: the CPU path of `fused_grouped_dynamic_conv_bf16` uses `F` without importing it. This one did fail on
+  the Mac. The GPU path is not affected.
+- `water/serving/engine.py`: `_embed_fn` seems to give the DFlash-2 drafter normalized embeddings unless `--cpu-embed` is set, while
+  the drafter expects raw ones. `_embed_ids` in `water/serving/muse.py` seems to give the model raw ones with a CPU embedding.
 
 ## Side findings
 

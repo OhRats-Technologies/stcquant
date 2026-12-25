@@ -42,8 +42,9 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
 5. **NemoChonk kernels.** Ranked next steps and the hardcoded constants to remove are in
    [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
 
-6. **Metal backend (in progress).** Backend split, native Metal decode and the open parity check are in
-   [METAL.md](METAL.md).
+6. **Metal backend.** Muse-Glimmer-1.5-30B `3.0b` runs natively on a 16 GB M5 with DFlash-2 drafting and a K4V2 cache; its logits
+   match the CPU reference. Open: the opencode task, long-context measurements and the 45 tok/s target. MiniCPM5-2B decode,
+   prefill and chat work. The CUDA checks of the backend split are open, with no NVIDIA GPU available. See [METAL.md](METAL.md).
 
 ## Required Checks
 
