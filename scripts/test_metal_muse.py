@@ -6,6 +6,10 @@
 
 Every kept position goes through a 16-token batch; the tokens between them go through prompt batches where they fit. Each
 cache is filled with 5.0 first, so a row that is read before it is written shows up as a large error.
+
+The test is the exact cache: it must meet the parity limits. Rows of `--exact-tails` measure what the lossy K4V2 format costs
+and are not a test; they say `within_parity_limits` instead of `pass`. `test_metal_kv.py` and the `--long-ids` run of
+`test_metal_muse_session.py` test that the packed cache is computed correctly.
 """
 import argparse
 import gc
@@ -70,12 +74,16 @@ def main() -> None:
             name = "exact cache" if tail is None else f"packed cache, last {tail} exact"
             result[name] = {**measure(m, ref, tail or m.ring_rows), "check_16_ms": milliseconds(m, m.check), "prompt_128_ms": milliseconds(m, m.prompt),
                             "gpu_gib": m.be._memory()[0] / 2**30}
-            print(name, json.dumps(result[name]), flush=True)
+            if tail is not None:
+                result[name]["within_parity_limits"] = result[name].pop("pass")
+            print("test:" if tail is None else "measurement, not a test:", name, json.dumps(result[name]), flush=True)
         del m
         gc.collect()  # both models together do not fit
     with open(args.out, "w") as f:
         json.dump(result, f, indent=1)
-    sys.exit(not result["exact cache"]["pass"])
+    ok = result["exact cache"]["pass"]
+    print("[ok] the exact cache meets the parity limits" if ok else "[FAIL] the exact cache misses the parity limits")
+    sys.exit(not ok)
 
 
 if __name__ == "__main__":

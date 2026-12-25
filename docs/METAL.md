@@ -97,7 +97,8 @@ From JSON:
 | Same, last 256 exact, 2,048 tokens packed | 0.075 | 0.0583 | 61 of 64 | same |
 | Drafter 3.0 bpw, 15 positions | 2.9e-5 | 0.0020 | 15 of 15 | `muse_glimmer_dflash2_3.0b_metal_parity_m5.json` |
 
-- Limits: KL 0.001, relative L2 0.02. The packed rows are measured with less exact context than the server uses.
+- Limits: KL 0.001, relative L2 0.02. **The exact cache is the test.** The packed rows measure a lossy format and pass or fail nothing;
+  the last one misses the limits. Both keep less exact context than the server, which keeps at least 2,176 tokens. See dead end 89.
 
 K4V2 with the server's setting against the exact Metal cache, 64 positions per length, `muse_glimmer_3.0b_metal_kv_error_m5.json`:
 
@@ -156,7 +157,7 @@ about 1 s when reused (`muse_glimmer_3.0b_metal_server_256k_m5.json`). The GPU h
 | Script | Covers |
 |---|---|
 | `test_metal_kv.py` | K4V2 encoder against a NumPy decoder; packed attention, chain and tree; needs no pack |
-| `test_metal_muse.py` | logits against the CPU reference, exact and packed cache, with wrong values in the cache first |
+| `test_metal_muse.py` | exact cache against the CPU reference, with wrong values in the cache first; also measures the packed cache, which is not a test |
 | `test_metal_dflash.py` | drafter logits against `water/dflash2.py` on the CPU, same packed weights and context |
 | `test_metal_muse_session.py` | greedy output unchanged by the drafter, copies, rewinds and saved states (13 of 13 on 2026-12-25) |
 
