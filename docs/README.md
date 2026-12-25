@@ -34,7 +34,7 @@
 
 ## Open work
 
-1. **Muse, Qwen4 and NemoChonk on the shared decoder.** See [the engine notes](notes/engine.md).
+1. **Muse, Qwen4 and NemoChonk on the shared decoder**, and sparse attention for Qwen4 past 2,048 tokens. See [the engine notes](notes/engine.md).
 2. **SealKV comparison.** Run the bit-plane cache under SealKV's protocol and build the fused XOR and popcount attention.
 3. **Models larger than GPU memory.** Extend `--cpu-embed` with asynchronous transfers of rarely used weights.
 4. **NemoChonk at long context.** Record held-out KL beyond 2,048 tokens against the MXFP4 reference.

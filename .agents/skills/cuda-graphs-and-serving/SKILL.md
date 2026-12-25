@@ -8,7 +8,8 @@ description: Build high-throughput CUDA-graphed inference runners, static KV/sta
 ## 1. Never Optimize Inside Hugging Face `forward()`
 
 - Hugging Face `transformers` model loops are for **reference parity only**, never for target decode latency. On Qwen4-35B-A3B, HF spent 212 ms/step on CPU Python dispatch for 34 ms of GPU work (9.6 tok/s).
-- As soon as a model loads and passes a 1-step HF sanity check, immediately build a minimal flat-loop fast runner (`MuseTextCausalLM`, `Qwen4FastRunner`) with static preallocated buffers and CUDA Graph capture.
+- First try the model as a row of `water/runtime/decoder_layout.py`. Write a runner only for layers the shared decoder lacks, and give it the interface of `PrefixSession` (`prefill`, `decode_step`, `recurrent_state`, `attention_kv`, `reset_state`): it then gets prefix reuse, sampling and cancellation. Capture `decode_step` with `CUDAGraphRunner`.
+- Test the path a user runs from the model card, without a drafter too. Qwen4 without one used to run the transformers forward with no cache.
 
 ## 2. Bucketless CUDA Graph Engineering Checklist
 
@@ -19,7 +20,7 @@ description: Build high-throughput CUDA-graphed inference runners, static KV/sta
 2. **ONE bucketless CUDA Graph via GPU `int32` scalar parameters (preferred over `M_SEQ` buckets):**
    - Pass dynamic lengths (`pos0`, `n_blocks`, `sealed_end`, `valid_ctx`) as 1-element GPU `int32` tensors updated with `.fill_(val)` before `graph.replay()`.
    - Split-K FlashDecode kernels (`flash_decode_bf16`, `flash_decode_k4v2`) read these GPU scalars and bound their KV loops dynamically, eliminating fixed `M_SEQ` buckets, dense boolean masks, and eager K4V2 verify fallbacks.
-   - Only use bucketed `M_SEQ` graphs when a model still relies on PyTorch SDPA.
+   - No model needs bucketed `M_SEQ` graphs any more: `causal_attention` reads the length from the GPU.
 3. **Graph every recurring hot path, not just target verify:**
    - Target verify (`B = 8` or `B = 16`, covering both BF16 and K4V2 packed KV)
    - Drafter block/tree forward (`B = block_size`, using `flash_decode_bf16` with `BLK_BASE` and `fused_top3_bf16`)

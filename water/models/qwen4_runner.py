@@ -130,6 +130,12 @@ class Qwen4FastRunner:
                 pe.ngram_embedding,
             )
 
+        # Up to this many tokens the model's sparse attention selects every key, so dense attention is the same.
+        sparse_from = int(getattr(self.tc, "indexer_budget", 0) or 0)
+        if 0 < sparse_from < self.max_seq_len:
+            print(f"[qwen4] attention is dense; past {sparse_from} tokens the model was trained with sparse attention, "
+                  "which is not implemented, so its answers there can differ from the original", flush=True)
+
         # State tracking
         self.seq_len = 0
         self._phase = 0

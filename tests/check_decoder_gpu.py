@@ -327,7 +327,7 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
         return reply["choices"][0]["message"], reply, round(time.perf_counter() - t0, 2)
 
     vision = engine.supports_vision
-    template = str(engine.tokenizer.chat_template)
+    template = str(getattr(engine.tokenizer, "chat_template", ""))
     thinks = "think" in template or "reasoning_effort" in template
     can_stop = "reasoning_effort_map" not in template  # Muse always thinks, less or more
     steps_against_prompts(engine)
