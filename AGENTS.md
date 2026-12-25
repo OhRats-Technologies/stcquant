@@ -101,8 +101,8 @@ Distilled from session reviews; these prevent repeated failure modes.
   kernel or loader error to continue on transformers, `torch.compile`, a PyTorch
   attention or token-at-a-time prefill. "It produces text" is not a finished port.
 - Extend what is shared before writing something new. A model whose layers are attention,
-  gated delta, short convolution and gated MLP is a row in `water/runtime/decoder_layout.py`;
-  a new kind of layer is one mixer in `water/runtime/decoder.py` with a kernel in
+  gated delta, short convolution and gated MLP is a row in `water/decoder/layout.py`;
+  a new kind of layer is one mixer in `water/decoder/` with a kernel in
   `kernels/decoder.cu` sized by `#define`s. Search the kernels of the other families
   first: NemoChonk's batched recurrence became the Qwen3.5 one. Write a family runner
   only when the model is not a list of such layers.

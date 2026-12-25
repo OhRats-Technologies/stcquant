@@ -16,13 +16,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors import safe_open
-from water.codecs.trellis2d import (
-    fused_grouped_dynamic_conv_bf16,
-    fused_qkv_norm2_rope_kv_bf16,
-    fused_rmsnorm_bf16,
-    fused_silu_mul_bf16,
-    fused_top3_bf16,
-)
+from water.codecs.trellis2d.ops import fused_grouped_dynamic_conv_bf16, fused_qkv_norm2_rope_kv_bf16, fused_rmsnorm_bf16, fused_silu_mul_bf16, fused_top3_bf16
 
 
 
@@ -251,8 +245,8 @@ class DFlash2MLP(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if hasattr(self, "gu_proj"):
             gu = self.gu_proj(x)
-            if hasattr(self.down_proj, "forward_silu_mul_fused"):
-                return self.down_proj.forward_silu_mul_fused(gu)
+            if hasattr(self.down_proj, "forward_from_silu_mul"):
+                return self.down_proj.forward_from_silu_mul(gu)
             return self.down_proj(fused_silu_mul_bf16(gu))
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
@@ -401,7 +395,7 @@ class DFlash2DraftModel(nn.Module):
 
     def fuse_layers(self) -> Tuple[int, int]:
         """Vertically fuse [q, k, v] -> qkv_proj, [k, v] -> kv_proj, and [gate, up] -> gu_proj."""
-        from water.codecs.trellis2d import Trellis2DLinear
+        from water.codecs.trellis2d.linear import Trellis2DLinear
         n_qkv = 0
         n_gu = 0
         for layer in self.layers:

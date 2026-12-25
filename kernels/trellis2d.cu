@@ -62,82 +62,6 @@ static __device__ __forceinline__ void load_x_tile(
     cp_async_commit();
 }
 
-template<int N_TOK>
-static __device__ __forceinline__ void store_accum(
-    float* __restrict__ Y, int M, int n_act, int k_splits, float scale,
-    int m32, int group_id, int tid_g,
-    float f0_0, float f0_1, float f0_2, float f0_3,
-    float f1_0, float f1_1, float f1_2, float f1_3,
-    float g0_0, float g0_1, float g0_2, float g0_3,
-    float g1_0, float g1_1, float g1_2, float g1_3
-) {
-    int m0 = m32 << 5;
-    int r0 = m0 + group_id, r1 = r0 + 8;
-    int r2 = m0 + 16 + group_id, r3 = r2 + 8;
-    int t0 = tid_g << 1, t1 = t0 + 1;
-
-    f0_0 *= scale; f0_1 *= scale; f0_2 *= scale; f0_3 *= scale;
-    f1_0 *= scale; f1_1 *= scale; f1_2 *= scale; f1_3 *= scale;
-
-    if (t0 < n_act) {
-        if (k_splits == 1) {
-            if (r0 < M) Y[(size_t)t0 * M + r0] = f0_0;
-            if (r1 < M) Y[(size_t)t0 * M + r1] = f0_2;
-            if (r2 < M) Y[(size_t)t0 * M + r2] = f1_0;
-            if (r3 < M) Y[(size_t)t0 * M + r3] = f1_2;
-        } else {
-            if (r0 < M) atomicAdd(Y + (size_t)t0 * M + r0, f0_0);
-            if (r1 < M) atomicAdd(Y + (size_t)t0 * M + r1, f0_2);
-            if (r2 < M) atomicAdd(Y + (size_t)t0 * M + r2, f1_0);
-            if (r3 < M) atomicAdd(Y + (size_t)t0 * M + r3, f1_2);
-        }
-    }
-    if (t1 < n_act) {
-        if (k_splits == 1) {
-            if (r0 < M) Y[(size_t)t1 * M + r0] = f0_1;
-            if (r1 < M) Y[(size_t)t1 * M + r1] = f0_3;
-            if (r2 < M) Y[(size_t)t1 * M + r2] = f1_1;
-            if (r3 < M) Y[(size_t)t1 * M + r3] = f1_3;
-        } else {
-            if (r0 < M) atomicAdd(Y + (size_t)t1 * M + r0, f0_1);
-            if (r1 < M) atomicAdd(Y + (size_t)t1 * M + r1, f0_3);
-            if (r2 < M) atomicAdd(Y + (size_t)t1 * M + r2, f1_1);
-            if (r3 < M) atomicAdd(Y + (size_t)t1 * M + r3, f1_3);
-        }
-    }
-    if (N_TOK == 16) {
-        g0_0 *= scale; g0_1 *= scale; g0_2 *= scale; g0_3 *= scale;
-        g1_0 *= scale; g1_1 *= scale; g1_2 *= scale; g1_3 *= scale;
-        int t2 = t0 + 8, t3 = t1 + 8;
-        if (t2 < n_act) {
-            if (k_splits == 1) {
-                if (r0 < M) Y[(size_t)t2 * M + r0] = g0_0;
-                if (r1 < M) Y[(size_t)t2 * M + r1] = g0_2;
-                if (r2 < M) Y[(size_t)t2 * M + r2] = g1_0;
-                if (r3 < M) Y[(size_t)t2 * M + r3] = g1_2;
-            } else {
-                if (r0 < M) atomicAdd(Y + (size_t)t2 * M + r0, g0_0);
-                if (r1 < M) atomicAdd(Y + (size_t)t2 * M + r1, g0_2);
-                if (r2 < M) atomicAdd(Y + (size_t)t2 * M + r2, g1_0);
-                if (r3 < M) atomicAdd(Y + (size_t)t2 * M + r3, g1_2);
-            }
-        }
-        if (t3 < n_act) {
-            if (k_splits == 1) {
-                if (r0 < M) Y[(size_t)t3 * M + r0] = g0_1;
-                if (r1 < M) Y[(size_t)t3 * M + r1] = g0_3;
-                if (r2 < M) Y[(size_t)t3 * M + r2] = g1_1;
-                if (r3 < M) Y[(size_t)t3 * M + r3] = g1_3;
-            } else {
-                if (r0 < M) atomicAdd(Y + (size_t)t3 * M + r0, g0_1);
-                if (r1 < M) atomicAdd(Y + (size_t)t3 * M + r1, g0_3);
-                if (r2 < M) atomicAdd(Y + (size_t)t3 * M + r2, g1_1);
-                if (r3 < M) atomicAdd(Y + (size_t)t3 * M + r3, g1_3);
-            }
-        }
-    }
-}
-
 // ===========================================================================
 // DIRECT PER-ROW-SCALED BF16 EPILOGUE (mode == 4: 1-sided RHT, ZERO rht_post!)
 // When k_splits == 1: writes BF16 directly from MMA registers using row_scale[r].
@@ -278,7 +202,7 @@ extern "C" __global__ void row_scale_add_bf16(
 //   state before step t is s[t] = (t == 0 ? 0 : b[t-1]).
 //   LUT index for step t is (s[t] << 4) | b[t] in [0..255].
 // ===========================================================================
-template<int N_TOK, bool DIRECT_BF16, bool HAS_RES = false>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void trellis2d_r2_impl(
     const uint4* __restrict__ W_packed,    // (ceil(M/32), K/128, 2, 32) uint4
     const uint32_t* __restrict__ cb256,    // (256,) packed half2
@@ -286,7 +210,7 @@ __device__ __forceinline__ void trellis2d_r2_impl(
     float* __restrict__ Y,                 // (n_act, M)
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits, float scale,
+    int M, int K, int n_act, int k_splits,
     const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     __shared__ half s_X[2][N_TOK][136];
@@ -423,15 +347,9 @@ __device__ __forceinline__ void trellis2d_r2_impl(
     }
 
     if (valid_warp) {
-        if (DIRECT_BF16) {
-            store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
-        } else {
-            store_accum<N_TOK>(Y, M, n_act, k_splits, scale, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
-        }
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
 }
 
@@ -441,7 +359,7 @@ __device__ __forceinline__ void trellis2d_r2_impl(
 //   step t (0..31) has 5-bit branch b[t]. state s[t] = (t == 0 ? 0 : b[t-1]).
 //   LUT index = (s[t] << 5) | b[t] in [0..1023].
 // ===========================================================================
-template<int N_TOK, bool DIRECT_BF16, bool HAS_RES = false>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void trellis2d_r25_impl(
     const uint32_t* __restrict__ W_packed, // (ceil(M/32), K/128, 10, 32) uint32_t
     const uint32_t* __restrict__ cb1024,   // (1024,) packed half2
@@ -449,7 +367,7 @@ __device__ __forceinline__ void trellis2d_r25_impl(
     float* __restrict__ Y,
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits, float scale,
+    int M, int K, int n_act, int k_splits,
     const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     __shared__ half s_X[2][N_TOK][136];
@@ -580,15 +498,9 @@ __device__ __forceinline__ void trellis2d_r25_impl(
     }
 
     if (valid_warp) {
-        if (DIRECT_BF16) {
-            store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
-        } else {
-            store_accum<N_TOK>(Y, M, n_act, k_splits, scale, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
-        }
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
 }
 
@@ -598,7 +510,7 @@ __device__ __forceinline__ void trellis2d_r25_impl(
 //   step t (0..31) has 6-bit branch b[t]. state s[t] = (t == 0 ? 0 : (b[t-1] & 15)).
 //   LUT index = (s[t] << 6) | b[t] in [0..1023].
 // ===========================================================================
-template<int N_TOK, bool DIRECT_BF16, bool HAS_RES = false>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void trellis2d_r3_impl(
     const uint32_t* __restrict__ W_packed, // (ceil(M/32), K/128, 12, 32) uint32_t
     const uint32_t* __restrict__ cb1024,   // (1024,) packed half2
@@ -606,7 +518,7 @@ __device__ __forceinline__ void trellis2d_r3_impl(
     float* __restrict__ Y,
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits, float scale,
+    int M, int K, int n_act, int k_splits,
     const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     __shared__ half s_X[2][N_TOK][136];
@@ -734,71 +646,49 @@ __device__ __forceinline__ void trellis2d_r3_impl(
     }
 
     if (valid_warp) {
-        if (DIRECT_BF16) {
-            store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
-        } else {
-            store_accum<N_TOK>(Y, M, n_act, k_splits, scale, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
-        }
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
 }
 
-extern "C" __global__ void trellis2d_r2_n8(const uint4* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r2_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
-extern "C" __global__ void trellis2d_r2_n16(const uint4* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r2_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
 extern "C" __global__ void trellis2d_r2_bf16_n8(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r2_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r2_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r2_bf16_n16(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r2_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r2_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
-extern "C" __global__ void trellis2d_r25_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r25_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
-extern "C" __global__ void trellis2d_r25_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r25_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
+
 extern "C" __global__ void trellis2d_r25_bf16_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r25_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r25_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r25_bf16_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r25_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r25_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
-extern "C" __global__ void trellis2d_r3_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r3_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
-extern "C" __global__ void trellis2d_r3_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r3_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
+
 extern "C" __global__ void trellis2d_r3_bf16_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r3_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r3_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r2_bf16_n8_res(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r2_impl<8, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r2_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r2_bf16_n16_res(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r2_impl<16, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r2_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r25_bf16_n8_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r25_impl<8, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r25_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r25_bf16_n16_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r25_impl<16, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r25_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r3_bf16_n8_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r3_impl<8, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r3_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r3_bf16_n16_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r3_impl<16, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r3_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r3_bf16_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r3_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r3_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 
 // ===========================================================================
@@ -807,7 +697,7 @@ extern "C" __global__ void trellis2d_r3_bf16_n16(const uint32_t* W, const uint32
 //   step t (0..31) has 7-bit branch b[t]. state s[t] = (t == 0 ? 0 : (b[t-1] & 7)).
 //   LUT index = ((s[t] & 7) << 7) | b[t] in [0..1023].
 // ===========================================================================
-template<int N_TOK, bool DIRECT_BF16, bool HAS_RES = false>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void trellis2d_r35_impl(
     const uint32_t* __restrict__ W_packed, // (ceil(M/32), K/128, 14, 32) uint32_t
     const uint32_t* __restrict__ cb1024,   // (1024,) packed half2
@@ -815,7 +705,7 @@ __device__ __forceinline__ void trellis2d_r35_impl(
     float* __restrict__ Y,
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits, float scale,
+    int M, int K, int n_act, int k_splits,
     const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     __shared__ half s_X[2][N_TOK][136];
@@ -946,35 +836,23 @@ __device__ __forceinline__ void trellis2d_r35_impl(
     }
 
     if (valid_warp) {
-        if (DIRECT_BF16) {
-            store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
-        } else {
-            store_accum<N_TOK>(Y, M, n_act, k_splits, scale, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
-        }
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
 }
 
-extern "C" __global__ void trellis2d_r35_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r35_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
-extern "C" __global__ void trellis2d_r35_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r35_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
 extern "C" __global__ void trellis2d_r35_bf16_n8(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r35_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r35_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r35_bf16_n16(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r35_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r35_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r35_bf16_n8_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r35_impl<8, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r35_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r35_bf16_n16_res(const uint32_t* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r35_impl<16, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r35_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 
 // ===========================================================================
@@ -1124,57 +1002,11 @@ extern "C" __global__ void rht_pre_gemm_bf16(
     }
 }
 
-extern "C" __global__ void rht_post_gemm_mode3_bf16(
-    const float* __restrict__ Y_in,           // (B, N)
-    const float* __restrict__ s1,             // (b_n,)
-    const float* __restrict__ s2,             // (b_n,)
-    const long long* __restrict__ perm_n,       // (N,) scatter target: out[perm_n[src]] = val
-    const float* __restrict__ row_inv,        // (N,) or nullptr
-    const __nv_bfloat16* __restrict__ bias,   // (N,) or nullptr
-    __nv_bfloat16* __restrict__ Y_out,        // (B, N)
-    int B, int N, int b_n
-) {
-    extern __shared__ float smem[];
-    int n_blks = N / b_n;
-    int row = blockIdx.x / n_blks;
-    int blk = blockIdx.x - row * n_blks;
-    if (row >= B) return;
-
-    int tid = threadIdx.x;
-    int nt = blockDim.x;
-    int col_base = blk * b_n;
-    float inv_sqrt = rsqrtf((float)b_n);
-
-    for (int i = tid; i < b_n; i += nt) {
-        smem[i] = Y_in[(size_t)row * N + col_base + i];
-    }
-    __syncthreads();
-
-    fwht_smem(smem, b_n, tid, nt);
-
-    for (int i = tid; i < b_n; i += nt) {
-        smem[i] = smem[i] * inv_sqrt * s2[i];
-    }
-    __syncthreads();
-
-    fwht_smem(smem, b_n, tid, nt);
-
-    for (int i = tid; i < b_n; i += nt) {
-        int src = col_base + i;
-        float v = smem[i] * inv_sqrt * s1[i];
-        int dst = (perm_n != nullptr) ? (int)perm_n[src] : src;
-        if (row_inv != nullptr) v *= row_inv[dst];
-        if (bias != nullptr) v += __bfloat162float(bias[dst]);
-        Y_out[(size_t)row * N + dst] = __float2bfloat16(v);
-    }
-}
-
-
 // ===========================================================================
 // R = 4.0 bpw: 4 states x 256 branches -> 1024-entry half2 LUT (4 KB SMEM)
 // Byte-aligned! 2 halves of 4 K-tiles each -> low register pressure, full occupancy!
 // ===========================================================================
-template<int N_TOK, bool DIRECT_BF16, bool HAS_RES = false>
+template<int N_TOK, bool HAS_RES = false>
 __device__ __forceinline__ void trellis2d_r4_impl(
     const uint4* __restrict__ W_packed,    // (ceil(M/32), K/128, 2_halves, 2_mtiles, 32) uint4
     const uint32_t* __restrict__ cb1024,   // (1024,) packed half2
@@ -1182,7 +1014,7 @@ __device__ __forceinline__ void trellis2d_r4_impl(
     float* __restrict__ Y_fp32,
     __nv_bfloat16* __restrict__ Y_bf16,
     const float* __restrict__ row_scale,
-    int M, int K, int n_act, int k_splits, float scale,
+    int M, int K, int n_act, int k_splits,
     const __nv_bfloat16* __restrict__ residual = nullptr
 ) {
     __shared__ half s_X[2][N_TOK][136];
@@ -1296,35 +1128,23 @@ __device__ __forceinline__ void trellis2d_r4_impl(
     }
 
     if (valid_warp) {
-        if (DIRECT_BF16) {
-            store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y_fp32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
-        } else {
-            store_accum<N_TOK>(Y_fp32, M, n_act, k_splits, scale, m32, group_id, tid_g,
-                f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
-                g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3);
-        }
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y_fp32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+            f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
+            g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
 }
 
-extern "C" __global__ void trellis2d_r4_n8(const uint4* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r4_impl<8, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
-extern "C" __global__ void trellis2d_r4_n16(const uint4* W, const uint32_t* C, const half* X, float* Y, int M, int K, int n_act, int ks, float sc) {
-    trellis2d_r4_impl<16, false>(W, C, X, Y, nullptr, nullptr, M, K, n_act, ks, sc);
-}
 extern "C" __global__ void trellis2d_r4_bf16_n8(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r4_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r4_impl<8>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r4_bf16_n16(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks) {
-    trellis2d_r4_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f);
+    trellis2d_r4_impl<16>(W, C, X, Yf, Yb, rs, M, K, n_act, ks);
 }
 extern "C" __global__ void trellis2d_r4_bf16_n8_res(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r4_impl<8, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r4_impl<8, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 extern "C" __global__ void trellis2d_r4_bf16_n16_res(const uint4* W, const uint32_t* C, const half* X, float* Yf, __nv_bfloat16* Yb, const float* rs, int M, int K, int n_act, int ks, const __nv_bfloat16* res) {
-    trellis2d_r4_impl<16, true, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, 1.0f, res);
+    trellis2d_r4_impl<16, true>(W, C, X, Yf, Yb, rs, M, K, n_act, ks, res);
 }
 
 
@@ -1747,92 +1567,7 @@ extern "C" __global__ void sigmoid_mul_bf16(
 
 
 // ===========================================================================
-// BREAKTHROUGH 1: FUSED QKV-SPLIT + QK-RMSNORM + SCALE + ROPE + KV-SCATTER
-// Replaces ~25 PyTorch ops/layer with ONE kernel for BOTH prefill and decode!
-// Grid: L * (H_q + H_kv) blocks, 128 threads (1 thread per head_dim element d in 0..127).
-// ===========================================================================
-extern "C" __global__ void qkv_norm_rope_kv_bf16(
-    const __nv_bfloat16* __restrict__ qkvg,     // (L, qkvg_stride) where [Q(H_q*128) | K(H_kv*128) | V(H_kv*128) | ...]
-    const __nv_bfloat16* __restrict__ qk_w,     // (128,) or nullptr (for MuseGlimmerRMSNorm with_scale=False -> nullptr)
-    const __nv_bfloat16* __restrict__ cos_t,    // (L, 128)
-    const __nv_bfloat16* __restrict__ sin_t,    // (L, 128)
-    const long long* __restrict__ write_idx,      // (L,) KV cache slot index per token, or nullptr (uses pos0 + t)
-    __nv_bfloat16* __restrict__ Q_out,          // (H_q, L, 128)
-    __nv_bfloat16* __restrict__ K_cache,        // (H_kv, M_SEQ, 128)
-    __nv_bfloat16* __restrict__ V_cache,        // (H_kv, M_SEQ, 128)
-    int L, int H_q, int H_kv, int qkvg_stride, int M_SEQ, int pos0,
-    int do_rope, float qk_scale, float eps
-) {
-    int n_tot_h = H_q + H_kv;
-    int bid = blockIdx.x;
-    int t = bid / n_tot_h;
-    int h = bid - t * n_tot_h;
-    if (t >= L) return;
-
-    int d = threadIdx.x;  // 0..127
-    int warp_id = d >> 5;
-    int lane = d & 31;
-    __shared__ float s_warp[4];
-    __shared__ float s_val[128];
-
-    const __nv_bfloat16* row = qkvg + (size_t)t * (size_t)qkvg_stride;
-
-    if (h < H_q) {
-        // Query head h
-        float x = __bfloat162float(row[(size_t)h * 128u + d]);
-        float sq = x * x;
-        #pragma unroll
-        for (int off = 16; off > 0; off >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, off);
-        if (lane == 0) s_warp[warp_id] = sq;
-        __syncthreads();
-        float mean_sq = (s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3]) * (1.0f / 128.0f);
-        float inv_rms = rsqrtf(mean_sq + eps);
-        float v = x * inv_rms;
-        if (qk_w != nullptr) v *= __bfloat162float(qk_w[d]);
-        v *= qk_scale;
-
-        if (do_rope) {
-            s_val[d] = v;
-            __syncthreads();
-            float c = __bfloat162float(cos_t[(size_t)t * 128u + d]);
-            float s = __bfloat162float(sin_t[(size_t)t * 128u + d]);
-            float rot = (d < 64) ? -s_val[d + 64] : s_val[d - 64];
-            v = v * c + rot * s;
-        }
-        Q_out[((size_t)h * (size_t)L + (size_t)t) * 128u + d] = __float2bfloat16(v);
-    } else {
-        // KV head kv_h = h - H_q: normalize + RoPE K, and scatter BOTH K and V into cache!
-        int kv_h = h - H_q;
-        int dst_slot = (write_idx != nullptr) ? (int)write_idx[t] : (pos0 + t);
-        size_t kv_off = ((size_t)kv_h * (size_t)M_SEQ + (size_t)dst_slot) * 128u + d;
-
-        float x = __bfloat162float(row[((size_t)H_q + (size_t)kv_h) * 128u + d]);
-        float sq = x * x;
-        #pragma unroll
-        for (int off = 16; off > 0; off >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, off);
-        if (lane == 0) s_warp[warp_id] = sq;
-        __syncthreads();
-        float mean_sq = (s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3]) * (1.0f / 128.0f);
-        float inv_rms = rsqrtf(mean_sq + eps);
-        float v = x * inv_rms;
-        if (qk_w != nullptr) v *= __bfloat162float(qk_w[d]);
-
-        if (do_rope) {
-            s_val[d] = v;
-            __syncthreads();
-            float c = __bfloat162float(cos_t[(size_t)t * 128u + d]);
-            float s = __bfloat162float(sin_t[(size_t)t * 128u + d]);
-            float rot = (d < 64) ? -s_val[d + 64] : s_val[d - 64];
-            v = v * c + rot * s;
-        }
-        K_cache[kv_off] = __float2bfloat16(v);
-        // Copy V directly in the same block (zero extra launch!)
-        V_cache[kv_off] = row[((size_t)H_q + (size_t)H_kv + (size_t)kv_h) * 128u + d];
-    }
-}
-
-// ===========================================================================
-// BREAKTHROUGH 2: ZERO-COPY PREFILL FP16 -> BF16 FUSED SILU*MUL
+// SILU GATE OF AN FP16 PRODUCT, TO BF16
 // Reads cuBLAS FP16 output of gu_proj directly without an intermediate FP16->BF16 pass!
 // ===========================================================================
 extern "C" __global__ void silu_mul_fp16_to_bf16(
@@ -2730,53 +2465,6 @@ extern "C" __global__ void silu_mul_rht_fast_512(
 }
 
 // Fused SiLU(gate) * up + perm_k + col_inv + 512-pt 2-pass RHT (FP16 prefill input -> FP16 xp_buf)
-extern "C" __global__ void silu_mul_fp16_rht_fast_512(
-    const half* __restrict__ GU_in,           // (B, 2*K) FP16 from cuBLAS gu_proj
-    const float* __restrict__ pre_scale,
-    const int* __restrict__ perm_k32,
-    const float* __restrict__ s2_scaled,
-    half* __restrict__ X_out,                 // (B, K) FP16
-    int B, int K
-) {
-    int n_blks = K >> 9;
-    int warp_global = (blockIdx.x << 2) + (threadIdx.x >> 5);
-    if (warp_global >= B * n_blks) return;
-
-    int row = warp_global / n_blks;
-    int blk = warp_global - row * n_blks;
-    int lane = threadIdx.x & 31;
-    int col_base = (blk << 9) + (lane << 4);
-    const half* g_row = GU_in + (size_t)row * (size_t)(2 * K);
-    const half* u_row = g_row + K;
-
-    float r[16];
-    #pragma unroll
-    for (int i = 0; i < 16; ++i) {
-        int col = col_base + i;
-        int src = (perm_k32 != nullptr) ? perm_k32[col] : col;
-        float g = __half2float(g_row[src]);
-        float u = __half2float(u_row[src]);
-        float v = (g / (1.0f + __expf(-g))) * u;
-        r[i] = v * pre_scale[col];
-    }
-
-    fwht16_reg(r);
-    fwht32_warp(r, lane);
-
-    int s2_base = lane << 4;
-    #pragma unroll
-    for (int i = 0; i < 16; ++i) r[i] *= s2_scaled[s2_base + i];
-
-    fwht16_reg(r);
-    fwht32_warp(r, lane);
-
-    const float inv_s = 0.04419417382415922f;
-    half2* out2 = reinterpret_cast<half2*>(X_out + (size_t)row * K + col_base);
-    #pragma unroll
-    for (int i = 0; i < 8; ++i) {
-        out2[i] = __floats2half2_rn(r[2*i] * inv_s, r[2*i+1] * inv_s);
-    }
-}
 
 // Fused transpose(H_q, B, 128) + sigmoid(gate_strided) * attn_out + 4096-pt 2-pass RHT!
 // Eliminates attn_out.transpose(1,2).contiguous(), gate_raw slice copy, sigmoid_mul_bf16, AND rht_pre_gemm_bf16!
@@ -3251,6 +2939,7 @@ extern "C" __global__ void i32_dequant_to_bf16(
     const float* __restrict__ X_scale,
     const float* __restrict__ W_scale,
     const __nv_bfloat16* __restrict__ bias,
+    const __nv_bfloat16* __restrict__ residual,
     __nv_bfloat16* __restrict__ Out_bf16,
     int B, int N
 ) {
@@ -3276,6 +2965,13 @@ extern "C" __global__ void i32_dequant_to_bf16(
         v1 += __bfloat162float(bias[n0 + 1]);
         v2 += __bfloat162float(bias[n0 + 2]);
         v3 += __bfloat162float(bias[n0 + 3]);
+    }
+    if (residual != nullptr) {
+        const __nv_bfloat16* r = residual + idx4 * 4u;
+        v0 += __bfloat162float(r[0]);
+        v1 += __bfloat162float(r[1]);
+        v2 += __bfloat162float(r[2]);
+        v3 += __bfloat162float(r[3]);
     }
     __nv_bfloat162* dst2 = reinterpret_cast<__nv_bfloat162*>(Out_bf16);
     dst2[idx4 * 2u]     = __floats2bfloat162_rn(v0, v1);

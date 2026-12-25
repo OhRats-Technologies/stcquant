@@ -1,6 +1,6 @@
 """Exact byte-level Trellis2D accounting and Everett Lagrangian rate allocator.
 
-Every formula mirrors `water/codecs/trellis2d.py`, `scripts/pack/trellis2d.py`, and our
+Every formula mirrors `water/codecs/trellis2d/`, `scripts/pack/trellis2d.py`, and our
 Lean 4 proofs (`lean/Water/Allocation/Lagrangian.lean`, `lean/Water/Allocation/EnergyDensity.lean`,
 `lean/Water/Codec/OperatingPoints.lean`) without loading tensor weights or importing PyTorch.
 
@@ -81,7 +81,6 @@ def exact_2d_tensor_bytes(
     n_rows: int,
     k_cols: int,
     rate: float,
-    has_col_scale: bool = False,
 ) -> int:
     """Exact payload bytes emitted by pack_tensor_trellis2d for shape (N, K)."""
     if rate == 16.0:
@@ -93,8 +92,7 @@ def exact_2d_tensor_bytes(
     k_128 = (k_cols + 127) // 128
     w_bytes = 256 * n_m32 * k_128 * u32_per_lane
     row_eff_bytes = 4 * n_rows
-    col_scale_bytes = (2 * k_cols) if has_col_scale else 0
-    return w_bytes + row_eff_bytes + col_scale_bytes + 36
+    return w_bytes + row_eff_bytes + 36
 
 
 def exact_moe_3d_tensor_bytes(e: int, n_rows: int, k_cols: int, rate: float = 3.0) -> int:
@@ -283,7 +281,6 @@ def solve_water_allocation(
     dense_rate_override: Optional[float] = None,
     moe_rate: Optional[float] = None,
     min_dim: int = 128,
-    has_col_scale: bool = False,
     sensitivities: Optional[Dict[str, float]] = None,
     fuse_groups: bool = True,
     exclude_regex: Optional[str] = None,
@@ -394,7 +391,7 @@ def solve_water_allocation(
         else:
             g_energy = 1.0
         b_by_r = {
-            r: sum(exact_2d_tensor_bytes(x[1], x[2], r, has_col_scale=has_col_scale) for x in items)
+            r: sum(exact_2d_tensor_bytes(x[1], x[2], r) for x in items)
             for r in SUPPORTED_DENSE_RATES
         }
         min_opt_bytes += b_by_r[SUPPORTED_DENSE_RATES[0]]
@@ -637,7 +634,6 @@ def exact_model_pack_bytes(
     dense_rate: float,
     moe_rate: float | None = 3.0,
     min_dim: int = 128,
-    has_col_scale: bool = False,
 ) -> Dict[str, object]:
     """Compute exact Trellis2D packed payload bytes at a fixed uniform dense_rate."""
     return solve_water_allocation(
@@ -646,5 +642,4 @@ def exact_model_pack_bytes(
         dense_rate_override=dense_rate,
         moe_rate=moe_rate,
         min_dim=min_dim,
-        has_col_scale=has_col_scale,
     )

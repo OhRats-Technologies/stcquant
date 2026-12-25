@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import struct
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -24,6 +25,7 @@ _KERNEL_CACHE_DIR = Path(
 
 _MOD_CACHE: Dict[str, object] = {}
 _FN_CACHE: Dict[Tuple[str, str], object] = {}
+_STREAMS: Dict[Tuple[int, int, int], int] = {}  # handle of each stream PyTorch has named
 
 
 def choose_k_splits(M: int, K: int, sm_count: int) -> int:
@@ -136,13 +138,41 @@ def get_source_fn(src: str, tag: str, fn_name: str, dev: torch.device, fast_math
     return _module_fn(*compile_source(src, tag, dev, fast_math), fn_name)
 
 
-def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: torch.device, rows: int = 1, smem: int = 0) -> None:
-    """Launch `rows` rows of `blocks` blocks on the current stream (also while a CUDA graph is captured).
+def argument_slots(args: Sequence[object]) -> List[int]:
+    """The 8 bytes of each kernel argument: a tensor's address, an integer, the bits of an FP32 number, 0 for None."""
+    slots = []
+    for a in args:
+        a = a.value if isinstance(a, ctypes._SimpleCData) else a
+        if isinstance(a, torch.Tensor):
+            slots.append(a.data_ptr())
+        elif isinstance(a, float):
+            slots.append(struct.unpack("<I", struct.pack("<f", a))[0])
+        else:
+            slots.append(int(a or 0) & 0xFFFFFFFFFFFFFFFF)
+    return slots
 
-    `args` are ctypes values. `smem` is the shared memory in bytes that the kernel sizes at run time.
+
+def current_stream(dev: torch.device) -> int:
+    """The handle of the stream PyTorch launches on now, also while it captures a CUDA graph.
+
+    `torch.cuda.current_stream` makes a new object per call, 28 us that a prompt would pay thousands of times.
     """
-    ptrs = (ctypes.c_void_p * len(args))(*[ctypes.addressof(a) for a in args])
-    err = driver.cuLaunchKernel(fn, blocks, rows, 1, threads, 1, 1, smem, torch.cuda.current_stream(dev).cuda_stream, ptrs, 0)
+    found = torch._C._cuda_getCurrentStream(torch.cuda.current_device() if dev.index is None else dev.index)
+    if found not in _STREAMS:
+        _STREAMS[found] = torch.cuda.Stream(stream_id=found[0], device_index=found[1], device_type=found[2]).cuda_stream
+    return _STREAMS[found]
+
+
+def launch(fn, blocks: int, threads: int, args: Sequence[object], dev: Optional[torch.device] = None, rows: int = 1, smem: int = 0,
+           stream: Optional[int] = None) -> None:
+    """Launch `rows` rows of `blocks` blocks on `stream`, or on the current one of `dev` (also while a CUDA graph is captured).
+
+    `smem` is the shared memory in bytes that the kernel sizes at run time.
+    """
+    slots = (ctypes.c_uint64 * len(args))(*argument_slots(args))
+    first = ctypes.addressof(slots)
+    ptrs = (ctypes.c_void_p * len(args))(*(first + 8 * i for i in range(len(args))))
+    err = driver.cuLaunchKernel(fn, blocks, rows, 1, threads, 1, 1, smem, current_stream(dev) if stream is None else stream, ptrs, 0)
     err = err[0] if isinstance(err, tuple) else err
     if err != driver.CUresult.CUDA_SUCCESS:
         raise RuntimeError(f"cuLaunchKernel failed: {err}")

@@ -23,7 +23,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 from water.planning.rd_math import gaussian_shannon_mse, mse_to_snr_db, shannon_gap_db
-from water.codecs.trellis2d import get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
+from water.codecs.trellis2d.encode import get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
 
 # Standard OCP MXFP4 E2M1 lookup table (signed 4-bit: bit3=sign, bits2..1=exp, bit0=mant)
 _MXFP4_LUT = torch.tensor(
@@ -59,7 +59,6 @@ def main() -> None:
     ap.add_argument("--report-json", required=True)
     ap.add_argument("--dense-rate", type=float, default=4.0)
     ap.add_argument("--moe-rate", type=float, default=1.5)
-    ap.add_argument("--mode", type=int, default=4)
     ap.add_argument("--shard-max-gb", type=float, default=4.0)
     args = ap.parse_args()
 
@@ -102,7 +101,7 @@ def main() -> None:
 
     manifest: Dict[str, object] = {
         "format": "water_trellis2d_mistral_mxfp4",
-        "mode": args.mode,
+        "mode": 4,
         "dense_rate": args.dense_rate,
         "moe_rate": args.moe_rate,
         "quantized": {},
@@ -147,7 +146,7 @@ def main() -> None:
         t = _get_tensor(k)
         is_embed = ("tok_embeddings" in k or "output.weight" in k or "vision_encoder" in k or "qscale_weight" in k or "router" in k)
         if t.ndim == 2 and t.dtype == torch.bfloat16 and not is_embed and min(t.shape) >= 128 and (t.shape[0] % 32 == 0) and (t.shape[1] % 128 == 0):
-            packed = pack_tensor_trellis2d(t.to(dev), args.dense_rate, dev, one_sided=(args.mode == 4))
+            packed = pack_tensor_trellis2d(t.to(dev), args.dense_rate, dev)
             keys_map = {}
             t_b = 0
             for pk, pv in packed.items():
@@ -158,7 +157,7 @@ def main() -> None:
             manifest["quantized"][k] = {
                 "shard": fn,
                 "rate": args.dense_rate,
-                "mode": args.mode,
+                "mode": 4,
                 "shape": list(t.shape),
                 "bytes": t_b,
                 "keys": keys_map,

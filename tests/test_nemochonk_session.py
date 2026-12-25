@@ -64,10 +64,11 @@ def check(tape, s, prompt, label, want_reuse):
     toks, st = generate(s, prompt, 8)
     warm = next_logits(tape, s)
     assert s.path.ids == prompt + toks, label
-    saved = r.attention_kv[:, :len(s.path.ids)].cpu(), [t.clone() for t in s.path.states[len(s.path.ids)]]
+    kv, = r.attention_rows
+    saved = kv[:, :len(s.path.ids)].cpu(), [t.clone() for t in s.path.states[len(s.path.ids)]]
     tape.replay(s.path.ids)
     kl = divergence(next_logits(tape, s), warm)
-    r.attention_kv[:, :saved[0].shape[1]].copy_(saved[0])
+    kv[:, :saved[0].shape[1]].copy_(saved[0])
     for d, v in zip(r.recurrent_state(), saved[1]):
         d.copy_(v)
     print(f"{label}: cached {st['prefix_cached_tokens']} of {len(prompt)}, prefill {st['prefill_ms']} ms, KL to the same calls without a session {kl:.1e}")

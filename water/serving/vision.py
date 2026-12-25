@@ -21,7 +21,7 @@ import torch.nn as nn
 from PIL import Image
 from safetensors import safe_open
 
-from water.serving.loaders import base_weight_maps
+from water.runtime.base_checkpoint import base_weight_maps
 
 
 def smart_resize(height: int, width: int, patch_size: int, max_tokens: int) -> Tuple[int, int]:

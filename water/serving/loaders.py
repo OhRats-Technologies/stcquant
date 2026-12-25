@@ -1,106 +1,96 @@
-"""On-demand model loaders for large embedding tables."""
+"""Opens a checkpoint for serving: the runner of its architecture, its tokenizer, its stop tokens and its drafter."""
 
 from __future__ import annotations
 
 import json
 import os
-from typing import Dict, Iterator, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Optional, Set, Tuple
 
 import torch
-import torch.nn as nn
-from safetensors import safe_open
+from transformers import AutoConfig, AutoTokenizer
+
+from water.codecs.trellis2d.load import load_trellis2d_into_model
+from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding
+from water.runtime.generic_runner import GenericWaterRunner
+from water.runtime.model_loader import read_config_json
 
 
-def base_weight_maps(model_dir: str, source_dir: Optional[str] = None) -> Iterator[Tuple[str, Dict[str, str]]]:
-    """Folders that may hold tensors a pack leaves out, each with its tensor name to file map.
+@dataclass
+class OpenModel:
+    """A loaded checkpoint."""
 
-    In order: `source_dir` as the caller gave it, the pack itself, and the folder the pack was made from.
-    """
-    dirs = [source_dir, model_dir]
-    manifest = os.path.join(model_dir, "trellis2d_manifest.json")
-    if os.path.isfile(manifest):
-        with open(manifest, encoding="utf-8") as f:
-            dirs.append(json.load(f).get("source_model"))
-    for path in dict.fromkeys(d for d in dirs if d):
-        index = os.path.join(path, "model.safetensors.index.json")
-        if os.path.isfile(index):
-            with open(index, encoding="utf-8") as f:
-                yield path, json.load(f)["weight_map"]
-        elif os.path.isfile(single := os.path.join(path, "model.safetensors")):
-            with safe_open(single, framework="pt") as f:
-                yield path, dict.fromkeys(f.keys(), "model.safetensors")
-        elif path == source_dir:
-            raise FileNotFoundError(f"--source-dir {source_dir} has neither model.safetensors.index.json nor model.safetensors")
+    runner: Any  # what PrefixSession runs
+    tokenizer: Any
+    model_type: str
+    stop_ids: Set[int]
+    config: Any = None
 
 
-class OnDemandNgramEmbedding(nn.Module):
-    """Row-wise BF16 n-gram table read on demand from the original sharded checkpoint."""
+def _load_tokenizer(model_dir: str) -> Any:
+    try:
+        return AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+    except (ImportError, OSError):
+        compatible = os.path.join(model_dir, "tokenizer-compat")
+        if not os.path.isdir(compatible):
+            raise
+        return AutoTokenizer.from_pretrained(compatible)
 
-    def __init__(
-        self,
-        source_dir: str,
-        weight_map: Dict[str, str],
-        key_template: str,
-        num_embeddings: int,
-        embedding_dim: int,
-        rows_per_shard: int,
-        device: torch.device,
-        dtype: torch.dtype = torch.bfloat16,
-    ):
-        super().__init__()
-        self.source_dir = source_dir
-        self.weight_map = weight_map
-        self.key_template = key_template
-        self.num_embeddings = num_embeddings
-        self.embedding_dim = embedding_dim
-        self.rows_per_shard = rows_per_shard
-        self.device = device
-        self.dtype = dtype
-        # Plain meta attribute keeps Qwen4's execution-device check from moving token ids to CPU.
-        self.weight = torch.empty((0, embedding_dim), device="meta", dtype=dtype)
-        self._fds: Dict[str, int] = {}
-        self._shard_meta: Dict[int, Tuple[int, int]] = {}  # shard_idx -> (fd, data_base_offset)
-        self._row_bytes = int(embedding_dim) * 2  # BF16 = 2 bytes/elem
 
-    def _get_fd_base(self, shard_idx: int) -> Tuple[int, int]:
-        meta = self._shard_meta.get(shard_idx)
-        if meta is None:
-            import struct
-            key = self.key_template.format(shard=shard_idx)
-            path = os.path.join(self.source_dir, self.weight_map[key])
-            fd = self._fds.get(path)
-            if fd is None:
-                fd = os.open(path, os.O_RDONLY)
-                self._fds[path] = fd
-            hdr_len = struct.unpack("<Q", os.pread(fd, 8, 0))[0]
-            hdr = json.loads(os.pread(fd, hdr_len, 8))
-            data_off = 8 + hdr_len + int(hdr[key]["data_offsets"][0])
-            meta = (fd, data_off)
-            self._shard_meta[shard_idx] = meta
-        return meta
+def _stop_ids(model_dir: str, config: Any, tokenizer: Any) -> Set[int]:
+    """Every token that the checkpoint names as the end of a text or of a chat turn."""
+    path = os.path.join(model_dir, "generation_config.json")
+    generation = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            generation = json.load(f)
+    found: Set[int] = set()
+    text = getattr(config, "text_config", None)
+    for ids in (getattr(config, "eos_token_id", None), getattr(text, "eos_token_id", None), generation.get("eos_token_id"), tokenizer.eos_token_id):
+        found.update(int(t) for t in (ids if isinstance(ids, (list, tuple)) else [ids]) if t is not None)
+    return found
 
-    def lookup_ids_cpu(self, ids_flat) -> torch.Tensor:
-        """Gather rows for flat global ngram ids on CPU via direct os.pread (bf16 tensor [N, dim])."""
-        import numpy as np
 
-        ids = np.asarray(ids_flat, dtype=np.int64).reshape(-1)
-        n = int(ids.shape[0])
-        rb = self._row_bytes
-        buf = bytearray(n * rb)
-        mv = memoryview(buf)
-        rps = self.rows_per_shard
-        for i in range(n):
-            gid = int(ids[i])
-            sidx = gid // rps
-            lrow = gid - sidx * rps
-            fd, base = self._get_fd_base(sidx)
-            mv[i * rb : (i + 1) * rb] = os.pread(fd, rb, base + lrow * rb)
-        return torch.frombuffer(buf, dtype=torch.bfloat16).view(n, self.embedding_dim).clone()
+def _is_mistral_pack(model_dir: str) -> bool:
+    path = os.path.join(model_dir, "trellis2d_manifest.json")
+    if not os.path.isfile(path) or not os.path.isfile(os.path.join(model_dir, "params.json")):
+        return False
+    with open(path, encoding="utf-8") as f:
+        return json.load(f).get("format") == "water_trellis2d_mistral_mxfp4"
 
-    @torch.no_grad()
-    def forward(self, ngram_ids: torch.Tensor) -> torch.Tensor:
-        shape = ngram_ids.shape
-        flat = ngram_ids.reshape(-1)
-        ids_cpu = flat.detach().to("cpu")
-        out = self.lookup_ids_cpu(ids_cpu.numpy())
-        return out.reshape(*shape, self.embedding_dim).to(device=self.device, dtype=self.dtype)
+
+def open_model(
+    model_dir: str, device: torch.device, max_seq_len: int, kv_bits: Tuple[int, int], cpu_embed: bool, source_dir: Optional[str]
+) -> OpenModel:
+    """Load the checkpoint in `model_dir`. `max_seq_len` 0 takes the largest context that fits."""
+    if _is_mistral_pack(model_dir):
+        from water.models.nemochonk_runner import NemoChonkRunner
+
+        runner = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
+        return OpenModel(runner, runner.tokenizer, "nemochonk", {runner.tokenizer.eos_token_id})
+    config = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
+    tokenizer = _load_tokenizer(model_dir)
+    model_type = getattr(config, "model_type", "")
+    runner = GenericWaterRunner(
+        model_dir, device=str(device), max_seq_len=max_seq_len, cpu_embed=cpu_embed, kv_bits=kv_bits,
+        cpu_passthrough_regex=r"^model\.visual\." if model_type == "qwen3_5" else None,
+        text_only=model_type == "qwen4_moe", source_dir=source_dir,
+    )
+    return OpenModel(runner, tokenizer, model_type, _stop_ids(model_dir, config, tokenizer), config)
+
+
+def open_drafter(draft_dir: str, device: torch.device, keep_selector: bool) -> DFlash2DraftModel:
+    """Load a DFlash-2 drafter, packed or in BF16."""
+    if not os.path.isfile(os.path.join(draft_dir, "trellis2d_manifest.json")):
+        return DFlash2DraftModel.from_pretrained_bf16(draft_dir, device=device)
+    config = read_config_json(draft_dir)
+    with torch.device("meta"):
+        model = DFlash2DraftModel(config)
+    load_trellis2d_into_model(model, draft_dir, device=device)
+    theta = config.get("rope_parameters", {}).get("rope_theta", config.get("rope_theta", 500000.0))
+    model.rotary_emb = RotaryEmbedding(config["head_dim"], theta=theta).to(device)
+    model.fuse_layers()
+    if not keep_selector:
+        model.candidate_selector = None
+    torch.cuda.empty_cache()
+    return model.eval()

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import torch
 
-from water.models.nemochonk_dsa import PART_FLOATS, SELECT_THREADS, attend_selected, attend_selected_prefill, select_topk
+from water.kv.select_topk import select_topk
+from water.models.nemochonk_dsa import PART_FLOATS, attend_selected, attend_selected_prefill
 from water.models.nemochonk_kernels import get_kernels, launch
 
 DEV = torch.device("cuda:0")
@@ -16,7 +17,7 @@ def oracle_topk(scores: torch.Tensor, n: int) -> torch.Tensor:
     return order.sort().values.int()
 
 
-def test_select(nk) -> None:
+def test_select() -> None:
     g = torch.Generator(DEV).manual_seed(0)
     for total in (2049, 2050, 4097, 9001, 40000):
         t = min(5, total - TOP_K)
@@ -32,7 +33,7 @@ def test_select(nk) -> None:
         pos0 = total - t
         for name, s in cases.items():
             pos = torch.tensor([pos0], device=DEV, dtype=torch.int32)
-            got = select_topk(nk, s.contiguous(), pos, TOP_K, torch.cuda.current_stream().cuda_stream)
+            got = select_topk(s.contiguous(), pos, torch.empty((t, TOP_K), device=DEV, dtype=torch.int32))
             for r in range(t):
                 assert torch.equal(got[r], oracle_topk(s[r] + 0.0, pos0 + r + 1)), (name, total, r)
 
@@ -61,7 +62,7 @@ def test_attention(nk) -> None:
         want = p @ rows[:, 256:512]
         pos.fill_(n - 1)
         launch(nk["dsa_index_score_bf16"], (16, 1, 1), (256, 1, 1), (iq[r], iw[r], kv, pos, scores, 640, TOP_K, 512 ** -0.5), stream=stream)
-        launch(nk["dsa_select_topk"], (1, 1, 1), (SELECT_THREADS, 1, 1), (scores, pos, sel, cap, TOP_K), stream=stream)
+        select_topk(scores[None], pos, sel[None])
         attend_selected(nk, q[r], kv, sel, pos, part, out, stream)
         for name, got in (("decode", out.float()), ("prefill", batched[r].float().view(16, 256))):
             err = ((got - want).norm() / want.norm()).item()
@@ -70,6 +71,6 @@ def test_attention(nk) -> None:
 
 if __name__ == "__main__":
     kernels = get_kernels(DEV)
-    test_select(kernels)
+    test_select()
     test_attention(kernels)
     print("nemochonk dsa: ok")

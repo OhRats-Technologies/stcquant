@@ -38,7 +38,7 @@ from safetensors.torch import save_file
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from water.planning.size_math import SUPPORTED_DENSE_RATES, classify_tensor_role, solve_water_allocation
-from water.codecs.trellis2d import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
+from water.codecs.trellis2d.encode import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
 
 
 
@@ -96,7 +96,6 @@ def main():
     ap.add_argument("--target-gib", type=float, default=None, help="Target active GPU weights in GiB (Everett Lagrangian mixed-rate mode)")
     ap.add_argument("--uniform-rate", "--dense-rate", dest="uniform_rate", type=float, default=None, choices=[1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 16.0], help="Fixed rate for all 2D weights")
     ap.add_argument("--moe-rate", type=float, default=None, choices=[1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0], help="Rate for 3D MoE expert tensors (e.g. 3.0)")
-    ap.add_argument("--mode", type=int, default=4, choices=[3, 4], help="4=one-sided fast decode, 3=two-sided")
     ap.add_argument("--resume", action="store_true", help="Resume from trellis2d_manifest.partial.json if present")
     ap.add_argument("--sensitivities", default=None)
     ap.add_argument("--act-rms", default=None)
@@ -240,7 +239,7 @@ def main():
         "avg_bpw": round(avg_bpw, 4),
         "dense_rate": args.uniform_rate,
         "moe_rate": args.moe_rate,
-        "mode": int(args.mode),
+        "mode": 4,
         "quantized": {},
         "moe_quantized": {},
         "passthrough": {},
@@ -330,7 +329,7 @@ def main():
                             if cand in act_rms: cr_key = cand
                     packed = pack_tensor_trellis2d(
                         W, rate=rt, dev=dev, col_rms=act_rms.get(cr_key), row_rms=None,
-                        one_sided=(args.mode == 4), shared_col_scale=is_grp,
+                        shared_col_scale=is_grp,
                     )
                     del W
                     t_bytes = sum(v.numel() * v.element_size() for v in packed.values())
@@ -440,7 +439,7 @@ def main():
         "avg_bpw": round(avg_bpw, 4),
         "dense_rate": args.uniform_rate,
         "moe_rate": args.moe_rate,
-        "mode": int(args.mode),
+        "mode": 4,
         "total_bytes": total_written_bytes,
         "bytes_by_component": dict(by_comp),
         "tensors": report_tensors,

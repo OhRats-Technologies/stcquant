@@ -1,13 +1,11 @@
 """Zero-config continuous-batching scheduler and Lean-optimal slot allocator for Water.
 
 Design:
-- B == 1 (or multimodal / non-Muse requests): bypasses batching and runs the exact
-  CUDA-graphed DFlash-2 TREE16 path in `WaterEngine.generate_stream` (zero regression).
-- B >= 2 (concurrent subagent bursts): automatically computes live VRAM headroom,
-  prefills or reuses the shared system+tools prefix ONCE in `engine.kv`, forks
-  lightweight `SlotKVCache` instances (0 extra VRAM for full-layer shared prefix),
-  prefills only each request's private suffix, and amortizes all 208 Trellis2D weight
-  GEMMs across all active requests in `MuseTextCausalLM.forward_batched_decode`.
+- One request, or one with images, or a model with recurrent layers: `WaterEngine.generate_stream`,
+  on captured graphs and with the drafter.
+- Several text requests at once, for models with attention layers only: the prefix they share is computed
+  once in the engine's cache, each request gets a `SlotKVCache` for the rest, and one pass of the decoder
+  (`GenericWaterRunner.forward_slots`) reads the weights once for all of them.
 - `allocate_slots_greedy` implements the global greedy max-heap proved optimal by
   `batched_slot_exchange_dominance` in `lean/Water/Speculative/ThroughputWall.lean`.
 """
@@ -24,7 +22,8 @@ from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Sequence, Tupl
 
 import torch
 
-from water.kv.kv_cache import SLOT_RING_EXTRA, SlotKVCache
+from water.kv.kv_cache import SLOT_RING_EXTRA, SlotKVCache, StaticKVCache
+from water.planning.kv_math import RING_EXTRA as PREFILL_CHUNK
 from water.runtime.sampling import SamplingParams, make_generator, sample_token
 
 if TYPE_CHECKING:
@@ -89,15 +88,11 @@ def _longest_common_prefix(seqs: Sequence[Sequence[int]], min_len: int = 64) -> 
     return list(first[:n]) if n >= min_len else []
 
 
-def _estimate_slot_vram_bytes(engine) -> int:
+def _estimate_slot_vram_bytes(kv: StaticKVCache) -> int:
     """Estimate VRAM per active SlotKVCache (sliding rings + initial private full suffix)."""
-    kv = getattr(engine, "kv", None)
-    if kv is None:
-        return 128 * 1024 * 1024
     num_ring = sum(1 for r in kv.is_ring if r)
     num_full = len(kv.is_ring) - num_ring
-    h_kv = getattr(engine.target, "num_kv_heads", 2)
-    d = getattr(engine.target, "head_dim", 128)
+    h_kv, d = kv.num_kv_heads, kv.head_dim
     sw_cap = min(kv.max_seq_len, kv.sliding_window + SLOT_RING_EXTRA) if kv.sliding_window > 0 else kv.max_seq_len
     elem_b = 2  # BF16
     ring_b = num_ring * 2 * h_kv * sw_cap * d * elem_b
@@ -112,7 +107,6 @@ class _ScheduledRequest:
     sampling: SamplingParams
     images: Optional[ImageInputs] = None
     video_embeds: Optional[torch.Tensor] = None
-    session_id: Optional[str] = None
     cancel_event: Optional[threading.Event] = None
     out_q: "queue.Queue[object]" = field(default_factory=queue.Queue)
     done: bool = False
@@ -145,7 +139,7 @@ _SENTINEL_DONE = object()
 
 
 class WaterContinuousScheduler:
-    """Single-GPU adaptive scheduler: B=1 CUDA-graphed TREE16, B>=2 continuous batching."""
+    """One request at a time on the captured graphs, or several in one batch."""
 
     def __init__(
         self,
@@ -194,7 +188,6 @@ class WaterContinuousScheduler:
         sampling: SamplingParams,
         images: Optional[ImageInputs] = None,
         video_embeds: Optional[torch.Tensor] = None,
-        session_id: Optional[str] = None,
         cancel_event: Optional[threading.Event] = None,
     ) -> Iterator[Tuple[List[int], dict]]:
         req = _ScheduledRequest(
@@ -203,7 +196,6 @@ class WaterContinuousScheduler:
             sampling=sampling,
             images=images,
             video_embeds=video_embeds,
-            session_id=session_id,
             cancel_event=cancel_event,
         )
         with self._cond:
@@ -228,16 +220,11 @@ class WaterContinuousScheduler:
         free_b, _total_b = torch.cuda.mem_get_info(self.engine.device)
         reserve_b = 384 * 1024 * 1024
         avail_b = max(0, int(free_b) - reserve_b)
-        slot_b = _estimate_slot_vram_bytes(self.engine)
+        slot_b = _estimate_slot_vram_bytes(self.engine.runner.kv)
         return max(2, min(self.max_batch_cap, avail_b // slot_b))
 
     def _can_batch_req(self, req: _ScheduledRequest) -> bool:
-        return bool(
-            not self.serial
-            and getattr(self.engine, "_is_muse", False)
-            and req.is_text_only
-            and getattr(self.engine, "kv", None) is not None
-        )
+        return not self.serial and req.is_text_only and getattr(self.engine.runner, "kv", None) is not None
 
     def _run_loop(self) -> None:
         while True:
@@ -262,7 +249,7 @@ class WaterContinuousScheduler:
                 if not self._pending:
                     continue
 
-                # If only 1 request (or head request is multimodal / non-Muse), run exact B=1 fast path
+                # If only 1 request (or head request is multimodal or cannot be batched), run it alone
                 if (len(self._pending) == 1 and not self.session_slots) or not self._can_batch_req(self._pending[0]):
                     req = self._pending.pop(0)
                     self._in_flight = 1
@@ -296,7 +283,7 @@ class WaterContinuousScheduler:
                 self._in_flight = 0
 
     def _execute_single(self, req: _ScheduledRequest) -> None:
-        """Exact B=1 path: delegates to CUDA-graphed DFlash-2 TREE16 with zero overhead."""
+        """One request on the engine's session."""
         gen = None
         try:
             gen = self.engine.generate_stream(
@@ -305,7 +292,6 @@ class WaterContinuousScheduler:
                 sampling=req.sampling,
                 images=req.images,
                 video_embeds=req.video_embeds,
-                session_id=req.session_id,
                 cancel_event=req.cancel_event,
             )
             for chunk in gen:
@@ -364,7 +350,7 @@ class WaterContinuousScheduler:
         dev = eng.device
         t0 = time.perf_counter()
 
-        # Check if this request matches the active shared prefix in eng.kv
+        # Check if this request starts with the shared prefix in the engine's cache
         s_len = len(shared_ids)
         matches_shared = (
             s_len >= 64
@@ -376,21 +362,17 @@ class WaterContinuousScheduler:
         if slot is not None:
             use_shared = slot.seq_len
         else:
-            slot = SlotKVCache.fork_from_static(eng.kv, use_shared)
+            slot = SlotKVCache.fork_from_static(eng.runner.kv, use_shared)
 
         suffix = req.prompt_ids[use_shared:]
-        chunk_sz = getattr(eng, "_prefill_chunk", 2048)
         last_logits = None
-        for s_pos in range(0, len(suffix), chunk_sz):
+        for s_pos in range(0, len(suffix), PREFILL_CHUNK):
             if req.is_cancelled:
                 slot.release()
                 return None
-            e_pos = min(len(suffix), s_pos + chunk_sz)
-            inp_c = torch.tensor([suffix[s_pos:e_pos]], device=dev, dtype=torch.long)
-            last_logits = eng.target.forward_slot_prefill(
-                inp_c, slot, shared_prefix_cache=shared_prefix_cache if slot.shared_len > 0 else None
-            )
-            del inp_c
+            e_pos = min(len(suffix), s_pos + PREFILL_CHUNK)
+            shared = shared_prefix_cache if slot.shared_len > 0 else None
+            last_logits = eng.runner.forward_slots(suffix[s_pos:e_pos], [slot], [e_pos - s_pos], shared)[0]
 
         sp = req.sampling
         rng = None if sp.is_greedy else make_generator(dev, sp.seed)
@@ -443,23 +425,22 @@ class WaterContinuousScheduler:
         shared_prefix_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None
         shared_ids: List[int] = []
 
-        with eng._lock:
+        kv = eng.runner.kv
+        with eng.lock:
             try:
                 t_sh0 = time.perf_counter()
                 if not self.session_slots:
                     shared_ids = _longest_common_prefix([r.prompt_ids for r in batch_init], min_len=64)
                 if shared_ids:
-                    eff_len = eng.prepare_shared_prefix_locked(shared_ids)
-                    shared_ids = shared_ids[:eff_len]
-                    if eng.kv.has_quantized_full and eff_len > 0:
+                    if not eng.enable_prefix_cache:
+                        eng.session.clear()
+                    eff_len = eng.session.hold(shared_ids)
+                    if kv.has_quantized_full:
                         # Predecode quantized full-layer prefix once if it fits comfortably in VRAM
-                        n_full = len(eng.kv.quant_layers)
-                        h_kv = eng.target.num_kv_heads
-                        d = eng.target.head_dim
-                        need_b = n_full * 2 * h_kv * eff_len * d * 2
+                        need_b = len(kv.quant_layers) * 2 * kv.num_kv_heads * eff_len * kv.head_dim * 2
                         free_b, _ = torch.cuda.mem_get_info(dev)
                         if free_b > need_b + 512 * 1024 * 1024:
-                            shared_prefix_cache = eng.kv.predecode_full_layers(eff_len)
+                            shared_prefix_cache = kv.predecode_full_layers(eff_len)
                 t_shared_ms = (time.perf_counter() - t_sh0) * 1000.0
 
                 for r in batch_init:
@@ -515,14 +496,10 @@ class WaterContinuousScheduler:
                     if not active:
                         break
 
-                    # 3. Run ONE amortized forward_batched_decode step across all active slots
+                    # 3. One pass for all active slots
                     B_cur = len(active)
-                    in_ids = torch.tensor([[a.next_tok for a in active]], device=dev, dtype=torch.long)
-                    pos_ids = torch.tensor([[a.slot.seq_len for a in active]], device=dev, dtype=torch.long)
-                    slots = [a.slot for a in active]
-                    slot_lens = [1] * B_cur
-                    logits_all = eng.target.forward_batched_decode(
-                        in_ids, pos_ids, slots, slot_lens, shared_prefix_cache=shared_prefix_cache
+                    logits_all = eng.runner.forward_slots(
+                        [a.next_tok for a in active], [a.slot for a in active], [1] * B_cur, shared_prefix_cache
                     )
 
                     # 4. Sample & stream one token per active slot

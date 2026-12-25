@@ -8,7 +8,7 @@ description: Build high-throughput CUDA-graphed inference runners, static KV/sta
 ## 1. Never Optimize Inside Hugging Face `forward()`
 
 - Hugging Face `transformers` model loops are for **reference parity only**, never for target decode latency. On Qwen4-35B-A3B, HF spent 212 ms/step on CPU Python dispatch for 34 ms of GPU work (9.6 tok/s).
-- First try the model as a row of `water/runtime/decoder_layout.py`. Write a runner only for layers the shared decoder lacks, and give it the interface of `PrefixSession` (`prefill`, `decode_step`, `recurrent_state`, `attention_kv`, `reset_state`): it then gets prefix reuse, sampling and cancellation. Capture `decode_step` with `CUDAGraphRunner`.
+- First try the model as a row of `water/decoder/layout.py`. Write a runner only for layers the shared decoder lacks, and give it the interface of `PrefixSession` (`prefill`, `decode_step`, `recurrent_state`, `attention_kv`, `reset_state`): it then gets prefix reuse, sampling and cancellation. Capture `decode_step` with `CUDAGraphRunner`.
 - Test the path a user runs from the model card, without a drafter too. Qwen4 without one used to run the transformers forward with no cache.
 
 ## 2. Bucketless CUDA Graph Engineering Checklist

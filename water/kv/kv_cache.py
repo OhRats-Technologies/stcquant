@@ -31,10 +31,12 @@ class StaticKVCache:
         kv_bits_v: int = 2,
     ):
         self.max_seq_len = max_seq_len
+        self.num_kv_heads, self.head_dim = num_kv_heads, head_dim
         self.device = device
         self.dtype = dtype
         self.sliding_window = int(sliding_window or 0)
         self.is_ring: List[bool] = []
+        self.is_windowed: List[bool] = []
         self.is_quant: List[bool] = []
         self.cache_len: List[int] = []
         self.ring_cap = 0
@@ -51,6 +53,7 @@ class StaticKVCache:
             quant = bool(quantize_full and not sliding and kv_bits_k > 0 and kv_bits_v > 0)
             size = self.ring_cap if ring else max_seq_len
             self.is_ring.append(ring)
+            self.is_windowed.append(sliding and self.sliding_window > 0)
             self.is_quant.append(quant)
             self.cache_len.append(size)
             if quant:
@@ -64,20 +67,39 @@ class StaticKVCache:
                 self.v.append(torch.zeros((1, num_kv_heads, size, head_dim), device=device, dtype=dtype))
         self.has_quantized_full = bool(self.quant_layers)
         self.seq_len = 0
+        # Of the packed layers, for captured graphs: sealed blocks, and the position after them.
+        self.packed_blocks = torch.zeros(1, device=device, dtype=torch.int32)
+        self.packed_end = torch.zeros(1, device=device, dtype=torch.int32)
+
+    def publish(self) -> None:
+        """Write the size of the packed part to the GPU, where a captured graph reads it."""
+        layer = next(iter(self.quant_layers.values()))
+        self.packed_blocks.fill_(layer.n_blocks)
+        self.packed_end.fill_(layer.sealed_end)
+
+    # -- the interface of PrefixSession ----------------------------------------------------------
+    @property
+    def slack(self) -> Optional[int]:
+        """Tokens that can be cut off the end: all without rings, else those that a ring keeps beside its window."""
+        return self.ring_cap - self.sliding_window if self.ring_cap else None
+
+    def rows_bytes(self, n: int) -> int:
+        rows = sum(2 * t[:, :, : min(n, size)].nbytes for t, size in zip(self.k, self.cache_len) if t is not None)
+        return rows + sum(layer.bytes_allocated for layer in self.quant_layers.values()) * n // self.max_seq_len
+
+    def copy_rows(self, n: int) -> Dict[str, object]:
+        return self.snapshot_cpu()
+
+    def load_rows(self, rows: Dict[str, object], n: int) -> None:
+        self.restore_cpu(rows)
+
+    def cut(self, n: int, state=None) -> int:
+        return self.truncate_prefix(n)
 
     def reset(self) -> None:
         self.seq_len = 0
         for ql in self.quant_layers.values():
             ql.reset()
-
-    def get_seq_length(self) -> int:
-        return self.seq_len
-
-    def crop(self, delta: int) -> None:
-        if delta < 0:
-            self.seq_len = max(0, self.seq_len + delta)
-        else:
-            self.seq_len = min(self.seq_len, delta)
 
     def truncate_prefix(self, target_len: int) -> int:
         """Rollback cache to a valid prefix <= target_len across both BF16 and packed QuantFullLayers."""
@@ -99,12 +121,6 @@ class StaticKVCache:
                 bf16 += t.numel() * t.element_size()
         quant = sum(ql.bytes_allocated for ql in self.quant_layers.values())
         return bf16 + quant, quant
-
-    def prefill_full_layer(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor, L: int) -> None:
-        self.quant_layers[layer_idx].prefill_store(k, v, L)
-
-    def prefill_append_full_layer(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor, pos0: int) -> None:
-        self.quant_layers[layer_idx].prefill_append(k, v, pos0)
 
     def decode_full_layer(self, layer_idx: int, pos0: int) -> Tuple[torch.Tensor, torch.Tensor]:
         """Decode one quantized full layer on demand so only 1 layer of BF16 KV is live at a time."""
@@ -132,45 +148,9 @@ class StaticKVCache:
             return ks[0], vs[0]
         return torch.cat(ks, dim=2), torch.cat(vs, dim=2)
 
-    def materialize_full_layer(self, layer_idx: int, pos0: int) -> Tuple[torch.Tensor, torch.Tensor]:
-        return self.quant_layers[layer_idx].materialize(pos0)
-
     def predecode_full_layers(self, pos0: int) -> Dict[int, Tuple[torch.Tensor, torch.Tensor]]:
-        """Batch-decode sealed KV for all quantized full layers for one forward step."""
-        if not self.has_quantized_full or pos0 <= 0:
-            return {}
-        out: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
-        n_sink = min(pos0, SINK)
-        for i in sorted(self.quant_layers):
-            ql = self.quant_layers[i]
-            ks: List[torch.Tensor] = []
-            vs: List[torch.Tensor] = []
-            if n_sink > 0:
-                ks.append(ql.sink_k[:, :, :n_sink, :])
-                vs.append(ql.sink_v[:, :, :n_sink, :])
-            if pos0 > SINK:
-                if ql.n_blocks > 0:
-                    ks.append(fused_decode_side(
-                        ql.packed_k, ql.alpha_k, ql.m_k, ql.u_k, ql.n_blocks, ql.H, ql.rate_k
-                    ))
-                    vs.append(fused_decode_side(
-                        ql.packed_v, ql.alpha_v, ql.m_v, ql.u_v, ql.n_blocks, ql.H, ql.rate_v
-                    ))
-                if pos0 > ql.sealed_end:
-                    positions = torch.arange(ql.sealed_end, pos0, device=ql.device, dtype=torch.long)
-                    slots = positions % RING_CAP
-                    ks.append(ql.window_k.index_select(2, slots))
-                    vs.append(ql.window_v.index_select(2, slots))
-            if len(ks) == 1:
-                out[i] = (ks[0], vs[0])
-            else:
-                out[i] = (torch.cat(ks, dim=2), torch.cat(vs, dim=2))
-        return out
-
-    def set_pending_full_layer(self, layer_idx: int, k: torch.Tensor, v: torch.Tensor) -> None:
-        ql = self.quant_layers[layer_idx]
-        ql.pending_k = k
-        ql.pending_v = v
+        """The first `pos0` rows of every packed layer, decoded once for all requests that share them."""
+        return {i: self.decode_full_layer(i, pos0) for i in sorted(self.quant_layers)} if pos0 > 0 else {}
 
     def _commit_pending_tokens(self, selected: List[int], pos0: int) -> None:
         if not self.has_quantized_full or not selected:
@@ -213,13 +193,8 @@ class StaticKVCache:
             ql.sealed_end += nblk * BLOCK_B
             assert ql.n_blocks <= ql.max_blocks
 
-    def commit_pending(self, accepted: int) -> None:
-        """Commit the first `accepted` pending tokens of the latest verify step."""
-        if not self.has_quantized_full or accepted <= 0:
-            return
-        self._commit_pending_tokens(list(range(accepted)), self.seq_len - accepted)
-
     def compact_accepted(self, pos0: int, accepted_nodes: List[int]) -> None:
+        """Keep these tokens of the block written at `pos0`, moved together."""
         m = len(accepted_nodes)
         if self.has_quantized_full:
             self._commit_pending_tokens(list(accepted_nodes), pos0)
@@ -342,23 +317,10 @@ class SlotKVCache:
     ) -> "SlotKVCache":
         """Fork a lightweight slot sharing `[0, shared_len)` full-layer KV with `static_kv`."""
         num_layers = len(static_kv.is_ring)
-        # Infer num_kv_heads and head_dim from any BF16 or quantized layer
-        num_kv_heads = 0
-        head_dim = 0
-        for i in range(num_layers):
-            if static_kv.k[i] is not None:
-                num_kv_heads = static_kv.k[i].shape[1]
-                head_dim = static_kv.k[i].shape[3]
-                break
-            if i in static_kv.quant_layers:
-                ql = static_kv.quant_layers[i]
-                num_kv_heads = ql.H
-                head_dim = ql.D
-                break
         slot = cls(
             num_layers=num_layers,
-            num_kv_heads=num_kv_heads,
-            head_dim=head_dim,
+            num_kv_heads=static_kv.num_kv_heads,
+            head_dim=static_kv.head_dim,
             max_seq_len=static_kv.max_seq_len,
             device=static_kv.device,
             dtype=static_kv.dtype,

@@ -41,7 +41,6 @@ Two-column flat workspace (`minmax(380px, 520px)` configuration column | `1fr` a
 3. **Quantization Recipe:**
    - `Dense Rate (bpw)` (`2.0` to `4.0`, step `0.5`) with `(i)` explainer
    - `MoE Rate (bpw)` (`2.0` to `4.0`, step `0.5`) with `(i)` explainer
-   - `Packing Mode` (`mode=4` one-sided fast decode, `mode=3` two-sided) with `(i)` explainer
 4. **Resource Allocation (belongs here, NOT in Settings):**
    - `CPU Threads`: slider/number (`1..cpu_cores`), initialized to `cpu_cores // 2`
    - `RAM Cap (GiB)`: slider/number (`4..ram_total_gb`), initialized to `70%` of system RAM

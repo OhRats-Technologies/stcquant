@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Derive a pack whose `lm_head` is stored at a scalar Water rate (5, 6 or 8 bpw). Needs no CUDA and no data.
 
-Everything else is linked from the source pack. This is mode 4 of `water/codecs/trellis2d.py` without a preconditioner; that
+Everything else is linked from the source pack. This is mode 4 of `water/codecs/trellis2d/` without a preconditioner; that
 module does not import on a Mac.
 
   PYTHONPATH=. python scripts/pack/quantize_head.py --pack-dir P --rate 6 --out P_head6

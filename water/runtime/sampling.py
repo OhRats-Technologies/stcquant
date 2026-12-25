@@ -344,64 +344,6 @@ def verify_tree_sampled(
         return accepted_nodes, acc_toks, bonus_tok
 
 
-@torch.no_grad()
-def verify_block_sampled(
-    logits: torch.Tensor,
-    draft_toks: Sequence[int],
-    params: SamplingParams,
-    token_counts: Optional[Dict[int, int]] = None,
-    generator: Optional[torch.Generator] = None,
-) -> Tuple[int, int]:
-    """Exact rejection-sampling verification over a linear draft block."""
-    dev = logits.device
-    counts = dict(token_counts) if token_counts is not None else None
-    n_acc = 0
-    for k, d_tok in enumerate(draft_toks):
-        d_tok = int(d_tok)
-        probs, cand_idx = _logits_to_sparse_or_dense(logits[k], params, token_counts=counts)
-        if cand_idx is not None and cand_idx.numel() <= 1024:
-            c_ids = cand_idx.tolist()
-            c_probs = probs.tolist()
-            pos = c_ids.index(d_tok) if d_tok in c_ids else -1
-            p_d = c_probs[pos] if pos >= 0 else 0.0
-            if p_d >= 1.0 or (p_d > 0.0 and _rand_u(dev, generator) < p_d):
-                n_acc += 1
-                if counts is not None:
-                    counts[d_tok] = counts.get(d_tok, 0) + 1
-                continue
-            if pos >= 0:
-                c_probs[pos] = 0.0
-            s_rem = sum(c_probs)
-            if s_rem > 1e-12:
-                p_t = torch.tensor(c_probs, device=dev, dtype=torch.float32)
-                p_t.div_(s_rem)
-                pick = int(torch.multinomial(p_t, 1, generator=generator).item())
-                return n_acc, int(c_ids[pick])
-            return n_acc, int(c_ids[0])
-
-        if cand_idx is not None:
-            dense = torch.zeros((logits.shape[1],), device=dev, dtype=torch.float32)
-            dense.scatter_(0, cand_idx, probs)
-            probs = dense
-        p_d = float(probs[d_tok].item())
-        if p_d >= 1.0 or (p_d > 0.0 and _rand_u(dev, generator) < p_d):
-            n_acc += 1
-            if counts is not None:
-                counts[d_tok] = counts.get(d_tok, 0) + 1
-        else:
-            probs[d_tok] = 0.0
-            rem = float(probs.sum().item())
-            if rem > 1e-12:
-                probs.div_(rem)
-                bonus_tok = int(torch.multinomial(probs, 1, generator=generator).item())
-            else:
-                bonus_tok = int(logits[k].argmax().item())
-            return n_acc, bonus_tok
-
-    bonus_tok = sample_token(logits[len(draft_toks)], params, token_counts=counts, generator=generator)
-    return n_acc, bonus_tok
-
-
 class StopSequenceFilter:
     """Streaming holdback filter for OpenAI-compatible string stop sequences."""
 

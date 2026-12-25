@@ -45,7 +45,6 @@ export interface QuantJobConfig {
   output_name: string;
   dense_rate: number;
   moe_rate: number;
-  mode: "one_sided" | "two_sided";
   max_threads: number;
   max_ram_gb: number;
   gpu_offload: boolean;

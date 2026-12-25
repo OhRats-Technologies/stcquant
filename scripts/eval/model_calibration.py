@@ -30,7 +30,7 @@ from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoModelF
 from water.runtime.generic_runner import GenericWaterRunner
 from water.planning.rd_math import RATE_MSE
 from water.planning.size_math import scan_model_tensor_specs
-from water.codecs.trellis2d import load_trellis2d_into_model
+from water.codecs.trellis2d.load import load_trellis2d_into_model
 from water_server.hardware import estimate_quant_preflight, get_hardware_snapshot
 from water_server.types import QuantJobConfig
 

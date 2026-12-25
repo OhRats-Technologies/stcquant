@@ -159,7 +159,6 @@
         "output_name",
         "dense_rate",
         "moe_rate",
-        "mode",
         "max_threads",
         "max_ram_gb",
         "gpu_offload"
@@ -176,10 +175,6 @@
         },
         "moe_rate": {
           "type": "number"
-        },
-        "mode": {
-          "type": "string",
-          "enum": ["one_sided", "two_sided"]
         },
         "max_threads": {
           "type": "integer"

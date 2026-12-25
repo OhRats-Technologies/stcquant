@@ -54,26 +54,24 @@ function fmtCtx(n: number): string {
 
 function computeAutoOutName(
   model: ModelEntry | undefined,
-  pf: QuantPreflight | null,
-  mode: "one_sided" | "two_sided"
+  pf: QuantPreflight | null
 ): string {
   if (!model) return "Water-Quant";
   const leaf = model.name.includes("/") ? model.name.split("/").pop() || model.name : model.name;
   const clean = leaf.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  const suffix = mode === "two_sided" ? "-2s" : "";
   const isMoe = (pf?.moe_gib ?? 0) > 0;
   if (isMoe) {
     const moeBpw = pf?.avg_moe_bpw ?? store.qMoe;
     const denseBpw = pf?.avg_dense_bpw ?? store.qDense;
-    return `${clean}-Water-m${moeBpw.toFixed(1)}d${denseBpw.toFixed(1)}${suffix}`;
+    return `${clean}-Water-m${moeBpw.toFixed(1)}d${denseBpw.toFixed(1)}`;
   }
   const denseBpw = pf?.avg_dense_bpw ?? pf?.avg_bpw ?? store.qDense;
-  return `${clean}-Water-${denseBpw.toFixed(1)}b${suffix}`;
+  return `${clean}-Water-${denseBpw.toFixed(1)}b`;
 }
 
 function preflightKey(outName: string): string {
   const tg = store.qTargetGib === null ? "auto" : store.qTargetGib.toFixed(4);
-  return `${store.qSource}|${outName}|${tg}|${store.qDesiredCtx}|${store.qMoe}|${store.qMode}|${store.qThreads}|${store.qMaxRam}|${store.qGpu}`;
+  return `${store.qSource}|${outName}|${tg}|${store.qDesiredCtx}|${store.qMoe}|${store.qThreads}|${store.qMaxRam}|${store.qGpu}`;
 }
 
 function targetToSliderPos(target: number, minGpu: number, maxGpu: number): number {
@@ -803,7 +801,7 @@ export function renderQuantize(): string {
   const arch = detectArchKind(selModel, pf);
   const sourceGb = selModel?.size_gb || 0;
 
-  const autoName = computeAutoOutName(selModel, pf, store.qMode);
+  const autoName = computeAutoOutName(selModel, pf);
   const effectiveOut = _customOutEnabled && store.qOut ? store.qOut : autoName;
   const outExists = s.models.some((m) => m.name.toLowerCase() === effectiveOut.toLowerCase());
 
@@ -891,13 +889,6 @@ export function renderQuantize(): string {
           <div id="q-dist-slot">${renderRateDistHtml(pf)}</div>
 
           <div class="q-hud-controls-row">
-            <div class="q-hud-ctrl-group">
-              <span class="q-alloc-k mono">TRANSFORM ${info("Fast Decode: 1-sided RHT with fused Tensor Core decode. Max Quality: 2-sided RHT for lower distortion.")}</span>
-              <div class="seg-group" role="group" aria-label="Transform mode">
-                <button type="button" class="seg-btn ${store.qMode === "one_sided" ? "active" : ""}" data-qmode="one_sided">Fast Decode</button>
-                <button type="button" class="seg-btn ${store.qMode === "two_sided" ? "active" : ""}" data-qmode="two_sided">Max Quality</button>
-              </div>
-            </div>
             <div class="q-hud-ctrl-group">
               <span class="q-alloc-k mono">RIG</span>
               <div class="seg-group" role="group" aria-label="Packing resource allocation">
@@ -1001,7 +992,7 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
       if (inp) store.qOut = inp.value.trim();
       if (store.qOut) return store.qOut;
     }
-    return computeAutoOutName(sel, store.preflight, store.qMode);
+    return computeAutoOutName(sel, store.preflight);
   };
 
   const bindDesiredCtxInput = () => {
@@ -1238,14 +1229,6 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
     schedulePreflight();
   }, { signal });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-qmode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      store.qMode = btn.dataset.qmode === "two_sided" ? "two_sided" : "one_sided";
-      document.querySelectorAll("[data-qmode]").forEach((b) => b.classList.toggle("active", b === btn));
-      schedulePreflight();
-    }, { signal });
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-qalloc]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const wantManual = btn.dataset.qalloc === "manual";
@@ -1313,7 +1296,6 @@ export function bindQuantizeEvents(signal: AbortSignal): void {
           dense_rate: store.qDense,
           moe_rate: store.qMoe,
           target_gib: targetGib,
-          mode: store.qMode,
           max_threads: store.qThreads,
           max_ram_gb: store.qMaxRam,
           gpu_offload: store.qGpu,

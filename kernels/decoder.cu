@@ -1,6 +1,6 @@
-// Water: kernels of the shared decoder (water/runtime/decoder.py): attention inputs and gates, gated delta
-// recurrence, short convolution, norms around residuals. Compiled with NVRTC by water/runtime/decoder_kernels.py,
-// which defines the sizes HEAD_DIM, ROPE_DIM and SHORT_CONV_W and the activation ACT(x).
+// Water: kernels of the shared decoder (water/decoder): attention inputs and gates, gated delta
+// recurrence, short convolution, norms around residuals. Compiled with NVRTC by water/decoder/kernels.py,
+// which defines the sizes HEAD_DIM, ROPE_DIM, INDEX_DIM and SHORT_CONV_W and the activation ACT(x).
 // Every kernel takes T consecutive tokens: 1 to decode, a chunk of the prompt to prefill.
 #include <cuda_bf16.h>
 
@@ -12,6 +12,7 @@ typedef __nv_bfloat162 B2;
 #define CONV_SEGMENT 16  // tokens one block convolves; a chunk is split over blocks
 
 static __device__ __forceinline__ float bf16_f(B x) { return __bfloat162float(x); }
+static __device__ __forceinline__ B f_bf16(float x) { return __float2bfloat16(x); }
 static __device__ __forceinline__ float bf16_r(float x) { return __bfloat162float(__float2bfloat16(x)); }
 
 static __device__ __forceinline__ float warp_sum(float v) {
@@ -161,11 +162,11 @@ extern "C" __global__ void gdn_conv_state_kernel(
 }
 
 // ----------------------------------------------------------------------------
-// 3. One token of the GDN recurrence + fused SiLU-gated RMSNorm, state held in registers
-//    Matches GatedDeltaNet of Qwen3.5 (activation="silu"). Section 4 computes a chunk.
+// 3. One token of the GDN recurrence + fused gated RMSNorm, state held in registers.
+//    The output gate is SiLU(z), or sigmoid(z) with sigmoid_gate. Section 4 computes a chunk.
 //    Grid: gdn_hv blocks (1 per HV head), 256 threads (2 halves of 64 K-rows).
 // ----------------------------------------------------------------------------
-extern "C" __global__ void gdn_recurrent_silu_norm_kernel(
+extern "C" __global__ void gdn_recurrent_kernel(
     const B* __restrict__ Q,
     const B* __restrict__ K_cur,
     const B* __restrict__ V_cur,
@@ -180,7 +181,8 @@ extern "C" __global__ void gdn_recurrent_silu_norm_kernel(
     int gdn_hk,
     int gdn_hv,
     int T,
-    int z_stride)
+    int z_stride,
+    int sigmoid_gate)
 {
     const int i_hv = blockIdx.x;
     if (i_hv >= gdn_hv) return;
@@ -280,8 +282,8 @@ extern "C" __global__ void gdn_recurrent_silu_norm_kernel(
             const float xh = bf16_r(s_part[v_col] * rs);
             const float hv_val = NW[v_col] * xh;
             const float gv = __bfloat162float(Z_cur[(size_t)t * z_stride + (size_t)i_hv * GDN_DIM + v_col]);
-            const float silu_g = gv / (1.0f + expf(-gv));
-            O_out[row_hv * GDN_DIM + v_col] = __float2bfloat16(hv_val * silu_g);
+            const float gate = (sigmoid_gate ? 1.0f : gv) / (1.0f + expf(-gv));
+            O_out[row_hv * GDN_DIM + v_col] = __float2bfloat16(hv_val * gate);
         }
         __syncthreads();  // the next token overwrites the shared buffers
     }
@@ -426,7 +428,8 @@ extern "C" __global__ void gdn_norm_kernel(  // grid: ceil(T * gdn_hv / 4), 128 
 // ----------------------------------------------------------------------------
 // 5. Attention inputs: optional QK RMSNorm + RoPE of the first ROPE_DIM dimensions + new cache rows.
 //    With gate_out, each query head is followed by its elementwise output gate.
-//    Grid: T * (H_q + 2 * H_kv) blocks, HEAD_DIM threads. Tokens take consecutive positions from *pos_ptr.
+//    Grid: T * (H_q + 2 * H_kv) blocks, HEAD_DIM threads. Tokens take consecutive cache rows from *first_row,
+//    modulo cap in a ring, and turn by row angle_row[t] of the tables. Without tables nothing turns.
 //    round_norm rounds the normalized value to BF16 before the weight, as models with plain RMSNorm do.
 // ----------------------------------------------------------------------------
 extern "C" __global__ void attn_qkv_kernel(
@@ -435,9 +438,10 @@ extern "C" __global__ void attn_qkv_kernel(
     const B* __restrict__ V_in,          // (T, kv_stride)
     const float* __restrict__ q_norm_w,  // (HEAD_DIM,) or nullptr
     const float* __restrict__ k_norm_w,
-    const float* __restrict__ cos_table, // (positions, ROPE_DIM)
+    const float* __restrict__ cos_table, // (positions, ROPE_DIM / 2) or nullptr
     const float* __restrict__ sin_table,
-    const int* __restrict__ pos_ptr,
+    const int* __restrict__ first_row,   // (1,)
+    const int* __restrict__ angle_row,   // (T,)
     B* __restrict__ Q_out,               // (T, H_q, HEAD_DIM)
     B* __restrict__ gate_out,            // (T, H_q, HEAD_DIM) or nullptr
     B* __restrict__ K_cache,             // (H_kv, cap, HEAD_DIM), a ring when is_ring
@@ -448,8 +452,7 @@ extern "C" __global__ void attn_qkv_kernel(
     const int t = blockIdx.x / blocks;
     const int bid = blockIdx.x - t * blocks;
     const int d = threadIdx.x;
-    const int pos = *pos_ptr + t;
-    const int row = is_ring ? pos % cap : pos;
+    const int row = is_ring ? (*first_row + t) % cap : *first_row + t;
 
     if (bid >= H_q + H_kv) {
         const int h = bid - (H_q + H_kv);
@@ -483,9 +486,10 @@ extern "C" __global__ void attn_qkv_kernel(
     }
     s_x[d] = x;
     __syncthreads();
-    if (d < ROPE_DIM) {
+    if (cos_table && d < ROPE_DIM) {
         const float other = (d < ROPE_DIM / 2) ? -s_x[d + ROPE_DIM / 2] : s_x[d - ROPE_DIM / 2];
-        x = x * cos_table[(size_t)pos * ROPE_DIM + d] + other * sin_table[(size_t)pos * ROPE_DIM + d];
+        const size_t angle = (size_t)angle_row[t] * (ROPE_DIM / 2) + (d < ROPE_DIM / 2 ? d : d - ROPE_DIM / 2);
+        x = x * cos_table[angle] + other * sin_table[angle];
     }
     if (is_q) Q_out[((size_t)t * H_q + h) * HEAD_DIM + d] = __float2bfloat16(x);
     else K_cache[((size_t)h * cap + row) * HEAD_DIM + d] = __float2bfloat16(x);
@@ -590,7 +594,7 @@ extern "C" __global__ void residual_norms_kernel(
     const B* __restrict__ post_w,    // (H,)
     const B* __restrict__ next_w,    // (H,)
     B* __restrict__ next_out,        // (T, H)
-    int H, float eps)
+    int H, float post_eps, float next_eps)
 {
     const int tid = threadIdx.x;
     __shared__ float s_sum[8];
@@ -599,14 +603,14 @@ extern "C" __global__ void residual_norms_kernel(
     next_out += (size_t)blockIdx.x * H;
     float ss = 0.0f;
     for (int i = tid; i < H; i += 256) { const float x = bf16_f(X[i]); ss += x * x; }
-    const float inv_x = inv_rms_256(ss, s_sum, H, eps);
+    const float inv_x = inv_rms_256(ss, s_sum, H, post_eps);
     ss = 0.0f;
     for (int i = tid; i < H; i += 256) {
         const float r = bf16_r(bf16_f(h_io[i]) + bf16_r(bf16_r(bf16_f(X[i]) * inv_x) * bf16_f(post_w[i])));
         h_io[i] = __float2bfloat16(r);
         ss += r * r;
     }
-    const float inv_h = inv_rms_256(ss, s_sum, H, eps);
+    const float inv_h = inv_rms_256(ss, s_sum, H, next_eps);
     for (int i = tid; i < H; i += 256) next_out[i] = __float2bfloat16(bf16_r(bf16_f(h_io[i]) * inv_h) * bf16_f(next_w[i]));
 }
 
@@ -621,3 +625,345 @@ extern "C" __global__ void gated_act_kernel(const B* __restrict__ GU, B* __restr
     const float g = bf16_f(GU[t * 2 * H + c]);
     out[i] = __float2bfloat16(bf16_r(ACT(g)) * bf16_f(GU[t * 2 * H + H + c]));
 }
+
+// ----------------------------------------------------------------------------
+// 10. Gated delta over a block of drafted tokens. The state may only read tokens that were accepted, so a block
+//     leaves it alone and keeps its own inputs. The next block first reads the accepted ones, *r_prev_ptr in number.
+//     Grids as in sections 2 and 3, for one segment.
+// ----------------------------------------------------------------------------
+extern "C" __global__ void gdn_conv_gate_draft_kernel(
+    const B* __restrict__ QKV,
+    const B* __restrict__ AB,
+    B* __restrict__ conv_state,
+    B* __restrict__ prev_x,
+    const int* __restrict__ r_prev_ptr,      // device scalar in [0, MAX_T]
+    const B* __restrict__ weight,
+    B* __restrict__ Q_out,
+    B* __restrict__ K_out,
+    B* __restrict__ V_out,
+    const float* __restrict__ A_log,
+    const float* __restrict__ dt_bias,
+    B* __restrict__ beta_out,
+    float* __restrict__ g_out,
+    int gdn_hk, int gdn_hv, int T, int qkv_stride)
+{
+    const int kd = gdn_hk * GDN_DIM, vd = gdn_hv * GDN_DIM, C = 2 * kd + vd, HV = gdn_hv;
+    const int cblocks = (C + 255) / 256;
+
+    if (blockIdx.x == cblocks) {
+        for (int idx = threadIdx.x; idx < T * HV; idx += blockDim.x) {
+            const int t = idx / HV;
+            const int h = idx - t * HV;
+            const B* abt = AB + (size_t)t * (2 * HV);
+            const float av = __bfloat162float(abt[h]);
+            const float bv = __bfloat162float(abt[HV + h]);
+            beta_out[idx] = __float2bfloat16(1.0f / (1.0f + expf(-bv)));
+            const float x = av + dt_bias[h];
+            const float sp = x > 20.0f ? x : log1pf(expf(x));
+            g_out[idx] = -expf(A_log[h]) * sp;
+        }
+        return;
+    }
+
+    const int c = blockIdx.x * 256 + threadIdx.x;
+    if (c >= C) return;
+
+    const int r_prev = *r_prev_ptr;
+    B* cs = conv_state + (size_t)c * GDN_CONV_W;
+    B win[GDN_CONV_W];
+    #pragma unroll
+    for (int i = 0; i < GDN_CONV_W; ++i) win[i] = cs[i];
+
+    for (int p = 0; p < r_prev; ++p) {
+        #pragma unroll
+        for (int i = 0; i < GDN_CONV_W - 1; ++i) win[i] = win[i + 1];
+        win[GDN_CONV_W - 1] = prev_x[(size_t)p * C + c];
+    }
+    if (r_prev > 0) {
+        #pragma unroll
+        for (int i = 0; i < GDN_CONV_W; ++i) cs[i] = win[i];
+    }
+
+    float cw[GDN_CONV_W];
+    #pragma unroll
+    for (int i = 0; i < GDN_CONV_W; ++i) cw[i] = __bfloat162float(weight[(size_t)c * GDN_CONV_W + i]);
+
+    for (int t = 0; t < T; ++t) {
+        const B xn = QKV[(size_t)t * qkv_stride + c];
+        prev_x[(size_t)t * C + c] = xn;
+        float acc = 0.0f;
+        #pragma unroll
+        for (int i = 0; i < GDN_CONV_W - 1; ++i) acc += cw[i] * __bfloat162float(win[i + 1]);
+        acc += cw[GDN_CONV_W - 1] * __bfloat162float(xn);
+        acc = acc / (1.0f + expf(-acc));
+        const B outv = __float2bfloat16(acc);
+
+        if (c < kd) {
+            Q_out[(size_t)t * kd + c] = outv;
+        } else if (c < 2 * kd) {
+            K_out[(size_t)t * kd + (c - kd)] = outv;
+        } else {
+            V_out[(size_t)t * vd + (c - 2 * kd)] = outv;
+        }
+
+        #pragma unroll
+        for (int i = 0; i < GDN_CONV_W - 1; ++i) win[i] = win[i + 1];
+        win[GDN_CONV_W - 1] = xn;
+    }
+}
+
+extern "C" __global__ void gdn_recurrent_draft_kernel(
+    const B* __restrict__ Q,
+    const B* __restrict__ K_cur,
+    const B* __restrict__ V_cur,
+    const B* __restrict__ Z_cur,
+    const float* __restrict__ G_cur,
+    const B* __restrict__ B_cur,
+    const B* __restrict__ K_prev,
+    const B* __restrict__ V_prev,
+    const float* __restrict__ G_prev,
+    const B* __restrict__ B_prev,
+    const int* __restrict__ r_prev_ptr,
+    float* __restrict__ S,
+    const float* __restrict__ NW,
+    float norm_eps,
+    B* __restrict__ O_out,
+    float q_scale, int gdn_hk, int gdn_hv, int T, int z_stride, int sigmoid_gate)
+{
+    const int H = gdn_hk, HV = gdn_hv;
+    const int i_hv = blockIdx.x;
+    if (i_hv >= HV) return;
+    const int i_h = i_hv / (HV / H);
+    const int tid = threadIdx.x;
+    const int v_col = tid & 127;
+    const int kw = tid >> 7;
+    const int k0 = kw * 64;
+
+    float* S_head = S + (size_t)i_hv * (128 * 128);
+    float h[64];
+    #pragma unroll
+    for (int j = 0; j < 64; ++j) {
+        h[j] = S_head[(size_t)(k0 + j) * 128 + v_col];
+    }
+
+    __shared__ float s_k[128];
+    __shared__ float s_q[128];
+    __shared__ float s_part[128];
+    __shared__ float s_nred[4];
+
+    auto load_norm128 = [&](const B* src, float* dst, float sc) {
+        if (kw == 0) {
+            const int lane = v_col & 31, wid = v_col >> 5;
+            float v = __bfloat162float(src[v_col]);
+            float ss = v * v;
+            #pragma unroll
+            for (int o = 16; o > 0; o >>= 1) ss += __shfl_down_sync(0xffffffffu, ss, o);
+            if (lane == 0) s_nred[wid] = ss;
+        }
+        __syncthreads();
+        if (kw == 0) {
+            const float tot = s_nred[0] + s_nred[1] + s_nred[2] + s_nred[3];
+            dst[v_col] = __bfloat162float(src[v_col]) * rsqrtf(tot + 1e-6f) * sc;
+        }
+        __syncthreads();
+    };
+
+    const int r_prev = *r_prev_ptr;
+
+    // Phase 1: Replay r_prev accepted steps from previous cycle and commit S
+    for (int p = 0; p < r_prev; ++p) {
+        load_norm128(K_prev + ((size_t)p * H + i_h) * 128, s_k, 1.0f);
+        const float decay = expf(G_prev[(size_t)p * HV + i_hv]);
+        const float beta = __bfloat162float(B_prev[(size_t)p * HV + i_hv]);
+        const float v_val = __bfloat162float(V_prev[((size_t)p * HV + i_hv) * 128 + v_col]);
+
+        float dot_k = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 64; ++j) {
+            h[j] *= decay;
+            dot_k = fmaf(h[j], s_k[k0 + j], dot_k);
+        }
+        if (kw == 1) s_part[v_col] = dot_k;
+        __syncthreads();
+        if (kw == 0) s_part[v_col] = dot_k + s_part[v_col];
+        __syncthreads();
+        const float delta = beta * (v_val - s_part[v_col]);
+        #pragma unroll
+        for (int j = 0; j < 64; ++j) {
+            h[j] = fmaf(s_k[k0 + j], delta, h[j]);
+        }
+        __syncthreads();
+    }
+
+    if (r_prev > 0) {
+        #pragma unroll
+        for (int j = 0; j < 64; ++j) {
+            S_head[(size_t)(k0 + j) * 128 + v_col] = h[j];
+        }
+    }
+
+    const float nw_val = (kw == 0) ? NW[v_col] : 0.0f;
+
+    // Phase 2: Roll forward T speculative steps + fused sigmoid-gated RMSNorm
+    for (int t = 0; t < T; ++t) {
+        load_norm128(K_cur + ((size_t)t * H + i_h) * 128, s_k, 1.0f);
+        load_norm128(Q + ((size_t)t * H + i_h) * 128, s_q, q_scale);
+        const float decay = expf(G_cur[(size_t)t * HV + i_hv]);
+        const float beta = __bfloat162float(B_cur[(size_t)t * HV + i_hv]);
+        const float v_val = __bfloat162float(V_cur[((size_t)t * HV + i_hv) * 128 + v_col]);
+
+        float dot_k = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 64; ++j) {
+            h[j] *= decay;
+            dot_k = fmaf(h[j], s_k[k0 + j], dot_k);
+        }
+        if (kw == 1) s_part[v_col] = dot_k;
+        __syncthreads();
+        if (kw == 0) s_part[v_col] = dot_k + s_part[v_col];
+        __syncthreads();
+        const float delta = beta * (v_val - s_part[v_col]);
+
+        float dot_q = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 64; ++j) {
+            h[j] = fmaf(s_k[k0 + j], delta, h[j]);
+            dot_q = fmaf(h[j], s_q[k0 + j], dot_q);
+        }
+        if (kw == 1) s_part[v_col] = dot_q;
+        __syncthreads();
+
+        if (kw == 0) {
+            const float ov = bf16_r(dot_q + s_part[v_col]);
+            const int lane = v_col & 31, wid = v_col >> 5;
+            float ss = ov * ov;
+            #pragma unroll
+            for (int o = 16; o > 0; o >>= 1) ss += __shfl_down_sync(0xffffffffu, ss, o);
+            if (lane == 0) s_nred[wid] = ss;
+            s_part[v_col] = ov;
+        }
+        __syncthreads();
+        if (kw == 0) {
+            const float tot = s_nred[0] + s_nred[1] + s_nred[2] + s_nred[3];
+            const float rs = rsqrtf(tot / 128.0f + norm_eps);
+            const float ov = s_part[v_col];
+            const float xh = bf16_r(ov * rs);
+            const float hv_val = nw_val * xh;
+            const float gv = __bfloat162float(Z_cur[(size_t)t * z_stride + (size_t)i_hv * 128 + v_col]);
+            const float sig_g = (sigmoid_gate ? 1.0f : gv) / (1.0f + expf(-gv));
+            O_out[((size_t)t * HV + i_hv) * 128 + v_col] = __float2bfloat16(hv_val * sig_g);
+        }
+        __syncthreads();
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 11. Index of sparse attention. Row p of KEYS holds the index key of token p, and the last row of a complete group
+//     of INDEX_GROUP tokens holds the key of the group instead: the mean of its tokens, normalized and turned to the
+//     position of its first token. So the rows can be cut at any position like those of attention.
+// ----------------------------------------------------------------------------
+#ifdef INDEX_DIM
+static __device__ __forceinline__ void index_norm_turn(float x, const float* w, const float* cos_row, const float* sin_row, float eps, B* out) {
+    const int d = threadIdx.x;
+    __shared__ float s_sum[INDEX_DIM / 32], s_x[INDEX_DIM];
+    const float ss = warp_sum(x * x);
+    if ((d & 31) == 0) s_sum[d >> 5] = ss;
+    __syncthreads();
+    float total = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < INDEX_DIM / 32; ++i) total += s_sum[i];
+    x = bf16_r(x * rsqrtf(total / (float)INDEX_DIM + eps) * w[d]);
+    s_x[d] = x;
+    __syncthreads();
+    if (d < ROPE_DIM) {
+        const int half = ROPE_DIM / 2, i = d < half ? d : d - half;
+        x = x * cos_row[i] + (d < half ? -s_x[d + half] : s_x[d - half]) * sin_row[i];
+    }
+    out[d] = f_bf16(x);
+}
+
+// Grid: T * (heads + 1) blocks, INDEX_DIM threads. QK holds the queries of the heads and then the key.
+extern "C" __global__ void index_tokens_kernel(
+    const B* __restrict__ QK, const float* __restrict__ q_norm, const float* __restrict__ cos_table, const float* __restrict__ sin_table,
+    const int* __restrict__ first_row, B* __restrict__ Q_out, B* __restrict__ KEYS, float eps, int heads, int qk_stride)
+{
+    const int t = blockIdx.x / (heads + 1), h = blockIdx.x % (heads + 1), d = threadIdx.x, row = *first_row + t;
+    const B* src = QK + (size_t)t * qk_stride + h * INDEX_DIM;
+    if (h == heads) { KEYS[(size_t)row * INDEX_DIM + d] = src[d]; return; }
+    const size_t angle = (size_t)row * (ROPE_DIM / 2);
+    index_norm_turn(bf16_f(src[d]), q_norm, cos_table + angle, sin_table + angle, eps, Q_out + ((size_t)t * heads + h) * INDEX_DIM);
+}
+
+// Grid: T blocks, INDEX_DIM threads.
+extern "C" __global__ void index_groups_kernel(
+    const float* __restrict__ k_norm, const float* __restrict__ cos_table, const float* __restrict__ sin_table,
+    const int* __restrict__ first_row, B* __restrict__ KEYS, float eps)
+{
+    const int last = *first_row + blockIdx.x, d = threadIdx.x;
+    if ((last + 1) % INDEX_GROUP) return;
+    const int first = last + 1 - INDEX_GROUP;
+    float mean = 0.0f;
+    for (int p = first; p <= last; ++p) mean += bf16_f(KEYS[(size_t)p * INDEX_DIM + d]);
+    const size_t angle = (size_t)first * (ROPE_DIM / 2);
+    index_norm_turn(bf16_r(mean / INDEX_GROUP), k_norm, cos_table + angle, sin_table + angle, eps, KEYS + (size_t)last * INDEX_DIM);
+}
+
+static __device__ __forceinline__ void mma_bf16(float* c, unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0, unsigned b1) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+
+// scores[t][g] = sum over the 4 heads of relu(query . group key) * scale, for the groups complete at the last token.
+// Grid: (any number, ceil(T / 4)) blocks, 128 threads. A warp multiplies 16 rows, 4 tokens of 4 heads, with 8 groups.
+extern "C" __global__ void index_scores_kernel(
+    const B* __restrict__ Q, const B* __restrict__ KEYS, const int* __restrict__ first_row, float* __restrict__ scores,
+    int T, int stride, float scale)
+{
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, g = lane >> 2, c = lane & 3;
+    const int t0 = blockIdx.y * 4, groups = (*first_row + T) / INDEX_GROUP;
+    uint4 lo[INDEX_DIM / 32], hi[INDEX_DIM / 32];
+    #pragma unroll
+    for (int i = 0; i < INDEX_DIM / 32; ++i) {
+        const int a = min(t0 * 4 + g, T * 4 - 1), b = min(t0 * 4 + g + 8, T * 4 - 1);
+        lo[i] = reinterpret_cast<const uint4*>(Q + (size_t)a * INDEX_DIM)[i * 4 + c];
+        hi[i] = reinterpret_cast<const uint4*>(Q + (size_t)b * INDEX_DIM)[i * 4 + c];
+    }
+    for (int k0 = (blockIdx.x * 4 + warp) * 8; k0 < groups; k0 += gridDim.x * 32) {
+        const int k = min(k0 + g, groups - 1);
+        const uint4* key = reinterpret_cast<const uint4*>(KEYS + ((size_t)(k + 1) * INDEX_GROUP - 1) * INDEX_DIM);
+        float p[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        #pragma unroll
+        for (int i = 0; i < INDEX_DIM / 32; ++i) {
+            const uint4 x = key[i * 4 + c];
+            mma_bf16(p, lo[i].x, hi[i].x, lo[i].y, hi[i].y, x.x, x.y);
+            mma_bf16(p, lo[i].z, hi[i].z, lo[i].w, hi[i].w, x.z, x.w);
+        }
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            p[i] = fmaxf(p[i], 0.0f);
+            p[i] += __shfl_xor_sync(0xffffffffu, p[i], 4);
+            p[i] += __shfl_xor_sync(0xffffffffu, p[i], 8);
+        }
+        if (g & 3) continue;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int t = t0 + (g >> 2) + (i & 2), column = k0 + 2 * c + (i & 1);
+            if (t < T && column < groups) scores[(size_t)t * stride + column] = p[i] * scale;
+        }
+    }
+}
+
+// Rows that token t attends to: the tokens of its chosen groups, then those after the last complete group, then -1.
+// Grid: T blocks, 128 threads.
+extern "C" __global__ void index_rows_kernel(
+    const int* __restrict__ chosen, const int* __restrict__ first_row, int* __restrict__ rows, int top_k, int width)
+{
+    const int t = blockIdx.x, p = *first_row + t, complete = (p + 1) / INDEX_GROUP, taken = min(complete, top_k);
+    chosen += (size_t)t * top_k;
+    rows += (size_t)t * width;
+    for (int i = threadIdx.x; i < width; i += blockDim.x) {
+        const int group = i / INDEX_GROUP, tail = (complete - taken) * INDEX_GROUP + i;
+        rows[i] = group < taken ? chosen[group] * INDEX_GROUP + i % INDEX_GROUP : tail <= p ? tail : -1;
+    }
+}
+#endif

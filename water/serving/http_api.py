@@ -306,7 +306,6 @@ def _handle_completion(
                 sampling=sampling,
                 images=images,
                 video_embeds=video_embeds,
-                session_id=session_id,
                 cancel_event=cancel_event,
             )
         else:
@@ -316,7 +315,6 @@ def _handle_completion(
                 sampling=sampling,
                 images=images,
                 video_embeds=video_embeds,
-                session_id=session_id,
                 cancel_event=cancel_event,
             )
         try:

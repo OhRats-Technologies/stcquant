@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import types
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -24,7 +25,8 @@ stub = types.ModuleType("cuda.bindings")  # the modules import CUDA, but nothing
 stub.driver = stub.nvrtc = types.SimpleNamespace()
 package = types.ModuleType("water.serving")  # without its __init__, which loads the engine and Triton
 package.__path__ = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "water", "serving")]
-sys.modules.update({"cuda": types.ModuleType("cuda"), "cuda.bindings": stub, "triton": types.ModuleType("triton"), "water.serving": package})
+sys.modules.update({"cuda": types.ModuleType("cuda"), "cuda.bindings": stub, "triton": mock.MagicMock(), "triton.language": mock.MagicMock(),
+                    "water.serving": package})
 engine = types.ModuleType("water.serving.engine")
 engine.WaterEngine = engine.run_benchmark = None
 sys.modules["water.serving.engine"] = engine
@@ -153,7 +155,7 @@ def test_placeholders_are_not_wrapped_twice() -> None:
 
 def test_base_weights() -> None:
     """Tensors a pack leaves out come from --source-dir first, then the pack, then where it was made."""
-    from water.serving.loaders import base_weight_maps
+    from water.runtime.base_checkpoint import base_weight_maps
 
     with tempfile.TemporaryDirectory() as root:
         pack, made_from, given = (os.path.join(root, d) for d in ("pack", "made_from", "given"))

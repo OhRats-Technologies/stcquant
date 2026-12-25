@@ -52,7 +52,7 @@ class ImageInputs:
         return [next(slots) if t == slot_id else t for t in prompt_ids]
 
 
-def _content_id(embeds: torch.Tensor, grid: Tuple[int, int]) -> int:
+def content_id(embeds: torch.Tensor, grid: Tuple[int, int]) -> int:
     digest = hashlib.sha256(repr(grid).encode())
     digest.update(embeds.view(torch.uint8).numpy().tobytes())
     return -1 - int.from_bytes(digest.digest()[:8], "big")
@@ -119,7 +119,7 @@ class MediaEncoder:
             for key, embeds, (_t, h, w) in zip(missing, encoded.split(counts), grid_thw.tolist()):
                 grid = (h // merge, w // merge)
                 embeds = embeds.clone()  # not a view of the whole batch
-                found[key] = EncodedImage(embeds, grid, _content_id(embeds, grid))
+                found[key] = EncodedImage(embeds, grid, content_id(embeds, grid))
                 self._store(key, found[key])
         parts = [found[k] for k in keys]
         return ImageInputs(

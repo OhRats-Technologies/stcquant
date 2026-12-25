@@ -18,7 +18,7 @@ import torch
 import torch.nn as nn
 from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoModelForImageTextToText
 
-from water.codecs.trellis2d import load_trellis2d_into_model
+from water.codecs.trellis2d.load import load_trellis2d_into_model
 
 _MULTIMODAL_ARCH_TOKENS = (
     "conditionalgeneration",
@@ -257,10 +257,14 @@ def load_water_model(
     device: torch.device,
     dtype: torch.dtype = torch.bfloat16,
     cpu_passthrough_regex: Optional[str] = None,
+    text_only: bool = False,
 ) -> Tuple[nn.Module, Any, Any, bool, Dict[str, Any]]:
-    """Load either a packed Water Trellis2D checkpoint or a native BF16 HF checkpoint."""
+    """Load either a packed Water Trellis2D checkpoint or a native BF16 HF checkpoint.
+
+    `text_only` takes the causal model of a multimodal config, whose modules have no `language_model` level.
+    """
     raw_cfg = read_config_json(model_dir)
-    is_mm = is_multimodal_config(raw_cfg)
+    is_mm = is_multimodal_config(raw_cfg) and not text_only
     manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
     is_water = os.path.isfile(manifest_path)
 

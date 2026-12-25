@@ -11,7 +11,7 @@ Read [the Metal notes](../../../docs/notes/metal.md) first: it has the current s
 
 - Set `PYTHONPATH=.`. The Lean library lives in `lean/Water/`, away from the Python package `water/`, because a Mac's disk
   does not tell the two names apart. Keep it that way.
-- `water/codecs/trellis2d.py` imports `cuda.bindings` at the top and does not load on a Mac. Use `water/codecs/cpu_reference.py`.
+- `water/codecs/trellis2d/` imports `cuda.bindings` at the top and does not load on a Mac. Use `water/codecs/cpu_reference.py`.
 
 ## Rules
 

@@ -27,17 +27,15 @@ from water.codecs.codegen import (
     get_synthesized_fn,
     quantize_codebook_i8,
 )
+from water.runtime.prefix_session import RunnerCaches
 from water.targets.cuda_load import group_by_expert
 from water.models.tekken import TekkenTokenizer
 from water.planning.kv_math import HEADROOM_BYTES, max_context_for_budget, read_model_kv_spec
 from water.models.nemochonk_dsa import PART_FLOATS, SparseIndexer, attend_selected_prefill, decode_selected
 from water.models.nemochonk_fast import quantize_head
-from water.codecs.trellis2d import (
-    Trellis2DLinear,
-    _get_cuda_fns,
-    _get_dispatch_lib,
-    get_universal_codebooks,
-)
+from water.codecs.trellis2d.encode import get_universal_codebooks
+from water.codecs.trellis2d.kernels import Launch, cuda_fns, run
+from water.codecs.trellis2d.linear import Trellis2DLinear
 
 
 @dataclass
@@ -215,23 +213,21 @@ class NemoChonkRunner:
                 self._key_to_shard[k] = fn
         tok_future = loader.submit(TekkenTokenizer, os.path.join(model_dir, "tekken.json"))
         self._nk = nk.get_kernels(self.dev)
-        self._t2d_fns = _get_cuda_fns()
-        self._dispatch = _get_dispatch_lib()
-        self._fn_pre_p = int(self._t2d_fns["rht_pre_gemm_bf16"])
-        self._fn_moe_r15_p = int(get_synthesized_fn(1.5, "water_moe_r15_bf16", device=self.dev))
+        self._t2d_fns = cuda_fns()
+        self._fn_moe_r15 = get_synthesized_fn(1.5, "water_moe_r15_bf16", device=self.dev)
         self._fn_moe_r15_grouped_i8 = get_moe_grouped_prefill_i8_fn(1.5, device=self.dev)
         self._fn_relu2_rht_p = int(self._nk["expert_relu2_rht_bf16"])
         self._fn_conv_qkv = self._nk["causal_conv1d_qkv_silu_t1_bf16"]
 
         cbs = get_universal_codebooks(self.dev)
         self._moe_cb_u32 = cbs[1.5].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)
-        self._moe_cb_p = self._moe_cb_u32.data_ptr()
         self._moe_cb_i8_u16, self._moe_cb_scale = quantize_codebook_i8(self._moe_cb_u32)
 
         self._load_weights(manifest, verbose=verbose)
         self.tokenizer = tok_future.result()
         loader.shutdown(wait=False, cancel_futures=True)
         self._handles.clear()
+        self.pending: List[int] = []  # the step reads each token at once
         self.max_seq_len = self._context_capacity(int(max_seq_len or 0))
         self._alloc_state_and_scratch()
         self._graph: Optional[torch.cuda.CUDAGraph] = None
@@ -497,13 +493,14 @@ class NemoChonkRunner:
         )
         # 3D routed experts (1.5 bpw water_moe_r15_bf16 + fused exact expert_relu2_rht_bf16)
         m1, m2 = blk.w1_meta, blk.w2_meta  # type: ignore[assignment]
-        self._dispatch.water_moe_r3_bf16(
-            self._fn_pre_p, self._fn_moe_r15_p,
-            down_in.data_ptr(), blk.w1_s1.data_ptr(), blk.w1_s2.data_ptr(), self._xp_w1.data_ptr(),  # type: ignore[union-attr]
-            blk.w1_W.data_ptr(), self._moe_cb_p, blk.w1_rs.data_ptr(),  # type: ignore[union-attr]
-            self._e_ids.data_ptr(), self._t_ids.data_ptr(), self._h_out.data_ptr(),
-            1, c.moe_top_k, m1[1], m1[2], m1[3], st,  # type: ignore[index]
-        )
+        run(Launch(
+            self._t2d_fns["rht_pre_gemm_bf16"], m1[2] // m1[3], max(32, min(256, m1[3] // 2)),
+            (down_in, None, None, blk.w1_s1, blk.w1_s2, self._xp_w1, 1, m1[2], m1[2], m1[3]), smem=m1[3] * 4,
+        ), self.dev)
+        run(Launch(
+            self._fn_moe_r15, c.moe_top_k * ((m1[1] + 127) // 128), 128,
+            (blk.w1_W, self._moe_cb_u32, blk.w1_rs, self._xp_w1, self._e_ids, self._t_ids, self._h_out, c.moe_top_k, m1[1], m1[2]),
+        ), self.dev)
         nk.launch(
             k["expert_relu2_rht_bf16"], (c.moe_top_k, 1, 1), (256, 1, 1),
             (self._h_out, blk.w2_s1, blk.w2_s2, self._xp_w2, c.moe_top_k, m2[2], m2[3]),
@@ -974,8 +971,12 @@ class NemoChonkRunner:
         return logits
 
     @property
-    def attention_kv(self) -> torch.Tensor:
-        return self._dsa_kv
+    def attention_rows(self) -> Tuple[torch.Tensor, ...]:
+        return (self._dsa_kv,)
+
+    @property
+    def caches(self) -> RunnerCaches:
+        return RunnerCaches(self)
 
     def recurrent_state(self) -> Tuple[torch.Tensor, ...]:
         """State that cannot be rolled back by position. The attention cache is append-only."""

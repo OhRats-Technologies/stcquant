@@ -32,11 +32,9 @@ from water.models import nemochonk_kernels as nk
 from water.codecs.codegen import get_moe_grouped_prefill_i8_fn, quantize_codebook_i8
 from water.models.nemochonk_runner import NemoChonkConfig
 from water.models.tekken import TekkenTokenizer
-from water.codecs.trellis2d import (
-    Trellis2DLinear,
-    _get_cuda_fns,
-    get_universal_codebooks,
-)
+from water.codecs.trellis2d.encode import get_universal_codebooks
+from water.codecs.trellis2d.kernels import cuda_fns
+from water.codecs.trellis2d.linear import Trellis2DLinear
 
 DEFAULT_PARQUET = os.path.expanduser(
     "~/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
@@ -463,7 +461,7 @@ def eval_streaming_water(model_dir: str, moe_bpw: float, chunks: torch.Tensor, d
         return w, rs, s1, s2, meta
 
     k = nk.get_kernels(dev)
-    t2d_fns = _get_cuda_fns()
+    t2d_fns = cuda_fns()
     fn_moe_grouped_i8 = get_moe_grouped_prefill_i8_fn(moe_bpw, device=dev)
     cbs = get_universal_codebooks(dev)
     moe_cb_u32 = cbs[moe_bpw].to(torch.float16).contiguous().view(torch.uint32).reshape(-1)

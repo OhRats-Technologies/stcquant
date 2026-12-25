@@ -11,7 +11,7 @@ Use this procedure whenever adding a new model family (including unseen architec
 
 Keep the codebase decoupled, composable, and fast:
 - **Pure functional math core:** All rate-distortion, SNR, Shannon gap, Everett gain, KKT gap, Pinsker bound, decode roofline, and KV sizing formulas live as stateless, side-effect-free functions in `water/planning/rd_math.py`, `water/planning/kv_math.py`, and `water/planning/size_math.py` (re-exported cleanly from `water/__init__.py`). Never duplicate or inline formulas in runners, servers, or scripts.
-- **Extend the shared decoder first:** `water/runtime/decoder.py` runs every model made of attention, gated delta, short convolution and gated MLP layers. A family that only renames its modules is one row of `LAYOUTS` in `water/runtime/decoder_layout.py`. A new kind of layer is one mixer class with its state, plus its kernel in `kernels/decoder.cu`, sized by `#define`s. It then gets chunked prefill, CUDA graphs, fused norms and prefix reuse without more code.
+- **Extend the shared decoder first:** `water/decoder/` runs every model made of attention, gated delta, short convolution and gated MLP layers. A family that only renames its modules is one row of `LAYOUTS` in `water/decoder/layout.py`. A new kind of layer is one mixer class with its state, plus its kernel in `kernels/decoder.cu`, sized by `#define`s. It then gets chunked prefill, CUDA graphs, fused norms and prefix reuse without more code.
 - **Thin, modular files:** Keep each model adapter and kernel module focused and under ~500 lines; isolate architecture-specific kernels (e.g., GDN, GDP, short-conv) from generic graph capture, loading, and HTTP serving.
 
 ## Stage 1: Structural Scout & Preflight Audit (Zero GPU)

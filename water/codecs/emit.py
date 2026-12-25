@@ -38,7 +38,7 @@ class CodecSpec:
 
 
 # Measured / exact unit-variance N(0,1) MSE operating ladder.
-# Trellis2D 2.0..4.0 values are measured from water/codecs/trellis2d.py;
+# Trellis2D 2.0..4.0 values are measured from water/codecs/trellis2d/;
 # 1.0/1.5 are measured from deterministic universal codebooks;
 # 5.0/6.0/8.0 are exact uniform clipped-Gaussian RHT scalar quantizer MSEs
 # verified by numerical integration over N(0,1) at SCALAR_CLIP_SIGMA.
@@ -59,7 +59,7 @@ CODEC_SPECS: Dict[float, CodecSpec] = {
 ALL_DENSE_RATES: Tuple[float, ...] = tuple(sorted(CODEC_SPECS.keys()))
 ALL_MOE_RATES: Tuple[float, ...] = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0)
 
-# All rates wired end-to-end in water/codecs/trellis2d.py + scripts/pack/trellis2d.py
+# All rates wired end-to-end in water/codecs/trellis2d/ + scripts/pack/trellis2d.py
 PACKABLE_DENSE_RATES: Tuple[float, ...] = ALL_DENSE_RATES
 PACKABLE_MOE_RATES: Tuple[float, ...] = ALL_MOE_RATES
 

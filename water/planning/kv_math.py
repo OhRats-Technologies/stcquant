@@ -192,6 +192,9 @@ def read_model_kv_spec(model_dir: str) -> Dict[str, Any]:
     n_linear = sum(1 for t in layer_types if t in ("linear_attention", "gdn"))
     n_full = max(0, len(layer_types) - n_slide - n_linear)
     supports_quant_kv = (n_full > 0) and (head_dim % 2 == 0)
+    if tc.get("indexer_budget"):  # a row of sparse attention also stores an index key, as above
+        head_dim += int(tc.get("indexer_kv_heads") or 1) * int(tc["indexer_head_dim"]) // (2 * num_kv_heads)
+        supports_quant_kv = False
     return {
         "model_type": model_type,
         "num_layers": num_layers,

@@ -4,13 +4,13 @@ CUDA-Graph-safe: zero host-device syncs, zero dynamic allocations, GPU-resident 
 """
 from __future__ import annotations
 
-import ctypes
 from typing import Dict, Optional
 
 import torch
 
 from water.models.nemochonk_dsa import DSA_CUDA_SRC, DSA_KERNEL_NAMES
 from water.models.nemochonk_fast import FAST_CUDA_SRC, FAST_KERNEL_NAMES
+from water.targets import cuda_load
 
 _FN_CACHE: Dict[tuple, object] = {}
 
@@ -842,35 +842,14 @@ _KERNEL_NAMES = (
 
 
 def get_kernels(device: Optional[torch.device] = None) -> Dict[str, object]:
-    from water.targets.cuda_load import compile_source, module_fns
-
-    mod, key = compile_source(_CUDA_SRC, "nemochonk", device or torch.device("cuda"), fast_math=False)
+    mod, key = cuda_load.compile_source(_CUDA_SRC, "nemochonk", device or torch.device("cuda"), fast_math=False)
     if key not in _FN_CACHE:
-        _FN_CACHE[key] = module_fns(mod, _KERNEL_NAMES)
+        _FN_CACHE[key] = cuda_load.module_fns(mod, _KERNEL_NAMES)
     return _FN_CACHE[key]  # type: ignore[return-value]
 
 
 def launch(fn, grid: tuple, block: tuple, args: tuple, smem: int = 0, stream: int = 0) -> None:
-    from cuda.bindings import driver
-
-    c_args = []
-    for a in args:
-        if isinstance(a, ctypes._SimpleCData):
-            c_args.append(a)
-        elif isinstance(a, torch.Tensor):
-            c_args.append(ctypes.c_uint64(a.data_ptr()))
-        elif isinstance(a, float):
-            c_args.append(ctypes.c_float(a))
-        elif isinstance(a, int):
-            c_args.append(ctypes.c_int32(a))
-        elif a is None:
-            c_args.append(ctypes.c_uint64(0))
-        else:
-            raise TypeError(f"Unsupported kernel arg type: {type(a)}")
-    ptrs = (ctypes.c_void_p * len(c_args))(*[ctypes.addressof(x) for x in c_args])
-    err = driver.cuLaunchKernel(
-        fn, grid[0], grid[1], grid[2], block[0], block[1], block[2],
-        smem, stream, ctypes.addressof(ptrs), 0,
-    )
-    if err[0] != driver.CUresult.CUDA_SUCCESS:
-        raise RuntimeError(f"cuLaunchKernel failed: {err}")
+    """Launch a grid of two dimensions on `stream`."""
+    if grid[2:] != (1,) or block[1:] != (1, 1):
+        raise ValueError(f"grid {grid} and block {block} need more than two dimensions")
+    cuda_load.launch(fn, grid[0], block[0], args, rows=grid[1], smem=smem, stream=stream)

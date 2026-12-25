@@ -2,11 +2,11 @@
 """Evaluate Qwen4-35B-A3B Water Trellis2D packs on held-out WikiText-2 (2x2048 = 2,046 tokens).
 
 Computes exact BF16 reference log-probs once by streaming each layer's 3D MoE experts
-from NVMe safetensors (<9 GiB VRAM, <6 GiB RAM) with OnDemandNgramEmbedding for PLE,
+from NVMe safetensors (<9 GiB VRAM, <6 GiB RAM) with the n-gram table read on demand,
 then evaluates each packed Trellis2D checkpoint 100% resident on RTX 3090:
   - Exact held-out KL(BF16 || quant), KL p99, Top-1, Top-5, Pinsker LB, PPL, zero-NaN check
   - Exact packed disk GiB and live RTX 3090 allocated / peak VRAM GiB
-  - Exact fused `Qwen4FastRunner` decode throughput (tok/s, median of 3 trials)
+  - Decode throughput of the runner that serves (tok/s, median of 3 trials)
 
 Writes `benchmarks/results/qwen4_35b_a3b_calibration.json`.
 """
@@ -33,9 +33,9 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryE
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
 
-from water.models.qwen4_runner import Qwen4FastRunner
-from water.serving.engine import OnDemandNgramEmbedding
-from water.codecs.trellis2d import load_trellis2d_into_model
+from water.codecs.trellis2d.load import load_trellis2d_into_model
+from water.runtime.base_checkpoint import attach_ngram_tables
+from water.runtime.generic_runner import GenericWaterRunner
 
 DEFAULT_PARQUET = os.path.expanduser(
     "~/.cache/huggingface/hub/datasets--Salesforce--wikitext/snapshots/"
@@ -75,30 +75,6 @@ def _dir_safetensors_gib(path: str) -> float:
         if fn.endswith(".safetensors"):
             total += os.path.getsize(os.path.join(path, fn))
     return total / float(1024 ** 3)
-
-
-def _attach_ple_ondemand(model: nn.Module, cfg, source_dir: str, weight_map: Dict[str, str], dev: torch.device) -> None:
-    tc = getattr(cfg, "text_config", cfg)
-    for ple_layer_num in (tc.ple_layer_ids or []):
-        layer_idx = int(ple_layer_num) - 1
-        ple_emb = model.model.layers[layer_idx].ple.ple_embedding
-        old_ng = ple_emb.ngram_embedding
-        total_rows = int(old_ng.num_embeddings)
-        emb_dim = int(old_ng.embedding_dim)
-        key_prefix = f"model.language_model.layers.{layer_idx}.ple.ple_embedding.ngram_embedding.shard_"
-        n_shards = sum(1 for k in weight_map if k.startswith(key_prefix) and k.endswith(".weight"))
-        rows_per_shard = total_rows // n_shards
-        key_template = f"model.language_model.layers.{layer_idx}.ple.ple_embedding.ngram_embedding.shard_{{shard}}.weight"
-        ple_emb.ngram_embedding = OnDemandNgramEmbedding(
-            source_dir=source_dir,
-            weight_map=weight_map,
-            key_template=key_template,
-            num_embeddings=total_rows,
-            embedding_dim=emb_dim,
-            rows_per_shard=rows_per_shard,
-            device=dev,
-            dtype=torch.bfloat16,
-        )
 
 
 class _StreamingBF16Experts(nn.Module):
@@ -216,7 +192,7 @@ def _compute_bf16_ref(bf16_dir: str, ids: torch.Tensor, cache_path: str, dev: to
                 loaded += 1
 
     model.model.rotary_emb = Qwen4MoeTextRotaryEmbedding(config=model.config).to(dev)
-    _attach_ple_ondemand(model, cfg, bf16_dir, weight_map, dev)
+    attach_ngram_tables(model, getattr(cfg, "text_config", cfg).ple_layer_ids or [], bf16_dir, bf16_dir, dev)
 
     for li, layer in enumerate(model.model.layers):
         layer.mlp.experts = _StreamingBF16Experts(layer.mlp.experts, bf16_dir, weight_map, li, dev)
@@ -235,8 +211,8 @@ def _compute_bf16_ref(bf16_dir: str, ids: torch.Tensor, cache_path: str, dev: to
     return ref_lp, ref_nll, n_tok
 
 
-def _benchmark_q4_runner(target: nn.Module, tok, dev: torch.device, n_steps: int = 64, trials: int = 3) -> tuple[float, float, List[float], float, float]:
-    runner = Qwen4FastRunner(target, max_seq_len=2048, block_size=8, device=dev)
+def _benchmark_runner(pack: str, source_dir: str, tok, dev: torch.device, n_steps: int = 64, trials: int = 3) -> tuple[float, float, List[float], float, float]:
+    runner = GenericWaterRunner(pack, device=str(dev), max_seq_len=2048, text_only=True, source_dir=source_dir)
     torch.cuda.synchronize(dev)
     vram_alloc = torch.cuda.memory_allocated(dev) / float(1024 ** 3)
     torch.cuda.reset_peak_memory_stats(dev)
@@ -246,13 +222,13 @@ def _benchmark_q4_runner(target: nn.Module, tok, dev: torch.device, n_steps: int
     runner.capture_decode_graph()
     warm = 8
     for _ in range(trials):
-        runner.reset()
-        nxt = int(runner.prefill(prompt_ids)[0, -1].argmax())
+        runner.reset_state()
+        nxt = int(runner.prefill(prompt_ids)[0].argmax())
         for step in range(warm + n_steps):
             if step == warm:
                 torch.cuda.synchronize(dev)
                 t0 = time.perf_counter()
-            nxt = int(runner.decode_step(nxt, runner.seq_len)[0, -1].argmax())
+            nxt = int(runner.decode_step(nxt, len(prompt_ids) + step)[0].argmax())
         torch.cuda.synchronize(dev)
         dt = time.perf_counter() - t0
         trial_rates.append(round(n_steps / dt, 2))
@@ -321,10 +297,10 @@ def main() -> None:
             key_prefix_replace=("model.language_model.", "model."),
         )
         model.model.rotary_emb = Qwen4MoeTextRotaryEmbedding(config=model.config).to(dev)
-        _attach_ple_ondemand(model, cfg, man.get("source_model") or args.bf16_dir, weight_map, dev)
+        attach_ngram_tables(model, getattr(cfg, "text_config", cfg).ple_layer_ids or [], pdir, args.bf16_dir, dev)
         model.eval()
 
-        # 1. Exact held-out WikiText-2 quality BEFORE Qwen4FastRunner mutates model modules
+        # 1. Held-out WikiText-2 quality
         q_lp, q_nll, _ = _forward_second_half_logprobs(model, ids, dev)
         has_nan = bool(torch.isnan(q_lp).any().item() or torch.isinf(q_lp).any().item())
         kl_tok = (ref_p * (ref_lp - q_lp)).sum(dim=-1)
@@ -337,9 +313,12 @@ def main() -> None:
         del q_lp, kl_tok
         torch.cuda.empty_cache()
 
-        # 2. Fused Qwen4FastRunner VRAM & decode tok/s
-        tok_s, ms_tok, trials_tok_s, vram_alloc, vram_peak = _benchmark_q4_runner(
-            model, tok, dev, n_steps=args.decode_steps, trials=args.trials
+        # 2. VRAM and decode speed of the runner that serves
+        del model
+        gc.collect()
+        torch.cuda.empty_cache()
+        tok_s, ms_tok, trials_tok_s, vram_alloc, vram_peak = _benchmark_runner(
+            pdir, man.get("source_model") or args.bf16_dir, tok, dev, n_steps=args.decode_steps, trials=args.trials
         )
 
         row = {
@@ -362,7 +341,7 @@ def main() -> None:
             "meas_tok_s": round(tok_s, 1),
             "ms_per_tok": round(ms_tok, 3),
             "trials_tok_s": trials_tok_s,
-            "decode_backend": "qwen4_fast_fused_prefill1",
+            "decode_backend": "decoder_graph",
             "has_nan_or_inf": has_nan,
         }
         by_name[label] = row

@@ -328,6 +328,15 @@ _MAX_SPLITS = 16  # parts of the key range the reduction can join
 _WHOLE_TOKENS = 16  # a chunk is cut at a multiple of this, so that only its last few tokens need small blocks
 
 
+def block_splits(device: torch.device, kv_heads: int, n: int, windowed: bool) -> int:
+    """Parts of the key range for a drafted block of `n` tokens, where each query token has its own blocks."""
+    want = (2.5 if windowed else 5.0) * torch.cuda.get_device_properties(device).multi_processor_count / max(1, kv_heads * n)
+    splits = 4
+    while splits < 32 and splits < want:
+        splits *= 2
+    return splits
+
+
 def attention_tile(heads: int, kv_heads: int, head_dim: int, n: int, processors: int) -> Tuple[int, int]:
     """How attention over `n` tokens is cut: query tokens per block, and parts of the key range per block.
 

@@ -61,7 +61,6 @@ def estimate_decode_speed(
     moe_rate: float,
     desired_kv_bytes: int,
     num_layers: int,
-    mode: str = "one_sided",
 ) -> Dict[str, Any]:
     """Estimate single-user greedy decode tok/s and speedup vs BF16 from measured GPU kernels.
 
@@ -88,10 +87,6 @@ def estimate_decode_speed(
         total_dense_bytes += b_int
         bw = dense_bw_map.get(str(r_key), fallback_dense_bw)
         t_dense_ms += (b_int / (max(bw, 1.0) * 1e9)) * 1e3
-
-    # Two-sided RHT adds an output-side RHT + column scale pass on quantized dense tensors
-    if mode == "two_sided":
-        t_dense_ms *= 1.12
 
     # 2. Active MoE streaming time (only k_act / E_exp experts are read per decode step)
     active_frac = (
@@ -366,11 +361,11 @@ def run_diagnostics() -> Dict[str, Any]:
         pack_scalar_rht_pairs,
         pack_symbols_u32,
     )
-    from water.codecs.trellis2d import _get_mma_lane_indices
+    from water.codecs.trellis2d.encode import lane_indices
 
     dev = torch.device("cuda:0")
     stream = torch.cuda.current_stream(dev).cuda_stream
-    r_idx, c_idx = _get_mma_lane_indices(dev)
+    r_idx, c_idx = lane_indices(dev)
     M, K = 256, 256
     n_m32, n_k128 = M // 32, K // 128
     x_f16 = torch.randn((1, K), device=dev, dtype=torch.float16)

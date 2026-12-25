@@ -15,6 +15,8 @@ from typing import Callable, Dict, Tuple
 import torch
 import torch.nn.functional as F
 
+from water.kv.select_topk import select_topk
+
 DSA_CUDA_SRC = r"""
 // One query against keys 0..pos. Row layout: [key 256 | value 256 | index key 128].
 extern "C" __global__ void dsa_index_score_bf16(
@@ -45,168 +47,6 @@ extern "C" __global__ void dsa_index_score_bf16(
         }
         if (lane == 0) scores[p] = s;
     }
-}
-
-__device__ __forceinline__ unsigned dsa_key(float s) {
-    unsigned u = __float_as_uint(s + 0.0f);
-    return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
-}
-
-// Highest bin b of hist[0, nb) whose suffix count reaches `need`, and what is still needed inside it.
-__device__ __forceinline__ void dsa_find_bin(
-    const unsigned* hist, unsigned* coarse, int nb, unsigned need, unsigned* out_bin, unsigned* out_need, int tid
-) {
-    int w = tid >> 5;
-    if (w < (nb >> 5)) {
-        unsigned c = hist[tid];
-        #pragma unroll
-        for (int o = 16; o > 0; o >>= 1) c += __shfl_xor_sync(0xffffffffu, c, o);
-        if ((tid & 31) == 0) coarse[w] = c;
-    }
-    __syncthreads();
-    if (tid == 0) {
-        int g = (nb >> 5) - 1;
-        while (g > 0 && coarse[g] < need) { need -= coarse[g]; --g; }
-        int b = g * 32 + 31;
-        while (b > g * 32 && hist[b] < need) { need -= hist[b]; --b; }
-        *out_bin = b; *out_need = need;
-    }
-    __syncthreads();
-}
-
-// Exact top-k positions of row t (candidates 0..pos+t) in ascending order, one block a row.
-// A linear histogram isolates the bin of the k-th score; radix passes over that bin find it.
-extern "C" __global__ void dsa_select_topk(
-    const float* __restrict__ scores, const int* __restrict__ pos_buf,
-    int* __restrict__ out, int stride, int top_k
-) {
-    int t = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, nt = blockDim.x;
-    int n = pos_buf[0] + t + 1;
-    out += (size_t)t * top_k;
-    if (n <= top_k) {
-        for (int i = tid; i < n; i += nt) out[i] = i;
-        return;
-    }
-    const float4* row = (const float4*)(scores + (size_t)t * stride);
-    __shared__ unsigned hist[1024], coarse[32];
-    __shared__ float slo[32], shi[32];
-    __shared__ unsigned cand[4096], n_cand;
-    __shared__ unsigned s_bin, s_need;
-    __shared__ int cnt_eq[32], cnt_sel[32];
-    int n4 = (n + 3) >> 2;
-
-    float lo = 3e38f, hi = -3e38f;
-    for (int i = tid; i < n4; i += nt) {
-        float4 v4 = row[i];
-        const float* v = &v4.x;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) if (i * 4 + j < n) { lo = fminf(lo, v[j]); hi = fmaxf(hi, v[j]); }
-    }
-    #pragma unroll
-    for (int o = 16; o > 0; o >>= 1) {
-        lo = fminf(lo, __shfl_xor_sync(0xffffffffu, lo, o));
-        hi = fmaxf(hi, __shfl_xor_sync(0xffffffffu, hi, o));
-    }
-    if (lane == 0) { slo[warp] = lo; shi[warp] = hi; }
-    for (int i = tid; i < 1024; i += nt) hist[i] = 0;
-    n_cand = 0;
-    __syncthreads();
-    for (int i = 0; i < (nt >> 5); ++i) { lo = fminf(lo, slo[i]); hi = fmaxf(hi, shi[i]); }
-    float sc = hi > lo ? 1024.0f / (hi - lo) : 0.0f;
-    #define DSA_BIN(x) ((unsigned)fminf(1023.0f, ((x) - lo) * sc))
-
-    for (int i = tid; i < n4; i += nt) {
-        float4 v4 = row[i];
-        const float* v = &v4.x;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) if (i * 4 + j < n) atomicAdd(&hist[DSA_BIN(v[j])], 1u);
-    }
-    __syncthreads();
-    dsa_find_bin(hist, coarse, 1024, top_k, &s_bin, &s_need, tid);
-    unsigned bin = s_bin, prefix = 0;
-    // The bin usually fits in shared memory, and then the radix passes need not read the row again.
-    bool fits = hist[bin] <= 4096u;
-    __syncthreads();
-    if (fits) {
-        for (int i = tid; i < n4; i += nt) {
-            float4 v4 = row[i];
-            const float* v = &v4.x;
-            #pragma unroll
-            for (int j = 0; j < 4; ++j)
-                if (i * 4 + j < n && DSA_BIN(v[j]) == bin) cand[atomicAdd(&n_cand, 1u)] = dsa_key(v[j]);
-        }
-        __syncthreads();
-    }
-    for (int pass = 0; pass < 4; ++pass) {
-        for (int i = tid; i < 256; i += nt) hist[i] = 0;
-        __syncthreads();
-        int sh = 24 - 8 * pass;
-        if (fits) {
-            for (unsigned i = tid; i < n_cand; i += nt) {
-                unsigned key = cand[i];
-                if (pass == 0 || (key >> (sh + 8)) == prefix) atomicAdd(&hist[(key >> sh) & 255u], 1u);
-            }
-        } else for (int i = tid; i < n4; i += nt) {
-            float4 v4 = row[i];
-            const float* v = &v4.x;
-            #pragma unroll
-            for (int j = 0; j < 4; ++j) {
-                if (i * 4 + j >= n || DSA_BIN(v[j]) != bin) continue;
-                unsigned key = dsa_key(v[j]);
-                if (pass == 0 || (key >> (sh + 8)) == prefix) atomicAdd(&hist[(key >> sh) & 255u], 1u);
-            }
-        }
-        __syncthreads();
-        dsa_find_bin(hist, coarse, 256, s_need, &s_bin, &s_need, tid);
-        prefix = (prefix << 8) | s_bin;
-    }
-    int ties = (int)s_need, base_eq = 0, base_sel = 0, nw = nt >> 5;
-    unsigned lt = (1u << lane) - 1u;
-    for (int i0 = 0; i0 < n4 && base_sel < top_k; i0 += nt) {
-        int i = i0 + tid;
-        unsigned gt = 0, eq = 0;
-        if (i < n4) {
-            float4 v4 = row[i];
-            const float* v = &v4.x;
-            #pragma unroll
-            for (int j = 0; j < 4; ++j) if (i * 4 + j < n) {
-                unsigned key = dsa_key(v[j]);
-                gt |= (unsigned)(key > prefix) << j;
-                eq |= (unsigned)(key == prefix) << j;
-            }
-        }
-        int before = 0, total = 0;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            unsigned m = __ballot_sync(0xffffffffu, (eq >> j) & 1u);
-            before += __popc(m & lt); total += __popc(m);
-        }
-        if (lane == 0) cnt_eq[warp] = total;
-        __syncthreads();
-        int sum = 0;
-        for (int x = 0; x < nw; ++x) { if (x == warp) before += sum; sum += cnt_eq[x]; }
-        int r = base_eq + before;
-        base_eq += sum;
-        unsigned sel = gt;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) if ((eq >> j) & 1u) { if (r < ties) sel |= 1u << j; ++r; }
-        before = 0; total = 0;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            unsigned m = __ballot_sync(0xffffffffu, (sel >> j) & 1u);
-            before += __popc(m & lt); total += __popc(m);
-        }
-        if (lane == 0) cnt_sel[warp] = total;
-        __syncthreads();
-        sum = 0;
-        for (int x = 0; x < nw; ++x) { if (x == warp) before += sum; sum += cnt_sel[x]; }
-        int o = base_sel + before;
-        base_sel += sum;
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) if ((sel >> j) & 1u) out[o++] = i * 4 + j;
-        __syncthreads();
-    }
-    #undef DSA_BIN
 }
 
 // One query, 16 heads sharing one key/value head, over the selected positions. Grid (parts, 16):
@@ -382,10 +222,9 @@ extern "C" __global__ void dsa_attend_prefill_bf16(
 }
 """
 
-DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_select_topk", "dsa_attend_selected_bf16", "dsa_attend_merge_bf16",
+DSA_KERNEL_NAMES = ("dsa_index_score_bf16", "dsa_attend_selected_bf16", "dsa_attend_merge_bf16",
                     "dsa_attend_prefill_bf16")
 
-SELECT_THREADS = 1024
 # Work tensors of one selected-attention micro-batch. Fewer rows per batch, same result.
 WORK_BYTES = 128 * 1024 * 1024
 
@@ -440,25 +279,14 @@ def decode_selected(
     out: torch.Tensor,
     stream: int,
 ) -> None:
-    """One query at pos_buf. Fixed launch shapes and no allocation, so a CUDA graph can replay it."""
+    """One query at pos_buf. Fixed launch shapes and no allocation, so a CUDA graph can replay it. `stream` is PyTorch's current one."""
     from water.models.nemochonk_kernels import launch
 
     w, top_k = kv.shape[1], sel.shape[0]
     scale = idx_q.shape[-1] ** -0.5
     launch(nk["dsa_index_score_bf16"], (164, 1, 1), (256, 1, 1), (idx_q, idx_w, kv, pos_buf, scores, w, top_k, scale), stream=stream)
-    launch(nk["dsa_select_topk"], (1, 1, 1), (SELECT_THREADS, 1, 1), (scores, pos_buf, sel, scores.shape[0], top_k), stream=stream)
+    select_topk(scores[None], pos_buf, sel[None])
     attend_selected(nk, q, kv, sel, pos_buf, part, out, stream)
-
-
-def select_topk(nk: Dict[str, object], scores: torch.Tensor, pos_buf: torch.Tensor, top_k: int, stream: int) -> torch.Tensor:
-    """Row t of `scores` [T, stride] covers positions 0..pos_buf+t. Returns int32 [T, top_k]."""
-    from water.models.nemochonk_kernels import launch
-
-    t, stride = scores.shape
-    assert stride % 4 == 0
-    out = torch.empty((t, top_k), device=scores.device, dtype=torch.int32)
-    launch(nk["dsa_select_topk"], (t, 1, 1), (SELECT_THREADS, 1, 1), (scores, pos_buf, out, stride, top_k), stream=stream)
-    return out
 
 
 def attend_selected_prefill(
@@ -493,7 +321,7 @@ def attend_selected_prefill(
         scores = torch.bmm(idx_w[a:b].float().view(n, 1, 4) * scale, s).view(n, stride)
         del s
         pos = torch.tensor([pos0 + a], device=q.device, dtype=torch.int32)
-        sel = select_topk(nk, scores, pos, top_k, stream)
+        sel = select_topk(scores, pos, torch.empty((n, top_k), device=q.device, dtype=torch.int32))
         del scores
         launch(nk["dsa_attend_prefill_bf16"], (n, 1, 1), (256, 1, 1), (q[a:b], kv, sel, out[a:b], kv.shape[1], top_k), stream=stream)
     return out

@@ -2,16 +2,18 @@
 """The shared decoder on an NVIDIA GPU: parity of the kernels, speed, and the server.
 
   PYTHONPATH=. python tests/check_decoder_gpu.py tiny                       # each family, random weights, against transformers
+  PYTHONPATH=. python tests/check_decoder_gpu.py layers                     # packed matrices of every rate, against a decoded product
   PYTHONPATH=. python tests/check_decoder_gpu.py attention                  # every family's shape, against PyTorch's attention
   PYTHONPATH=. python tests/check_decoder_gpu.py experts <pack>             # shared decodes of a mixture of experts
   PYTHONPATH=. python tests/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
   PYTHONPATH=. python tests/check_decoder_gpu.py speed  <pack or checkpoint>
-  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint> [drafter] [source]   # any engine family
+  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint> [drafter] [source] [key bits,value bits]
 
 Each prints one JSON line per result and exits with 1 if a check failed.
 """
 import base64
+import functools
 import gc
 import io
 import json
@@ -28,7 +30,8 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from water.runtime.generic_runner import GenericWaterRunner  # noqa: E402
-from water.runtime.decoder import Decoder  # noqa: E402
+from water.decoder.block import TokenGraph  # noqa: E402
+from water.decoder.decoder import Decoder  # noqa: E402
 from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions, preprocess_qwen35_images  # noqa: E402
 
 FAILED = []
@@ -104,25 +107,64 @@ def parity(model_dir: str) -> None:
         report(name, float(ours.mean()) <= 1.5 * float(theirs.mean()), **extra, mean_kl=float(ours.mean()),
                transformers_bf16_mean_kl=float(theirs.mean()), max_kl=float(ours.max()), transformers_bf16_max_kl=float(theirs.max()))
 
-    steps = [r.decode_step(t, i)[0, -1].cpu().clone() for i, t in enumerate(ids)]
+    steps = [r.decode_step(t, i)[0].cpu().clone() for i, t in enumerate(ids)]
     compare("decode against transformers", torch.stack(steps[-tail:]), len(ids) - tail)
     for chunk in (16, 128, 2048):
         r.reset_state()
         got = r.prefill(ids[:-tail], chunk_size=chunk)
-        rows = [got[-1].cpu()] + [r.decode_step(t, len(ids) - tail + i)[0, -1].cpu().clone() for i, t in enumerate(ids[-tail:-1])]
+        rows = [got[-1].cpu()] + [r.decode_step(t, len(ids) - tail + i)[0].cpu().clone() for i, t in enumerate(ids[-tail:-1])]
         compare("prefill then decode against transformers", torch.stack(rows), len(ids) - tail - 1, chunk=chunk)
     encoder = Qwen35VisionEncoder(model_dir, r.model.model.visual, torch.bfloat16)
-    embeds = r.embed_tokens(prompt).clone()
-    embeds[0, kinds[0].bool()] = encoder.encode(pixels, thw, r.device, torch.bfloat16)
+    slots, image_rows = kinds[0].bool(), encoder.encode(pixels, thw, r.device, torch.bfloat16)
+
+    def fill(embeds: torch.Tensor, position: int) -> None:
+        embeds[0, slots] = image_rows  # the prompt is a single chunk
+
     grid = (int(thw[0, 1]) // 2, int(thw[0, 2]) // 2)
     decoder = r.decoder
     kls = {}
     for name, positions in (("grid", image_positions(prompt, slot, [grid])), ("plain", None)):
         r.reset_state()
         decoder.set_positions(positions)
-        kls[name] = kl(want_image, decoder.prefill(embeds, 0, 2048)[0].cpu())
+        kls[name] = kl(want_image, r.prefill(prompt, fill=fill)[0].cpu())
     report("image against transformers", kls["grid"] < MAX_KL, max_kl=kls["grid"], max_kl_with_plain_positions=kls["plain"],
            transformers_bf16_kl=kl(want_image, want_image_bf16))
+
+
+class PlainExperts(torch.nn.Module):
+    """The interface of packed experts, over the matrices of a transformers model."""
+
+    def __init__(self, module) -> None:
+        super().__init__()
+        self.source = [module]
+
+    def forward_raw(self, x, chosen):
+        module, = self.source
+        module.to(x.device, x.dtype)
+        out = torch.empty((*chosen.shape, x.shape[1]), device=x.device, dtype=x.dtype)
+        for part in torch.arange(len(x), device=x.device).split(64):
+            gate, up = torch.einsum("td,tkhd->tkh", x[part], module.gate_up_proj[chosen[part].long()]).chunk(2, dim=-1)
+            out[part] = torch.einsum("tkh,tkdh->tkd", module.act_fn(gate) * up, module.down_proj[chosen[part].long()])
+        return out.view(-1, x.shape[1])
+
+
+def drafted(dec: Decoder, ids: list, start: int, width: int = 8) -> torch.Tensor:
+    """Logits of `ids` from `start` on, from blocks in which only some of the tokens are the right ones."""
+    lay, all_ids = dec.layout, torch.tensor([ids], device="cuda")
+    dec.reset()
+    dec.allow_drafts(width)
+    block = TokenGraph(dec, width, drafted=True)
+    block.capture()
+    dec.reset()
+    for _ in dec.chunks(lambda a, b: lay.embed(all_ids[:, a:b]), ids[:start], 0, 512):
+        pass
+    rows, pending, at, turn = [], [], start, 0
+    while at < len(ids):
+        right = min(1 + turn % width, len(ids) - at)
+        tokens = ids[at : at + right]
+        rows.append(block.run(tokens + [7] * (width - right), at, pending=pending)[:right].clone())
+        pending, at, turn = tokens, at + right, turn + 1
+    return torch.cat(rows)
 
 
 def tiny() -> None:
@@ -133,6 +175,10 @@ def tiny() -> None:
         torch.manual_seed(0)
         base = dict(vocab_size=512, hidden_size=256, intermediate_size=512, num_hidden_layers=4, num_attention_heads=8, num_key_value_heads=2,
                     head_dim=128, max_position_embeddings=8192, pad_token_id=0, bos_token_id=1, eos_token_id=2, attn_implementation="eager")
+        if family == "MuseGlimmer":  # its text model exists only inside the multimodal one
+            tower = dict(hidden_size=32, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2)
+            return transformers.MuseGlimmerForConditionalGeneration(
+                transformers.MuseGlimmerConfig(text_config={**base, **config}, vision_config=tower)).eval()
         model_class = getattr(transformers, f"{family}ForCausalLM")
         config_class = getattr(transformers, f"{family}TextConfig", None) or getattr(transformers, f"{family}Config")
         return model_class(config_class(**{**base, **config})).eval()
@@ -144,27 +190,51 @@ def tiny() -> None:
         "LFM3": ("Lfm3", {**window, "rope_parameters": {k: dict(rope_type="default", rope_theta=1e4) for k in window["layer_types"] if k != "conv"}}),
         "Qwen3 with a window": ("Qwen3", {**window, "use_sliding_window": True, "layer_types": ["full_attention", "sliding_attention"] * 2}),
     }
+    muse = dict(sliding_window=100, layer_types=["sliding_attention", "full_attention"] * 2, layer_rope_theta=[1e4, 0.0] * 2)
+    cases["Muse"] = ("MuseGlimmer", muse)
     cases["Qwen3.5"] = ("Qwen3_5", dict(
         layer_types=["linear_attention", "linear_attention", "linear_attention", "full_attention"], linear_key_head_dim=128,
         linear_value_head_dim=128, linear_num_key_heads=4, linear_num_value_heads=8, linear_conv_kernel_dim=4))
+    cases["Qwen4"] = ("Qwen4Moe", dict(
+        hidden_size=2048, head_dim=256, num_attention_heads=4, layer_types=["linear_attention", "full_attention"] * 2, output_gate_type="sigmoid",
+        linear_key_head_dim=128, linear_value_head_dim=128, linear_num_key_heads=4, linear_num_value_heads=8, linear_conv_kernel_dim=4,
+        moe_intermediate_size=16, shared_expert_intermediate_size=64, num_experts=256, num_experts_per_tok=8, hc_lowrank=256, ple_layer_ids=[3],
+        ple_embed_dim=64, heads_per_ngram=2, ngram_vocab_size_base=500, make_ngram_vocab_size_divisible_by=4, split_ngram_parts=4,
+        indexer_head_dim=128, indexer_budget=512, indexer_compress_ratio=4,
+        rope_parameters=dict(rope_type="default", rope_theta=1e4, partial_rotary_factor=0.25, mrope_section=[11, 11, 10])))
+    source = transformers.models.qwen4_moe.modeling_qwen4_moe  # of equal scores, take the earliest as the kernel does
+    source.select_topk_indices = functools.partial(source.select_topk_indices, deterministic=True)
     n = 2500  # past the end of the ring of 100 + 2048 rows
     ids = torch.randint(3, 512, (n,)).tolist()
     for name, (family, config) in cases.items():
         m = model(family, **config)
         with torch.no_grad():
-            want = m.cuda()(input_ids=torch.tensor([ids], device="cuda")).logits[0]
-        cfg = m.config
+            want = m.cuda()(input_ids=torch.tensor([ids], device="cuda")).logits[0].float()
+            theirs = m.to(torch.bfloat16)(input_ids=torch.tensor([ids], device="cuda")).logits[0].float()
+            m = model(family, **config).cuda()  # the parameters before they were rounded
+            if family == "Qwen4Moe":
+                for layer in m.model.layers:
+                    layer.mlp.experts = PlainExperts(layer.mlp.experts)
+            limit = max(0.03, float((theirs - want).norm() / want.norm()))  # what BF16 does to transformers itself
+        cfg = m.config.get_text_config()
         types = getattr(cfg, "layer_types", None) or ["full_attention"] * cfg.num_hidden_layers
-        dec = Decoder(to_bf16(m), cfg, types, getattr(cfg, "sliding_window", 0) or 0, 4096, torch.device("cuda"))
+        dec = Decoder(to_bf16(m), cfg, types, getattr(cfg, "sliding_window", 0) or 0, torch.device("cuda"))
+        dec.allocate(4096)
         got = {"chunks": dec.forward_logits(torch.tensor([ids]))[0]}
         dec.reset()
-        first = dec.prefill(dec.layout.embed(torch.tensor([ids[:-20]], device="cuda")), 0, 512)
-        steps = [first] + [dec.step(torch.tensor([[t]], device="cuda"), torch.tensor([n - 20 + i], device="cuda", dtype=torch.int32))[0] for i, t in enumerate(ids[-20:])]
-        got["steps"] = torch.cat(steps)
+        lay, all_ids = dec.layout, torch.tensor([ids], device="cuda")
+        step = TokenGraph(dec, 1)
+        step.capture()
+        dec.reset()
+        with torch.no_grad():
+            *_, (_, h, _) = dec.chunks(lambda a, b: lay.embed(all_ids[:, a:b]), ids[: n - 20], 0, 512)
+            got["steps"] = torch.cat([lay.lm_head(h[0, -1:])] + [step.run([t], n - 20 + i).clone() for i, t in enumerate(ids[-20:])])
+            if dec.kv is None and all(k != "conv" for k in types):
+                got["drafts"] = drafted(dec, ids, n - 60)
         for how, x in got.items():
-            y = want[-x.shape[0]:].float()
+            y = want[-x.shape[0]:]
             err = float((x.float() - y).norm() / y.norm())
-            report(f"{name}, {how}", err < 0.03, relative_error=round(err, 5))
+            report(f"{name}, {how}", err < limit, relative_error=round(err, 5), limit=round(limit, 5))
         del m, dec, want, got
 
 
@@ -215,11 +285,56 @@ def attention() -> None:
         report("attention", max(errors.values()) < 0.02, shape=name, relative_error=errors, ms=ms)
 
 
+def layers() -> None:
+    """Every rate, input width and way into a packed matrix, for steps and prompts, against the matrix decoded on the CPU."""
+    from water.codecs.cpu_reference import ReferenceLinear, load_codebooks
+    from water.codecs.trellis2d.encode import pack_tensor_trellis2d
+    from water.codecs.trellis2d.linear import Trellis2DLinear
+
+    dev, codebooks = torch.device("cuda"), load_codebooks()
+    gen = torch.Generator(dev).manual_seed(0)
+
+    def random(*shape: int) -> torch.Tensor:
+        return torch.randn(shape, device=dev, generator=gen).bfloat16()
+
+    def silu_mul(x: torch.Tensor) -> torch.Tensor:
+        gate, up = x.chunk(2, dim=-1)
+        return torch.nn.functional.silu(gate) * up
+
+    cases = [(rate, 1024, 1024) for rate in (1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0)]
+    cases += [(rate, n, k) for rate in (3.0, 5.0) for n, k in ((512, 512), (1536, 2048), (1024, 4096), (2048, 3584), (256, 960), (1024, 8192), (12800, 1024))]
+    for rate, n, k in cases:
+        packed = pack_tensor_trellis2d(random(n, k).float(), rate, dev)
+        dense = ReferenceLinear({name: t.cpu() for name, t in packed.items()}, codebooks).dense().to(dev)
+        bias, norm = random(n), 1 + random(k) / 4
+        plain, biased = (Trellis2DLinear(packed, b, torch.bfloat16, dev) for b in (None, bias))
+        errors = {}
+        for rows in (1, 9, 31, 40, 300):
+            x, gate_up, residual, gate = random(1, rows, k), random(1, rows, 2 * k), random(1, rows, n), random(1, rows, k)
+            heads, wide = x.view(1, rows, -1, 128 if k % 128 == 0 else 64).transpose(1, 2).contiguous(), x.float()
+            normed = wide * torch.rsqrt(wide.pow(2).mean(-1, keepdim=True) + 1e-6)
+            of = lambda y: y @ dense.T  # noqa: E731
+            pairs = {
+                "forward": (plain(x), of(wide)),
+                "residual": (plain(x, residual=residual), of(wide) + residual),
+                "bias": (biased(x, residual=residual), of(wide) + bias + residual),
+                "silu_mul": (biased(x, silu_mul=True), silu_mul(of(wide) + bias)),
+                "rmsnorm": (plain.forward_from_rmsnorm(x, norm), of(normed * norm)),
+                "centered": (biased.forward_from_rmsnorm(x, norm, zero_centered=True), of(normed * (1 + norm.float())) + bias),
+                "from_silu_mul": (plain.forward_from_silu_mul(gate_up, residual), of(silu_mul(gate_up.float())) + residual),
+                "gated_heads": (plain.forward_from_gated_heads(heads, gate, k), of(wide * gate.float().sigmoid())),
+            }
+            for name, (got, want) in pairs.items():
+                errors[f"{name} {rows}"] = float((got.float() - want).norm() / want.norm())
+        worst = max(errors, key=errors.get)
+        report("layers", errors[worst] < 0.03, rate=rate, shape=[n, k], worst={worst: round(errors[worst], 4)}, bad={a: round(e, 4) for a, e in errors.items() if e >= 0.03})
+
+
 def experts(model_dir: str) -> None:
     """The kernels that share decoded experts between tokens, against one product per token and expert."""
     from safetensors import safe_open
 
-    from water.codecs.trellis2d import Trellis2DMoEExperts
+    from water.codecs.trellis2d.experts import Trellis2DMoEExperts
 
     dev = torch.device("cuda")
     packed = json.load(open(os.path.join(model_dir, "trellis2d_manifest.json")))["moe_quantized"]
@@ -233,7 +348,7 @@ def experts(model_dir: str) -> None:
     gen = torch.Generator(dev).manual_seed(0)
     errors, ms = {}, {}
     for n in (33, 256, 2048):
-        x = torch.randn((n, moe.gu_K), device=dev, generator=gen).bfloat16()
+        x = torch.randn((n, moe.gate_up.K), device=dev, generator=gen).bfloat16()
         chosen = torch.rand((n, moe.num_experts), device=dev, generator=gen).topk(8).indices.to(torch.int32)
         want = moe.forward_raw(x, chosen, grouped=False).float().clone()
         errors[n] = float((moe.forward_raw(x, chosen, grouped=True).float() - want).norm() / want.norm())
@@ -246,7 +361,7 @@ def experts(model_dir: str) -> None:
                 torch.cuda.synchronize()
                 times.append(time.perf_counter() - t0)
             ms.setdefault(n, {})[name] = round(min(times) * 1000, 2)
-    report("experts", max(errors.values()) < 0.03, relative_error=errors, ms=ms, rates=[moe.gu_rate, moe.dn_rate])
+    report("experts", max(errors.values()) < 0.03, relative_error=errors, ms=ms, rates=[moe.gate_up.rate, moe.down.rate])
 
 
 def to_bf16(model):
@@ -263,7 +378,7 @@ def pack(model_dir: str) -> None:
     r = GenericWaterRunner(model_dir, max_seq_len=4096)
     ids = text_ids(AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True), 1200)
     whole = r.forward_logits(torch.tensor([ids]))[0]
-    steps = torch.stack([r.decode_step(t, i)[0, -1].clone() for i, t in enumerate(ids)])
+    steps = torch.stack([r.decode_step(t, i)[0].clone() for i, t in enumerate(ids)])
     x = kl(whole[-256:], steps[-256:])
     ppl = [float(torch.nn.functional.cross_entropy(y[:-1].float(), torch.tensor(ids[1:], device=y.device)).exp()) for y in (whole, steps)]
     report("one token at a time against chunks", x < 2e-2 and max(ppl) < 200, max_kl=x, perplexity=[round(p, 2) for p in ppl])
@@ -329,14 +444,18 @@ def long_prompt(engine) -> None:
 
 def first_tokens(engine) -> None:
     """Short prompts of many lengths, each the first of its kind: none may wait for a kernel to compile."""
-    ms = {}
+    def answer_ms(ids: list) -> float:
+        t0 = time.perf_counter()
+        for _ in engine.generate_stream(ids, max_new_tokens=1, temperature=0.0):
+            return round((time.perf_counter() - t0) * 1000, 1)
+
+    first, again = {}, {}
     for n in (3, 5, 15, 19, 23, 38, 41, 60, 85, 156, 333, 1001):
-        ids = [1000 + n] + list(range(2000, 2000 + n - 1))
-        for more in (ids, ids + list(range(3000, 3007))):  # the second one starts after the first
-            t0 = time.perf_counter()
-            for _ in engine.generate_stream(more, max_new_tokens=1, temperature=0.0):
-                ms.setdefault(len(more), round((time.perf_counter() - t0) * 1000, 1))
-    report("first tokens", max(ms.values()) < 10 * sorted(ms.values())[len(ms) // 2], ms=ms)
+        for turn, ms in enumerate((first, again)):  # the same length again, with other tokens
+            ids = [1000 + 2000 * turn + n] + list(range(2000, 2000 + n - 1))
+            ms[n] = answer_ms(ids)
+            ms[n + 7] = answer_ms(ids + list(range(3000, 3007)))  # starts after the first
+    report("first tokens", all(first[n] < 2 * again[n] + 100 for n in first), first_ms=first, again_ms=again)
 
 
 def steps_against_prompts(engine) -> None:
@@ -353,13 +472,36 @@ def steps_against_prompts(engine) -> None:
     report("steps against prompts", len(same) > 2 and same.count(False) <= 1, same=same, text=engine.tokenizer.decode(made))
 
 
-def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
+def together(engine, chat) -> None:
+    """Requests at the same time, which share a batch, must get the answers that each gets alone."""
+    asks = [[{"role": "user", "content": f"Count from {n} to {n + 12}, separated by commas."}] for n in (1, 20, 40)]
+    texts = [None] * len(asks)
+
+    def ask(i: int) -> None:
+        texts[i] = chat(asks[i], max_tokens=48)
+
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(asks))]
+    t0 = time.perf_counter()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    seconds = time.perf_counter() - t0
+    alone = [chat(a, max_tokens=48) for a in asks]
+    said = lambda reply: (reply[0].get("reasoning_content") or "") + (reply[0]["content"] or "")  # noqa: E731
+    same = [len(os.path.commonprefix([said(a), said(b)])) / max(1, len(said(b))) for a, b in zip(texts, alone)]
+    report("requests together", sum(s > 0.3 for s in same) >= 2, same_start=[round(s, 2) for s in same], seconds=round(seconds, 2),
+           batched=[bool(t[1]["water_stats"].get("batched")) for t in texts], seconds_alone=round(sum(a[2] for a in alone), 2), text=said(texts[0])[:80])
+
+
+def serve(model_dir: str, drafter: str = "", source_dir: str = "", kv_bits: str = "-1") -> None:
     from water.serving.chat import _render_chat_prompt
     from water.serving.engine import WaterEngine
     from water.serving.http_api import _FIFORequestQueue, _make_handler
     from water.serving.scheduler import WaterContinuousScheduler
 
-    engine = WaterEngine(model_dir, drafter or None, device=torch.device("cuda"), source_dir=source_dir or None)
+    engine = WaterEngine(model_dir, drafter or None, device=torch.device("cuda"), source_dir=source_dir or None,
+                         kv_quant_bits_k=int(kv_bits.split(",")[0]), kv_quant_bits_v=int(kv_bits.split(",")[-1]))
     handler = _make_handler(None, engine, "m", _FIFORequestQueue(), 0, "[check]", single_scheduler=WaterContinuousScheduler(engine))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -394,22 +536,21 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
         thought, content = message.get("reasoning_content") or "", message["content"] or ""
         ok = len(content) < 60 and "think" not in content.lower() and not (thought and effort == "none" and can_stop)
         report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=content[:200])
+    together(engine, chat)
     if drafter:
         long_answer = [{"role": "user", "content": "Write a Python class for a least recently used cache, with comments."}]
         _, reply, s = chat(long_answer)
         stats = reply["water_stats"]
         # A drafter made for another model runs without an error and never guesses right.
         report("drafts accepted", stats["accepted_drafts"] > stats["steps"] // 2, seconds=s, stats=stats,
-               tok_s=round(stats["total_tokens"] / stats["decode_s"], 1))
+               tok_s=round(stats["n_generated"] / stats["decode_s"], 1))
 
     if not vision:
         talk = [{"role": "user", "content": "Name three fruits."}]
         first, _, _ = chat(talk, max_tokens=60)
         talk += [{"role": "assistant", "content": first["content"] or ""}, {"role": "user", "content": "And one more."}]
         message, reply, s = chat(talk, max_tokens=60)
-        # Qwen4 with a drafter is the one case that reads a conversation again on every turn.
-        reuses = engine.session is not None or engine.kv is not None
-        report("second turn", (reply["water_stats"]["prefix_cached_tokens"] > 0) is reuses, seconds=s, content=message["content"], stats=reply["water_stats"])
+        report("second turn", reply["water_stats"]["prefix_cached_tokens"] > 0, seconds=s, content=message["content"], stats=reply["water_stats"])
         return
     out = io.BytesIO()
     picture().save(out, "PNG")
@@ -424,10 +565,10 @@ def serve(model_dir: str, drafter: str = "", source_dir: str = "") -> None:
     cached = reply["water_stats"]["prefix_cached_tokens"]
     report("second turn", "blue" in message["content"].lower() and cached > 140, seconds=s, content=message["content"][:100],
            stats={k: v for k, v in reply.items() if k not in ("choices", "id", "object", "created", "model")})
-    report("memory", peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 2), vision_on_cpu=next(engine.target.model.visual.parameters()).device.type == "cpu")
+    report("memory", peak_gib=round(torch.cuda.max_memory_allocated() / 2**30, 2), vision_on_cpu=next(engine.runner.model.model.visual.parameters()).device.type == "cpu")
 
 
 if __name__ == "__main__":
-    {"tiny": tiny, "attention": attention, "experts": experts, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
+    {"tiny": tiny, "layers": layers, "attention": attention, "experts": experts, "parity": parity, "pack": pack, "speed": speed, "serve": serve}[sys.argv[1]](*sys.argv[2:])
     print("FAILED: " + ", ".join(FAILED) if FAILED else "all checks passed")
     sys.exit(bool(FAILED))
