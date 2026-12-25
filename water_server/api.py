@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import List
 from urllib.parse import parse_qs, urlparse
 
-from water.kv_math import estimate_model_load
+from water.planning.kv_math import estimate_model_load
 from water_server.analyze import list_analyze_reports, load_analyze_report
 from water_server.hub import get_hf_avatar, get_hub_repo_detail, search_hub_models
 from water_server.auth import AuthManager, load_dotenv, update_dotenv
@@ -181,7 +181,7 @@ class WaterAppState:
         def _auto_calibrate() -> None:
             time.sleep(1.5)
             try:
-                from water.hw_bench import load_hw_bench
+                from water.planning.hw_bench import load_hw_bench
                 from water_server.jobs import _find_python
                 import subprocess
 
@@ -193,7 +193,7 @@ class WaterAppState:
                 env = os.environ.copy()
                 env["PYTHONPATH"] = str(ROOT)
                 subprocess.run(
-                    [_find_python(), "-m", "water.hw_bench"],
+                    [_find_python(), "-m", "water.planning.hw_bench"],
                     cwd=str(ROOT),
                     env=env,
                     stdout=subprocess.DEVNULL,
@@ -705,7 +705,7 @@ def make_handler(app: WaterAppState):
                 env["PYTHONPATH"] = str(ROOT)
                 try:
                     out = subprocess.check_output(
-                        [_find_python(), "-m", "water.hw_bench"],
+                        [_find_python(), "-m", "water.planning.hw_bench"],
                         cwd=str(ROOT),
                         env=env,
                         stderr=subprocess.STDOUT,

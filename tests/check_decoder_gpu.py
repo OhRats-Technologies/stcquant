@@ -131,7 +131,9 @@ def tiny() -> None:
         torch.manual_seed(0)
         base = dict(vocab_size=512, hidden_size=256, intermediate_size=512, num_hidden_layers=4, num_attention_heads=8, num_key_value_heads=2,
                     head_dim=128, max_position_embeddings=8192, pad_token_id=0, bos_token_id=1, eos_token_id=2, attn_implementation="eager")
-        return getattr(transformers, f"{family}ForCausalLM")(getattr(transformers, f"{family}Config")(**{**base, **config})).eval()
+        model_class = getattr(transformers, f"{family}ForCausalLM")
+        config_class = getattr(transformers, f"{family}TextConfig", None) or getattr(transformers, f"{family}Config")
+        return model_class(config_class(**{**base, **config})).eval()
 
     window = dict(sliding_window=100, layer_types=["conv", "sliding_attention", "conv", "full_attention"])
     cases = {
@@ -140,6 +142,9 @@ def tiny() -> None:
         "LFM3": ("Lfm3", {**window, "rope_parameters": {k: dict(rope_type="default", rope_theta=1e4) for k in window["layer_types"] if k != "conv"}}),
         "Qwen3 with a window": ("Qwen3", {**window, "use_sliding_window": True, "layer_types": ["full_attention", "sliding_attention"] * 2}),
     }
+    cases["Qwen3.5"] = ("Qwen3_5", dict(
+        layer_types=["linear_attention", "linear_attention", "linear_attention", "full_attention"], linear_key_head_dim=128,
+        linear_value_head_dim=128, linear_num_key_heads=4, linear_num_value_heads=8, linear_conv_kernel_dim=4))
     n = 2500  # past the end of the ring of 100 + 2048 rows
     ids = torch.randint(3, 512, (n,)).tolist()
     for name, (family, config) in cases.items():

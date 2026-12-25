@@ -93,8 +93,8 @@ def get_hardware_snapshot(output_dir: str | None = None) -> HardwareSnapshot:
     )
 
 
-from water.hw_bench import estimate_decode_speed, estimate_prefill_speed, load_hw_bench
-from water.kv_math import (
+from water.planning.hw_bench import estimate_decode_speed, estimate_prefill_speed, load_hw_bench
+from water.planning.kv_math import (
     HEADROOM_GB,
     RUNTIME_OVERHEAD_GB,
     _describe_kv_plan,
@@ -102,7 +102,7 @@ from water.kv_math import (
     max_context_for_budget,
     read_model_kv_spec,
 )
-from water.size_math import (
+from water.planning.size_math import (
     SUPPORTED_DENSE_RATES,
     SUPPORTED_MOE_RATES,
     read_moe_config,

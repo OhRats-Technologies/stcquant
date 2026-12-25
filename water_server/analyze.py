@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from water.rd_math import codec_mse_for_rate, gaussian_shannon_mse, shannon_gap_db
+from water.planning.rd_math import codec_mse_for_rate, gaussian_shannon_mse, shannon_gap_db
 from water_server.types import EvalRun, ModelEntry
 
 

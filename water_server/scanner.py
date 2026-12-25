@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from water.kv_math import compute_gpu_weight_bytes
+from water.planning.kv_math import compute_gpu_weight_bytes
 from water_server.types import ModelEntry
 
 _QUANT_SKIP_MARKERS = ("gguf", "ggml", "f2bp", "nvfp4", "fp4", "awq", "gptq", "exl2", "bnb", "int4", "int8")

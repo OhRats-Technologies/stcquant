@@ -521,26 +521,39 @@ extern "C" __global__ void attn_head_gate_kernel(
 
 // ----------------------------------------------------------------------------
 // 7. Gated short convolution: y = C * conv(B * x), window held in registers.
-//    Grid: ceil(D / 256) blocks, 256 threads.
+//    Grid: ceil(D / 256) x ceil(T / SHORT_CONV_SEGMENT) blocks, 256 threads. With more than one segment
+//    another block still reads the state, so a second launch with `state_only` updates it afterwards.
 // ----------------------------------------------------------------------------
+#define SHORT_CONV_SEGMENT (SHORT_CONV_W > CONV_SEGMENT ? SHORT_CONV_W : CONV_SEGMENT)
+
 extern "C" __global__ void short_conv_kernel(
     const B* __restrict__ BCx,       // (T, 3 * D): B, C, x
     B* __restrict__ state,           // (D, SHORT_CONV_W - 1), oldest first
     const B* __restrict__ weight,    // (D, SHORT_CONV_W)
     const B* __restrict__ bias,      // (D,) or nullptr
     B* __restrict__ out,             // (T, D)
-    int D, int T)
+    int D, int T, int state_only)
 {
-    const int d = blockIdx.x * 256 + threadIdx.x;
+    const int columns = (D + 255) >> 8;
+    const int d = (blockIdx.x % columns) * 256 + threadIdx.x;
     if (d >= D) return;
+    const int t0 = state_only ? T : (blockIdx.x / columns) * SHORT_CONV_SEGMENT;
+    const int t1 = min(T, t0 + SHORT_CONV_SEGMENT);
     float win[SHORT_CONV_W], w[SHORT_CONV_W];
     #pragma unroll
     for (int i = 0; i < SHORT_CONV_W; ++i) w[i] = bf16_f(weight[(size_t)d * SHORT_CONV_W + i]);
     B* st = state + (size_t)d * (SHORT_CONV_W - 1);
     #pragma unroll
-    for (int i = 1; i < SHORT_CONV_W; ++i) win[i] = bf16_f(st[i - 1]);
+    for (int i = 1; i < SHORT_CONV_W; ++i) {  // the last inputs before t0
+        if (t0) {
+            const B* row = BCx + (size_t)(t0 - SHORT_CONV_W + i) * 3 * D + d;
+            win[i] = bf16_r(bf16_f(row[0]) * bf16_f(row[2 * D]));
+        } else {
+            win[i] = bf16_f(st[i - 1]);
+        }
+    }
     const float b = bias ? bf16_f(bias[d]) : 0.0f;
-    for (int t = 0; t < T; ++t) {
+    for (int t = t0; t < t1; ++t) {
         const B* row = BCx + (size_t)t * 3 * D + d;
         #pragma unroll
         for (int i = 1; i < SHORT_CONV_W; ++i) win[i - 1] = win[i];
@@ -550,6 +563,7 @@ extern "C" __global__ void short_conv_kernel(
         for (int i = 1; i < SHORT_CONV_W; ++i) acc = fmaf(win[i], w[i], acc);
         out[(size_t)t * D + d] = __float2bfloat16(bf16_f(row[D]) * bf16_r(acc + b));
     }
+    if (T > SHORT_CONV_SEGMENT && !state_only) return;
     #pragma unroll
     for (int i = 1; i < SHORT_CONV_W; ++i) st[i - 1] = __float2bfloat16(win[i]);
 }

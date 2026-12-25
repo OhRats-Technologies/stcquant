@@ -34,6 +34,7 @@ class DecoderKernels:
     def __init__(self, device: torch.device, head_dim: int, rope_dim: int, short_conv_width: int, act: str) -> None:
         self.device = device
         self.head_dim = head_dim
+        self._short_segment = max(short_conv_width, _CONV_SEGMENT)
         source = (
             f"#define HEAD_DIM {head_dim}\n#define ROPE_DIM {rope_dim}\n#define SHORT_CONV_W {short_conv_width}\n"
             f"#define ACT(x) ({ACTIVATIONS[act]})\n" + _SOURCE.read_text(encoding="utf-8")
@@ -99,8 +100,11 @@ class DecoderKernels:
         launch(self._head_gate, tokens * heads, 128, args, self.device)
 
     def short_conv(self, bcx: int, state: int, weight: int, bias: int, out: int, hidden: int, tokens: int) -> None:
-        args = [c_uint64(p) for p in (bcx, state, weight, bias, out)] + [c_int32(hidden), c_int32(tokens)]
-        launch(self._short_conv, (hidden + 255) // 256, 256, args, self.device)
+        columns, segments = (hidden + 255) // 256, -(-tokens // self._short_segment)
+        for state_only, blocks in ((0, columns * segments), (1, columns if segments > 1 else 0)):
+            if blocks:
+                args = [c_uint64(p) for p in (bcx, state, weight, bias, out)] + [c_int32(i) for i in (hidden, tokens, state_only)]
+                launch(self._short_conv, blocks, 256, args, self.device)
 
     def residual_norms(self, h: int, x: int, post_w: int, next_w: int, next_out: int, hidden: int, eps: float,
                        tokens: int) -> None:
