@@ -1,0 +1,125 @@
+{
+ "model": "MiniCPM5-2B-Water/4.0b",
+ "device": "Apple M5",
+ "power": {
+  "low_power_mode": false,
+  "source": "Now drawing from 'Battery Power'"
+ },
+ "bandwidth": {
+  "bytes": 536870912,
+  "copy_gbs_runs": [
+   134.86730386016387,
+   135.60529861704413,
+   136.0465623382743
+  ],
+  "read_gbs_runs": [
+   131.91066566220394,
+   133.91450246349478,
+   133.34904942184104
+  ],
+  "copy_gbs": 135.60529861704413,
+  "read_gbs": 133.34904942184104
+ },
+ "load_seconds": 4.59939749998739,
+ "launches_per_token": 551,
+ "fusion": null,
+ "weight_bytes_per_step": 1528795136,
+ "kv_bytes": 187170816,
+ "metal_allocated_bytes": 3329245184,
+ "tuning": {
+  "gemv": {
+   "2.5": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "3.0": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "3.5": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "4.0": {
+    "simdgroups": 1,
+    "codebook_space": "constant"
+   },
+   "5.0": {
+    "simdgroups": 8,
+    "codebook_space": "constant"
+   },
+   "6.0": {
+    "simdgroups": 16,
+    "codebook_space": "constant"
+   },
+   "8.0": {
+    "simdgroups": 16,
+    "codebook_space": "constant"
+   }
+  },
+  "attention": {
+   "heads": 2,
+   "simdgroups": 16,
+   "keys": 8
+  },
+  "head_simdgroups": 32,
+  "argmax_parts": 128
+ },
+ "parity": {
+  "tokens": 256,
+  "mean_kl_nats": 1.680278309089781e-05,
+  "max_kl_nats": 0.00019576762544747936,
+  "mean_rel_l2": 0.002366467279398962,
+  "top1_agreement": 0.9921875,
+  "tolerance_mean_kl_nats": 0.001,
+  "tolerance_mean_rel_l2": 0.02,
+  "pass": true
+ },
+ "decode": [
+  {
+   "start_pos": 0,
+   "steps": 128,
+   "ms_per_token": 15.321779952955694,
+   "ms_per_token_runs": [
+    15.321779952955694,
+    15.306313804558158,
+    15.333838867263694
+   ],
+   "gpu_ms_per_token": 15.314498373300012,
+   "tok_s": 65.26656844507755,
+   "weight_gbs": 99.77921238224565,
+   "weight_and_kv_gbs": 99.95885939508955,
+   "fraction_of_copy_bandwidth": 0.7371309264055984
+  },
+  {
+   "start_pos": 512,
+   "steps": 128,
+   "ms_per_token": 15.503568039093807,
+   "ms_per_token_runs": [
+    15.503568039093807,
+    15.488241859657137,
+    15.523134109571401
+   ],
+   "gpu_ms_per_token": 15.496702799282502,
+   "tok_s": 64.50128109080434,
+   "weight_gbs": 98.60924479739046,
+   "weight_and_kv_gbs": 100.20710974935078,
+   "fraction_of_copy_bandwidth": 0.738961609695949
+  },
+  {
+   "start_pos": 4096,
+   "steps": 128,
+   "ms_per_token": 16.788763343811297,
+   "ms_per_token_runs": [
+    16.788763343811297,
+    16.788552734396944,
+    16.805242836198886
+   ],
+   "gpu_ms_per_token": 16.782120766947628,
+   "tok_s": 59.56364858574421,
+   "weight_gbs": 91.06061624029903,
+   "weight_and_kv_gbs": 101.71734397754187,
+   "fraction_of_copy_bandwidth": 0.7500985950762628
+  }
+ ]
+}

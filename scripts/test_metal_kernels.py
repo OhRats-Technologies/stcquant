@@ -6,7 +6,9 @@ TOLERANCES were fixed before the first run. They are relative L2 errors:
   rht        2^-10  float transform, one final rounding to half
   attention  2^-16  float32 throughout, same BF16 cache on both sides
   head       2^-16  float32 throughout
+  rmsnorm    2^-16  float32 throughout
 RoPE + KV and argmax must be exact up to float32 / BF16 rounding of the stored value.
+RMSNorm cases use RMSNORM_EPS, large enough that a kernel reading a wrong eps fails its tolerance.
 
   PYTHONCASEOK=1 PYTHONPATH=. python scripts/test_metal_kernels.py --pack-dir <pack>
 """
@@ -24,10 +26,13 @@ from water.cpu_reference import PackReader, ReferenceLinear, load_codebooks  # n
 from water.targets import get_backend  # noqa: E402
 from water.targets.base import Launch  # noqa: E402
 from water.targets.metal_synth import (  # noqa: E402
-    GemvShape, gemv_name, rht_name, synthesize_decoder, synthesize_gemv, synthesize_rht,
+    AttentionShape, GemvShape, gemv_name, rht_name, synthesize_attention, synthesize_decoder, synthesize_gemv, synthesize_rht,
 )
 
-TOLERANCES = {"gemv": 2.0 ** -8, "rht": 2.0 ** -10, "attention": 2.0 ** -16, "head": 2.0 ** -16, "rope": 2.0 ** -7}
+TOLERANCES = {"gemv": 2.0 ** -8, "rht": 2.0 ** -10, "attention": 2.0 ** -16, "head": 2.0 ** -16, "rmsnorm": 2.0 ** -16,
+              "rope": 2.0 ** -7}
+RMSNORM_EPS = 0.5
+ATTENTION_SHAPES = tuple(AttentionShape(*s) for s in ((1, 8, 1), (1, 32, 4), (2, 16, 8), (4, 8, 16)))
 u32, f32 = ctypes.c_uint32, ctypes.c_float
 
 
@@ -109,10 +114,10 @@ def test_rht(b: Bench) -> None:
             want = {
                 "plain": x,
                 "silu_mul": torch.nn.functional.silu(x) * u,
-                "rmsnorm": x * torch.rsqrt(x.pow(2).mean() + 1e-6) * w.float(),
+                "rmsnorm": x * torch.rsqrt(x.pow(2).mean() + RMSNORM_EPS) * w.float(),
             }[source]
             want = rht_fwd((want * col_inv)[perm], block, seed)
-            extra = {"plain": [b.put(x)], "silu_mul": [b.put(x), b.put(u)], "rmsnorm": [b.put(x), b.put(w), f32(1e-6)]}
+            extra = {"plain": [b.put(x)], "silu_mul": [b.put(x), b.put(u)], "rmsnorm": [b.put(x), b.put(w), f32(RMSNORM_EPS)]}
             out = b.be.alloc(2 * k)
             kernel = b.be.kernel(b.be.compile(synthesize_rht(source, block)), rht_name(source, block))
             b.run(Launch(kernel, (*base, out, *extra[source]), (n_blocks, 1, 1), (block // 16, 1, 1), 4 * block))
@@ -121,20 +126,21 @@ def test_rht(b: Bench) -> None:
 
 def test_decoder(b: Bench) -> None:
     g, d, n_h, n_kv, cap = torch.Generator().manual_seed(4), 128, 16, 2, 700
-    for n_sg in (8, 32):
-        mod = b.be.compile(synthesize_decoder(d, n_sg))
+    for shape in ATTENTION_SHAPES:
+        attend = b.be.kernel(b.be.compile(synthesize_attention(d, shape)), "attention")
         q = torch.randn(n_h, d, generator=g) * 3
         k, v = (torch.randn(n_kv, cap, d, generator=g).bfloat16() for _ in range(2))
         for n in (1, 7, 33, cap):  # keys attended to
             out = b.be.alloc(4 * n_h * d)
             st = b.put(np.array([n - 1, 0], np.uint32))
-            b.run(Launch(b.be.kernel(mod, "attention"), (b.put(q), b.put(k), b.put(v), st, out, u32(n_h // n_kv), u32(cap)),
-                         (n_h, 1, 1), (32 * n_sg, 1, 1)))
+            b.run(Launch(attend, (b.put(q), b.put(k), b.put(v), st, out, u32(n_h // n_kv), u32(cap)),
+                         (n_h // shape.heads, 1, 1), (32 * shape.simdgroups, 1, 1)))
             kf, vf = (z.double()[:, :n].repeat_interleave(n_h // n_kv, 0) for z in (k, v))
             p = torch.softmax(torch.einsum("hd,htd->ht", q.double(), kf) * d ** -0.5, -1)
-            b.check("attention", f"attention {n} keys, {n_sg} SIMD groups",
+            b.check("attention", f"attention {n} keys, {shape.heads}/{shape.simdgroups}/{shape.keys}",
                     rel_l2(b.get(out, np.float32), torch.einsum("ht,htd->hd", p, vf).reshape(-1)))
 
+    mod = b.be.compile(synthesize_decoder(d))
     qkv = torch.randn((n_h + 2 * n_kv) * d, generator=g)
     ang = torch.outer(torch.arange(cap).double(), 1.0 / 5e6 ** (torch.arange(0, d, 2).double() / d))
     q_out, kc, vc = b.be.alloc(4 * n_h * d), b.be.alloc(2 * n_kv * cap * d), b.be.alloc(2 * n_kv * cap * d)
@@ -158,6 +164,20 @@ def test_decoder(b: Bench) -> None:
                  (-(-rows // 32), 1, 1), (256, 1, 1)))
     b.check("head", "head_bf16", rel_l2(b.get(y, np.float32), W.double() @ x.double()))
 
+    gate, up, y0 = (torch.randn(n, generator=g) * 3 for n in (cols, cols, rows))
+    gated, y = b.be.alloc(4 * cols), b.put(y0)
+    b.run(Launch(b.be.kernel(mod, "silu_mul"), (b.put(gate), b.put(up), gated), (cols // 32, 1, 1), (32, 1, 1)),
+          Launch(b.be.kernel(mod, "dense_add_bf16"), (b.put(W), gated, y, u32(rows), u32(cols // 4)),
+                 (-(-rows // 32), 1, 1), (256, 1, 1)))
+    want = y0.double() + W.double() @ (torch.nn.functional.silu(gate.double()) * up.double())
+    b.check("head", "silu_mul + dense_add_bf16", rel_l2(b.get(y, np.float32), want))
+
+    norm_w, out = (torch.rand(cols, generator=g) + 0.5).bfloat16(), b.be.alloc(4 * cols)
+    b.run(Launch(b.be.kernel(mod, "rmsnorm"), (b.put(x), b.put(norm_w), out, u32(cols), f32(RMSNORM_EPS)),
+                 (1, 1, 1), (32, 1, 1)))
+    want = x.double() * torch.rsqrt(x.double().pow(2).mean() + RMSNORM_EPS) * norm_w.double()
+    b.check("rmsnorm", "rmsnorm", rel_l2(b.get(out, np.float32), want))
+
     logits = np.random.default_rng(5).standard_normal(130560).astype(np.float32)
     for at in ((0,), (130559,), (77777, 90001)):  # the last case is a tie
         z = logits.copy()
@@ -169,15 +189,22 @@ def test_decoder(b: Bench) -> None:
     print("[ok] argmax, ties to the lowest index")
 
 
+GROUPS = ("rht", "decoder", "gemv")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pack-dir", required=True)
+    ap.add_argument("--only", nargs="+", choices=GROUPS, default=GROUPS, help="groups are independent and may run in parallel")
     ap.add_argument("--json", help="write the results here")
     args = ap.parse_args()
     b = Bench()
-    test_rht(b)
-    test_decoder(b)
-    test_gemv(b, PackReader(args.pack_dir), [GemvShape(1, "constant"), GemvShape(8, "threadgroup")])
+    if "rht" in args.only:
+        test_rht(b)
+    if "decoder" in args.only:
+        test_decoder(b)
+    if "gemv" in args.only:
+        test_gemv(b, PackReader(args.pack_dir), [GemvShape(1, "constant"), GemvShape(8, "threadgroup")])
     if args.json:
         with open(args.json, "w") as f:
             json.dump({"device": b.be.arch(), "kernels": b.results}, f, indent=1)

@@ -9,20 +9,24 @@ from __future__ import annotations
 
 import ctypes
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import torch
 
 from water.codec_emit import CODEC_SPECS
 from water.cpu_reference import PackReader, load_codebooks, rope_tables
+from water.metal_prefill import MetalPrefill
 from water.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor
 from water.targets.base import Buffer, Graph, Launch, Size3
 from water.targets.metal import MetalBackend
+from water.targets.metal_prefill_synth import ATTENTION_TOKENS, KEY_BLOCK, GemmShape
 from water.targets.metal_synth import (
+    AttentionShape,
     GemvShape,
     gemv_name,
     rht_name,
+    synthesize_attention,
     synthesize_decoder,
     synthesize_gemv,
     synthesize_rht,
@@ -36,9 +40,24 @@ class MetalTuning:
     """Launch shapes that depend on the GPU. `scripts/bench_metal.py --tune` measures them."""
 
     gemv: Mapping[float, GemvShape]
-    attention_simdgroups: int
+    attention: AttentionShape
     head_simdgroups: int
     argmax_parts: int
+    prefill: GemmShape
+
+
+@dataclass(frozen=True)
+class Layer:
+    """The buffers of one decoder layer, shared by the decode and prefill graphs."""
+
+    norm1: Buffer
+    norm2: Buffer
+    k_cache: Buffer
+    v_cache: Buffer
+    attn_in: Tuple["PackedLinear", ...]  # q, k, v
+    attn_out: "PackedLinear"
+    mlp_in: Tuple["PackedLinear", ...]  # gate, up
+    mlp_out: Union["PackedLinear", Buffer]  # a BF16 matrix where the pack keeps one
 
 
 @dataclass(frozen=True)
@@ -59,19 +78,30 @@ class PackedLinear:
 
 
 class MetalDecoder:
-    def __init__(self, pack_dir: str, max_seq_len: int, tuning: MetalTuning) -> None:
+    def __init__(self, pack_dir: str, max_seq_len: int, tuning: MetalTuning, fuse: bool) -> None:
+        """`fuse` times the fusions of `water/targets/metal_fusion.py` and keeps those that win on this device."""
         self.pack = PackReader(pack_dir)
         self.cfg = self.pack.config
         self._validate(max_seq_len)
         self.be, self.tuning, self.cap = MetalBackend(), tuning, int(max_seq_len)
+        # Prefill pads its last chunk and reads whole key blocks, so every per-position buffer has this many rows.
+        self.room = -(-(self.cap + ATTENTION_TOKENS - 1) // KEY_BLOCK) * KEY_BLOCK
         self.weight_bytes_per_step = 0
+        self.layers: List[Layer] = []
         self._codebooks: Dict[float, Buffer] = {}
         self._raw_codebooks = load_codebooks()
         self._rht: Dict[Tuple[int, int, bytes], Tuple[Buffer, Buffer, Buffer]] = {}
         launches = self._build()
+        self.fusion: Optional[dict] = None
+        if fuse:
+            from water.targets.metal_fusion import select_fusions
+
+            launches, self.fusion = select_fusions(self, launches)
+        self.launches = launches  # one step without the sampler, for profiling
         self._forced: Graph = self.be.capture(launches)
         self._greedy: Graph = self.be.capture(launches + self._sampler())
         self.launch_count = len(launches) + 2
+        self._prefill = MetalPrefill(self)
 
     def _validate(self, max_seq_len: int) -> None:
         c = self.cfg
@@ -152,7 +182,10 @@ class MetalDecoder:
         c, be, t = self.cfg, self.be, self.tuning
         hidden, inner, d = c["hidden_size"], c["intermediate_size"], c["head_dim"]
         n_h, n_kv, eps = c["num_attention_heads"], c["num_key_value_heads"], _f32(c["rms_norm_eps"])
-        mod = be.compile(synthesize_decoder(d, t.attention_simdgroups))
+        mod = be.compile(synthesize_decoder(d))
+        attend, ts = be.kernel(be.compile(synthesize_attention(d, t.attention)), "attention"), t.attention
+        if n_h // n_kv % ts.heads:
+            raise ValueError(f"{ts} does not divide {n_h // n_kv} query heads per KV head: tune this model")
 
         def kernel(name: str) -> int:
             return be.kernel(mod, name)
@@ -161,19 +194,20 @@ class MetalDecoder:
             return Launch(kernel(name), tuple(args), groups, size, wait=wait)
 
         self.state = be.alloc(8)
-        self.history = be.alloc(4 * self.cap)
+        self.history = be.alloc(4 * self.room)
         self.logits = be.alloc(4 * c["vocab_size"])
-        cos, sin = (self._put(z) for z in rope_tables(c, self.cap))
+        self.rope = cos, sin = tuple(self._put(z) for z in rope_tables(c, self.room))
         width = max(hidden, inner, n_h * d)
         self._x = [be.alloc(2 * width) for _ in range(3)]
         h, attn, q = be.alloc(4 * hidden), be.alloc(4 * n_h * d), be.alloc(4 * n_h * d)
         qkv, gu, normed = be.alloc(4 * (n_h + 2 * n_kv) * d), be.alloc(8 * inner), be.alloc(4 * hidden)
         q_y, k_y = qkv.view(0, 4 * n_h * d), qkv.view(4 * n_h * d, 4 * n_kv * d)
         v_y = qkv.view(4 * (n_h + n_kv) * d, 4 * n_kv * d)
+        gated = be.alloc(4 * inner)
         g_y, u_y = gu.view(0, 4 * inner), gu.view(4 * inner, 4 * inner)
-        self.kv_bytes = 2 * c["num_hidden_layers"] * 2 * n_kv * self.cap * d
+        self.kv_bytes = 2 * c["num_hidden_layers"] * 2 * n_kv * self.room * d
 
-        embed = self._put(self.pack.passthrough("model.embed_tokens.weight"))
+        self.embed = embed = self._put(self.pack.passthrough("model.embed_tokens.weight"))
         out = [go("embed_token", (embed, self.state, h, _u32(hidden)), (-(-hidden // 32), 1, 1), (32, 1, 1))]
         for li in range(c["num_hidden_layers"]):
             pre = f"model.layers.{li}."
@@ -181,19 +215,36 @@ class MetalDecoder:
             norm2 = self._put(self.pack.passthrough(pre + "post_attention_layernorm.weight"))
             k_cache, v_cache = be.alloc(self.kv_bytes // (2 * c["num_hidden_layers"])), be.alloc(
                 self.kv_bytes // (2 * c["num_hidden_layers"]))
-            attn_in = [self._linear(f"{pre}self_attn.{n}_proj") for n in "qkv"]
-            mlp_in = [self._linear(f"{pre}mlp.{n}_proj") for n in ("gate", "up")]
-            out += self._project(attn_in, "rmsnorm", (h, norm1, eps), (q_y, k_y, v_y))
+            down = pre + "mlp.down_proj"
+            packed_down = down + ".weight" in self.pack.manifest["quantized"]
+            layer = Layer(
+                norm1, norm2, k_cache, v_cache,
+                attn_in=tuple(self._linear(f"{pre}self_attn.{n}_proj") for n in "qkv"),
+                attn_out=self._linear(pre + "self_attn.o_proj"),
+                mlp_in=tuple(self._linear(f"{pre}mlp.{n}_proj") for n in ("gate", "up")),
+                mlp_out=self._linear(down) if packed_down else self._put(self.pack.passthrough(down + ".weight")),
+            )
+            self.layers.append(layer)
+            out += self._project(layer.attn_in, "rmsnorm", (h, norm1, eps), (q_y, k_y, v_y))
             out.append(go("rope_kv", (qkv, cos, sin, self.state, q, k_cache, v_cache,
-                                      _u32(n_h), _u32(n_kv), _u32(self.cap), _u32(0)),
+                                      _u32(n_h), _u32(n_kv), _u32(self.room), _u32(0)),
                           (n_h + 2 * n_kv, 1, 1), (d // 2, 1, 1)))
-            out.append(go("attention", (q, k_cache, v_cache, self.state, attn, _u32(n_h // n_kv), _u32(self.cap)),
-                          (n_h, 1, 1), (32 * t.attention_simdgroups, 1, 1)))
-            out += self._project([self._linear(pre + "self_attn.o_proj")], "plain", (attn,), (h,), residual=h)
-            out += self._project(mlp_in, "rmsnorm", (h, norm2, eps), (g_y, u_y))
-            out += self._project([self._linear(pre + "mlp.down_proj")], "silu_mul", (g_y, u_y), (h,), residual=h)
+            out.append(Launch(attend, (q, k_cache, v_cache, self.state, attn, _u32(n_h // n_kv), _u32(self.room)),
+                              (n_h // ts.heads, 1, 1), (32 * ts.simdgroups, 1, 1)))
+            out += self._project([layer.attn_out], "plain", (attn,), (h,), residual=h)
+            out += self._project(layer.mlp_in, "rmsnorm", (h, norm2, eps), (g_y, u_y))
+            if isinstance(layer.mlp_out, PackedLinear):
+                out += self._project([layer.mlp_out], "silu_mul", (g_y, u_y), (h,), residual=h)
+            else:  # high-rate packs keep a few down projections in BF16
+                self.weight_bytes_per_step += layer.mlp_out.nbytes
+                out.append(go("silu_mul", (g_y, u_y, gated), (-(-inner // 32), 1, 1), (32, 1, 1)))
+                out.append(go("dense_add_bf16", (layer.mlp_out, gated, h, _u32(hidden), _u32(inner // 4)),
+                              (-(-hidden // (4 * t.head_simdgroups)), 1, 1), (32 * t.head_simdgroups, 1, 1)))
 
-        norm, head = (self._put(self.pack.passthrough(n)) for n in ("model.norm.weight", "lm_head.weight"))
+        norm = self._put(self.pack.passthrough("model.norm.weight"))
+        if "lm_head.weight" in self.pack.manifest["quantized"]:
+            return out + self._project([self._linear("lm_head")], "rmsnorm", (h, norm, eps), (self.logits,))
+        head = self._put(self.pack.passthrough("lm_head.weight"))
         self.weight_bytes_per_step += head.nbytes
         out.append(go("rmsnorm", (h, norm, normed, _u32(hidden), eps), (1, 1, 1), (32, 1, 1)))
         out.append(go("head_bf16", (head, normed, self.logits, _u32(c["vocab_size"]), _u32(hidden // 4)),
@@ -202,7 +253,7 @@ class MetalDecoder:
 
     def _sampler(self) -> List[Launch]:
         v, parts = self.cfg["vocab_size"], self.tuning.argmax_parts
-        mod = self.be.compile(synthesize_decoder(self.cfg["head_dim"], self.tuning.attention_simdgroups))
+        mod = self.be.compile(synthesize_decoder(self.cfg["head_dim"]))
         part = self.be.alloc(4 * parts)
         return [
             Launch(self.be.kernel(mod, "argmax_part"), (self.logits, part, _u32(v), _u32(parts)), (parts, 1, 1), (32, 1, 1)),
@@ -215,6 +266,12 @@ class MetalDecoder:
         if not 0 <= pos < self.cap:
             raise ValueError(f"position {pos} outside the {self.cap}-token cache")
         self.be.write(self.state, np.array([pos, token], np.uint32))
+
+    def prefill(self, tokens: Sequence[int], pos: int) -> None:
+        """Write the cache entries of `tokens` at positions `pos`, ... without computing logits."""
+        if pos < 0 or pos + len(tokens) > self.cap:
+            raise ValueError(f"positions {pos}..{pos + len(tokens)} outside the {self.cap}-token cache")
+        self._prefill.run(tokens, pos)
 
     def step(self, token: int, pos: int) -> np.ndarray:
         """Decode one given token; returns a live view of the logits, valid until the next step."""

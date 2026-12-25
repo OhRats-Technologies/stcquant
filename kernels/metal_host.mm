@@ -17,6 +17,7 @@ struct Context {
     std::mutex lock;
     std::string async_error;
     double gpu_seconds = 0.0;
+    id<MTLResidencySet> held;  // buffers that must stay in memory between launches
 };
 
 struct Binding {
@@ -83,10 +84,14 @@ void wm_memory(void* ctx, uint64_t* allocated, uint64_t* budget, uint64_t* max_b
     *max_buffer = d.maxBufferLength;
 }
 
+uint64_t wm_shared_limit(void* ctx) { return ((Context*)ctx)->device.maxThreadgroupMemoryLength; }
+
 void* wm_compile(void* ctx, const char* source) {
     @autoreleasepool {
         MTLCompileOptions* opts = [MTLCompileOptions new];
         opts.mathMode = MTLMathModeFast;
+        // The default follows the SDK that python was linked against; the matrix kernels need Metal 4.
+        if (@available(macOS 26.0, *)) opts.languageVersion = MTLLanguageVersion4_0;
         NSError* err = nil;
         id<MTLLibrary> lib = [((Context*)ctx)->device newLibraryWithSource:@(source) options:opts error:&err];
         if (!lib) { g_error = err.localizedDescription.UTF8String; return nullptr; }
@@ -94,13 +99,23 @@ void* wm_compile(void* ctx, const char* source) {
     }
 }
 
-void* wm_pipeline(void* ctx, void* library, const char* name) {
+// Also reports what the kernel declares: its number of buffer slots and the byte size of the last one.
+void* wm_pipeline(void* ctx, void* library, const char* name, uint32_t* slots, uint32_t* last_bytes) {
     @autoreleasepool {
         id<MTLFunction> fn = [(__bridge id<MTLLibrary>)library newFunctionWithName:@(name)];
         if (!fn) { g_error = std::string("no kernel ") + name; return nullptr; }
         NSError* err = nil;
-        id<MTLComputePipelineState> p = [((Context*)ctx)->device newComputePipelineStateWithFunction:fn error:&err];
+        MTLComputePipelineReflection* info = nil;
+        MTLPipelineOption options = MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo;
+        id<MTLComputePipelineState> p =
+            [((Context*)ctx)->device newComputePipelineStateWithFunction:fn options:options reflection:&info error:&err];
         if (!p) { g_error = err.localizedDescription.UTF8String; return nullptr; }
+        *slots = *last_bytes = 0;
+        for (id<MTLBinding> b in info.bindings) {
+            if (b.type != MTLBindingTypeBuffer || b.index < *slots) continue;
+            *slots = (uint32_t)b.index + 1;
+            *last_bytes = (uint32_t)((id<MTLBufferBinding>)b).bufferDataSize;
+        }
         return (__bridge_retained void*)p;
     }
 }
@@ -115,6 +130,29 @@ void* wm_alloc(void* ctx, uint64_t nbytes) {
     id<MTLBuffer> b = [((Context*)ctx)->device newBufferWithLength:nbytes options:MTLResourceStorageModeShared];
     if (!b) { g_error = "newBufferWithLength failed for " + std::to_string(nbytes) + " bytes"; return nullptr; }
     return (__bridge_retained void*)b;
+}
+
+// Keep these buffers in memory. macOS lets go of them soon after the last request, so callers repeat wm_refresh.
+int wm_hold(void* ctx, void** buffers, int n) {
+    Context* c = (Context*)ctx;
+    @autoreleasepool {
+        NSError* err = nil;
+        id<MTLResidencySet> set = [c->device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&err];
+        if (!set) { g_error = err.localizedDescription.UTF8String; return -1; }
+        for (int i = 0; i < n; ++i) [set addAllocation:(__bridge id<MTLBuffer>)buffers[i]];
+        [set commit];
+        [set requestResidency];
+        c->held = set;
+    }
+    return 0;
+}
+
+void wm_refresh(void* ctx) { [((Context*)ctx)->held requestResidency]; }
+
+void wm_unhold(void* ctx) {
+    Context* c = (Context*)ctx;
+    [c->held endResidency];
+    c->held = nil;
 }
 
 void* wm_contents(void* buffer) { return ((__bridge id<MTLBuffer>)buffer).contents; }

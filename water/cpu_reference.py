@@ -7,9 +7,10 @@ in float32 still fits.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -93,6 +94,38 @@ class PackReader:
         f = self._file(entry["shard"])
         return {k: f.get_tensor(full) for k, full in entry["keys"].items()}
 
+    def linear(self, name: str) -> Callable[[torch.Tensor], torch.Tensor]:
+        """The layer `name` as a float32 map of row vectors."""
+        if name not in self.manifest["quantized"]:
+            return DenseLinear(self.passthrough(name))
+        return ReferenceLinear(self.packed(name), load_codebooks())
+
+
+class DenseReader:
+    """The same access for an unquantized Hugging Face directory."""
+
+    def __init__(self, model_dir: str) -> None:
+        with open(os.path.join(model_dir, "config.json")) as f:
+            self.config = json.load(f)
+        self._where = {}
+        for path in sorted(glob.glob(os.path.join(model_dir, "*.safetensors"))):
+            shard = safe_open(path, framework="pt", device="cpu")
+            self._where.update({name: shard for name in shard.keys()})
+
+    def passthrough(self, name: str) -> torch.Tensor:
+        return self._where[name].get_tensor(name)
+
+    def linear(self, name: str) -> Callable[[torch.Tensor], torch.Tensor]:
+        return DenseLinear(self.passthrough(name))
+
+
+class DenseLinear:
+    def __init__(self, weight: torch.Tensor) -> None:
+        self.weight = weight.float()
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        return x @ self.weight.T
+
 
 class ReferenceLinear:
     """y = row_eff_scale * (W_code @ RHT(x[perm] / col_scale)), all in float32."""
@@ -142,30 +175,35 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
 @torch.no_grad()
 def reference_logits(pack_dir: str, ids: List[int], progress: bool = False) -> torch.Tensor:
     """(T, V) float32 logits of a full causal pass over `ids`."""
-    pack, books = PackReader(pack_dir), load_codebooks()
+    return model_logits(PackReader(pack_dir), torch.tensor([ids]), progress)[0]
+
+
+@torch.no_grad()
+def model_logits(pack: Union[PackReader, DenseReader], ids: torch.Tensor, progress: bool = False) -> torch.Tensor:
+    """(B, T, V) float32 logits of a full causal pass over the (B, T) token batch `ids`."""
     cfg = pack.config
     n_h, n_kv, d = cfg["num_attention_heads"], cfg["num_key_value_heads"], cfg["head_dim"]
-    eps, t = float(cfg["rms_norm_eps"]), len(ids)
+    eps, (n_b, t) = float(cfg["rms_norm_eps"]), ids.shape
     cos, sin = rope_tables(cfg, t)
-    h = pack.passthrough("model.embed_tokens.weight")[torch.tensor(ids)].float()
+    h = pack.passthrough("model.embed_tokens.weight")[ids].float()
     for li in range(cfg["num_hidden_layers"]):
         pre = f"model.layers.{li}."
 
-        def lin(name: str) -> ReferenceLinear:
-            return ReferenceLinear(pack.packed(pre + name + ".weight"), books)
+        def lin(name: str) -> Callable[[torch.Tensor], torch.Tensor]:
+            return pack.linear(pre + name + ".weight")
 
         r = rms_norm(h, pack.passthrough(pre + "input_layernorm.weight"), eps)
-        q = lin("self_attn.q_proj")(r).view(t, n_h, d).transpose(0, 1)
-        k = lin("self_attn.k_proj")(r).view(t, n_kv, d).transpose(0, 1)
-        v = lin("self_attn.v_proj")(r).view(t, n_kv, d).transpose(0, 1)
+        q = lin("self_attn.q_proj")(r).view(n_b, t, n_h, d).transpose(1, 2)
+        k = lin("self_attn.k_proj")(r).view(n_b, t, n_kv, d).transpose(1, 2)
+        v = lin("self_attn.v_proj")(r).view(n_b, t, n_kv, d).transpose(1, 2)
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
-        k, v = (z.repeat_interleave(n_h // n_kv, dim=0) for z in (k, v))
-        a = torch.nn.functional.scaled_dot_product_attention(q[None], k[None], v[None], is_causal=True)[0]
-        h = h + lin("self_attn.o_proj")(a.transpose(0, 1).reshape(t, n_h * d))
+        k, v = (z.repeat_interleave(n_h // n_kv, dim=1) for z in (k, v))
+        a = torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=True)
+        h = h + lin("self_attn.o_proj")(a.transpose(1, 2).reshape(n_b, t, n_h * d))
         r = rms_norm(h, pack.passthrough(pre + "post_attention_layernorm.weight"), eps)
         gu = torch.nn.functional.silu(lin("mlp.gate_proj")(r)) * lin("mlp.up_proj")(r)
         h = h + lin("mlp.down_proj")(gu)
         if progress:
             print(f"reference layer {li + 1}/{cfg['num_hidden_layers']}", flush=True)
     h = rms_norm(h, pack.passthrough("model.norm.weight"), eps)
-    return h @ pack.passthrough("lm_head.weight").float().T
+    return pack.linear("lm_head.weight")(h)

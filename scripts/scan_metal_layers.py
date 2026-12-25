@@ -23,6 +23,7 @@ def main() -> None:
     ap.add_argument("--pack-dir", required=True)
     ap.add_argument("--layers", type=int, nargs="+", required=True)
     ap.add_argument("--tokens", type=int, default=48)
+    ap.add_argument("--fuse", action="store_true")
     args = ap.parse_args()
     ids = eval_ids(args.pack_dir, args.tokens)
     tuning = load_tuning(tuning_path(MetalBackend().arch()))
@@ -35,7 +36,7 @@ def main() -> None:
 
         reference.PackReader.__init__ = truncated  # both the reference and the decoder read through it
         want = reference.reference_logits(args.pack_dir, ids).numpy()
-        dec = MetalDecoder(args.pack_dir, len(ids), tuning)
+        dec = MetalDecoder(args.pack_dir, len(ids), tuning, args.fuse)
         err = [float(np.linalg.norm(dec.step(t, i) - want[i]) / np.linalg.norm(want[i])) for i, t in enumerate(ids)]
         print(f"{n} layers: mean relative error {np.mean(err):.2e}, max {max(err):.2e} at token {int(np.argmax(err))}", flush=True)
 

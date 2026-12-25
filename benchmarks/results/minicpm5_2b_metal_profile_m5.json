@@ -1,0 +1,155 @@
+{
+ "device": "Apple M5",
+ "context": 512,
+ "power": {
+  "low_power_mode": false,
+  "source": "Now drawing from 'Battery Power'"
+ },
+ "kernels": [
+  {
+   "kernel": "whole step",
+   "launches": 549,
+   "waits": 423,
+   "ms": 15.405874990392476,
+   "ms_iqr": 0.0539166503585875,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "head_bf16",
+   "launches": 1,
+   "waits": 1,
+   "ms": 3.9233958232216537,
+   "ms_iqr": 0.03114584251306951,
+   "weight_bytes": 534773760,
+   "gbs": 136.30380009959748
+  },
+  {
+   "kernel": "gemv_r4",
+   "launches": 127,
+   "waits": 72,
+   "ms": 3.7795208336319774,
+   "ms_iqr": 0.008333328878507018,
+   "weight_bytes": 463994880,
+   "gbs": 122.76553045326604
+  },
+  {
+   "kernel": "gemv_r35",
+   "launches": 72,
+   "waits": 46,
+   "ms": 3.05322915664874,
+   "ms_iqr": 0.0037082936614751816,
+   "weight_bytes": 339017728,
+   "gbs": 111.03579541737044
+  },
+  {
+   "kernel": "gemv_r6",
+   "launches": 40,
+   "waits": 22,
+   "ms": 0.7600416720379144,
+   "ms_iqr": 0.005062494892627001,
+   "weight_bytes": 88866816,
+   "gbs": 116.9236099406493
+  },
+  {
+   "kernel": "gemv_r5",
+   "launches": 49,
+   "waits": 22,
+   "ms": 0.7552500173915178,
+   "ms_iqr": 0.0031249946914613247,
+   "weight_bytes": 79298560,
+   "gbs": 104.99643584766982
+  },
+  {
+   "kernel": "rht_rmsnorm_2048",
+   "launches": 84,
+   "waits": 84,
+   "ms": 0.7216249941848218,
+   "ms_iqr": 0.020458362996578217,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "attention",
+   "launches": 42,
+   "waits": 42,
+   "ms": 0.5533333460334688,
+   "ms_iqr": 0.0016874691937118769,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "rht_silu_mul_2048",
+   "launches": 42,
+   "waits": 42,
+   "ms": 0.28545831446535885,
+   "ms_iqr": 0.00022913445718586445,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "rht_plain_2048",
+   "launches": 42,
+   "waits": 42,
+   "ms": 0.2631666720844805,
+   "ms_iqr": 0.0002708111423999071,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "gemv_r8",
+   "launches": 1,
+   "waits": 1,
+   "ms": 0.0912916730158031,
+   "ms_iqr": 0.0004999747034162283,
+   "weight_bytes": 12582912,
+   "gbs": 137.83197946018393
+  },
+  {
+   "kernel": "gemv_r25",
+   "launches": 3,
+   "waits": 3,
+   "ms": 0.056041666539385915,
+   "ms_iqr": 0.00016667763702571392,
+   "weight_bytes": 3932160,
+   "gbs": 70.16493696233124
+  },
+  {
+   "kernel": "rope_kv",
+   "launches": 42,
+   "waits": 42,
+   "ms": 0.04083334351889789,
+   "ms_iqr": 0.0012916570995002985,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "gemv_r3",
+   "launches": 2,
+   "waits": 2,
+   "ms": 0.03850000211969018,
+   "ms_iqr": 0.00010416260920464993,
+   "weight_bytes": 3145728,
+   "gbs": 81.70721628067574
+  },
+  {
+   "kernel": "rmsnorm",
+   "launches": 1,
+   "waits": 1,
+   "ms": 0.020270817913115025,
+   "ms_iqr": 0.000125030055642128,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  },
+  {
+   "kernel": "embed_token",
+   "launches": 1,
+   "waits": 1,
+   "ms": 0.00220834044739604,
+   "ms_iqr": 2.0867446437478065e-05,
+   "weight_bytes": 0,
+   "gbs": 0.0
+  }
+ ],
+ "sum_of_kernels_ms": 14.344166673254222
+}

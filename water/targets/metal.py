@@ -7,6 +7,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import weakref
 from ctypes import POINTER, byref, c_char_p, c_double, c_int, c_uint32, c_uint64, c_void_p
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
@@ -21,10 +22,14 @@ _SIGNATURES = {
     "wm_open": (c_void_p, []),
     "wm_device_name": (c_char_p, [c_void_p]),
     "wm_memory": (None, [c_void_p, POINTER(c_uint64), POINTER(c_uint64), POINTER(c_uint64)]),
+    "wm_shared_limit": (c_uint64, [c_void_p]),
     "wm_compile": (c_void_p, [c_void_p, c_char_p]),
-    "wm_pipeline": (c_void_p, [c_void_p, c_void_p, c_char_p]),
+    "wm_pipeline": (c_void_p, [c_void_p, c_void_p, c_char_p, POINTER(c_uint32), POINTER(c_uint32)]),
     "wm_pipeline_limits": (None, [c_void_p, POINTER(c_uint32), POINTER(c_uint32)]),
     "wm_alloc": (c_void_p, [c_void_p, c_uint64]),
+    "wm_hold": (c_int, [c_void_p, POINTER(c_void_p), c_int]),
+    "wm_refresh": (None, [c_void_p]),
+    "wm_unhold": (None, [c_void_p]),
     "wm_contents": (c_void_p, [c_void_p]),
     "wm_release": (None, [c_void_p]),
     "wm_graph_new": (c_void_p, []),
@@ -87,6 +92,7 @@ class MetalGraph(Graph):
             if any(isinstance(s, Buffer) for s in scalars):
                 raise ValueError("Metal launches take all buffers before the scalars")
             params = pack_params(scalars) if scalars else b""
+            backend.check_bindings(item.kernel, len(buffers), len(params))
             lib.wm_graph_add(
                 self._handle, item.kernel, len(buffers),
                 (c_void_p * len(buffers))(*[b.handle.handle for b in buffers]),
@@ -111,7 +117,9 @@ class MetalBackend(Backend):
         self._check(self._ctx)
         self._modules: Dict[str, int] = {}
         self._kernels: Dict[Tuple[int, str], int] = {}
+        self._bindings: Dict[int, Tuple[str, int, int]] = {}
         self.last_gpu_seconds = 0.0
+        self._memories: "weakref.WeakSet[_Memory]" = weakref.WeakSet()
 
     def _check(self, ok: Any) -> None:
         if not ok:
@@ -139,13 +147,23 @@ class MetalBackend(Backend):
 
     def kernel(self, module: int, name: str) -> int:
         if (module, name) not in self._kernels:
-            fn = self._lib.wm_pipeline(self._ctx, module, name.encode("utf-8"))
+            slots, last_bytes = c_uint32(), c_uint32()
+            fn = self._lib.wm_pipeline(self._ctx, module, name.encode("utf-8"), byref(slots), byref(last_bytes))
             self._check(fn)
+            self._bindings[fn] = (name, slots.value, last_bytes.value)
             width, _ = self.kernel_limits(fn)
             if width != 32:
                 raise RuntimeError(f"{name} runs {width}-wide; Water packs need 32 lanes")
             self._kernels[(module, name)] = fn
         return self._kernels[(module, name)]
+
+    def check_bindings(self, kernel: int, buffers: int, param_bytes: int) -> None:
+        """Metal ignores a missing or shifted argument and the kernel then reads zeros, so check the count here."""
+        name, slots, last_bytes = self._bindings[kernel]
+        if buffers + (param_bytes > 0) != slots:
+            raise ValueError(f"{name} declares {slots} buffer slots, launched with {buffers} buffers and {param_bytes} scalar bytes")
+        if param_bytes and param_bytes != last_bytes:
+            raise ValueError(f"{name} reads {last_bytes} bytes of scalars, launched with {param_bytes}")
 
     def kernel_limits(self, kernel: int) -> Tuple[int, int]:
         """(SIMD width, maximum threads per group) of a compiled kernel."""
@@ -153,10 +171,27 @@ class MetalBackend(Backend):
         self._lib.wm_pipeline_limits(kernel, byref(width), byref(threads))
         return width.value, threads.value
 
+    def shared_limit(self) -> int:
+        """Threadgroup memory of this device, in bytes."""
+        return self._lib.wm_shared_limit(self._ctx)
+
     def alloc(self, nbytes: int) -> Buffer:
         handle = self._lib.wm_alloc(self._ctx, nbytes)
         self._check(handle)
-        return Buffer(_Memory(self._lib, handle), nbytes)
+        memory = _Memory(self._lib, handle)
+        self._memories.add(memory)
+        return Buffer(memory, nbytes)
+
+    def hold(self) -> None:
+        """Keep every live buffer in memory, not swapped out, while `refresh` is called at least every second."""
+        handles = [m.handle for m in self._memories]
+        self._check(self._lib.wm_hold(self._ctx, (c_void_p * len(handles))(*handles), len(handles)) == 0)
+
+    def refresh(self) -> None:
+        self._lib.wm_refresh(self._ctx)
+
+    def unhold(self) -> None:
+        self._lib.wm_unhold(self._ctx)
 
     def write(self, buf: Buffer, data: Any) -> None:
         src = memoryview(data).cast("B")

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import json
 import os
 import statistics
+import subprocess
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
@@ -16,7 +19,17 @@ from water.codec_emit import CODEC_SPECS
 from water.metal_decoder import MetalTuning
 from water.targets.base import Buffer, Launch
 from water.targets.metal import MetalBackend
-from water.targets.metal_synth import PREAMBLE, GemvShape, gemv_name, synthesize_decoder, synthesize_gemv
+from water.targets.metal_prefill_synth import TILE_ROWS, GemmShape, gemm_name, synthesize_gemm
+from water.targets.metal_synth import (
+    PREAMBLE,
+    AttentionShape,
+    GemvShape,
+    attention_scratch_bytes,
+    gemv_name,
+    synthesize_attention,
+    synthesize_decoder,
+    synthesize_gemv,
+)
 
 RUNS = 3
 TUNE_ROUNDS = 7
@@ -33,6 +46,14 @@ kernel void stream_read(device const uint4* a [[buffer(0)]], device uint* out [[
     if (lane == 0u) out[g] = v;
 }
 """
+
+
+def power_state() -> Dict[str, Any]:
+    """Low Power Mode and battery supply lower GPU clocks, so every timing records them."""
+    settings = subprocess.check_output(["pmset", "-g"], text=True)
+    low = [line.split()[-1] for line in settings.splitlines() if "lowpowermode" in line]
+    return {"low_power_mode": low == ["1"],
+            "source": subprocess.check_output(["pmset", "-g", "batt"], text=True).splitlines()[0]}
 
 
 def gpu_seconds(be: MetalBackend, launches: Sequence[Launch], replays: int, runs: int = RUNS) -> List[float]:
@@ -114,7 +135,14 @@ def tune_gemv(be: MetalBackend, rate: float, rows: int, cols: int, layers: int) 
     return GemvShape(best["simdgroups"], best["codebook_space"]), trials
 
 
-def tune_decoder(be: MetalBackend, config: dict, context: int) -> Tuple[Dict[str, int], Dict[str, List[dict]]]:
+def attention_candidates(be: MetalBackend, head_dim: int, heads_per_kv: int) -> Iterable[AttentionShape]:
+    for heads, simdgroups, keys in itertools.product((1, 2, 4, 8), (4, 8, 16, 32), (1, 2, 4, 8, 16)):
+        shape = AttentionShape(heads, simdgroups, keys)
+        if heads_per_kv % heads == 0 and heads <= simdgroups and attention_scratch_bytes(head_dim, shape) <= be.shared_limit():
+            yield shape
+
+
+def tune_decoder(be: MetalBackend, config: dict, context: int) -> Tuple[Dict[str, Any], Dict[str, List[dict]]]:
     """Fastest attention, head and argmax launch shapes for this model at `context` cached tokens."""
     d, n_h, n_kv = config["head_dim"], config["num_attention_heads"], config["num_key_value_heads"]
     v, hidden = config["vocab_size"], config["hidden_size"]
@@ -123,22 +151,22 @@ def tune_decoder(be: MetalBackend, config: dict, context: int) -> Tuple[Dict[str
     q, out = be.alloc(4 * n_h * d), be.alloc(4 * max(n_h * d, v))
     caches = [be.alloc(2 * n_kv * context * d) for _ in range(16)]
     head, x = random_buffer(be, 2 * v * hidden), be.alloc(4 * hidden)
-    best: Dict[str, int] = {}
-    trials: Dict[str, List[dict]] = {"attention_simdgroups": [], "head_simdgroups": [], "argmax_parts": []}
+    best: Dict[str, Any] = {}
+    trials: Dict[str, List[dict]] = {"attention": [], "head_simdgroups": [], "argmax_parts": []}
 
-    graphs: Dict[Tuple[str, int], List[Launch]] = {}
+    graphs: Dict[Tuple[str, Any], List[Launch]] = {}
 
-    def trial(key: str, value: int, launches: List[Launch]) -> None:
+    def trial(key: str, value: Any, launches: List[Launch]) -> None:
         if launches[0].group_size[0] <= be.kernel_limits(launches[0].kernel)[1]:
             graphs[(key, value)] = launches
 
-    for n in (4, 8, 16, 32):
-        mod = be.compile(synthesize_decoder(d, n))
-        trial("attention_simdgroups", n, [
-            Launch(be.kernel(mod, "attention"), (q, k, val, last, out, _u32(n_h // n_kv), _u32(context)),
-                   (n_h, 1, 1), (32 * n, 1, 1)) for k, val in zip(caches[::2], caches[1::2])
+    for shape in attention_candidates(be, d, n_h // n_kv):
+        kernel = be.kernel(be.compile(synthesize_attention(d, shape)), "attention")
+        trial("attention", shape, [
+            Launch(kernel, (q, k, val, last, out, _u32(n_h // n_kv), _u32(context)),
+                   (n_h // shape.heads, 1, 1), (32 * shape.simdgroups, 1, 1)) for k, val in zip(caches[::2], caches[1::2])
         ])
-    mod = be.compile(synthesize_decoder(d, 8))
+    mod = be.compile(synthesize_decoder(d))
     for n in (1, 2, 4, 8, 16, 32):
         trial("head_simdgroups", n, [Launch(be.kernel(mod, "head_bf16"), (head, x, out, _u32(v), _u32(hidden // 4)),
                                             (-(-v // (4 * n)), 1, 1), (32 * n, 1, 1))])
@@ -155,6 +183,23 @@ def tune_decoder(be: MetalBackend, config: dict, context: int) -> Tuple[Dict[str
     return best, trials
 
 
+def tune_prefill(be: MetalBackend, rate: float, n: int, k: int, tokens: int) -> Tuple[GemmShape, List[dict]]:
+    """Time every legal prefill GEMM shape on `tokens` tokens and one random N x K matrix; returns (best, trials)."""
+    spec = CODEC_SPECS[rate]
+    words = random_buffer(be, n * k * spec.bits_per_pair // 16)
+    cb, x = random_buffer(be, 4 * max(1, spec.lut_size)), be.alloc(2 * tokens * k)
+    scale, y, graphs = be.alloc(4 * n), be.alloc(4 * tokens * n), {}
+    for simdgroups, rows in itertools.product((4, 8), (16, 32, 64)):
+        shape = GemmShape(simdgroups, rows)
+        kernel = be.kernel(be.compile(synthesize_gemm(rate, shape)), gemm_name(rate, False))
+        if 32 * simdgroups <= be.kernel_limits(kernel)[1]:
+            graphs[shape] = [Launch(kernel, (words, cb, x, scale, y, _u32(n), _u32(k // 128), _u32(tokens)),
+                                    (-(-tokens // shape.group_tokens), -(-n // TILE_ROWS), 1), (32 * simdgroups, 1, 1))]
+    secs = interleaved_seconds(be, graphs, 2, TUNE_ROUNDS)
+    trials = [{"value": asdict(shape), "ms": 1e3 * statistics.median(v)} for shape, v in secs.items()]
+    return GemmShape(**min(trials, key=lambda r: r["ms"])["value"]), trials
+
+
 def tuning_path(device: str) -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "ohrats-water"
     return base / f"metal_tuning_{device.lower().replace(' ', '_')}.json"
@@ -163,17 +208,48 @@ def tuning_path(device: str) -> Path:
 def save_tuning(path: Path, tuning: MetalTuning, trials: dict) -> None:
     record = {
         "gemv": {str(r): asdict(s) for r, s in tuning.gemv.items()},
-        "attention_simdgroups": tuning.attention_simdgroups,
+        "attention": asdict(tuning.attention),
         "head_simdgroups": tuning.head_simdgroups,
         "argmax_parts": tuning.argmax_parts,
+        "prefill": asdict(tuning.prefill),
         "trials": trials,
     }
-    path.write_text(json.dumps(record, indent=1))
+    path.write_text(json.dumps(record, indent=1, default=asdict))
 
 
 def load_tuning(path: Path) -> MetalTuning:
     r = json.loads(path.read_text())
     return MetalTuning(
         {float(k): GemvShape(**v) for k, v in r["gemv"].items()},
-        r["attention_simdgroups"], r["head_simdgroups"], r["argmax_parts"],
+        AttentionShape(**r["attention"]), r["head_simdgroups"], r["argmax_parts"], GemmShape(**r["prefill"]),
     )
+
+
+def tune_model(be: MetalBackend, pack_dir: str, log: Callable[[str], None]) -> MetalTuning:
+    """Measure every launch shape this pack needs, save them for this device, and return them."""
+    manifest, config = (json.loads((Path(pack_dir) / n).read_text()) for n in ("trellis2d_manifest.json", "config.json"))
+    inner, hidden = config["intermediate_size"], config["hidden_size"]
+    counts = Counter(e["rate"] for e in manifest["quantized"].values())
+    gemv, trials = {}, {}
+    for rate in sorted(counts):
+        gemv[rate], trials[f"gemv_{rate}"] = tune_gemv(be, rate, inner, hidden, 10)
+        log(f"{rate} bpw: {gemv[rate]}")
+    best, more = tune_decoder(be, config, 1024)
+    best["prefill"], more["prefill"] = tune_prefill(be, counts.most_common(1)[0][0], inner, hidden, 512)
+    for name in more:
+        log(f"{name}: {best[name]}")
+    tuning = MetalTuning(gemv, **best)
+    save_tuning(tuning_path(be.arch()), tuning, {**trials, **more})
+    return tuning
+
+
+def saved_tuning(be: MetalBackend, pack_dir: str, log: Callable[[str], None]) -> MetalTuning:
+    """The saved shapes of this device, measured first if they are missing or do not cover this pack."""
+    path = tuning_path(be.arch())
+    manifest = json.loads((Path(pack_dir) / "trellis2d_manifest.json").read_text())
+    if path.is_file() and "prefill" in json.loads(path.read_text()):
+        tuning = load_tuning(path)
+        if {e["rate"] for e in manifest["quantized"].values()} <= set(tuning.gemv):
+            return tuning
+    log(f"measuring launch shapes for {be.arch()} (once per machine)")
+    return tune_model(be, pack_dir, log)

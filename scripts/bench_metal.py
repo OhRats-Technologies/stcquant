@@ -9,8 +9,7 @@
 
   PYTHONCASEOK=1 PYTHONPATH=. python scripts/bench_metal.py --pack-dir P --work-dir W --speed --json out.json
 
-PARITY_KL and PARITY_REL_L2 were fixed before the first end-to-end run: the mean KL must stay under 1% of
-the ~0.1 nat that quantization itself costs this pack, so runtime error cannot affect quality results.
+The parity limits are in `water/targets/metal_parity.py`.
 """
 import argparse
 import json
@@ -22,8 +21,6 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PARITY_KL = 1e-3
-PARITY_REL_L2 = 2e-2
 RUNS = 3
 EVAL_TEXT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "PHILOSOPHY.md")
 
@@ -37,27 +34,10 @@ def eval_ids(pack_dir: str, n: int):
     return ids[:n]
 
 
-def log_softmax(z):
-    z = z.astype(np.float64)
-    z -= z.max(-1, keepdims=True)
-    return z - np.log(np.exp(z).sum(-1, keepdims=True))
-
-
 def parity(dec, ids, ref):
-    kl, rel, top1 = [], [], []
-    for pos, tok in enumerate(ids):
-        got = dec.step(tok, pos).copy()
-        p, q = log_softmax(ref[pos]), log_softmax(got)
-        kl.append(float((np.exp(p) * (p - q)).sum()))
-        c = ref[pos].astype(np.float64)
-        c -= c.mean()
-        d = got.astype(np.float64)
-        rel.append(float(np.linalg.norm(d - d.mean() - c) / np.linalg.norm(c)))
-        top1.append(int(got.argmax()) == int(ref[pos].argmax()))
-    ok = float(np.mean(kl)) <= PARITY_KL and float(np.mean(rel)) <= PARITY_REL_L2
-    return {"tokens": len(ids), "mean_kl_nats": float(np.mean(kl)), "max_kl_nats": float(np.max(kl)),
-            "mean_rel_l2": float(np.mean(rel)), "top1_agreement": float(np.mean(top1)),
-            "tolerance_mean_kl_nats": PARITY_KL, "tolerance_mean_rel_l2": PARITY_REL_L2, "pass": ok}
+    from water.targets.metal_parity import compare_logits
+
+    return compare_logits((ref[pos], dec.step(tok, pos)) for pos, tok in enumerate(ids))
 
 
 def speed(dec, token, positions, steps):
@@ -120,6 +100,7 @@ def main() -> None:
     ap.add_argument("--mlx-dir")
     for flag in ("--tune", "--reference", "--parity", "--speed"):
         ap.add_argument(flag, action="store_true")
+    ap.add_argument("--fuse", action="store_true", help="keep the kernel fusions that measure faster at load")
     ap.add_argument("--eval-tokens", type=int, default=256)
     ap.add_argument("--max-seq-len", type=int, default=4352)
     ap.add_argument("--positions", type=int, nargs="+", default=[0, 512, 4096])
@@ -136,25 +117,13 @@ def main() -> None:
         np.save(ref_path, reference_logits(args.pack_dir, ids, progress=True).numpy())
 
     from water.targets.metal import MetalBackend
-    from water.targets.metal_bench import load_tuning, measure_bandwidth, save_tuning, tune_decoder, tune_gemv, tuning_path
+    from water.targets.metal_bench import load_tuning, measure_bandwidth, power_state, tune_model, tuning_path
 
     be = MetalBackend()
     path = tuning_path(be.arch())
-    record["device"] = be.arch()
+    record["device"], record["power"] = be.arch(), power_state()
     if args.tune:
-        from water.metal_decoder import MetalTuning
-
-        manifest = json.load(open(os.path.join(args.pack_dir, "trellis2d_manifest.json")))
-        config = json.load(open(os.path.join(args.pack_dir, "config.json")))
-        gemv, trials = {}, {}
-        for rate in sorted({e["rate"] for e in manifest["quantized"].values()}):
-            gemv[rate], trials[f"gemv_{rate}"] = tune_gemv(be, rate, config["intermediate_size"], config["hidden_size"], 10)
-            print(rate, gemv[rate], [(t["codebook_space"][0], t["simdgroups"], round(t["gbs"], 1)) for t in trials[f"gemv_{rate}"]], flush=True)
-        best, more = tune_decoder(be, config, 1024)
-        trials.update(more)
-        for k, v in more.items():
-            print(k, best[k], [(t["value"], round(t["ms"], 4)) for t in v], flush=True)
-        save_tuning(path, MetalTuning(gemv, **best), trials)
+        tune_model(be, args.pack_dir, print)
         print("saved", path)
     if args.speed:
         record["bandwidth"] = measure_bandwidth(be, 512 << 20)
@@ -163,8 +132,8 @@ def main() -> None:
         from water.metal_decoder import MetalDecoder
 
         t0 = time.perf_counter()
-        dec = MetalDecoder(args.pack_dir, args.max_seq_len, load_tuning(path))
-        record.update(load_seconds=time.perf_counter() - t0, launches_per_token=dec.launch_count,
+        dec = MetalDecoder(args.pack_dir, args.max_seq_len, load_tuning(path), args.fuse)
+        record.update(load_seconds=time.perf_counter() - t0, launches_per_token=dec.launch_count, fusion=dec.fusion,
                       weight_bytes_per_step=dec.weight_bytes_per_step, kv_bytes=dec.kv_bytes,
                       metal_allocated_bytes=dec.be._memory()[0], tuning=json.loads(path.read_text()))
         record["tuning"].pop("trials")

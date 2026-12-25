@@ -1,0 +1,31 @@
+{
+ "rounds": 40,
+ "replays": 4,
+ "power": {
+  "low_power_mode": false,
+  "source": "Now drawing from 'Battery Power'"
+ },
+ "unfused_ms": 14.87908332637744,
+ "gain_ms_median_q25_q75": {
+  "rope": [
+   -0.0341,
+   -0.0941,
+   0.0036
+  ],
+  "norm": [
+   0.0241,
+   -0.0231,
+   0.0726
+  ],
+  "both": [
+   0.0013,
+   -0.0319,
+   0.0421
+  ]
+ },
+ "null_ms_median_q25_q75": [
+  -0.0039,
+  -0.0436,
+  0.0208
+ ]
+}

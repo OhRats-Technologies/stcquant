@@ -1,0 +1,114 @@
+{
+ "model": "MiniCPM5-2B-Water/4.0b",
+ "device": "Apple M5",
+ "power": {
+  "low_power_mode": false,
+  "source": "Now drawing from 'AC Power'"
+ },
+ "load_seconds": 5.049510666984133,
+ "launches_per_token": 551,
+ "fusion": {
+  "device": "Apple M5",
+  "power": {
+   "low_power_mode": false,
+   "source": "Now drawing from 'AC Power'"
+  },
+  "rules": {
+   "rope_into_gemv": {
+    "applies": true,
+    "launches_removed": 42,
+    "logits": {
+     "tokens": 32,
+     "mean_kl_nats": 0.0,
+     "max_kl_nats": 0.0,
+     "mean_rel_l2": 0.0,
+     "top1_agreement": 1.0,
+     "tolerance_mean_kl_nats": 0.001,
+     "tolerance_mean_rel_l2": 0.02,
+     "pass": true
+    },
+    "unfused_ms": 19.169645820511505,
+    "fused_ms": 18.745270819636062,
+    "gain_ms": -0.06866664625704288,
+    "noise_ms": 1.2885832984466106,
+    "kept": false
+   },
+   "norm_into_head": {
+    "applies": true,
+    "launches_removed": 1,
+    "logits": {
+     "tokens": 32,
+     "mean_kl_nats": 1.6505222546331208e-13,
+     "max_kl_nats": 3.373809364101569e-13,
+     "mean_rel_l2": 3.1293257856908477e-07,
+     "top1_agreement": 1.0,
+     "tolerance_mean_kl_nats": 0.001,
+     "tolerance_mean_rel_l2": 0.02,
+     "pass": true
+    },
+    "unfused_ms": 18.234000002848916,
+    "fused_ms": 18.13404166023247,
+    "gain_ms": 0.037250021705403924,
+    "noise_ms": 0.442666671006009,
+    "kept": false
+   }
+  },
+  "cached": false
+ },
+ "weight_bytes_per_step": 1528795136,
+ "kv_bytes": 189923328,
+ "metal_allocated_bytes": 2315501568,
+ "tuning": {
+  "gemv": {
+   "2.5": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "3.0": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "3.5": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "4.0": {
+    "simdgroups": 1,
+    "codebook_space": "constant"
+   },
+   "5.0": {
+    "simdgroups": 8,
+    "codebook_space": "constant"
+   },
+   "6.0": {
+    "simdgroups": 16,
+    "codebook_space": "constant"
+   },
+   "8.0": {
+    "simdgroups": 16,
+    "codebook_space": "constant"
+   }
+  },
+  "attention": {
+   "heads": 2,
+   "simdgroups": 16,
+   "keys": 8
+  },
+  "head_simdgroups": 32,
+  "argmax_parts": 128,
+  "prefill": {
+   "simdgroups": 8,
+   "tokens": 32
+  }
+ },
+ "parity": {
+  "tokens": 256,
+  "mean_kl_nats": 1.804461048987983e-05,
+  "max_kl_nats": 0.00013865240529609005,
+  "mean_rel_l2": 0.0023585660622726674,
+  "top1_agreement": 0.984375,
+  "tolerance_mean_kl_nats": 0.001,
+  "tolerance_mean_rel_l2": 0.02,
+  "pass": true
+ }
+}
