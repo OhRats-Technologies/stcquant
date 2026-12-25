@@ -68,8 +68,21 @@ def _embed_ids(lm, input_ids: torch.Tensor) -> torch.Tensor:
     emb = lm.embed_tokens
     if emb.weight.device.type == "cpu":
         ids_cpu = input_ids if input_ids.device.type == "cpu" else input_ids.detach().cpu()
-        return F.embedding(ids_cpu, emb.weight).to(device=input_ids.device, non_blocking=False)
+        raw = F.embedding(ids_cpu, emb.weight).to(device=input_ids.device, non_blocking=False)
+        return emb.embed_norm(raw)
     return emb(input_ids)
+
+
+def _masked_gqa(q, k, v, mask, scale: float, rep: int) -> torch.Tensor:
+    """Masked GQA attention with KV heads expanded.
+
+    With `enable_gqa` and a mask only the math backend applies, which stores every attention weight
+    (heads x queries x context). Expanded heads can use the memory-efficient backend.
+    """
+    if rep > 1:
+        k = k.repeat_interleave(rep, dim=1)
+        v = v.repeat_interleave(rep, dim=1)
+    return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=False, scale=scale)
 
 
 class MuseTextCausalLM(nn.Module):
@@ -176,10 +189,7 @@ class MuseTextCausalLM(nn.Module):
                 & (k_stored[None, :] <= q_pos)
                 & (k_stored[None, :] > (q_pos - self.sliding_window))
             )
-            out_c = F.scaled_dot_product_attention(
-                q_c, cache_k[:, :, :view_len, :], cache_v[:, :, :view_len, :],
-                attn_mask=mask, scale=attn.scaling, enable_gqa=(rep > 1),
-            )
+            out_c = _masked_gqa(q_c, cache_k[:, :, :view_len, :], cache_v[:, :, :view_len, :], mask, attn.scaling, rep)
             out[:, s:e, :] = out_c.transpose(1, 2).contiguous().view(B, e - s, attn_dim)
         return out
 
@@ -220,11 +230,7 @@ class MuseTextCausalLM(nn.Module):
             q_pos = torch.arange(q_start, q_end, device=dev, dtype=torch.long)[:, None]
             k_pos = torch.arange(k_start, k_end, device=dev, dtype=torch.long)[None, :]
             mask = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-            parts.append(
-                F.scaled_dot_product_attention(
-                    q_part, k_part, v_part, attn_mask=mask, scale=scale, enable_gqa=(rep > 1)
-                )
-            )
+            parts.append(_masked_gqa(q_part, k_part, v_part, mask, scale, rep))
         return torch.cat(parts, dim=2)
 
     @torch.no_grad()
@@ -455,8 +461,12 @@ class MuseTextCausalLM(nn.Module):
                                 q, k_all, v_all, is_causal=True, scale=attn.scaling, enable_gqa=(rep > 1)
                             )
                         else:
-                            attn_out = F.scaled_dot_product_attention(
-                                q, k_all, v_all, attn_mask=mask_full, scale=attn.scaling, enable_gqa=(rep > 1)
+                            attn_out = (
+                                _masked_gqa(q, k_all, v_all, mask_full, attn.scaling, rep)
+                                if mask_full is not None
+                                else F.scaled_dot_product_attention(
+                                    q, k_all, v_all, scale=attn.scaling, enable_gqa=(rep > 1)
+                                )
                             )
 
                     if gate_raw is not None and B == 1 and hasattr(attn.o_proj, "forward_sigmoid_mul_trans_fused") and attn_out.is_contiguous():
@@ -594,7 +604,7 @@ class MuseTextCausalLM(nn.Module):
             q_pos_t = self._g_q_pos_i32
             tmask = self._g_active_mask_u8
 
-            h = self._g_embed_buf if self._g_cpu_embed else lm.embed_tokens(self._g_input_ids)
+            h = lm.embed_tokens.embed_norm(self._g_embed_buf) if self._g_cpu_embed else lm.embed_tokens(self._g_input_ids)
             cos, sin = lm.rotary_emb(h, self._g_pos_ids)
             cos = cos.unsqueeze(1)
             sin = sin.unsqueeze(1)
@@ -823,7 +833,7 @@ class MuseTextCausalLM(nn.Module):
             slot.write_layer(i, k_tmp, v_tmp, pos0)
 
             if slot.is_ring[i]:
-                k_all, v_all = slot.read_sliding_kv(i, pos1)
+                k_all, v_all = slot.read_sliding_kv(i, pos1, pos0)
                 kv_len = k_all.shape[2]
                 if kv_len == L:
                     heads_out = F.scaled_dot_product_attention(
@@ -834,9 +844,7 @@ class MuseTextCausalLM(nn.Module):
                     k_start = pos1 - kv_len
                     k_pos = torch.arange(k_start, pos1, device=dev, dtype=torch.long)[None, :]
                     mask = (k_pos <= q_pos) & (k_pos > (q_pos - self.sliding_window))
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_all, v_all, attn_mask=mask, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
+                    heads_out = _masked_gqa(q, k_all, v_all, mask, attn.scaling, rep)
             else:
                 k_all, v_all = slot.read_full_kv(i, pos1, shared_prefix_cache=shared_prefix_cache)
                 kv_len = k_all.shape[2]
@@ -848,9 +856,7 @@ class MuseTextCausalLM(nn.Module):
                     q_pos = torch.arange(pos0, pos1, device=dev, dtype=torch.long)[:, None]
                     k_pos = torch.arange(0, pos1, device=dev, dtype=torch.long)[None, :]
                     mask = k_pos <= q_pos
-                    heads_out = F.scaled_dot_product_attention(
-                        q, k_all, v_all, attn_mask=mask, is_causal=False, scale=attn.scaling, enable_gqa=(rep > 1)
-                    )
+                    heads_out = _masked_gqa(q, k_all, v_all, mask, attn.scaling, rep)
 
             attn_out = heads_out.transpose(1, 2).contiguous().view(1, L, self.num_heads * self.head_dim)
             attn_out = attn.o_proj(fused_sigmoid_mul_bf16(attn_out, gate_val))
@@ -941,7 +947,7 @@ class MuseTextCausalLM(nn.Module):
                 slot.write_layer(i, ks, vs, pos0_s)
 
                 if slot.is_ring[i]:
-                    k_all, v_all = slot.read_sliding_kv(i, pos1_s)
+                    k_all, v_all = slot.read_sliding_kv(i, pos1_s, pos0_s)
                 else:
                     k_all, v_all = slot.read_full_kv(i, pos1_s, shared_prefix_cache=shared_prefix_cache)
 
