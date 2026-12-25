@@ -65,7 +65,8 @@ static __device__ __forceinline__ void load_x_tile(
 // ===========================================================================
 // DIRECT PER-ROW-SCALED BF16 EPILOGUE (mode == 4: 1-sided RHT, ZERO rht_post!)
 // When k_splits == 1: writes BF16 directly from MMA registers using row_scale[r].
-// When k_splits > 1: atomicAdd into FP32 scratch, finalized by row_scale_to_bf16.
+// When k_splits > 1: each split fills its own FP32 row of the token, (token, split, M). row_scale_to_bf16 adds them,
+// always in the same order, so a product gives the same bits every time.
 // ===========================================================================
 template<bool HAS_RES>
 static __device__ __forceinline__ void write_bf16_opt_res(
@@ -82,7 +83,7 @@ static __device__ __forceinline__ void store_accum_rowsc(
     __nv_bfloat16* __restrict__ Y_bf16,
     float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
-    int M, int n_act, int k_splits,
+    int M, int n_act, int k_splits, int split,
     int m32, int group_id, int tid_g,
     float f0_0, float f0_1, float f0_2, float f0_3,
     float f1_0, float f1_1, float f1_2, float f1_3,
@@ -129,68 +130,72 @@ static __device__ __forceinline__ void store_accum_rowsc(
         }
     } else {
         if (t0 < n_act) {
-            if (r0 < M) atomicAdd(Y_fp32 + (size_t)t0 * M + r0, f0_0);
-            if (r1 < M) atomicAdd(Y_fp32 + (size_t)t0 * M + r1, f0_2);
-            if (r2 < M) atomicAdd(Y_fp32 + (size_t)t0 * M + r2, f1_0);
-            if (r3 < M) atomicAdd(Y_fp32 + (size_t)t0 * M + r3, f1_2);
+            if (r0 < M) Y_fp32[((size_t)t0 * k_splits + split) * M + r0] = f0_0;
+            if (r1 < M) Y_fp32[((size_t)t0 * k_splits + split) * M + r1] = f0_2;
+            if (r2 < M) Y_fp32[((size_t)t0 * k_splits + split) * M + r2] = f1_0;
+            if (r3 < M) Y_fp32[((size_t)t0 * k_splits + split) * M + r3] = f1_2;
         }
         if (t1 < n_act) {
-            if (r0 < M) atomicAdd(Y_fp32 + (size_t)t1 * M + r0, f0_1);
-            if (r1 < M) atomicAdd(Y_fp32 + (size_t)t1 * M + r1, f0_3);
-            if (r2 < M) atomicAdd(Y_fp32 + (size_t)t1 * M + r2, f1_1);
-            if (r3 < M) atomicAdd(Y_fp32 + (size_t)t1 * M + r3, f1_3);
+            if (r0 < M) Y_fp32[((size_t)t1 * k_splits + split) * M + r0] = f0_1;
+            if (r1 < M) Y_fp32[((size_t)t1 * k_splits + split) * M + r1] = f0_3;
+            if (r2 < M) Y_fp32[((size_t)t1 * k_splits + split) * M + r2] = f1_1;
+            if (r3 < M) Y_fp32[((size_t)t1 * k_splits + split) * M + r3] = f1_3;
         }
         if (N_TOK == 16) {
             int t2 = t0 + 8, t3 = t1 + 8;
             if (t2 < n_act) {
-                if (r0 < M) atomicAdd(Y_fp32 + (size_t)t2 * M + r0, g0_0);
-                if (r1 < M) atomicAdd(Y_fp32 + (size_t)t2 * M + r1, g0_2);
-                if (r2 < M) atomicAdd(Y_fp32 + (size_t)t2 * M + r2, g1_0);
-                if (r3 < M) atomicAdd(Y_fp32 + (size_t)t2 * M + r3, g1_2);
+                if (r0 < M) Y_fp32[((size_t)t2 * k_splits + split) * M + r0] = g0_0;
+                if (r1 < M) Y_fp32[((size_t)t2 * k_splits + split) * M + r1] = g0_2;
+                if (r2 < M) Y_fp32[((size_t)t2 * k_splits + split) * M + r2] = g1_0;
+                if (r3 < M) Y_fp32[((size_t)t2 * k_splits + split) * M + r3] = g1_2;
             }
             if (t3 < n_act) {
-                if (r0 < M) atomicAdd(Y_fp32 + (size_t)t3 * M + r0, g0_1);
-                if (r1 < M) atomicAdd(Y_fp32 + (size_t)t3 * M + r1, g0_3);
-                if (r2 < M) atomicAdd(Y_fp32 + (size_t)t3 * M + r2, g1_1);
-                if (r3 < M) atomicAdd(Y_fp32 + (size_t)t3 * M + r3, g1_3);
+                if (r0 < M) Y_fp32[((size_t)t3 * k_splits + split) * M + r0] = g0_1;
+                if (r1 < M) Y_fp32[((size_t)t3 * k_splits + split) * M + r1] = g0_3;
+                if (r2 < M) Y_fp32[((size_t)t3 * k_splits + split) * M + r2] = g1_1;
+                if (r3 < M) Y_fp32[((size_t)t3 * k_splits + split) * M + r3] = g1_3;
             }
         }
     }
 }
 
+static __device__ __forceinline__ float sum_splits(const float* parts, size_t row, int col, int N, int splits) {
+    float v = parts[row * splits * N + col];
+    for (int s = 1; s < splits; ++s) v += parts[(row * splits + s) * N + col];
+    return v;
+}
+
 extern "C" __global__ void row_scale_to_bf16(
-    float* __restrict__ Y_fp32,
+    const float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     __nv_bfloat16* __restrict__ Y_bf16,
-    int B, int N
+    int B, int N, int splits
 ) {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t tot = (size_t)B * (size_t)N;
     if (idx >= tot) return;
     int col = (int)(idx % (size_t)N);
-    float v = Y_fp32[idx] * row_scale[col];
+    float v = sum_splits(Y_fp32, idx / (size_t)N, col, N, splits) * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
-    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
 extern "C" __global__ void row_scale_add_bf16(
-    float* __restrict__ Y_fp32,
+    const float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     const __nv_bfloat16* __restrict__ residual,
     __nv_bfloat16* __restrict__ Y_bf16,
-    int B, int N
+    int B, int N, int splits
 ) {
     size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t tot = (size_t)B * (size_t)N;
     if (idx >= tot) return;
     int col = (int)(idx % (size_t)N);
-    float v = Y_fp32[idx] * row_scale[col];
+    float v = sum_splits(Y_fp32, idx / (size_t)N, col, N, splits) * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
     if (residual != nullptr) v += __bfloat162float(residual[idx]);
-    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
@@ -347,7 +352,7 @@ __device__ __forceinline__ void trellis2d_r2_impl(
     }
 
     if (valid_warp) {
-        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
@@ -498,7 +503,7 @@ __device__ __forceinline__ void trellis2d_r25_impl(
     }
 
     if (valid_warp) {
-        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
@@ -646,7 +651,7 @@ __device__ __forceinline__ void trellis2d_r3_impl(
     }
 
     if (valid_warp) {
-        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
@@ -836,7 +841,7 @@ __device__ __forceinline__ void trellis2d_r35_impl(
     }
 
     if (valid_warp) {
-        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }
@@ -1128,7 +1133,7 @@ __device__ __forceinline__ void trellis2d_r4_impl(
     }
 
     if (valid_warp) {
-        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y_fp32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_rowsc<N_TOK, HAS_RES>(Y_bf16, Y_fp32, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }

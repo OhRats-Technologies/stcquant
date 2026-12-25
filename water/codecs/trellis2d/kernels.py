@@ -105,7 +105,7 @@ def project(
 
 
 def step_scratch(dev: torch.device, width: int, outputs: int) -> Tuple[torch.Tensor, torch.Tensor]:
-    """An FP16 input buffer and an FP32 accumulator that holds zeros, whose users restore them.
+    """An FP16 input buffer and one for the FP32 sums of each split.
 
     Up to `STEP_TOKENS` rows use buffers that stay for good, because CUDA graphs keep their addresses.
     """
@@ -113,9 +113,9 @@ def step_scratch(dev: torch.device, width: int, outputs: int) -> Tuple[torch.Ten
         key = (dev, current_stream(dev))  # streams run concurrently, so each one owns its buffers
         if ("step_x", *key) not in _scratch:
             _scratch["step_x", *key] = torch.empty(STEP_TOKENS * _MAX_STEP_WIDTH, device=dev, dtype=torch.float16)
-            _scratch["step_sums", *key] = torch.zeros(STEP_TOKENS * _MAX_STEP_OUTPUTS, device=dev, dtype=torch.float32)
+            _scratch["step_sums", *key] = torch.empty(STEP_TOKENS * _MAX_STEP_OUTPUTS, device=dev, dtype=torch.float32)
         return _scratch["step_x", *key], _scratch["step_sums", *key]
-    return torch.empty(width, device=dev, dtype=torch.float16), torch.zeros(outputs, device=dev, dtype=torch.float32)
+    return torch.empty(width, device=dev, dtype=torch.float16), torch.empty(outputs, device=dev, dtype=torch.float32)
 
 
 def prompt_scratch(name: str, dev: torch.device, dtype: torch.dtype, *shape: int) -> torch.Tensor:

@@ -440,7 +440,7 @@ extern "C" __global__ void expert_input_i8(
 }
 
 // Wave-aware Split-K 1.5 bpw routed MoE w2 with kt+1 software prefetch, FP32 per-kt
-// accumulation, and fused row_scale * expert_wts * atomicAdd into self-zeroed Z_f32[N].
+// accumulation. Every split of every pair fills its own row of Z_f32, scaled and weighted; summed_norm adds them.
 extern "C" __global__ void expert_sum_r15(
     const uint32_t* __restrict__ W_packed,
     const uint32_t* __restrict__ cb_u32,
@@ -515,29 +515,31 @@ extern "C" __global__ void expert_sum_r15(
     if (tid_g == 0) {
         const float* rs = row_scale + (size_t)e * N;
         float w = expert_wts[p];
+        float* z = Z_f32 + (size_t)(p * k_splits + ks) * N;
         int r0 = m0 + gid, r1 = r0 + 8;
         int r2 = m0 + 16 + gid, r3 = r2 + 8;
-        if (r0 < N) atomicAdd(Z_f32 + r0, acc0_0 * (rs[r0] * w));
-        if (r1 < N) atomicAdd(Z_f32 + r1, acc1_0 * (rs[r1] * w));
-        if (r2 < N) atomicAdd(Z_f32 + r2, acc0_1 * (rs[r2] * w));
-        if (r3 < N) atomicAdd(Z_f32 + r3, acc1_1 * (rs[r3] * w));
+        if (r0 < N) z[r0] = acc0_0 * (rs[r0] * w);
+        if (r1 < N) z[r1] = acc1_0 * (rs[r1] * w);
+        if (r2 < N) z[r2] = acc0_1 * (rs[r2] * w);
+        if (r3 < N) z[r3] = acc1_1 * (rs[r3] * w);
     }
 }
 
-// Single-CTA RMSNorm over FP32 Split-K latent accumulator + in-place zeroing for CUDA Graph reuse.
+// Adds the rows of expert_sum_r15 in their order and normalizes the sum.
 extern "C" __global__ void summed_norm(
-    float* __restrict__ z_f32, const B* __restrict__ norm, B* __restrict__ y, int latent
+    float* __restrict__ z_f32, const B* __restrict__ norm, B* __restrict__ y, int latent, int parts
 ) {
     int tid = threadIdx.x;
     float sq = 0.0f;
     for (int i = tid; i < latent; i += 256) {
         float z = z_f32[i];
+        for (int p = 1; p < parts; ++p) z += z_f32[(size_t)p * latent + i];
+        z_f32[i] = z;
         sq += z * z;
     }
     float inv = rsqrtf(block_sum_256(sq) / (float)latent + 1e-5f);
     for (int i = tid; i < latent; i += 256) {
         float z = z_f32[i];
-        z_f32[i] = 0.0f;
         y[i] = f_bf16(z * inv * bf16_f(norm[i]));
     }
 }

@@ -101,7 +101,7 @@ static __device__ __forceinline__ void write_bf16_opt_res(
 template<int N_TOK, bool HAS_RES = false>
 static __device__ __forceinline__ void store_accum_bf16(
     __nv_bfloat16* __restrict__ Y_bf16, float* __restrict__ Y_f32,
-    const float* __restrict__ row_scale, int M, int n_act, int k_splits,
+    const float* __restrict__ row_scale, int M, int n_act, int k_splits, int split,
     int m32, int group_id, int tid_g,
     float f0_0, float f0_1, float f0_2, float f0_3,
     float f1_0, float f1_1, float f1_2, float f1_3,
@@ -148,30 +148,30 @@ static __device__ __forceinline__ void store_accum_bf16(
         }
     } else {
         if (t0 < n_act) {
-            if (r0 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r0, f0_0);
-            if (r1 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r1, f0_2);
-            if (r2 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r2, f1_0);
-            if (r3 < M) atomicAdd(Y_f32 + (size_t)t0 * M + r3, f1_2);
+            if (r0 < M) Y_f32[((size_t)t0 * k_splits + split) * M + r0] = f0_0;
+            if (r1 < M) Y_f32[((size_t)t0 * k_splits + split) * M + r1] = f0_2;
+            if (r2 < M) Y_f32[((size_t)t0 * k_splits + split) * M + r2] = f1_0;
+            if (r3 < M) Y_f32[((size_t)t0 * k_splits + split) * M + r3] = f1_2;
         }
         if (t1 < n_act) {
-            if (r0 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r0, f0_1);
-            if (r1 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r1, f0_3);
-            if (r2 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r2, f1_1);
-            if (r3 < M) atomicAdd(Y_f32 + (size_t)t1 * M + r3, f1_3);
+            if (r0 < M) Y_f32[((size_t)t1 * k_splits + split) * M + r0] = f0_1;
+            if (r1 < M) Y_f32[((size_t)t1 * k_splits + split) * M + r1] = f0_3;
+            if (r2 < M) Y_f32[((size_t)t1 * k_splits + split) * M + r2] = f1_1;
+            if (r3 < M) Y_f32[((size_t)t1 * k_splits + split) * M + r3] = f1_3;
         }
         if (N_TOK == 16) {
             int t2 = t0 + 8, t3 = t1 + 8;
             if (t2 < n_act) {
-                if (r0 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r0, g0_0);
-                if (r1 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r1, g0_2);
-                if (r2 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r2, g1_0);
-                if (r3 < M) atomicAdd(Y_f32 + (size_t)t2 * M + r3, g1_2);
+                if (r0 < M) Y_f32[((size_t)t2 * k_splits + split) * M + r0] = g0_0;
+                if (r1 < M) Y_f32[((size_t)t2 * k_splits + split) * M + r1] = g0_2;
+                if (r2 < M) Y_f32[((size_t)t2 * k_splits + split) * M + r2] = g1_0;
+                if (r3 < M) Y_f32[((size_t)t2 * k_splits + split) * M + r3] = g1_2;
             }
             if (t3 < n_act) {
-                if (r0 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r0, g0_1);
-                if (r1 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r1, g0_3);
-                if (r2 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r2, g1_1);
-                if (r3 < M) atomicAdd(Y_f32 + (size_t)t3 * M + r3, g1_3);
+                if (r0 < M) Y_f32[((size_t)t3 * k_splits + split) * M + r0] = g0_1;
+                if (r1 < M) Y_f32[((size_t)t3 * k_splits + split) * M + r1] = g0_3;
+                if (r2 < M) Y_f32[((size_t)t3 * k_splits + split) * M + r2] = g1_1;
+                if (r3 < M) Y_f32[((size_t)t3 * k_splits + split) * M + r3] = g1_3;
             }
         }
     }
@@ -677,7 +677,7 @@ __device__ __forceinline__ void water_dense_{tag}_impl(
     }}
 
     if (valid_warp) {{
-        store_accum_bf16<N_TOK, HAS_RES>(Y_bf16, Y_f32, row_scale, M, n_act, k_splits, m32, group_id, tid_g,
+        store_accum_bf16<N_TOK, HAS_RES>(Y_bf16, Y_f32, row_scale, M, n_act, k_splits, ks, m32, group_id, tid_g,
             f0_0, f0_1, f0_2, f0_3, f1_0, f1_1, f1_2, f1_3,
             g0_0, g0_1, g0_2, g0_3, g1_0, g1_1, g1_2, g1_3, residual);
     }}

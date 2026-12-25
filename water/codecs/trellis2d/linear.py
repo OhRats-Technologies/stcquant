@@ -174,7 +174,7 @@ class Trellis2DLinear(nn.Module):
         if prompt:
             x, sums = prompt_scratch("x", self.dev, torch.float16, rows, self.K_pad), None
         else:
-            x, sums = step_scratch(self.dev, rows * self.K_pad, rows * self.N)
+            x, sums = step_scratch(self.dev, rows * self.K_pad, rows * self.N * self._matrix.splits)
         launch = transform(x)
         if launch is None:
             return None

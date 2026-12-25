@@ -30,7 +30,6 @@ class LatentExperts:
             raise UnsupportedArchitecture(f"experts of {w2.K} inputs at {w1.rate} and {w2.rate} bits have no kernel that groups them")
         self._fns = file_kernels("latent_experts", dec.device)
         self._sum_splits = self._splits(w2) if w2.rate == _SUM_RATE else 0
-        self._sums = torch.zeros(w2.N, device=dec.device, dtype=torch.float32)  # the kernels of a step leave zeros behind
         self._token = torch.zeros(CHOSEN, device=dec.device, dtype=torch.int32)
 
     def _splits(self, w2: ExpertMatrix) -> int:
@@ -68,10 +67,11 @@ class LatentExperts:
             w2.multiply_pairs(x2, chosen, None, products)
             self._weighted_sum(products, weights, total, 1)
             return
-        blocks = CHOSEN * -(-w2.N // 128) * self._sum_splits
-        args = [w2.weight, w2.codebook, w2.row_scale, x2, chosen, weights, self._sums, CHOSEN, w2.N, w2.K, self._sum_splits]
-        self._launch("expert_sum_r15", blocks, args, threads=128)
-        self._launch("summed_norm", 1, [self._sums, self.latent_norm, total, w2.N])
+        parts = CHOSEN * self._sum_splits
+        sums = ws("expert_parts", parts, w2.N, dtype=torch.float32)
+        args = [w2.weight, w2.codebook, w2.row_scale, x2, chosen, weights, sums, CHOSEN, w2.N, w2.K, self._sum_splits]
+        self._launch("expert_sum_r15", parts * -(-w2.N // 128), args, threads=128)
+        self._launch("summed_norm", 1, [sums, self.latent_norm, total, w2.N, parts])
 
     def _prompt(self, x, chosen, weights, total, span: Span) -> None:
         """Every expert decoded once for all of its tokens."""

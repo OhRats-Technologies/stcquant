@@ -224,12 +224,12 @@ def run_gpu_benchmark() -> Dict[str, Any]:
 
     # 3. Water synthesized dense kernels for all packable compressed rates
     x_f16 = torch.randn((1, K), device=dev, dtype=torch.float16)
-    y_f32 = torch.zeros((1, M), device=dev, dtype=torch.float32)
     y_bf16 = torch.empty((1, M), device=dev, dtype=torch.bfloat16)
     row_sc = torch.ones(M, device=dev, dtype=torch.float32)
     n_m32 = M // 32
     n_k128 = K // 128
     k_splits = choose_k_splits(M, K, sm_count)
+    y_f32 = torch.empty((k_splits, M), device=dev, dtype=torch.float32)
     grid_x = ((n_m32 + 3) // 4) * k_splits
 
     for r in PACKABLE_DENSE_RATES:

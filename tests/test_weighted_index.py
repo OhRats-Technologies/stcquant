@@ -48,7 +48,7 @@ def test_attention() -> None:
     rnd = lambda *s: torch.randn(s, device=DEV, generator=g).bfloat16()  # noqa: E731
     index = WeightedIndex.__new__(WeightedIndex)
     index.dec, index.top_k, index.scale = SimpleNamespace(side=Overlap(DEV)), TOP_K, 512 ** -0.5
-    index._fns = file_kernels("weighted_index", DEV)
+    index._fns, index._step_blocks = file_kernels("weighted_index", DEV), 16
     for total in (TOP_K + 29, 6003):  # in the first case some tokens still read every key
         keys, values, index.keys = (torch.zeros((1, 1, cap, 256), device=DEV, dtype=torch.bfloat16) for _ in range(3))
         index.keys = index.keys[0, :, :, :128].contiguous()

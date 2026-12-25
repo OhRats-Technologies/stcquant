@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from water.decoder.decoder import Decoder
 
 _SCORE_BYTES = 128 * 2**20  # scores of one part of a prompt; more tokens are taken in several parts
-_STEP_BLOCKS = 164  # that score the keys of one query
+_STEP_BLOCKS_PER_UNIT = 2  # that score the keys of one query, for each streaming multiprocessor
 _STEP_PARTS = 4  # blocks per head that attend for one query, and what each leaves for the merge:
 _PART_FLOATS = 258
 
@@ -35,6 +35,7 @@ class WeightedIndex:
         self.dec, self.module, self.top_k = dec, module, int(module.top_k)
         self.scale = (self.HEADS * self.SIZE) ** -0.5
         self._fns = file_kernels("weighted_index", dec.device)
+        self._step_blocks = _STEP_BLOCKS_PER_UNIT * torch.cuda.get_device_properties(dec.device).multi_processor_count
 
     def state_shape(self, positions: int) -> Tuple[Tuple[int, ...], torch.dtype]:
         return (1, positions, self.SIZE), self.dec.dtype
@@ -82,7 +83,7 @@ class WeightedIndex:
         scores = ws("index_scores", 1, -(-keys.shape[2] // 4) * 4, dtype=torch.float32)
         chosen = ws("index_chosen", 1, self.top_k, dtype=torch.int32)
         parts = ws("index_parts", heads * _STEP_PARTS * _PART_FLOATS, dtype=torch.float32)
-        launch(fns["index_score"], _STEP_BLOCKS, 256, [self.queries, self.weights, self.keys, span.rows, scores, self.top_k, self.scale], dev)
+        launch(fns["index_score"], self._step_blocks, 256, [self.queries, self.weights, self.keys, span.rows, scores, self.top_k, self.scale], dev)
         select_topk(scores, span.rows, chosen)
         launch(fns["attend_step"], _STEP_PARTS, 1024, [q, keys, values, chosen, span.rows, parts, self.top_k], dev, rows=heads)
         launch(fns["attend_merge"], heads, self.ATTENTION[2], [parts, out, _STEP_PARTS], dev)

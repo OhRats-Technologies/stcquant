@@ -39,7 +39,7 @@ def choose_k_splits(M: int, K: int, sm_count: int) -> int:
     if m_blks >= target_ctas or n_k128 < 8:
         return 1
     ks = max(1, (target_ctas + m_blks - 1) // m_blks)
-    # Keep at least 4 k128 tiles per split to avoid atomicAdd contention
+    # Keep at least 4 k128 tiles per split so that adding the splits stays cheap
     return max(1, min(ks, n_k128 // 4, 8))
 
 
