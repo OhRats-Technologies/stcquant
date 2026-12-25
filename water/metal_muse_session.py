@@ -148,7 +148,11 @@ class MuseSession:
         m.rewind(live)
         self._cached = self._cached[:live]
         self.stats.reused_tokens = len(self._cached)
-        for stop in sorted({c for c in checkpoints if len(self._cached) < c < end}) if self.store else ():
+        stops = {c for c in checkpoints if live < c < end}
+        if self.store:  # what two conversations share, a third may share too
+            fork = self.store.fork(prompt, end)
+            stops |= {fork} if live + m.prompt.tokens < fork < end else set()
+        for stop in sorted(stops) if self.store else ():
             self._feed(prompt[len(self._cached):stop], cancelled)
             if not cancelled():
                 self.store.save(self._cached)

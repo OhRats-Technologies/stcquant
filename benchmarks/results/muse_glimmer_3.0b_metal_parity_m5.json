@@ -10,53 +10,38 @@
   "pass": true,
   "prompt_tokens": 2400,
   "packed_tokens": 0,
-  "check_16_ms": 151.74941666191444,
-  "prompt_128_ms": 967.7167500485666,
-  "gpu_gib": 9.529541015625
- },
- "packed cache, last 2304 exact": {
-  "tokens": 64,
-  "mean_kl_nats": 0.00034275837348936614,
-  "max_kl_nats": 0.021806295700251197,
-  "mean_rel_l2": 0.002275886545783214,
-  "top1_agreement": 1.0,
-  "tolerance_mean_kl_nats": 0.001,
-  "tolerance_mean_rel_l2": 0.02,
-  "pass": true,
-  "prompt_tokens": 2400,
-  "packed_tokens": 0,
-  "check_16_ms": 155.90979164699093,
-  "prompt_128_ms": 818.7429166864604,
-  "gpu_gib": 19.0228271484375
+  "check_16_ms": 223.54145837016404,
+  "prompt_128_ms": 1084.7773333080113,
+  "gpu_gib": 9.499420166015625
  },
  "packed cache, last 1024 exact": {
   "tokens": 64,
-  "mean_kl_nats": 0.0009152438315260569,
+  "mean_kl_nats": 0.0009185283786685553,
   "max_kl_nats": 0.021806295700251197,
-  "mean_rel_l2": 0.019042355845226292,
+  "mean_rel_l2": 0.019021487490267962,
   "top1_agreement": 0.984375,
   "tolerance_mean_kl_nats": 0.001,
   "tolerance_mean_rel_l2": 0.02,
   "pass": true,
   "prompt_tokens": 2400,
   "packed_tokens": 1280,
-  "check_16_ms": 275.1906249905005,
-  "prompt_128_ms": 1739.1795416479,
-  "gpu_gib": 19.0228271484375
+  "check_16_ms": 224.40241667209193,
+  "prompt_128_ms": 1121.2830416625366,
+  "gpu_gib": 9.57122802734375
  },
  "packed cache, last 256 exact": {
   "tokens": 64,
-  "mean_kl_nats": 0.0715910632442203,
-  "max_kl_nats": 4.186361893037402,
-  "mean_rel_l2": 0.05903516389661791,
+  "mean_kl_nats": 0.0750386355264854,
+  "max_kl_nats": 4.407931584170019,
+  "mean_rel_l2": 0.05826272615617517,
   "top1_agreement": 0.953125,
   "tolerance_mean_kl_nats": 0.001,
   "tolerance_mean_rel_l2": 0.02,
   "pass": false,
   "prompt_tokens": 2400,
   "packed_tokens": 2048,
-  "check_16_ms": 261.08550000935793,
-  "prompt_128_ms": 1200.7307499879971,
-  "gpu_gib": 19.0228271484375
+  "check_16_ms": 265.0047500501387,
+  "prompt_128_ms": 1157.8720000106841,
+  "gpu_gib": 9.57122802734375
  }
 }

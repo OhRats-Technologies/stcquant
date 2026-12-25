@@ -59,11 +59,19 @@ def packed_logits(m: MetalMuse, drafter: MetalDFlash, ids: list) -> int:
             poison()
             m.rewind(0)
             saved._cached = []
-            restored = logits(saved, prompt)
+            restored, stats = logits(saved, prompt), saved.stats
+            if not stats.restored_tokens:  # the state could not continue there, so the session saves one that can
+                poison()
+                saved.forget()
+                again = logits(saved, prompt)
+                ok = saved.stats.restored_tokens == shared and float(np.abs(again - restored).max()) < 0.1 * float(np.ptp(restored))
+                failed += not ok
+                print(f"[{'ok' if ok else 'FAIL'}] packed cache, {length} tokens, {shared} shared, asked again: reused {saved.stats.reused_tokens}, "
+                      f"largest logit difference {np.abs(again - restored).max():.3f}", flush=True)
         poison()
         m.rewind(0)
         fresh = logits(MuseSession(m, drafter, None, [], copy_match=0, seed=0), prompt)
-        for name, got, stats in (("rewound", rewound, live.stats), ("restored", restored, saved.stats)):
+        for name, got, stats in (("rewound", rewound, live.stats), ("restored", restored, stats)):
             if got is None:
                 print(f"[--] packed cache, {length} tokens, {shared} shared, {name}: cannot continue there")
                 continue

@@ -73,13 +73,23 @@ class StateStore:
                 for cache in (layer.k_cache, layer.v_cache):
                     yield from ring(cache, self.drafter.cfg["num_key_value_heads"], self.drafter.rows, self.drafter.cfg["sliding_window"])
 
-    def longest(self, prompt: Sequence[int], at_most: int) -> Tuple[Optional[int], int]:
-        """The state that saves most of `prompt`, and the tokens it saves. A state may run on past the shared part."""
-        ids, best, most, m = np.asarray(prompt[:at_most]), None, 0, self.model
-        for i, state in enumerate(self.states):
+    def _shared(self, prompt: Sequence[int], at_most: int) -> List[int]:
+        """Tokens each state has in common with the start of `prompt`."""
+        ids, out = np.asarray(prompt[:at_most]), []
+        for state in self.states:
             n = min(len(ids), len(state.tokens))
             differ = np.flatnonzero(ids[:n] != state.tokens[:n])
-            shared = int(differ[0]) if len(differ) else n
+            out.append(int(differ[0]) if len(differ) else n)
+        return out
+
+    def fork(self, prompt: Sequence[int], at_most: int) -> int:
+        """Where `prompt` leaves the state it has most in common with, whether or not that state can continue there."""
+        return max(self._shared(prompt, at_most), default=0)
+
+    def longest(self, prompt: Sequence[int], at_most: int) -> Tuple[Optional[int], int]:
+        """The state that saves most of `prompt`, and the tokens it saves. A state may run on past the shared part."""
+        best, most, m = None, 0, self.model
+        for i, (state, shared) in enumerate(zip(self.states, self._shared(prompt, at_most))):
             if shared > most and (state.oldest == 0 or shared - m.window >= state.oldest):
                 best, most = i, shared
         return best, most

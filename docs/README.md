@@ -43,7 +43,8 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
    [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
 
 6. **Metal backend.** Muse-Glimmer-1.5-30B `3.0b` runs natively on a 16 GB M5 with DFlash-2 drafting and a K4V2 cache; its logits
-   match the CPU reference. Open: the opencode task, long-context measurements and the 45 tok/s target. MiniCPM5-2B decode,
+   match the CPU reference with an exact cache. opencode completes a small coding task. A short file edit decodes at 56.7 tok/s,
+   the same at 256k tokens at 15.5; a cold 256k prompt takes 75 minutes. MiniCPM5-2B decode,
    prefill and chat work. The CUDA checks of the backend split are open, with no NVIDIA GPU available. See [METAL.md](METAL.md).
 
 ## Required Checks

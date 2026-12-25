@@ -13,9 +13,9 @@ Set by the user on 2026-12-25: run the published `3.0b` pack, text only, as a lo
 | 1 Native decoder on the published pack, within the parity limits | Done |
 | 2 DFlash-2 drafting, greedy output equal to decoding without it | Done with an exact cache; see "Drafting" for the packed one |
 | 3 OpenAI-compatible server; opencode completes a real multi-step coding task | Done; see "opencode" below |
-| 4 256k context without heavy swapping, K4V2 logit error, time to first token at 4k, 32k, 256k | Open: cache written and tested; long measurements missing |
-| 5 45 tok/s on a stated coding workload (median of 3), speeds at 4k, 32k, 256k, or the limit shown by profiling | Open |
-| 6 Mac tests pass, results in JSON, docs current | Open: all suites must be rerun at the end |
+| 4 256k context without heavy swapping, K4V2 logit error, time to first token at 4k, 32k, 256k | Done; K4V2 misses the parity limits, and a cold 256k prompt takes 75 minutes |
+| 5 45 tok/s on a stated coding workload (median of 3), speeds at 4k, 32k, 256k, or the limit shown by profiling | Done for `edit` with a 1.3k prompt and an 8k context: 56.7. Everything longer, and new code, stays below 45 |
+| 6 Mac tests pass, results in JSON, docs current | Done: every script below and the MiniCPM ones pass, 2026-12-25 |
 
 Constraints: no CUDA work, no weaker model or lower bitrate without saying so, no commits or pushes without asking.
 
@@ -29,11 +29,23 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 ```
 
 - `--copy-match 8` was the setting of every speed below; other values were not compared. `--cache-dir` matters: opencode's first
-  prompt has about 10,500 tokens, 87 s to read once. The template holds the date, so the saved copy is good for a day.
+  prompt has about 10,500 tokens, 87 s to read once. The prompt holds the date and the project folder. A repeat in the same project loads all of it.
 - The pack is `OhRats/Muse-Glimmer-1.5-30B-Water`, folder `3.0b` (11.79 GiB). The drafter source is
   `meta-models/Muse-Glimmer-1.5-30B-assistant` (5.5 GB, 0.93 GiB once packed).
 - `GET /v1/models`, `GET /health`, `POST /v1/chat/completions`. It listens on 127.0.0.1 only and runs one request at a time.
-- In opencode, add a provider with `settings.baseURL` `http://127.0.0.1:8017/v1` and model `muse-glimmer`.
+- For opencode, put this in the project's `opencode.json` and start it with `opencode -m water/muse-glimmer`. Titles are off
+  because they would cost a second long prompt.
+
+```json
+{"$schema": "https://opencode.ai/config.json",
+ "providers": {"water": {"name": "Water (this Mac)", "package": "@opencode/ai/providers/openai-compatible",
+   "settings": {"baseURL": "http://127.0.0.1:8017/v1"},
+   "models": {"muse-glimmer": {"name": "Muse Glimmer 1.5 30B, Water 3.0b",
+     "capabilities": {"tools": true, "input": ["text"], "output": ["text"], "reasoning": {"supported": true}},
+     "limit": {"context": 262144, "output": 8192}}}}},
+ "agents": {"title": {"disabled": true}}}
+```
+
 
 ## Muse: code map
 
@@ -68,8 +80,9 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 - **Packed cache and equality.** The border between exact and packed rows depends on where a batch starts. On the 5-layer test
   pack this moved logits by up to 1.9%, so with a packed cache a near-tie can go the other way with and without a drafter.
 - **Saved states.** The model leaves no memory for other conversations, so `StateStore` writes them to disk: the exact rows a
-  new batch can see, the packed rows, and the drafter's context. It saves at the end of the system message and before switching
-  conversations. States are tied to the pack, drafter and cache settings, and the oldest are dropped at the size limit.
+  new batch can see, the packed rows, and the drafter's context. It saves at the end of the system message, before switching
+  conversations, and where a new prompt leaves a saved one. opencode puts the date and folder after 6,732 of about 10,500 tokens, so
+  its first token took 109 s with nothing usable saved, 39 s in a new project and 0.6 s in the same project after a restart. States are tied to the pack, drafter and cache settings, and the oldest are dropped at the size limit.
 - **Chat format.** Tool arguments follow the tool's schema, so a JSON file passed as a string stays a string. The server keeps the
   tokens and reasoning of its own answers, so the next prompt matches the cache even if the client drops the reasoning.
 
@@ -81,12 +94,10 @@ From JSON:
 |---|---|---|---|---|
 | Model, exact cache, 2,400 tokens, 64 positions | 3.4e-4 | 0.0023 | 64 of 64 | `muse_glimmer_3.0b_metal_parity_m5.json` |
 | Same, last 1,024 exact, 1,280 tokens packed | 9.2e-4 | 0.0190 | 63 of 64 | same |
-| Same, last 256 exact, 2,048 tokens packed | 0.072 | 0.0590 | 61 of 64 | same |
+| Same, last 256 exact, 2,048 tokens packed | 0.075 | 0.0583 | 61 of 64 | same |
 | Drafter 3.0 bpw, 15 positions | 2.9e-5 | 0.0020 | 15 of 15 | `muse_glimmer_dflash2_3.0b_metal_parity_m5.json` |
 
-- Limits: KL 0.001, relative L2 0.02. The packed rows are measured with less exact context than the server uses; the
-  default setting packed nothing at this length. **Ignore the timings and `gpu_gib` of the packed rows**: two models were loaded
-  at once and the Mac swapped. That is fixed in the test.
+- Limits: KL 0.001, relative L2 0.02. The packed rows are measured with less exact context than the server uses.
 
 K4V2 with the server's setting against the exact Metal cache, 64 positions per length, `muse_glimmer_3.0b_metal_kv_error_m5.json`:
 
@@ -115,9 +126,20 @@ of 3. `edit` returns a file of the prompt with one change; `write` asks for new 
 | 1,287 (`edit`) | 8,192 | **56.7** | 27.4 | 7.5 | 0.19 | `muse_glimmer_3.0b_metal_speed_short_m5.json` |
 | 4,096 | 262,144 | 38.8 | 20.6 | 24.9 | 0.23 | `muse_glimmer_3.0b_metal_speed_4k_32k_m5.json` |
 | 32,768 | 262,144 | 36.9 | 18.7 | 314 | 0.28 | same |
-| 261,000 | 262,144 | PENDING | PENDING | PENDING | PENDING | `muse_glimmer_3.0b_metal_speed_256k_m5.json` |
+| 261,000 | 262,144 | 15.5 | 6.2 | 4,507 (75 min) | 0.7 to 1.1 | `muse_glimmer_3.0b_metal_speed_256k_m5.json` |
 
-The first-token times come from the `edit` runs. The GPU holds 11.37 GiB with the 256k cache allocated.
+The first-token times come from the `edit` runs. Over HTTP, the 261,001-token prompt gave its first text after 26.6 s from a saved state and
+about 1 s when reused (`muse_glimmer_3.0b_metal_server_256k_m5.json`). The GPU holds 11.37 GiB with the 256k cache allocated.
+1.4 GiB went to swap over the 75 minutes of the cold prompt and at most 71 MiB in any later run, counting all programs.
+
+**What limits the speed.** A round costs its check plus about 20 ms for the drafter, and returns 7 to 8.4 tokens on `edit`, about 4 on `write`.
+
+- In runs after a rest, a round takes about 180 ms at 4k, 213 to 226 ms at 32k and 540 to 655 ms at 261k (from the files above).
+  Right after a long prompt it is about 1.5 times slower.
+- A cool check needs at least 127 ms, of which the weights take about 114. 45 tok/s therefore needs about 7 tokens per round even
+  at short context. `write` gets 4, so it cannot reach 45 without a drafter that guesses better.
+- At 261k the rest is attention over the packed rows. 63,000 rows cost 7.5 ms per layer and check, half of it decoding; there are 13 such layers.
+  For 128-token batches the products alone run at about 4 TFLOP/s (estimated from tensor shapes).
 
 **opencode.** `muse_glimmer_3.0b_metal_opencode_m5.json`, opencode v2.6.6, one conversation of 12 requests in a small Python project:
 
