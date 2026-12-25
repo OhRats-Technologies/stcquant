@@ -35,7 +35,7 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
     create_recurrent_attention_mask,
 )
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 from water.models.triton_causal_conv1d import install_triton_causal_conv1d  # noqa: E402
 install_triton_causal_conv1d()

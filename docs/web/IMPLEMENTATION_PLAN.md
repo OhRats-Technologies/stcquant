@@ -14,9 +14,9 @@ Ordered milestones. Each milestone has explicit acceptance gates; do not start t
 - [ ] Fix SVG Pareto chart with hover crosshair readout, axis ticks, log/linear toggle, and zero colliding labels.
 - [ ] **Gate:** Build with `bun build`, visually inspect every page in both Light and Dark mode against the `DESIGN_SYSTEM.md` Anti-Slop Checklist.
 
-## Milestone 2: Checkpointable Quantization (`pack_trellis2d.py` + `pack_report.json`)
-- [ ] Add `trellis2d_manifest.partial.json` atomic flush after each shard and on `SIGTERM` in `scripts/pack/pack_trellis2d.py`.
-- [ ] Add `--resume` flag to `scripts/pack/pack_trellis2d.py` to skip already-packed keys and continue shard numbering.
+## Milestone 2: Checkpointable Quantization (`scripts/pack/trellis2d.py` + `pack_report.json`)
+- [ ] Add `trellis2d_manifest.partial.json` atomic flush after each shard and on `SIGTERM` in `scripts/pack/trellis2d.py`.
+- [ ] Add `--resume` flag to `scripts/pack/trellis2d.py` to skip already-packed keys and continue shard numbering.
 - [ ] Emit `pack_report.json` (per-tensor MSE, ideal Gaussian MSE, dB above ideal, allocated bpw, byte size, outlier ratio) alongside `trellis2d_manifest.json`.
 - [ ] Wire live debounced preflight calculation in `Quantize` page (auto-updates without manual button click) and real shard progress parsing in `water_server/jobs.py`.
 - [ ] **Gate:** Start a real pack job, Pause mid-pack, verify `trellis2d_manifest.partial.json` exists and GPU returns to `IDLE`, Resume to completion, verify `pack_report.json` is written and bit-exact with a non-paused pack.

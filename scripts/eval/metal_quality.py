@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Held-out quality of Water packs on Metal and of MLX quantizations, against one float32 reference.
 
-The windows are those of `scripts/eval/eval_model_calibration.py`: 8 x 512 tokens from the second half of the WikiText test
+The windows are those of `scripts/eval/model_calibration.py`: 8 x 512 tokens from the second half of the WikiText test
 split, 4088 scored predictions. The reference is a CPU float32 pass over the original weights, so neither runtime's
 rounding is favoured. Without --reference only perplexity is reported.
 
   --write-reference BF16_DIR   save the reference logits (2.1 GB) to --reference
   --arm water:DIR | mlx:DIR | mlxq:BF16_DIR:BITS   the last quantizes in memory, affine with group size 64
 
-  PYTHONPATH=. python scripts/eval/eval_metal_quality.py --tokenizer P --parquet W --reference R.npy \
+  PYTHONPATH=. python scripts/eval/metal_quality.py --tokenizer P --parquet W --reference R.npy \
       --arm water:P --json out.json
 """
 import argparse

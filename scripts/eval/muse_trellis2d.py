@@ -20,8 +20,8 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from scripts.eval.eval_model_calibration import _dir_safetensors_gib, load_fisher_flat
-from scripts.eval.eval_water_lm import _input_device, load_model_generic
+from scripts.eval.model_calibration import _dir_safetensors_gib, load_fisher_flat
+from scripts.eval.water_lm import _input_device, load_model_generic
 from water.runtime.generic_runner import GenericWaterRunner
 from water.planning.rd_math import RATE_MSE
 from water.planning.size_math import scan_model_tensor_specs

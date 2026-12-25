@@ -25,7 +25,7 @@ Constraints: no CUDA work, no weaker model or lower bitrate without saying so, n
 
 ```bash
 export PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
-$PY scripts/pack/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
+$PY scripts/pack/drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
 $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
     --copy-match 8 --keep-loaded 300 --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
 ```
@@ -59,7 +59,7 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 - `water/metal/dflash.py`: the drafter. `water/metal/muse_session.py`: prefix reuse, guesses, sampling.
   `water/metal/muse_state.py`: saved conversations. `water/models/muse_chat.py`: chat format and tool calls.
 - `water/models/muse_reference.py`: float32 CPU reference, one layer in memory at a time (about 6 minutes for 2,400 tokens).
-- `scripts/serve_metal.py`, `bench_metal_muse.py`, `pack_drafter_metal.py`, and the tests below.
+- `scripts/serve_metal.py`, `scripts/bench/metal_muse.py`, `scripts/pack/drafter_metal.py`, and the tests below.
 
 ## Muse: design
 
@@ -152,7 +152,7 @@ about 1 s when reused (`muse_glimmer_3.0b_metal_server_256k_m5.json`). The GPU h
   took about 320 ms, as in the benchmark right after a long prompt. Median first token after the first request: 2.4 s.
 
 **Heat sets sustained speed.** The MacBook Air has no fan. Under constant load a check takes 127 to 141 ms for the first 30 s,
-164 at 46 s and 232 at 71 s. After 20 s of rest it is back at 127. `bench_metal_muse.py` therefore needs `--rest`; report it with every speed.
+164 at 46 s and 232 at 71 s. After 20 s of rest it is back at 127. `scripts/bench/metal_muse.py` therefore needs `--rest`; report it with every speed.
 
 ## Muse: tests
 
@@ -209,7 +209,7 @@ $D/venv/bin/python scripts/setup_metal_dev.py --dir $D
 export PYTHONPATH=. PY=$D/venv/bin/python PACK=$D/dl_pack/4.0b
 $PY tests/test_targets.py
 $PY tests/test_metal_kernels.py --pack-dir $PACK
-$PY scripts/bench/bench_metal.py --pack-dir $PACK --work-dir $D/work --tune --reference
+$PY scripts/bench/metal.py --pack-dir $PACK --work-dir $D/work --tune --reference
 ```
 
 Versions used: torch 2.16.0, MLX 0.33.0, mlx-lm 0.32.2. Launch shapes are cached per device in
@@ -254,7 +254,7 @@ run agreed within 0.2% for Water and 2.6% for MLX.
 
 ## Fusion
 
-Latest load-time decision, with the logit check: `minicpm5_2b_metal_load_fusion_m5.json`. `water/targets/metal_fusion.py`, on with `MetalDecoder(..., fuse=True)` or `bench_metal.py --fuse`. Outputs stay in the
+Latest load-time decision, with the logit check: `minicpm5_2b_metal_load_fusion_m5.json`. `water/targets/metal_fusion.py`, on with `MetalDecoder(..., fuse=True)` or `scripts/bench/metal.py --fuse`. Outputs stay in the
 parity tolerance, checked at load on 32 tokens. A fusion is kept only if its median gain exceeds the largest difference
 between two identical graphs.
 
@@ -293,7 +293,7 @@ reference as well as one-by-one decoding does (KL at most 2.7e-5, `minicpm5_2b_m
   `benchmarks/results/minicpm5_2b_metal_attention_m5.json`. The baseline table above predates this.
 - **Quantized `lm_head`** (`scripts/pack/quantize_head.py`, 5, 6 or 8 bpw, no CUDA, no data). The step at 512 tokens took
   13.47, 12.65 and 12.58 ms at 8, 6 and 5 bpw. Session-log numbers from an idle GPU; no JSON yet.
-- **Quality** (`scripts/eval/eval_metal_quality.py`, `minicpm5_2b_metal_quality_m5.json`). 4088 held-out predictions against a
+- **Quality** (`scripts/eval/metal_quality.py`, `minicpm5_2b_metal_quality_m5.json`). 4088 held-out predictions against a
   float32 reference (perplexity 17.24):
 
 | Model | GB read per token | GB stored | KL (nats) | Top-1 % | Perplexity |
@@ -319,31 +319,12 @@ reference as well as one-by-one decoding does (KL at most 2.7e-5, `minicpm5_2b_m
 2. **Water 5.0b and 6.0b** with a quantized head: MLX 5-bit has 60% lower KL than Water 4.0b.
 3. **Embedding table.** Stored in BF16 and read one row per token, so a quantized one saves 0.4 GB, not time.
 
-## Unverified on CUDA
+## CUDA after the backend split
 
-Nobody has run these since the codegen split; they need an NVIDIA GPU (the RTX 3090 is no longer available). The generated
-sources are byte-identical to `main` for all 10 rates and no `.cu` file changed, so the risk is in loading and launching.
-Prefix each with `PYTHONPATH=. .venv-qwen4/bin/python`.
-
-| Command | Covers |
-|---|---|
-| `tests/test_cuda_backend.py` | `CudaBackend` launch, graph, replay, buffers and memory against the direct path |
-| `tests/test_water.py` | codec, planner and packer on the GPU |
-| `-m water.planning.hw_bench --check` | the kernels loaded through `water/codecs/codegen.py` |
-| `tests/test_k4v2_cuda.py` | the K4V2 decode path of `water/serving` |
-| `tests/test_nemochonk_dsa.py` | NemoChonk attention kernels |
-| `tests/test_nemochonk_session.py <model_dir> <max_seq_len>` | the NemoChonk runner, which uses the MoE loaders |
-
-`tests/test_mistral_chat.py` is a CPU test but imports `cuda.bindings`, so it does not run on a Mac either.
-
-Two suspected CUDA bugs, found by reading and not confirmed on a GPU:
-
-- `water/codecs/trellis2d.py`: the CPU path of `fused_grouped_dynamic_conv_bf16` uses `F` without importing it. This one did fail on
-  the Mac. The GPU path is not affected.
-- `water/serving/engine.py`: `_embed_fn` seems to give the DFlash-2 drafter normalized embeddings unless `--cpu-embed` is set, while
-  the drafter expects raw ones. `_embed_ids` in `water/serving/muse.py` seems to give the model raw ones with a CPU embedding.
+Run on a rented A10G on 2026-12-25: `tests/test_cuda_backend.py`, `tests/test_water.py` and
+`python -m water.planning.hw_bench --check` pass. See [the engine notes](engine.md) for the models.
 
 ## Side findings
 
-- `rel_mse` in `pack_report.json` is an estimate (`scripts/pack/pack_trellis2d.py:348`), not a measurement.
+- `rel_mse` in `pack_report.json` is an estimate (`scripts/pack/trellis2d.py:348`), not a measurement.
 - `water/targets/cuda_synth.py` is 983 lines, close to the 1000-line guard. Split it before adding to it.

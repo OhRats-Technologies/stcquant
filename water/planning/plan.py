@@ -1,7 +1,7 @@
 """One-multiplier allocation planner (`lean/Water/Allocation/Lagrangian.lean`).
 
 Each unit u (a tensor, one expert's tensor, or the Engram table) has a measured
-per-weight sensitivity w_u (`benchmarks/qwen4_fisher_probe.py`) and
+per-weight sensitivity w_u (`benchmarks/qwen4/fisher_probe.py`) and
 three kinds of operating points: zero (prune), lossless (measured rate of its class)
 and lossy global-step ECTCQ. For a multiplier mu every unit takes the point that
 minimizes w_u * squared_error + mu * bits (`lagrangian_choice_optimal`); total bits
@@ -143,7 +143,7 @@ def load_probit_flip_model(
         eng_full_e = fr["units"]["engram"]["numel"] * fr["units"]["engram"]["mean_sq"]
         # Convert G["engram"] from active-row injected energy to full-table error energy
         # using the exact probe eps recorded in `inj` vs `fr["units"]["engram"]`.
-        # In benchmarks/qwen4_route_flip.py, eps = inj["trunk.0"] / (numel_t0 * mean_sq_t0).
+        # In benchmarks/qwen4/route_flip.py, eps = inj["trunk.0"] / (numel_t0 * mean_sq_t0).
         t0_idx = cls_to_idx["trunk.0"]
         eps_fm = float(fm["inj"][t0_idx]) / (fr["units"]["trunk.0"]["numel"] * fr["units"]["trunk.0"]["mean_sq"])
         eng_active_frac = float(fm["inj"][eng_idx]) / (eps_fm * eng_full_e)

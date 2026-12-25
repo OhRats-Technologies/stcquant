@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack a DFlash-2 drafter with a Water trellis rate on a Mac. Needs no CUDA and no data.
 
-  PYTHONPATH=. python scripts/pack/pack_drafter_metal.py --model-dir DRAFT_BF16 --rate 3 --out DRAFT_3b
+  PYTHONPATH=. python scripts/pack/drafter_metal.py --model-dir DRAFT_BF16 --rate 3 --out DRAFT_3b
 """
 import argparse
 import json
@@ -20,7 +20,7 @@ from water.codecs.cpu_reference import ReferenceLinear, load_codebooks  # noqa: 
 from water.targets.metal import MetalBackend  # noqa: E402
 from water.targets.metal_encode import MetalEncoder  # noqa: E402
 
-KEEP = re.compile("codebook|base_kernel|norm")  # as `scripts/pack/pack_trellis2d.py` packs this drafter
+KEEP = re.compile("codebook|base_kernel|norm")  # as `scripts/pack/trellis2d.py` packs this drafter
 DROP = re.compile("candidate_selector")  # unused: dead end 78 found the plain argmax better
 SEED = 100003  # the packer's seed for a tensor's transform; equal seeds let projections share one RHT
 

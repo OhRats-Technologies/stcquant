@@ -28,7 +28,7 @@ This needs 16 GB of memory. Download the model and its drafter, which guesses se
 ```bash
 hf download OhRats/Muse-Glimmer-1.5-30B-Water --include "3.0b/*" --local-dir $D/muse
 hf download meta-models/Muse-Glimmer-1.5-30B-assistant --local-dir $D/muse/draft_bf16
-$PY scripts/pack/pack_drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b
+$PY scripts/pack/drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b
 $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 32768 --port 8017
 ```
 

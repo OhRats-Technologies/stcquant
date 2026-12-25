@@ -99,7 +99,7 @@ Flat underline mode tabs (only render modes that have live working backend endpo
    - Select runnable Water quant + optional DFlash-2 drafter, select fixed prompt preset (`Math`, `Dijkstra`, `LRUCache`, `Custom`), set `max_new_tokens` (`128..1024`), `temperature` (`0.0` default).
    - Streams generated text live alongside a real-time tabular readout: `Prefill (ms)`, `Live tok/s`, `Mean tau`, `Step (ms)`, `Peak VRAM (GiB)`, and live per-position survival counts.
 2. **Perplexity & KL Benchmark:**
-   - Runs `scripts/eval/eval_water_matched_2x2048.py` against the local WikiText-103 reference logits; streams progress and stores results in SQLite so they appear immediately in `Analyze -> Pareto Wall`.
+   - Runs `scripts/eval/water_matched_2x2048.py` against the local WikiText-103 reference logits; streams progress and stores results in SQLite so they appear immediately in `Analyze -> Pareto Wall`.
 3. **Side-by-Side Diff:**
    - Runs two checkpoints (e.g., Water quant vs BF16 or 12G vs 14G) on the same greedy prompt, highlighting the exact first token of divergence and per-token agreement rate.
 4. **History table (below active runner):** Flat table of past evaluation runs with timestamp, model, mode, key metrics, and click-to-inspect.

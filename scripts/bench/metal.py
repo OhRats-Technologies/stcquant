@@ -7,7 +7,7 @@
   --speed      end-to-end decode, with measured bandwidth as the ceiling
   --mlx-dir D  the same decode in MLX on the 4-bit model in D
 
-  PYTHONPATH=. python scripts/bench/bench_metal.py --pack-dir P --work-dir W --speed --json out.json
+  PYTHONPATH=. python scripts/bench/metal.py --pack-dir P --work-dir W --speed --json out.json
 
 The parity limits are in `water/targets/metal_parity.py`.
 """

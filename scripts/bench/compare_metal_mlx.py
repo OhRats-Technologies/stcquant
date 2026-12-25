@@ -20,8 +20,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bench_metal import eval_ids  # noqa: E402
+
+from scripts.bench.metal import eval_ids  # noqa: E402
 
 REST_SECONDS = 1.0
 IDLE_SECONDS = 6.0  # the utilization counter still shows our own work for a few seconds

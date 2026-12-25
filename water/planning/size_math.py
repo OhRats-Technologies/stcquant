@@ -1,6 +1,6 @@
 """Exact byte-level Trellis2D accounting and Everett Lagrangian rate allocator.
 
-Every formula mirrors `water/codecs/trellis2d.py`, `scripts/pack/pack_trellis2d.py`, and our
+Every formula mirrors `water/codecs/trellis2d.py`, `scripts/pack/trellis2d.py`, and our
 Lean 4 proofs (`lean/Water/Allocation/Lagrangian.lean`, `lean/Water/Allocation/EnergyDensity.lean`,
 `lean/Water/Codec/OperatingPoints.lean`) without loading tensor weights or importing PyTorch.
 

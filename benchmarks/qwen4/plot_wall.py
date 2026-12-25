@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 
-R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+R = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results")
 THEMES = {
     "light": dict(bg="#ffffff", ink="#191919", ink2="#5c5c5c", grid="#e7e7e7",
                   s1="#0284c7", s2="#ea580c", accent="#059669", suffix=""),

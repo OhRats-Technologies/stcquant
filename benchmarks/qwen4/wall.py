@@ -3,7 +3,7 @@
 
 Every unit (dense tensor, embed, lm_head, each expert's gate_up and down, Engram table)
 is encoded at slope lam = mu / w_u, where w_u is its measured Fisher sensitivity
-(`benchmarks/qwen4_fisher_probe.py`) and mu is one multiplier per size tier.
+(`benchmarks/qwen4/fisher_probe.py`) and mu is one multiplier per size tier.
 The encoder returns the operating point minimizing squared error + lam * bits among
 zero, lossless, RHT-ECTCQ and KLT-ECTCQ (`lean/Water/Allocation/Lagrangian.lean`). mu is set by
 bisection on the predicted size (`water/planning/plan.py`); reported sizes are
@@ -28,7 +28,7 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
     create_recurrent_attention_mask,
 )
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
 from water.models.qwen4 import (  # noqa: E402

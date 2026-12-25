@@ -15,7 +15,7 @@ cp -r "$ROOT/water" "$STAGE/water"
 find "$STAGE/water" -name '__pycache__' -type d -prune -exec rm -rf {} +
 cp "$ROOT/kernels/ectcq.cu" "$ROOT/kernels/rans.cu" "$STAGE/kernels/"
 cp \
-  "$ROOT/benchmarks/qwen4_wall.py" \
+  "$ROOT/benchmarks/qwen4/wall.py" \
   "$STAGE/benchmarks/"
 cp \
   "$ROOT/benchmarks/results/ectcq_slope_calibration.json" \

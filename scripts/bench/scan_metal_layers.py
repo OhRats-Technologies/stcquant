@@ -10,9 +10,9 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import water.codecs.cpu_reference as reference  # noqa: E402
-from bench_metal import eval_ids  # noqa: E402
+from scripts.bench.metal import eval_ids  # noqa: E402
 from water.metal.decoder import MetalDecoder  # noqa: E402
 from water.targets.metal import MetalBackend  # noqa: E402
 from water.targets.metal_bench import load_tuning, tuning_path  # noqa: E402

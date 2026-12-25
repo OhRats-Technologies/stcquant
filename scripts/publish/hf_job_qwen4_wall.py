@@ -17,7 +17,7 @@
 # ///
 """Hugging Face H200 Job: One-Multiplier Probit-Margin Water Wall on stock Qwen/Qwen4-35B-A3B.
 
-Runs benchmarks/qwen4_wall.py with floor-subtracted frozen Fisher sensitivities
+Runs benchmarks/qwen4/wall.py with floor-subtracted frozen Fisher sensitivities
 and the 1-parameter Probit-Margin MM tangent solver (`lean/Water/Allocation/Lagrangian.lean`).
 Checkpoints atomically to /out/water_wall/latest.pt every WATER_CKPT_EVERY layers.
 """
@@ -50,7 +50,7 @@ env["TRITON_DEFAULT_FP_FUSION"] = "1"
 res = os.path.join(REPO, "benchmarks", "results")
 cmd = [
     sys.executable,
-    os.path.join(REPO, "benchmarks", "qwen4_wall.py"),
+    os.path.join(REPO, "benchmarks", "qwen4", "wall.py"),
     "--stats", os.path.join(REPO, "artifacts", "water", "unit_stats.npz"),
     "--sensitivity", os.path.join(res, "qwen4_fisher_sensitivity_frozen.json"),
     "--control-frozen", os.path.join(res, "qwen4_fisher_control_frozen.json"),

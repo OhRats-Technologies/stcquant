@@ -22,7 +22,7 @@ import torch
 
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 import test_metal_kernels as single  # noqa: E402
-from scripts.bench.bench_metal import eval_ids  # noqa: E402
+from scripts.bench.metal import eval_ids  # noqa: E402
 from test_metal_kernels import RMSNORM_EPS, Bench, f32, rel_l2, u32  # noqa: E402
 from water.codecs.cpu_reference import PackReader, ReferenceLinear, load_codebooks  # noqa: E402
 from water.targets.base import Launch  # noqa: E402
@@ -188,7 +188,7 @@ GROUPS = ("gemm", "rht", "layer", "prompts")
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pack-dir", required=True)
-    ap.add_argument("--reference", help="CPU logits of this pack from `bench_metal.py --reference`")
+    ap.add_argument("--reference", help="CPU logits of this pack from `scripts/bench/metal.py --reference`")
     ap.add_argument("--only", nargs="+", choices=GROUPS, default=GROUPS)
     ap.add_argument("--json", help="write the results here")
     args = ap.parse_args()

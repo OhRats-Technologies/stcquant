@@ -310,7 +310,7 @@ class JobManager:
         cmd = [
             _find_python(),
             "-u",
-            str(ROOT / "scripts" / "pack_trellis2d.py"),
+            str(ROOT / "scripts" / "pack" / "trellis2d.py"),
             "--model-dir",
             cfg.source_path,
             "--out-dir",
@@ -388,7 +388,7 @@ class JobManager:
         cmd = [
             _find_python(),
             "-u",
-            str(ROOT / "scripts" / "pack_trellis2d.py"),
+            str(ROOT / "scripts" / "pack" / "trellis2d.py"),
             "--model-dir",
             cfg_dict["source_path"],
             "--out-dir",
@@ -590,7 +590,7 @@ class JobManager:
             cmd = [
                 _find_python(),
                 "-u",
-                str(ROOT / "scripts" / "eval_water_matched_2x2048.py"),
+                str(ROOT / "scripts" / "eval" / "water_matched_2x2048.py"),
                 "--model-dir",
                 model_path,
             ]

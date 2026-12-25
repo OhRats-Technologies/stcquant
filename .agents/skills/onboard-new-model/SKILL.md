@@ -43,7 +43,7 @@ Keep the codebase decoupled, composable, and fast:
    - Dense models: `<Model>-Water/<bpw>b` (standard Pareto frontier: `4.0b`, `5.0b`, `6.0b`, `8.0b`; include `3.0b` if Top-1 >= 80%).
    - MoE models: `<Model>-Water/m<moe>d<dense>` (e.g. `m1.5d4.0`, `m2.0d4.0`, `m3.0d4.0`, `m4.0d4.0`).
    - Never use `everett-low`, `everett-mid`, `everett-high`, `u3.0`, or GiB suffixes in published names.
-2. Pack with `scripts/pack/pack_trellis2d.py --mode 4 --sensitivities <fisher_json>` (or a dedicated streaming packer for non-HF formats like MXFP4).
+2. Pack with `scripts/pack/trellis2d.py --mode 4 --sensitivities <fisher_json>` (or a dedicated streaming packer for non-HF formats like MXFP4).
 3. Verify:
    - Exact packed size matches `solve_water_allocation` within `< 0.01 GiB`.
    - Any Everett-protected `16.0b` tensors are preserved verbatim in `manifest["passthrough"]`.

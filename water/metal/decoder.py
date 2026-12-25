@@ -37,7 +37,7 @@ _u32, _f32 = ctypes.c_uint32, ctypes.c_float
 
 @dataclass(frozen=True)
 class MetalTuning:
-    """Launch shapes that depend on the GPU. `scripts/bench/bench_metal.py --tune` measures them."""
+    """Launch shapes that depend on the GPU. `scripts/bench/metal.py --tune` measures them."""
 
     gemv: Mapping[float, GemvShape]
     attention: AttentionShape

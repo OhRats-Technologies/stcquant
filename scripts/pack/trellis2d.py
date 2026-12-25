@@ -4,14 +4,14 @@ into Water 2D Bitshift-Trellis LUT format for zero-materialization Tensor Core s
 
 Usage:
   # Pack DFlash-2 drafter (~1.0 GB, uniform 3.0 bpw on all 2D linears):
-  python scripts/pack/pack_trellis2d.py \
+  python scripts/pack/trellis2d.py \
       --model-dir /models/Muse-Glimmer-1.5-30B-assistant \
       --out-dir ~/water_muse_out/dflash2-trellis3 \
       --uniform-rate 3.0 \
       --exclude "codebook|base_kernel|norm"
 
   # Pack Muse-Glimmer-1.5-30B text model (~9.5 GB linear weights, Fisher 2.0/2.5/3.0 bpw):
-  python scripts/pack/pack_trellis2d.py \
+  python scripts/pack/trellis2d.py \
       --model-dir /models/Muse-Glimmer-1.5-30B \
       --out-dir ~/water_muse_out/muse-trellis-9.5g \
       --target-gb 9.5 \

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Logit error of the K4V2 cache of Muse Glimmer at long context, with the server's settings.
 
-  PYTHONPATH=. python scripts/eval/eval_metal_kv.py --pack-dir PACK --ids tokens.npy --at 4096 16384 --rows 64 --out result.json
+  PYTHONPATH=. python scripts/eval/metal_kv.py --pack-dir PACK --ids tokens.npy --at 4096 16384 --rows 64 --out result.json
 
 Reads the same tokens twice, with the packed cache and with the exact one, and compares the logits of the `--rows` tokens
 after each length in `--at`. The reference is the exact Metal cache, which tests/test_metal_muse.py compares with the CPU.

@@ -16,7 +16,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from scripts.eval.eval_water_lm import (  # noqa: E402
+from scripts.eval.water_lm import (  # noqa: E402
     _input_device,
     apply_water_checkpoint_inplace,
     load_model_generic,

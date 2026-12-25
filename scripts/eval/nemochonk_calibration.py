@@ -27,7 +27,7 @@ from safetensors import safe_open
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
 
-from scripts.pack.pack_mistral_mxfp4_water import _MXFP4_LUT, dequant_mxfp4_gpu
+from scripts.pack.mistral_mxfp4 import _MXFP4_LUT, dequant_mxfp4_gpu
 from water.models import nemochonk_kernels as nk
 from water.codecs.codegen import get_moe_grouped_prefill_i8_fn, quantize_codebook_i8
 from water.models.nemochonk_runner import NemoChonkConfig

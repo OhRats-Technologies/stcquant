@@ -52,7 +52,7 @@ def test_streaming() -> None:
 
 
 def test_session(pack_dir: str) -> None:
-    from scripts.bench.bench_metal import eval_ids
+    from scripts.bench.metal import eval_ids
 
     from water.metal.decoder import MetalDecoder
     from water.targets.metal import MetalBackend

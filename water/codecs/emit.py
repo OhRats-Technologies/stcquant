@@ -59,7 +59,7 @@ CODEC_SPECS: Dict[float, CodecSpec] = {
 ALL_DENSE_RATES: Tuple[float, ...] = tuple(sorted(CODEC_SPECS.keys()))
 ALL_MOE_RATES: Tuple[float, ...] = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0)
 
-# All rates wired end-to-end in water/codecs/trellis2d.py + scripts/pack/pack_trellis2d.py
+# All rates wired end-to-end in water/codecs/trellis2d.py + scripts/pack/trellis2d.py
 PACKABLE_DENSE_RATES: Tuple[float, ...] = ALL_DENSE_RATES
 PACKABLE_MOE_RATES: Tuple[float, ...] = ALL_MOE_RATES
 

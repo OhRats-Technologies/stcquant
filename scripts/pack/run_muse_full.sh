@@ -59,7 +59,7 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 
 echo "[$(ts)] [muse-full] Step 4/6: Checkpointed matched 2x2048 (2,046-token) WikiText-2 eval across all 6 tiers ..."
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-"$PY" -u scripts/eval/eval_water_matched_2x2048.py \
+"$PY" -u scripts/eval/water_matched_2x2048.py \
   --model-dir "$MODEL_DIR" \
   --ids /home/fer/.cache/muse_wikitext_2x2048_ids.pt \
   --water-dirs "water-24g=$OUT_ROOT/water-24g,water-20g=$OUT_ROOT/water-20g,water-18g=$OUT_ROOT/water-18g,water-16g=$OUT_ROOT/water-16g,water-14g=$OUT_ROOT/water-14g,water-12g=$OUT_ROOT/water-12g" \

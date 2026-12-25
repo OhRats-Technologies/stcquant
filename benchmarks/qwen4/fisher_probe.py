@@ -11,7 +11,7 @@ is the per-weight sensitivity that multiplies squared weight error in the alloca
 Lagrangian. Units: dense linears of each layer, routed experts of each layer, the
 Engram table, embed_tokens, lm_head and the remaining dense head tensors.
 
-Contexts are the token samples of `benchmarks/qwen4_self_sample.py` (`qwen4_self_tokens.npz`);
+Contexts are the token samples of `benchmarks/qwen4/self_sample.py` (`qwen4_self_tokens.npz`);
 the Fisher is taken with respect to the model's own
 predictive distribution, so no labels enter. Routed layers are split across
 experts by the measured second moment m2_e = sum_t g_{t,e}^2 ||x_t||^2 over tokens
@@ -35,7 +35,7 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
     create_recurrent_attention_mask,
 )
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 from water.models.triton_causal_conv1d import install_triton_causal_conv1d  # noqa: E402
 install_triton_causal_conv1d()
@@ -114,7 +114,7 @@ def main():
     var = {}
     plan_info = None
     if base_mode:
-        from benchmarks.qwen4_wall import load_units
+        from benchmarks.qwen4.wall import load_units
         from water.planning.plan import solve
         pu = load_units(a.stats, a.plan_sensitivity, a.packed_json)
         fixed = float(json.load(open(a.packed_json))["other_unquant_bytes"])

@@ -53,7 +53,7 @@ Lean reference: `STCQuant/AttentionMemory.lean`, in particular `minimum_bits_iff
 
 ### When can the summary update itself?
 
-`tracks_iff_stable_cover` in [PredictiveUpdate.lean](../STCQuant/PredictiveUpdate.lean) gives a necessary and sufficient condition for deterministic finite-state tracking under uniform scalar error $\epsilon$. Assign each label $z$ a cell $C_z$ of possible true states. Cells can overlap. They must cover the initial states (here every state), have readout diameter at most $2\epsilon$ on every probe, and satisfy
+`tracks_iff_stable_cover` in `STCQuant/PredictiveUpdate.lean` (tag `stcquant-archive`) gives a necessary and sufficient condition for deterministic finite-state tracking under uniform scalar error $\epsilon$. Assign each label $z$ a cell $C_z$ of possible true states. Cells can overlap. They must cover the initial states (here every state), have readout diameter at most $2\epsilon$ on every probe, and satisfy
 
 $$T_a(C_z)\subseteq C_{u(z,a)}\quad\text{for each allowed input }a.$$
 

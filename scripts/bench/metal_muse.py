@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Speed of Muse Glimmer on a Mac on two coding tasks, behind prompts of chosen lengths.
 
-  PYTHONPATH=. python scripts/bench/bench_metal_muse.py --pack-dir PACK --drafter DRAFT --context 262144 \\
+  PYTHONPATH=. python scripts/bench/metal_muse.py --pack-dir PACK --drafter DRAFT --context 262144 \\
       --copy-match 8 --lengths 0 4096 32768 --runs 3 --new 512 --out result.json
 
 `edit` asks for a file of this repository with one change, so most of the answer repeats the prompt. `write` asks for new
