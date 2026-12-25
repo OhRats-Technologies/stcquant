@@ -16,10 +16,10 @@ Read the relevant category before launching any sweep or kernel prototype.
 
 | Category | Entries | File |
 |---|---:|---|
-| KV Cache, Rotations, and Spectral Transforms | 12 | [docs/dead_ends/kv_and_transforms.md](dead_ends/kv_and_transforms.md) |
-| Trellis Encoders, Codebooks, and Bit-Plane Representations | 18 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
-| Rate Allocation Surrogates and Dense Weight Codes | 14 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
-| Decode Kernels, Speculative Branching, and lm_head Acceleration | 12 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
+| KV Cache, Rotations, and Spectral Transforms | 13 | [docs/dead_ends/kv_and_transforms.md](dead_ends/kv_and_transforms.md) |
+| Trellis Encoders, Codebooks, and Bit-Plane Representations | 32 | [docs/dead_ends/trellis_and_codebooks.md](dead_ends/trellis_and_codebooks.md) |
+| Rate Allocation Surrogates and Dense Weight Codes | 17 | [docs/dead_ends/rate_allocation_and_dense.md](dead_ends/rate_allocation_and_dense.md) |
+| Decode Kernels, Speculative Branching, and lm_head Acceleration | 27 | [docs/dead_ends/decode_kernels_and_lmhead.md](dead_ends/decode_kernels_and_lmhead.md) |
 
 ## How to Add a New Entry
 
@@ -112,3 +112,12 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 78 | [DFlash-2 `CandidateSelector` over softcapped logits and 1D chain tail slots (`pos 10..15`)](dead_ends/decode_kernels_and_lmhead.md#78-dflash-2-candidateselector-over-softcapped-logits-and-1d-chain-tail-slots-pos-1015) | `decode_kernels_and_lmhead` |
 | 79 | [Quantizing the DFlash-2 drafter to 2.0 bpw (`0.88 GB`) vs 3.0 bpw (`1.21 GB`)](dead_ends/decode_kernels_and_lmhead.md#79-quantizing-the-dflash-2-drafter-to-20-bpw-088-gb-vs-30-bpw-121-gb) | `decode_kernels_and_lmhead` |
 | 80 | [Fusing `silu*mul` and `sigmoid*mul` into `perm_k`-scattered `rht_pre_gemm_bf16` and raising `nt_k` to 1024](dead_ends/decode_kernels_and_lmhead.md#80-fusing-silumul-and-sigmoidmul-into-perm_k-scattered-rht_pre_gemm_bf16-and-raising-nt_k-to-1024) | `decode_kernels_and_lmhead` |
+| 81 | [GDP scan look-ahead double buffering, and multi-threaded or pinned weight upload, on RTX 3090](dead_ends/decode_kernels_and_lmhead.md#81-gdp-scan-look-ahead-double-buffering-and-multi-threaded-or-pinned-weight-upload-on-rtx-3090) | `decode_kernels_and_lmhead` |
+| 82 | [Fusing the 1024-point RHT prologue into the NemoChonk wide residual step](dead_ends/decode_kernels_and_lmhead.md#82-fusing-the-1024-point-rht-prologue-into-the-nemochonk-wide-residual-step) | `decode_kernels_and_lmhead` |
+| 83 | [Fusing RoPE and KV store into the QKV GEMVs, and the final RMSNorm into `lm_head`, on Apple M5](dead_ends/decode_kernels_and_lmhead.md#83-fusing-rope-and-kv-store-into-the-qkv-gemvs-and-the-final-rmsnorm-into-lm_head-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 84 | [Four ways to speed up the packed prefill kernels on Apple M5](dead_ends/decode_kernels_and_lmhead.md#84-four-ways-to-speed-up-the-packed-prefill-kernels-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 85 | [Four ways to run a 16-token batch of Muse Glimmer on Apple M5](dead_ends/decode_kernels_and_lmhead.md#85-four-ways-to-run-a-16-token-batch-of-muse-glimmer-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 86 | [Converting a trained model to another execution format, and the fixed `TREE16` draft tree](dead_ends/decode_kernels_and_lmhead.md#86-converting-a-trained-model-to-another-execution-format-and-the-fixed-tree16-draft-tree) | `decode_kernels_and_lmhead` |
+| 87 | [Cheaper decoding in the 16-token weight product on Apple M5](dead_ends/decode_kernels_and_lmhead.md#87-cheaper-decoding-in-the-16-token-weight-product-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 88 | [Decoding packed K4V2 rows inside the attention kernel on Apple M5](dead_ends/decode_kernels_and_lmhead.md#88-decoding-packed-k4v2-rows-inside-the-attention-kernel-on-apple-m5) | `decode_kernels_and_lmhead` |
+| 89 | [K4V2 keys and values within the Metal parity limits](dead_ends/kv_and_transforms.md#89-k4v2-keys-and-values-within-the-metal-parity-limits) | `kv_and_transforms` |

@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
 import threading
 import time
-from collections import OrderedDict
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -19,20 +17,14 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 from water.dflash2 import DFlash2DraftModel, RotaryEmbedding, TREE16_DEPTHS, TREE16_PARENTS, build_tree_ancestor_mask
 from water.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
+from water.qwen3_5_runner import image_positions
 from water.qwen4_runner import Qwen4FastRunner
 from water.serving.kv_cache import StaticKVCache
 from water.serving.loaders import OnDemandNgramEmbedding
-from water.serving.muse import MuseTextCausalLM
-from water.serving.vision import (
-    MuseVisionEncoder,
-    Qwen35VisionEncoder,
-    find_muse_vision_source,
-    find_qwen35_vision_source,
-    load_image_source,
-    preprocess_muse_images,
-    preprocess_muse_videos,
-    preprocess_qwen35_images,
-)
+from water.serving.muse import MuseTextCausalLM, _embed_ids
+from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder
+from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
+from water.serving.vision_qwen35 import Qwen35VisionEncoder
 from water.serving.sampling import (
     SamplingParams,
     make_generator,
@@ -108,7 +100,19 @@ def _max_cpu_snapshot_slots(kv_bytes: int) -> int:
         except Exception:
             avail = 8 * (1024 ** 3)
     slot_bytes = max(int(kv_bytes), 256 * (1024 ** 2))
-    return max(1, min(4, int((avail * 0.15) // slot_bytes)))
+    limit = int(os.environ.get("WATER_KV_SNAPSHOTS", "4"))
+    return max(1, min(limit, int((avail * 0.15) // slot_bytes)))
+
+
+def _generation_defaults(model_dir: str) -> Dict[str, float]:
+    """Sampling settings of the checkpoint's generation_config.json, for requests that omit them."""
+    path = os.path.join(model_dir, "generation_config.json")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    keys = ("temperature", "top_p", "top_k", "min_p", "repetition_penalty")
+    return {k: cfg[k] for k in keys if cfg.get(k) is not None}
 
 
 class WaterEngine:
@@ -128,6 +132,7 @@ class WaterEngine:
         cpu_embed: bool = False,
     ):
         self.device = device
+        self.sampling_defaults = _generation_defaults(model_dir)
         self.dtype = torch.bfloat16
         self._kv_quant_bits_k = int(kv_quant_bits_k)
         self._kv_quant_bits_v = int(kv_quant_bits_v)
@@ -143,21 +148,15 @@ class WaterEngine:
         self._lock = threading.Lock()
         self.kv: Optional[StaticKVCache] = None
         self._cached_ids: List[int] = []
+        self.session = None  # PrefixSession of runners whose recurrent state cannot be rolled back
         self._active_session_id: Optional[str] = None
         self._kv_has_images: bool = False
-        self._is_qwen35_vl: bool = False
         self._kv_snapshots: List[Tuple[Optional[str], List[int], Dict[str, object]]] = []
         self._prefill_chunk: int = 2048
-        self._vision_source: Optional[str] = None
-        self._vision_encoder: Optional[Union[MuseVisionEncoder, Qwen35VisionEncoder]] = None
+        self.media: Optional[MediaEncoder] = None  # set when the checkpoint has a vision tower
         self._config = None
         self._image_token_id: int = -1
         self._video_token_id: int = -1
-        # Bounded CPU-RAM LRU cache for encoded image embeddings (zero extra VRAM)
-        self._img_cache: "OrderedDict[str, Tuple[torch.Tensor, int]]" = OrderedDict()
-        self._img_cache_bytes: int = 0
-        self._img_cache_max_entries: int = 16
-        self._img_cache_max_bytes: int = 256 * 1024 * 1024
 
         t0 = time.time()
         manifest_path = os.path.join(model_dir, "trellis2d_manifest.json")
@@ -167,7 +166,9 @@ class WaterEngine:
                 _mfmt = _json.load(_mf).get("format", "")
             if _mfmt == "water_trellis2d_mistral_mxfp4":
                 from water.nemochonk_runner import NemoChonkRunner
-                nc = NemoChonkRunner(model_dir, max_seq_len=min(max_seq_len, 2048), device=device, cpu_embed=True)
+                from water.prefix_session import PrefixSession
+                nc = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
+                self.max_seq_len = nc.max_seq_len
                 self.tokenizer = nc.tokenizer
                 self.model_type = "nemochonk"
                 self.eos_ids = {nc.tokenizer.eos_token_id}
@@ -178,6 +179,7 @@ class WaterEngine:
                 self.drafter = None
                 self.kv = None
                 nc.capture_decode_graph()
+                self.session = PrefixSession(nc, self.eos_ids)
                 print(
                     f"[engine] NemoChonkRunner ready (backend={nc.decode_backend}) in {time.time() - t0:.2f}s",
                     flush=True,
@@ -197,34 +199,30 @@ class WaterEngine:
 
         if self.model_type not in ("muse_glimmer", "qwen4_moe"):
             from water.generic_runner import GenericWaterRunner
-            if max_seq_len <= 0:
-                max_seq_len = 8192
-            self.max_seq_len = int(max_seq_len)
             eos = getattr(cfg, "eos_token_id", None)
             if eos is None and hasattr(cfg, "text_config"):
                 eos = getattr(cfg.text_config, "eos_token_id", None)
             self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
+            if self.tokenizer.eos_token_id is not None:
+                self.eos_ids.add(self.tokenizer.eos_token_id)  # ends a chat turn where the config names the document end
             self.generic_runner = GenericWaterRunner(
                 model_dir,
                 device=str(device),
                 dtype=self.dtype,
                 max_seq_len=max_seq_len,
+                cpu_passthrough_regex=r"^model\.visual\." if self.model_type == "qwen3_5" else None,
             )
             self.target = self.generic_runner.model
+            self.max_seq_len = self.generic_runner.max_seq_len
             self._is_muse = False
             self.q4_runner = None
             self.drafter = None
             self.kv = None
-            if self.model_type in ("qwen3_5", "qwen3_5_text") and getattr(cfg, "vision_config", None) is not None:
-                self._image_token_id = int(getattr(cfg, "image_token_id", 248056))
-                self._vision_source = find_qwen35_vision_source(model_dir)
-                if self._vision_source is not None:
-                    self._is_qwen35_vl = True
-                    print(
-                        f"[engine] Qwen3.5 vision support enabled (lazy CPU-resident encoder from {self._vision_source})",
-                        flush=True,
-                    )
             self.generic_runner.capture_decode_graph()
+            if self.generic_runner.recurrent_decoder is not None:
+                from water.prefix_session import PrefixSession
+                self.session = PrefixSession(self.generic_runner, self.eos_ids)
+                self._enable_qwen35_vision(model_dir)
             print(
                 f"[engine] GenericWaterRunner ready for {self.model_type!r} "
                 f"(backend={self.generic_runner.decode_backend}) in {time.time() - t0:.2f}s",
@@ -235,10 +233,13 @@ class WaterEngine:
         if self.model_type == "muse_glimmer":
             self._image_token_id = int(getattr(cfg, "image_token_id", 200092))
             self._video_token_id = int(getattr(cfg, "video_token_id", 200091))
-            self._vision_source = find_muse_vision_source(model_dir)
-            if self._vision_source is not None:
+            vision_source = find_muse_vision_source(model_dir)
+            if vision_source is not None:
+                self.media = MediaEncoder(
+                    MUSE, lambda: MuseVisionEncoder(vision_source, cfg, dtype=self.dtype), device, self.dtype, self._lock
+                )
                 print(
-                    f"[engine] Vision support enabled (lazy CPU-resident encoder from {self._vision_source})",
+                    f"[engine] Vision support enabled (lazy CPU-resident encoder from {vision_source})",
                     flush=True,
                 )
             else:
@@ -586,10 +587,53 @@ class WaterEngine:
             _cpu_emb._is_cpu_embed = True  # type: ignore[attr-defined]
             _cpu_emb._emb_dim = int(emb.weight.shape[1])  # type: ignore[attr-defined]
             return _cpu_emb
+        if self._is_muse:
+            # DFlash-2 embeds without the target's embedding norm (transformers: MuseGlimmerTextNormedEmbedding).
+            return lambda ids: F.embedding(ids, emb.weight)
         return emb
 
     def _lm_head_fn(self):
         return self.target.project_logits if self._is_muse else self.target.lm_head
+
+    def _enable_qwen35_vision(self, model_dir: str) -> None:
+        visual = getattr(self.target.model, "visual", None)
+        if visual is None or any(p.is_meta for p in visual.parameters()):
+            print("[engine] The checkpoint has no vision weights; serving Qwen3.5 text-only", flush=True)
+            return
+        self._image_token_id = int(self._config.image_token_id)
+        self.media = MediaEncoder(
+            QWEN35, lambda: Qwen35VisionEncoder(model_dir, visual, self.dtype), self.device, self.dtype, self._lock
+        )
+        visual.to("cpu")
+
+    def _generate_session(
+        self,
+        prompt_ids: List[int],
+        max_new_tokens: int,
+        params: SamplingParams,
+        images: Optional[ImageInputs],
+        cancel: Optional[threading.Event],
+    ) -> Iterator[Tuple[List[int], dict]]:
+        """Generate on the runner's own caches, reusing the prefix it shares with an earlier request."""
+        if not self.enable_prefix_cache:
+            self.session.clear()
+        decoder = getattr(self.generic_runner, "recurrent_decoder", None)
+        if images is None:
+            if decoder is not None:
+                decoder.set_positions(None)
+            yield from self.session.generate(prompt_ids, max_new_tokens, params, cancel=cancel)
+            return
+        decoder.set_positions(image_positions(prompt_ids, self._image_token_id, images.grids))
+        embeds = self.generic_runner.embed_tokens(prompt_ids).clone()
+        slots = torch.tensor(prompt_ids, device=self.device) == self._image_token_id
+        embeds[0, slots] = images.embeds.to(device=self.device, dtype=embeds.dtype)
+
+        def prefill(start: int, on_chunk: Callable[[int], bool]) -> Optional[torch.Tensor]:
+            return decoder.prefill(embeds[:, start:], start, self._prefill_chunk, on_chunk)
+
+        # The slots of every image share one token id, so the prefix is compared by image content.
+        keys = images.content_ids(prompt_ids, self._image_token_id)
+        yield from self.session.generate(keys, max_new_tokens, params, cancel=cancel, prefill=prefill)
 
     def release_request_memory(self) -> None:
         """Release large prefill scratch tensors so idle VRAM stays near model + KV footprint."""
@@ -613,120 +657,11 @@ class WaterEngine:
 
     @property
     def supports_vision(self) -> bool:
-        return (self._is_muse or self._is_qwen35_vl) and self._vision_source is not None
+        return self.media is not None
 
     @property
     def supports_video(self) -> bool:
-        return self._is_muse and self._vision_source is not None
-
-    @property
-    def image_placeholder_tokens(self) -> Tuple[str, str, str]:
-        if self._is_qwen35_vl:
-            return ("<|vision_start|>", "<|image_pad|>", "<|vision_end|>")
-        return ("<|image_start|>", "<|patch|>", "<|image_end|>")
-
-    def _get_vision_encoder(self) -> Union[MuseVisionEncoder, Qwen35VisionEncoder]:
-        if not self.supports_vision:
-            raise RuntimeError(f"Model {self.model_type!r} does not have vision weights available.")
-        if self._vision_encoder is None:
-            if self._is_qwen35_vl:
-                self._vision_encoder = Qwen35VisionEncoder(
-                    self._vision_source, self._config, dtype=self.dtype
-                )
-            else:
-                self._vision_encoder = MuseVisionEncoder(
-                    self._vision_source, self._config, dtype=self.dtype
-                )
-        return self._vision_encoder
-
-    def _image_cache_key(self, src: str) -> str:
-        s = src.strip()
-        if s.startswith("data:") or len(s) > 512:
-            return "sha256:" + hashlib.sha256(s.encode("utf-8")).hexdigest()
-        return "url:" + s
-
-    def _img_cache_get(self, key: str) -> Optional[Tuple[torch.Tensor, int]]:
-        hit = self._img_cache.get(key)
-        if hit is None:
-            return None
-        self._img_cache.move_to_end(key)
-        return hit
-
-    def _img_cache_put(self, key: str, emb_cpu: torch.Tensor, n_tokens: int) -> None:
-        sz = emb_cpu.numel() * emb_cpu.element_size()
-        if sz > self._img_cache_max_bytes:
-            return
-        old = self._img_cache.pop(key, None)
-        if old is not None:
-            self._img_cache_bytes -= old[0].numel() * old[0].element_size()
-        while self._img_cache and (
-            len(self._img_cache) >= self._img_cache_max_entries
-            or self._img_cache_bytes + sz > self._img_cache_max_bytes
-        ):
-            _, (ev_t, _) = self._img_cache.popitem(last=False)
-            self._img_cache_bytes -= ev_t.numel() * ev_t.element_size()
-        self._img_cache[key] = (emb_cpu, n_tokens)
-        self._img_cache_bytes += sz
-
-    @torch.no_grad()
-    def prepare_images(self, image_sources: List[str]) -> Tuple[torch.Tensor, List[int]]:
-        """Load, preprocess, and encode image inputs with CPU-RAM LRU caching."""
-        enc = self._get_vision_encoder()
-        results: List[Optional[Tuple[torch.Tensor, int]]] = [None] * len(image_sources)
-        miss_indices: List[int] = []
-        miss_keys: List[str] = []
-        miss_images = []
-        for idx, src in enumerate(image_sources):
-            key = self._image_cache_key(src)
-            hit = self._img_cache_get(key)
-            if hit is not None:
-                results[idx] = hit
-            else:
-                miss_indices.append(idx)
-                miss_keys.append(key)
-                miss_images.append(load_image_source(src))
-
-        if miss_images:
-            if self._is_qwen35_vl:
-                pixel_values, image_grid_thw, miss_counts = preprocess_qwen35_images(miss_images, enc.proc_cfg)
-            else:
-                pixel_values, image_grid_thw, miss_counts = preprocess_muse_images(miss_images, enc.proc_cfg)
-            with self._lock:
-                encoded = enc.encode(
-                    pixel_values, image_grid_thw, target_device=self.device, target_dtype=self.dtype
-                )
-            expected = sum(miss_counts)
-            if encoded.shape[0] != expected:
-                raise RuntimeError(
-                    f"Vision encoder returned {encoded.shape[0]} tokens, expected {expected}."
-                )
-            cursor = 0
-            for idx, key, cnt in zip(miss_indices, miss_keys, miss_counts):
-                sl = encoded[cursor : cursor + cnt].detach().to("cpu", non_blocking=False).contiguous()
-                cursor += cnt
-                self._img_cache_put(key, sl, cnt)
-                results[idx] = (sl, cnt)
-
-        embeds_parts = [r[0] for r in results if r is not None]
-        token_counts = [r[1] for r in results if r is not None]
-        image_embeds = torch.cat(embeds_parts, dim=0).to(device=self.device, dtype=self.dtype)
-        return image_embeds, token_counts
-
-    @torch.no_grad()
-    def prepare_videos(self, video_sources: List[str]) -> Tuple[torch.Tensor, List[dict]]:
-        """Decode, preprocess, and encode video inputs into LLM embeddings and frame metadata."""
-        enc = self._get_vision_encoder()
-        pixel_values, video_grid_thw, metas = preprocess_muse_videos(video_sources, enc.proc_cfg)
-        with self._lock:
-            video_embeds = enc.encode(
-                pixel_values, video_grid_thw, target_device=self.device, target_dtype=self.dtype
-            )
-        expected = sum(int(m["total_tokens"]) for m in metas)
-        if video_embeds.shape[0] != expected:
-            raise RuntimeError(
-                f"Video encoder returned {video_embeds.shape[0]} tokens, expected {expected}."
-            )
-        return video_embeds, metas
+        return self.media is not None and self.media.family.preprocess_videos is not None
 
     @torch.no_grad()
     def _save_kv_snapshot_locked(self, saved_sid: Optional[str], saved_ids: List[int]) -> None:
@@ -821,7 +756,7 @@ class WaterEngine:
         max_new_tokens: Optional[int] = None,
         temperature: float = 0.0,
         sampling: Optional[SamplingParams] = None,
-        image_embeds: Optional[torch.Tensor] = None,
+        images: Optional[ImageInputs] = None,
         video_embeds: Optional[torch.Tensor] = None,
         session_id: Optional[str] = None,
         cancel_event: Optional[threading.Event] = None,
@@ -829,7 +764,8 @@ class WaterEngine:
         with self._lock:
             dev = self.device
             r_prev = 0
-            has_images = image_embeds is not None
+            image_embeds = images.embeds if images is not None else None
+            has_images = images is not None
             has_videos = video_embeds is not None
             has_media = has_images or has_videos
             if not prompt_ids:
@@ -838,34 +774,33 @@ class WaterEngine:
                 raise ValueError(
                     f"Prompt has {len(prompt_ids)} tokens, exceeding server context limit {self.max_seq_len}."
                 )
-            if has_videos and not self.supports_video:
-                raise ValueError(f"Video inputs are not supported for model_type {self.model_type!r}.")
-            if has_images and not self.supports_vision:
-                raise ValueError(f"Multimodal inputs are not supported for model_type {self.model_type!r}.")
+            if (has_images and not self.supports_vision) or (has_videos and not self.supports_video):
+                kind = "Video" if has_videos else "Image"
+                raise ValueError(f"{kind} inputs are not supported for model_type {self.model_type!r}.")
             if max_new_tokens is None or int(max_new_tokens) <= 0:
                 max_new_tokens = max(1, self.max_seq_len - len(prompt_ids))
             if cancel_event is not None and cancel_event.is_set():
                 return
+            if self.session is not None:
+                params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
+                yield from self._generate_session(prompt_ids, int(max_new_tokens), params, images, cancel_event)
+                return
             if self.generic_runner is not None:
-                if hasattr(self.generic_runner, "reset_state"):
-                    self.generic_runner.reset_state()
+                self.generic_runner.reset_state()
                 t_start = time.perf_counter()
                 gen_tokens: List[int] = []
-                if has_images:
-                    ids_t = torch.tensor([prompt_ids], device=dev, dtype=torch.long)
-                    inputs_embeds = self.generic_runner.embed_tokens(ids_t)
-                    img_mask = ids_t[0] == self._image_token_id
-                    n_slots = int(img_mask.sum().item())
-                    if n_slots != int(image_embeds.shape[0]):
-                        raise ValueError(
-                            f"Image token count mismatch: prompt has {n_slots} slots for token "
-                            f"{self._image_token_id}, but vision encoder produced {int(image_embeds.shape[0])}."
-                        )
-                    inputs_embeds = inputs_embeds.clone()
-                    inputs_embeds[0, img_mask] = image_embeds.to(device=dev, dtype=inputs_embeds.dtype)
-                    logits = self.generic_runner.prefill_embeds(inputs_embeds)
-                else:
-                    logits = self.generic_runner.prefill_tokens(prompt_ids)
+                params = sampling if sampling is not None else SamplingParams(temperature=float(temperature))
+                gen_rng = make_generator(dev, params.seed)
+                counts: Dict[int, int] = {}
+                if params.has_penalties:
+                    for tid in prompt_ids:
+                        counts[int(tid)] = counts.get(int(tid), 0) + 1
+                # Prefill prompt via generic_runner.decode_step so static KV cache is populated
+                logits = None
+                for pos, tid in enumerate(prompt_ids):
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    logits = self.generic_runner.decode_step(int(tid), pos)
                 t_prefill = time.perf_counter() - t_start
                 cur_pos = len(prompt_ids)
                 for _step in range(int(max_new_tokens)):
@@ -874,11 +809,9 @@ class WaterEngine:
                     if cur_pos >= self.max_seq_len or logits is None:
                         break
                     last_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
-                    if temperature <= 0.0:
-                        nxt = int(last_logits.argmax().item())
-                    else:
-                        probs = torch.softmax(last_logits.float() / float(temperature), dim=-1)
-                        nxt = int(torch.multinomial(probs, 1).item())
+                    nxt = sample_token(last_logits, params, counts, gen_rng)
+                    if params.has_penalties:
+                        counts[nxt] = counts.get(nxt, 0) + 1
                     gen_tokens.append(nxt)
                     elapsed = max(time.perf_counter() - t_start - t_prefill, 1e-6)
                     yield [nxt], {
@@ -944,6 +877,9 @@ class WaterEngine:
                         self._active_session_id = session_id
 
                 if prefix_reuse == 0:
+                    # Hold the chosen snapshot itself: saving the outgoing session below can evict or
+                    # reorder entries, after which `best_idx` names another conversation's KV.
+                    chosen = self._kv_snapshots[best_idx] if best_idx >= 0 else None
                     # Save current long text-only session to CPU RAM before switching
                     if (
                         self.enable_prefix_cache
@@ -953,11 +889,11 @@ class WaterEngine:
                     ):
                         self._save_kv_snapshot_locked(self._active_session_id, list(self._cached_ids))
 
-                    if best_idx >= 0 and best_idx < len(self._kv_snapshots):
-                        sid_s, ids_s, sn = self._kv_snapshots[best_idx]
+                    if chosen is not None:
+                        sid_s, ids_s, sn = chosen
                         # Keep shared system-prefix or cross-session snapshots so other subagents can also reuse them
                         if sid_s is not None and sid_s == session_id:
-                            self._kv_snapshots.pop(best_idx)
+                            self._kv_snapshots = [s for s in self._kv_snapshots if s is not chosen]
                         self.kv.restore_cpu(sn)
                         eff_lcp = self.kv.truncate_prefix(best_lcp)
                         if eff_lcp >= 64 and (len(ids_s) - eff_lcp) <= ring_margin:
@@ -1021,7 +957,7 @@ class WaterEngine:
                                 safe_ids = safe_ids.masked_fill(img_mask_c, 0)
                             if any_vid:
                                 safe_ids = safe_ids.masked_fill(vid_mask_c, 0)
-                            emb_c = self._embed_fn()(safe_ids)
+                            emb_c = _embed_ids(self.target.model.language_model, safe_ids)
                             if any_img:
                                 n_img_c = int(img_mask_c.sum().item())
                                 if img_cursor + n_img_c > image_embeds.shape[0]:

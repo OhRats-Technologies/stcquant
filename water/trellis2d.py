@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from cuda.bindings import driver
 from water.engine import _solve_kfac_scales
@@ -250,9 +251,7 @@ static inline void _launch_mode4_gemm_and_post(
     uint64_t xp_scratch, uint64_t yf_scratch, uint64_t res_ptr, uint64_t y_out,
     int B, int N, int K, int blocks, int k_splits, CUstream st
 ) {
-    if (k_splits > 1) {
-        g_memset32(yf_scratch, 0u, (size_t)B * (size_t)N, st);
-    }
+    // yf_scratch is zero here: _get_scratch(clean=True) starts it at zero and fn_post clears what it reads.
     int fused_res_gemm = (k_splits == 1 && res_ptr != 0ULL && fn_gemm8_res != nullptr);
     int off = 0;
     while (off < B) {
@@ -297,8 +296,8 @@ extern "C" void trellis2d_fused_fast_bf16(
     ensure_cuda_syms();
     CUstream st = (CUstream)stream;
     void* pre_args[7] = {&x_in, &pre_scale, &perm_k32, &s2_scaled, &xp_scratch, &B, &K};
-    if (b_k == 512) {
-        unsigned n_warps = (unsigned)(B * (K >> 9));
+    if (b_k == 512 || b_k == 1024) {
+        unsigned n_warps = (unsigned)(B * (K / b_k));
         unsigned grid = (n_warps + 3u) >> 2;
         g_launch((CUfunction)fn_pre_fast, grid, 1, 1, 128, 1, 1, 0, st, pre_args, nullptr);
     } else if (b_k == 2048) {
@@ -503,27 +502,31 @@ def _get_dispatch_lib():
     return lib
 
 
-def _get_scratch(dev: torch.device, need_xp: int, need_yf: int) -> Tuple[torch.Tensor, torch.Tensor]:
+def _get_scratch(
+    dev: torch.device, need_xp: int, need_yf: int, clean: bool = False
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Scratch for one stream. With `clean`, the FP32 accumulator holds zeros and its users must restore them."""
     # Permanently pinned B<=16 scratch buffers so CUDA Graphs NEVER dangle after large prefills!
     CAP_XP = 16 * 65536
     CAP_YF = 16 * 262144
     if need_xp <= CAP_XP and need_yf <= CAP_YF:
-        key = str(dev)
+        # Streams run concurrently, so each one owns its buffers.
+        key = f"{dev}/{torch.cuda.current_stream(dev).cuda_stream}"
         xp = _SCRATCH_XP.get(key)
         if xp is None:
             xp = torch.empty(CAP_XP, device=dev, dtype=torch.float16)
             _SCRATCH_XP[key] = xp
-        yf = _SCRATCH_YF.get(key)
+        ykey = f"{key}/clean" if clean else key
+        yf = _SCRATCH_YF.get(ykey)
         if yf is None:
-            yf = torch.empty(CAP_YF, device=dev, dtype=torch.float32)
-            _SCRATCH_YF[key] = yf
+            yf = torch.zeros(CAP_YF, device=dev, dtype=torch.float32)
+            _SCRATCH_YF[ykey] = yf
         return xp, yf
     # Large prefill (B > 16): temporary tensors so pinned graph buffers are untouched
     return (
         torch.empty(need_xp, device=dev, dtype=torch.float16),
-        torch.empty(need_yf, device=dev, dtype=torch.float32),
+        (torch.zeros if clean else torch.empty)(need_yf, device=dev, dtype=torch.float32),
     )
-
 
 
 def _get_cuda_fns():
@@ -578,7 +581,7 @@ def _get_cuda_fns():
         "row_scale_to_bf16", "row_scale_add_bf16",
         "trellis2d_dequant_r2_fp16", "trellis2d_dequant_r25_fp16", "trellis2d_dequant_r3_fp16", "trellis2d_dequant_r35_fp16", "trellis2d_dequant_r4_fp16",
         "rmsnorm_bf16", "silu_mul_bf16", "silu_mul_fp16_to_bf16", "sigmoid_mul_bf16", "qkv_norm_rope_kv_bf16", "trellis2d_moe_r3_bf16",
-        "rht_pre_fast_512", "rht_pre_fast_2048", "rht_pre_fast_4096",
+        "rht_pre_fast_512", "rht_pre_fast_1024", "rht_pre_fast_2048", "rht_pre_fast_4096",
         "rmsnorm_rht_pre_fast_bf16", "rmsnorm_rht_pre_fast_512", "rmsnorm_rht_pre_fast_2048", "rmsnorm_rht_pre_fast_4096",
         "silu_mul_rht_fast_512", "silu_mul_rht_fast_2048", "silu_mul_fp16_rht_fast_512", "sigmoid_mul_trans_rht_fast_4096", "top3_bf16",
         "trellis2d_dequant_r2_i8", "trellis2d_dequant_r25_i8", "trellis2d_dequant_r3_i8", "trellis2d_dequant_r35_i8", "trellis2d_dequant_r4_i8",
@@ -1178,7 +1181,7 @@ class Trellis2DLinear(nn.Module):
             self._use_fused_rht
             and self.mode == 4
             and self.K == self.K_pad
-            and self.b_k in (512, 2048, 4096)
+            and self.b_k in (512, 1024, 2048, 4096)
         )
         if self._use_fast_rht:
             n_rep = self.K // self.b_k
@@ -1199,11 +1202,7 @@ class Trellis2DLinear(nn.Module):
                 self._perm_k32_p = 0
             self._pre_scale_p = self._pre_scale.data_ptr()
             self._s2_scaled_p = self._s2_scaled.data_ptr()
-            self._fn_pre_fast = (
-                fns["rht_pre_fast_512"]
-                if self.b_k == 512
-                else (fns["rht_pre_fast_2048"] if self.b_k == 2048 else fns["rht_pre_fast_4096"])
-            )
+            self._fn_pre_fast = fns[f"rht_pre_fast_{self.b_k}"]
             self._fn_pre_fast_p = int(self._fn_pre_fast)
             if self.b_k == 512 and self.K <= 4096:
                 self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_512"]
@@ -1215,7 +1214,7 @@ class Trellis2DLinear(nn.Module):
                 self._fn_rmsnorm_rht_fast = fns["rmsnorm_rht_pre_fast_bf16"]
             self._fn_rmsnorm_rht_fast_p = int(self._fn_rmsnorm_rht_fast)
             self._can_rmsnorm_rht_fast = (
-                self.K <= 8192 and (self.b_k != 4096 or self.K == 4096) and self.bias is None
+                self.K <= 8192 and self.b_k != 1024 and (self.b_k != 4096 or self.K == 4096) and self.bias is None
             )
             self._fn_silu_rht_fast = (
                 fns["silu_mul_rht_fast_2048"] if self.b_k == 2048 else fns["silu_mul_rht_fast_512"]
@@ -1385,8 +1384,8 @@ class Trellis2DLinear(nn.Module):
                         ctypes.c_int32(self.K),
                     ]
                     ptrs_pre = (ctypes.c_void_p * len(args_pre))(*[ctypes.addressof(a) for a in args_pre])
-                    if self.b_k == 512:
-                        grid_pre, nt_pre = (B * (self.K >> 9) + 3) >> 2, 128
+                    if self.b_k in (512, 1024):
+                        grid_pre, nt_pre = (B * (self.K // self.b_k) + 3) >> 2, 128
                     elif self.b_k == 2048:
                         grid_pre, nt_pre = B * (self.K >> 11), 128
                     else:
@@ -1446,7 +1445,7 @@ class Trellis2DLinear(nn.Module):
                 if residual is not None:
                     y = y + residual.reshape(B, self.N).to(y.dtype)
                 return y.view(*orig_shape[:-1], self.N)
-            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N)
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K_pad, B * self.N, clean=self._use_fast_rht)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
             res_p = 0
@@ -1544,7 +1543,7 @@ class Trellis2DLinear(nn.Module):
             if norm_weight is not None:
                 nwc = norm_weight if norm_weight.is_contiguous() else norm_weight.contiguous()
                 nw_p = nwc.data_ptr()
-            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+            xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N, clean=True)
             y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
             stream = torch.cuda.current_stream(self.dev).cuda_stream
             self._dispatch.trellis2d_rmsnorm_fused_fast_bf16(
@@ -1586,7 +1585,7 @@ class Trellis2DLinear(nn.Module):
         if B >= 32:
             return self.forward(fused_silu_mul_bf16(guc), residual=residual)
 
-        xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N)
+        xp_buf, yf_buf = _get_scratch(self.dev, B * self.K, B * self.N, clean=True)
         y = torch.empty((B, self.N), device=self.dev, dtype=torch.bfloat16)
         res_p = 0
         res_fallback = False
@@ -1665,7 +1664,7 @@ class Trellis2DLinear(nn.Module):
             y = torch.nn.functional.linear(xp_buf, w_fp16).to(self.dtype)
             return y.view(1, L, self.N)
 
-        xp_buf, yf_buf = _get_scratch(self.dev, L * self.K, L * self.N)
+        xp_buf, yf_buf = _get_scratch(self.dev, L * self.K, L * self.N, clean=True)
         y = torch.empty((L, self.N), device=self.dev, dtype=torch.bfloat16)
         self._dispatch.trellis2d_sigmoid_mul_trans_fused_bf16(
             self._fn_sig_trans_rht_fast_p, self._fn8_p, self._fn16_p, self._fn_post_p,

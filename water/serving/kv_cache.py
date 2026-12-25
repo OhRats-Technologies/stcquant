@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from typing import Dict, List, Optional, Tuple
 
 import torch
 
-from water.kv_math import BLOCK_B, RING_CAP, SINK
+from water.kv_math import BLOCK_B, RING_CAP, RING_EXTRA, SINK
 from water.serving.kv_fused import fused_decode_side
 from water.serving.quant_kv import QuantFullLayer, encode_kv_blocks_multi
 
@@ -273,10 +274,14 @@ class StaticKVCache:
         torch.cuda.synchronize(self.device)
 
 
+SLOT_RING_EXTRA = max(RING_EXTRA, int(os.environ.get("WATER_SLOT_RING_EXTRA", RING_EXTRA)))
+
+
 class SlotKVCache:
     """Lightweight per-request KV slot for concurrent multi-agent batching (B >= 2).
 
-    - Sliding-window layers keep only a compact ring buffer of size `min(max_seq_len, sliding_window + 64)`.
+    - Sliding-window layers keep a ring buffer of `min(max_seq_len, sliding_window + SLOT_RING_EXTRA)`. The
+      extra must cover one prefill chunk, or the chunk overwrites keys its first queries still need.
     - Full-attention layers reference a read-only shared prefix in `StaticKVCache` (0 extra VRAM)
       and store only the request's private suffix in dynamically growing BF16 buffers.
     """
@@ -302,7 +307,7 @@ class SlotKVCache:
         self.is_ring = list(is_ring)
         self.sliding_window = int(sliding_window or 0)
         self.sw_cap = (
-            min(max_seq_len, self.sliding_window + 64)
+            min(max_seq_len, self.sliding_window + SLOT_RING_EXTRA)
             if self.sliding_window > 0
             else max_seq_len
         )
@@ -422,9 +427,15 @@ class SlotKVCache:
             self.priv_k[layer_idx][:, :, p0 : p0 + L, :].copy_(k_new)
             self.priv_v[layer_idx][:, :, p0 : p0 + L, :].copy_(v_new)
 
-    def read_sliding_kv(self, layer_idx: int, pos1: int) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Return contiguous `(k, v)` for `[max(0, pos1 - sliding_window), pos1)`."""
-        start = max(0, pos1 - self.sliding_window) if self.sliding_window > 0 else 0
+    def read_sliding_kv(
+        self, layer_idx: int, pos1: int, pos0: Optional[int] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Return contiguous `(k, v)` up to `pos1`, from the first key the query at `pos0` attends to.
+
+        `pos0` defaults to `pos1 - 1` (a single decode query).
+        """
+        first_q = pos1 - 1 if pos0 is None else pos0
+        start = max(0, first_q + 1 - self.sliding_window) if self.sliding_window > 0 else 0
         cap = self.sw_cap
         s = start % cap
         e = pos1 % cap

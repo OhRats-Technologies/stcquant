@@ -1,0 +1,441 @@
+{
+ "device": "Apple M5",
+ "checks": [
+  {
+   "kernel": "gemm_r4 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 0.0006375034302774901,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r4_res 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 9.02356534767729e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r4 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 0.0006375034302774901,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r4_res 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 9.02356534767729e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r35 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 0.0006388056547807013,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r35_res 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 8.99176777869135e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r35 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 0.0006388056547807013,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r35_res 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 8.99176777869135e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r5 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 0.0006384183934632392,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r5_res 6144x2048 4/16",
+   "kind": "gemm",
+   "error": 1.1159672573196572e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r5 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 0.0006384183934632392,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r5_res 6144x2048 8/32",
+   "kind": "gemm",
+   "error": 1.1159672573196572e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r6 2048x6144 4/16",
+   "kind": "gemm",
+   "error": 0.0010494993352784974,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r6_res 2048x6144 4/16",
+   "kind": "gemm",
+   "error": 3.640025232561795e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r6 2048x6144 8/32",
+   "kind": "gemm",
+   "error": 0.0010494993352784974,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r6_res 2048x6144 8/32",
+   "kind": "gemm",
+   "error": 3.640025232561795e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r8 2048x6144 4/16",
+   "kind": "gemm",
+   "error": 0.001046571292896909,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r8_res 2048x6144 4/16",
+   "kind": "gemm",
+   "error": 7.571621932278908e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r8 2048x6144 8/32",
+   "kind": "gemm",
+   "error": 0.001046571292896909,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r8_res 2048x6144 8/32",
+   "kind": "gemm",
+   "error": 7.571621932278908e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r3 2048x2048 4/16",
+   "kind": "gemm",
+   "error": 0.0006398445340167434,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r3_res 2048x2048 4/16",
+   "kind": "gemm",
+   "error": 8.989947266879864e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r3 2048x2048 8/32",
+   "kind": "gemm",
+   "error": 0.0006398445340167434,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r3_res 2048x2048 8/32",
+   "kind": "gemm",
+   "error": 8.989947266879864e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r25 2048x2048 4/16",
+   "kind": "gemm",
+   "error": 0.0006405528098051903,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r25_res 2048x2048 4/16",
+   "kind": "gemm",
+   "error": 8.981980401993684e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r25 2048x2048 8/32",
+   "kind": "gemm",
+   "error": 0.0006405528098051903,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemm_r25_res 2048x2048 8/32",
+   "kind": "gemm",
+   "error": 8.981980401993684e-07,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_512 x3",
+   "kind": "rht",
+   "error": 0.00020561844759612604,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_512 x3",
+   "kind": "rht",
+   "error": 0.00020730058840355423,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_1024 x2",
+   "kind": "rht",
+   "error": 0.00020453758575503914,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_1024 x2",
+   "kind": "rht",
+   "error": 0.00020975874249241317,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_2048 x1",
+   "kind": "rht",
+   "error": 0.00020847574657532428,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_2048 x1",
+   "kind": "rht",
+   "error": 0.00020866511201032465,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_rmsnorm_2048 x1",
+   "kind": "rht",
+   "error": 0.00020890135783698598,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_2048 x3",
+   "kind": "rht",
+   "error": 0.00020760719456056667,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_2048 x3",
+   "kind": "rht",
+   "error": 0.00020714386377632452,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_4096 x1",
+   "kind": "rht",
+   "error": 0.0002091273437659408,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_4096 x1",
+   "kind": "rht",
+   "error": 0.00020908795255166564,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_rmsnorm_4096 x1",
+   "kind": "rht",
+   "error": 0.00020825609322573793,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_plain_8192 x1",
+   "kind": "rht",
+   "error": 0.00020684326851158513,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_silu_mul_8192 x1",
+   "kind": "rht",
+   "error": 0.00020784865458847292,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "batched rht_rmsnorm_8192 x1",
+   "kind": "rht",
+   "error": 0.00020761672473355609,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "attention_batch at 0",
+   "kind": "attention",
+   "error": 7.063386212399314e-05,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "attention_batch at 1",
+   "kind": "attention",
+   "error": 7.22898087414792e-05,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "attention_batch at 63",
+   "kind": "attention",
+   "error": 8.039431156848776e-05,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "attention_batch at 601",
+   "kind": "attention",
+   "error": 7.559531360603038e-05,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "attention_batch at 640",
+   "kind": "attention",
+   "error": 7.638706754096205e-05,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv_batch q",
+   "kind": "rope",
+   "error": 0.00018874578675952714,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv_batch k",
+   "kind": "rope",
+   "error": 0.0016590673670800332,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv_batch v",
+   "kind": "rope",
+   "error": 0.0016843717655831837,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "silu_mul_batch + dense_add_batch",
+   "kind": "dense",
+   "error": 5.734157047400673e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 1 against the CPU",
+   "kind": "prompt",
+   "tokens": 16,
+   "mean_kl_nats": 1.282269028754589e-05,
+   "max_kl_nats": 5.321301208292741e-05,
+   "mean_rel_l2": 0.002171934772957134,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 31 against the CPU",
+   "kind": "prompt",
+   "tokens": 16,
+   "mean_kl_nats": 1.1935493175725576e-05,
+   "max_kl_nats": 2.4585149119808677e-05,
+   "mean_rel_l2": 0.0024932062499776917,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 33 against the CPU",
+   "kind": "prompt",
+   "tokens": 16,
+   "mean_kl_nats": 1.503449266116012e-05,
+   "max_kl_nats": 6.545043473112888e-05,
+   "mean_rel_l2": 0.002595628082126902,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 200 against the CPU",
+   "kind": "prompt",
+   "tokens": 16,
+   "mean_kl_nats": 2.6909107280913275e-05,
+   "max_kl_nats": 9.611757742960737e-05,
+   "mean_rel_l2": 0.0026845740090868757,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 77+1+122 against the CPU",
+   "kind": "prompt",
+   "tokens": 16,
+   "mean_kl_nats": 2.6909107280913275e-05,
+   "max_kl_nats": 9.611757742960737e-05,
+   "mean_rel_l2": 0.0026845740090868757,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  },
+  {
+   "kernel": "prompt 792 of an 800-token cache against decoding",
+   "kind": "prompt",
+   "tokens": 8,
+   "mean_kl_nats": 1.986185476376183e-05,
+   "max_kl_nats": 3.816468785197596e-05,
+   "mean_rel_l2": 0.0025998788375120483,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": true
+  }
+ ]
+}

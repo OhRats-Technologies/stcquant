@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import os
 import sys
@@ -13,7 +14,7 @@ import tomllib
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
 
 import torch
 
@@ -32,6 +33,9 @@ from water.serving.chat import (
 from water.serving.engine import WaterEngine, run_benchmark
 from water.serving.sampling import SamplingParams, StopSequenceFilter
 from water.serving.scheduler import WaterContinuousScheduler
+
+if TYPE_CHECKING:
+    from water.serving.media import ImageInputs
 
 
 class _FIFORequestQueue:
@@ -87,41 +91,26 @@ class _FIFORequestQueue:
 
 def _prepare_chat_inputs(
     engine: WaterEngine, body: dict
-) -> Tuple[str, List[dict], Optional[torch.Tensor], Optional[torch.Tensor]]:
+) -> Tuple[Union[str, List[int]], List[dict], Optional[ImageInputs], Optional[torch.Tensor]]:
     """Render chat prompt and, if present, encode attached images/videos into LLM embeddings."""
     messages, tools = _prepare_messages_and_tools(body)
     messages = promote_linked_videos(messages)
     prompt_text = _render_chat_prompt(engine.tokenizer, messages, tools, body)
     image_urls = extract_images_from_messages(messages)
     video_urls = extract_videos_from_messages(messages)
-    image_embeds: Optional[torch.Tensor] = None
+    images: Optional[ImageInputs] = None
     video_embeds: Optional[torch.Tensor] = None
     if image_urls:
-        if not getattr(engine, "supports_vision", False):
-            raise ValueError(
-                f"Model {getattr(engine, 'model_type', 'unknown')!r} does not have vision weights loaded."
-            )
-        image_embeds, token_counts = engine.prepare_images(image_urls)
-        start_tok, patch_tok, end_tok = getattr(
-            engine,
-            "image_placeholder_tokens",
-            ("<|image_start|>", "<|patch|>", "<|image_end|>"),
-        )
-        prompt_text = expand_image_placeholders(
-            prompt_text,
-            token_counts,
-            start_tok=start_tok,
-            patch_tok=patch_tok,
-            end_tok=end_tok,
-        )
+        if not engine.supports_vision:
+            raise ValueError(f"Model {engine.model_type!r} does not have vision weights loaded.")
+        images = engine.media.images(image_urls)
+        prompt_text = expand_image_placeholders(prompt_text, images.counts, *engine.media.family.image_tokens)
     if video_urls:
-        if not getattr(engine, "supports_vision", False):
-            raise ValueError(
-                f"Model {getattr(engine, 'model_type', 'unknown')!r} does not have vision weights loaded."
-            )
-        video_embeds, video_metas = engine.prepare_videos(video_urls)
+        if not engine.supports_video:
+            raise ValueError(f"Model {engine.model_type!r} does not accept videos.")
+        video_embeds, video_metas = engine.media.videos(video_urls)
         prompt_text = expand_video_placeholders(prompt_text, video_metas)
-    return prompt_text, tools, image_embeds, video_embeds
+    return prompt_text, tools, images, video_embeds
 
 
 def _extract_session_id(headers, body: dict) -> Optional[str]:
@@ -132,6 +121,14 @@ def _extract_session_id(headers, body: dict) -> Optional[str]:
     raw = body.get("session_id")
     if isinstance(raw, str) and raw.strip():
         return raw.strip()[:128]
+    # Agents that send no id: the messages up to the first user turn identify the conversation, so
+    # interleaved conversations keep one KV snapshot each instead of replacing one another's.
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        roles = [m.get("role") if isinstance(m, dict) else None for m in messages]
+        if "user" in roles:
+            head = json.dumps(messages[: roles.index("user") + 1], sort_keys=True)
+            return "conv-" + hashlib.sha256(head.encode()).hexdigest()[:32]
     return None
 
 
@@ -243,7 +240,8 @@ def _handle_completion(
     scheduler: Optional[WaterContinuousScheduler] = None,
 ) -> None:
     """Shared SSE/JSON completion handler for both single-model and daemon modes."""
-    sampling = SamplingParams.from_openai_body(body)
+    requested = {k: v for k, v in body.items() if v is not None}
+    sampling = SamplingParams.from_openai_body({**engine.sampling_defaults, **requested})
     stream = bool(body.get("stream", False))
     session_id = _extract_session_id(handler.headers, body)
     cancel_event = threading.Event()
@@ -257,11 +255,11 @@ def _handle_completion(
     gen = None
     try:
         tools: List[dict] = []
-        image_embeds: Optional[torch.Tensor] = None
+        images: Optional[ImageInputs] = None
         video_embeds: Optional[torch.Tensor] = None
         if handler.path == "/v1/chat/completions":
             try:
-                prompt_text, tools, image_embeds, video_embeds = _prepare_chat_inputs(engine, body)
+                prompt_text, tools, images, video_embeds = _prepare_chat_inputs(engine, body)
             except ValueError as exc:
                 handler._send_json(400, {"error": {"message": str(exc)}})
                 return
@@ -272,10 +270,13 @@ def _handle_completion(
         else:
             prompt_text = body.get("prompt", "")
 
-        prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
+        if isinstance(prompt_text, list):
+            prompt_ids = prompt_text
+        else:
+            prompt_ids = engine.tokenizer.encode(prompt_text, add_special_tokens=False)
         req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         created = int(time.time())
-        max_ctx = int(getattr(engine, "max_seq_len", 2048))
+        max_ctx = int(engine.max_seq_len)
         if not prompt_ids:
             handler._send_json(400, {"error": {"message": "Prompt is empty."}})
             return
@@ -289,10 +290,11 @@ def _handle_completion(
         max_tokens = _resolve_max_tokens(body, remaining, default_max_tokens)
         print(
             f"{log_prefix} request prompt={len(prompt_ids)} tools={len(tools)} "
-            f"images={0 if image_embeds is None else image_embeds.shape[0]} "
-            f"videos={0 if video_embeds is None else video_embeds.shape[0]} "
+            f"image_tokens={0 if images is None else images.embeds.shape[0]} "
+            f"video_tokens={0 if video_embeds is None else video_embeds.shape[0]} "
             f"max_tokens={max_tokens} effort={extract_reasoning_effort(body) or 'default'} "
-            f"session={session_id or '-'} stream={stream}",
+            f"session={session_id or '-'} stream={stream} "
+            f"temp={sampling.temperature} top_p={sampling.top_p} top_k={sampling.top_k}",
             flush=True,
         )
 
@@ -301,7 +303,7 @@ def _handle_completion(
                 prompt_ids,
                 max_new_tokens=max_tokens,
                 sampling=sampling,
-                image_embeds=image_embeds,
+                images=images,
                 video_embeds=video_embeds,
                 session_id=session_id,
                 cancel_event=cancel_event,
@@ -311,7 +313,7 @@ def _handle_completion(
                 prompt_ids,
                 max_new_tokens=max_tokens,
                 sampling=sampling,
-                image_embeds=image_embeds,
+                images=images,
                 video_embeds=video_embeds,
                 session_id=session_id,
                 cancel_event=cancel_event,
@@ -357,6 +359,7 @@ def _handle_completion(
                 _write_bytes(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
 
             stop_filter = StopSequenceFilter(sampling.stop)
+            last_write = time.monotonic()
             try:
                 for delta in adapter.initial_deltas():
                     _write_delta(delta)
@@ -364,7 +367,16 @@ def _handle_completion(
                     last_st = st
                     seen_tokens += len(new_toks)
                     hit_stop = False
-                    for delta in adapter.feed(new_toks):
+                    deltas = adapter.feed(new_toks)
+                    now = time.monotonic()
+                    if deltas:
+                        last_write = now
+                    elif now - last_write > 1.0:
+                        # A long tool call yields no delta until it closes. An SSE comment keeps the
+                        # connection alive and detects a client that has gone.
+                        last_write = now
+                        _write_bytes(b": generating\n\n")
+                    for delta in deltas:
                         if "content" in delta and stop_filter.stops:
                             safe_txt, hit_stop = stop_filter.feed(delta["content"])
                             if safe_txt:
@@ -472,6 +484,20 @@ def _handle_completion(
             queue.release()
 
 
+def _describe_model(model_id: str, engine: Optional[WaterEngine]) -> dict:
+    """One `/v1/models` entry. What only a loaded model knows is present only while it is loaded."""
+    entry = {"id": model_id, "object": "model", "owned_by": "water", "loaded": engine is not None}
+    if engine is not None:
+        runner = getattr(engine, "generic_runner", None)
+        entry.update(
+            model_type=engine.model_type,
+            context_length=int(engine.max_seq_len),
+            decode_backend=getattr(runner, "decode_backend", None),
+            capabilities={"vision": engine.supports_vision, "video": engine.supports_video},
+        )
+    return entry
+
+
 def _make_handler(
     manager: Optional[WaterModelManager],
     single_engine: Optional[WaterEngine],
@@ -504,67 +530,37 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send_metrics(self, queue_depth: int):
+            """Prometheus text format, as vLLM and llama.cpp serve on this path."""
+            raw = (
+                "# TYPE water_requests_in_progress gauge\n"
+                f"water_requests_in_progress {queue_depth}\n"
+                "# TYPE water_vram_allocated_bytes gauge\n"
+                f"water_vram_allocated_bytes {torch.cuda.memory_allocated()}\n"
+            ).encode()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
         def do_GET(self):
-            if self.path == "/health":
-                loaded = manager.active_id if manager is not None else single_model_name
-                active_eng = manager.active_engine if manager is not None else single_engine
-                gen_runner = getattr(active_eng, "generic_runner", None) if active_eng is not None else None
-                self._send_json(200, {
-                    "status": "ok",
-                    "server": "water",
-                    "loaded_model": loaded,
-                    "model_type": getattr(active_eng, "model_type", None) if active_eng is not None else None,
-                    "decode_backend": getattr(gen_runner, "decode_backend", None) if gen_runner is not None else None,
-                    "max_seq_len": getattr(active_eng, "max_seq_len", None) if active_eng is not None else None,
-                    "vision": bool(getattr(active_eng, "supports_vision", False)) if active_eng is not None else False,
-                    "queue_depth": (
-                        manager.active_scheduler.depth
-                        if (manager is not None and manager.active_scheduler is not None)
-                        else (single_scheduler.depth if single_scheduler is not None else queue.depth)
-                    ),
-                    "vram_gb": round(torch.cuda.memory_allocated() / 1e9, 2),
-                })
+            scheduler = manager.active_scheduler if manager is not None else single_scheduler
+            if self.path in ("/health", "/v1/health"):
+                if scheduler is None or scheduler.is_alive:
+                    self._send_json(200, {"status": "ok"})
+                else:
+                    message = "The generation thread has stopped; restart the server."
+                    self._send_json(503, {"error": {"code": 503, "message": message, "type": "unavailable_error"}})
+            elif self.path == "/metrics":
+                self._send_metrics(scheduler.depth if scheduler is not None else queue.depth)
             elif self.path in ("/v1/models", "/api/v1/models"):
                 if manager is not None:
-                    active_eng = manager.active_engine
-                    active_gen = getattr(active_eng, "generic_runner", None) if active_eng is not None else None
-                    data = [
-                        {
-                            "id": mid,
-                            "object": "model",
-                            "owned_by": "water",
-                            "loaded": (mid == manager.active_id),
-                            "model_type": getattr(active_eng, "model_type", None) if mid == manager.active_id and active_eng is not None else None,
-                            "decode_backend": getattr(active_gen, "decode_backend", None) if mid == manager.active_id and active_gen is not None else None,
-                            "max_seq_len": getattr(active_eng, "max_seq_len", None) if mid == manager.active_id and active_eng is not None else None,
-                            "capabilities": {
-                                "vision": bool(getattr(active_eng, "supports_vision", False))
-                                if mid == manager.active_id and active_eng is not None
-                                else None,
-                                "video": bool(getattr(active_eng, "supports_video", getattr(active_eng, "supports_vision", False)))
-                                if mid == manager.active_id and active_eng is not None
-                                else None,
-                            },
-                        }
-                        for mid in manager.registry.keys()
-                    ]
+                    active = manager.active_id
+                    data = [_describe_model(m, manager.active_engine if m == active else None) for m in manager.registry]
                 else:
-                    single_gen = getattr(single_engine, "generic_runner", None)
-                    data = [
-                        {
-                            "id": single_model_name,
-                            "object": "model",
-                            "owned_by": "water",
-                            "loaded": True,
-                            "model_type": getattr(single_engine, "model_type", None),
-                            "decode_backend": getattr(single_gen, "decode_backend", None) if single_gen is not None else None,
-                            "max_seq_len": getattr(single_engine, "max_seq_len", None),
-                            "capabilities": {
-                                "vision": bool(getattr(single_engine, "supports_vision", False)),
-                                "video": bool(getattr(single_engine, "supports_video", getattr(single_engine, "supports_vision", False))),
-                            },
-                        }
-                    ]
+                    data = [_describe_model(single_model_name, single_engine)]
                 self._send_json(200, {"object": "list", "data": data})
             else:
                 self._send_json(404, {"error": "not found"})

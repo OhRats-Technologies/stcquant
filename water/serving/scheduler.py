@@ -15,16 +15,20 @@ Design:
 from __future__ import annotations
 
 import heapq
+import os
 import queue
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import torch
 
-from water.serving.kv_cache import SlotKVCache
+from water.serving.kv_cache import SLOT_RING_EXTRA, SlotKVCache
 from water.serving.sampling import SamplingParams, make_generator, sample_token
+
+if TYPE_CHECKING:
+    from water.serving.media import ImageInputs
 
 
 def allocate_slots_greedy(
@@ -94,7 +98,7 @@ def _estimate_slot_vram_bytes(engine) -> int:
     num_full = len(kv.is_ring) - num_ring
     h_kv = getattr(engine.target, "num_kv_heads", 2)
     d = getattr(engine.target, "head_dim", 128)
-    sw_cap = min(kv.max_seq_len, kv.sliding_window + 64) if kv.sliding_window > 0 else kv.max_seq_len
+    sw_cap = min(kv.max_seq_len, kv.sliding_window + SLOT_RING_EXTRA) if kv.sliding_window > 0 else kv.max_seq_len
     elem_b = 2  # BF16
     ring_b = num_ring * 2 * h_kv * sw_cap * d * elem_b
     priv_b = num_full * 2 * h_kv * 2048 * d * elem_b
@@ -106,7 +110,7 @@ class _ScheduledRequest:
     prompt_ids: List[int]
     max_new_tokens: int
     sampling: SamplingParams
-    image_embeds: Optional[torch.Tensor] = None
+    images: Optional[ImageInputs] = None
     video_embeds: Optional[torch.Tensor] = None
     session_id: Optional[str] = None
     cancel_event: Optional[threading.Event] = None
@@ -115,7 +119,7 @@ class _ScheduledRequest:
 
     @property
     def is_text_only(self) -> bool:
-        return self.image_embeds is None and self.video_embeds is None
+        return self.images is None and self.video_embeds is None
 
     @property
     def is_cancelled(self) -> bool:
@@ -134,6 +138,7 @@ class _ActiveSlot:
     prefix_cached_tokens: int
     rng: Optional[torch.Generator]
     tok_counts: Optional[Dict[int, int]]
+    ids: List[int] = field(default_factory=list)  # tokens held in `slot`, 1:1 with slot.seq_len
 
 
 _SENTINEL_DONE = object()
@@ -154,6 +159,13 @@ class WaterContinuousScheduler:
         self.coalesce_s = max(0.0, float(coalesce_s))
         self.queue_timeout_s = float(queue_timeout_s)
 
+        # WATER_SESSION_SLOTS > 0: every text request runs in its own BF16 slot, and up to that many
+        # finished slots are kept so the next turn of a conversation prefills only its new tokens.
+        self.session_slots = max(0, int(os.environ.get("WATER_SESSION_SLOTS", "0")))
+        self._idle: List[Tuple[List[int], SlotKVCache]] = []  # least recently used first
+        # WATER_SERIAL=1: requests run one after another, so each one uses the CUDA graphs and the drafter.
+        self.serial = os.environ.get("WATER_SERIAL", "0") == "1"
+
         self._cond = threading.Condition()
         self._pending: List[_ScheduledRequest] = []
         self._in_flight: int = 0
@@ -166,6 +178,10 @@ class WaterContinuousScheduler:
         with self._cond:
             return len(self._pending) + self._in_flight
 
+    @property
+    def is_alive(self) -> bool:
+        return self._worker.is_alive()
+
     def stop(self) -> None:
         with self._cond:
             self._stopped = True
@@ -176,7 +192,7 @@ class WaterContinuousScheduler:
         prompt_ids: List[int],
         max_new_tokens: int,
         sampling: SamplingParams,
-        image_embeds: Optional[torch.Tensor] = None,
+        images: Optional[ImageInputs] = None,
         video_embeds: Optional[torch.Tensor] = None,
         session_id: Optional[str] = None,
         cancel_event: Optional[threading.Event] = None,
@@ -185,7 +201,7 @@ class WaterContinuousScheduler:
             prompt_ids=prompt_ids,
             max_new_tokens=max_new_tokens,
             sampling=sampling,
-            image_embeds=image_embeds,
+            images=images,
             video_embeds=video_embeds,
             session_id=session_id,
             cancel_event=cancel_event,
@@ -220,7 +236,8 @@ class WaterContinuousScheduler:
 
     def _can_batch_req(self, req: _ScheduledRequest) -> bool:
         return bool(
-            getattr(self.engine, "_is_muse", False)
+            not self.serial
+            and getattr(self.engine, "_is_muse", False)
             and req.is_text_only
             and getattr(self.engine, "kv", None) is not None
         )
@@ -249,7 +266,7 @@ class WaterContinuousScheduler:
                     continue
 
                 # If only 1 request (or head request is multimodal / non-Muse), run exact B=1 fast path
-                if len(self._pending) == 1 or not self._can_batch_req(self._pending[0]):
+                if (len(self._pending) == 1 and not self.session_slots) or not self._can_batch_req(self._pending[0]):
                     req = self._pending.pop(0)
                     self._in_flight = 1
                     run_single = True
@@ -264,7 +281,7 @@ class WaterContinuousScheduler:
                         else:
                             rest.append(r)
                     self._pending = rest
-                    if len(batch_init) == 1:
+                    if len(batch_init) == 1 and not self.session_slots:
                         req = batch_init[0]
                         self._in_flight = 1
                         run_single = True
@@ -289,7 +306,7 @@ class WaterContinuousScheduler:
                 req.prompt_ids,
                 max_new_tokens=req.max_new_tokens,
                 sampling=req.sampling,
-                image_embeds=req.image_embeds,
+                images=req.images,
                 video_embeds=req.video_embeds,
                 session_id=req.session_id,
                 cancel_event=req.cancel_event,
@@ -308,6 +325,34 @@ class WaterContinuousScheduler:
                     pass
             self.engine.release_request_memory()
             req.out_q.put(_SENTINEL_DONE)
+
+    def _take_idle_slot(self, prompt_ids: List[int]) -> Optional[SlotKVCache]:
+        """Pop the idle slot with the longest reusable prefix of `prompt_ids`, cut back to that prefix."""
+        best, best_len = -1, 63
+        for i, (ids, slot) in enumerate(self._idle):
+            lim = min(len(ids), len(prompt_ids) - 1)
+            n = 0
+            while n < lim and ids[n] == prompt_ids[n]:
+                n += 1
+            # Cutting drops `cut` tokens. The ring must still hold the window before them, and a slot that
+            # shares only a system prompt belongs to another conversation: leave it unless most of it is kept.
+            cut = len(ids) - n
+            if n > best_len and cut < n and cut <= slot.sw_cap - slot.sliding_window:
+                best, best_len = i, n
+        if best < 0:
+            return None
+        _ids, slot = self._idle.pop(best)
+        slot.seq_len = best_len
+        return slot
+
+    def _retire(self, act: "_ActiveSlot") -> None:
+        """Keep a finished slot for the conversation's next turn, or free it."""
+        if self.session_slots and len(act.ids) == act.slot.seq_len:
+            self._idle.append((act.ids, act.slot))
+            while len(self._idle) > self.session_slots:
+                self._idle.pop(0)[1].release()
+        else:
+            act.slot.release()
 
     @torch.no_grad()
     def _init_slot(
@@ -330,7 +375,11 @@ class WaterContinuousScheduler:
             and req.prompt_ids[:s_len] == shared_ids
         )
         use_shared = s_len if matches_shared else 0
-        slot = SlotKVCache.fork_from_static(eng.kv, use_shared)
+        slot = self._take_idle_slot(req.prompt_ids) if self.session_slots else None
+        if slot is not None:
+            use_shared = slot.seq_len
+        else:
+            slot = SlotKVCache.fork_from_static(eng.kv, use_shared)
 
         suffix = req.prompt_ids[use_shared:]
         chunk_sz = getattr(eng, "_prefill_chunk", 2048)
@@ -342,7 +391,7 @@ class WaterContinuousScheduler:
             e_pos = min(len(suffix), s_pos + chunk_sz)
             inp_c = torch.tensor([suffix[s_pos:e_pos]], device=dev, dtype=torch.long)
             last_logits = eng.target.forward_slot_prefill(
-                inp_c, slot, shared_prefix_cache=shared_prefix_cache if use_shared > 0 else None
+                inp_c, slot, shared_prefix_cache=shared_prefix_cache if slot.shared_len > 0 else None
             )
             del inp_c
 
@@ -368,12 +417,7 @@ class WaterContinuousScheduler:
         }
         req.out_q.put(([first_tok], st))
 
-        if first_tok in eos_ids or req.max_new_tokens <= 1:
-            slot.release()
-            req.out_q.put(_SENTINEL_DONE)
-            return None
-
-        return _ActiveSlot(
+        act = _ActiveSlot(
             req=req,
             slot=slot,
             next_tok=first_tok,
@@ -384,7 +428,13 @@ class WaterContinuousScheduler:
             prefix_cached_tokens=use_shared,
             rng=rng,
             tok_counts=tok_counts,
+            ids=list(req.prompt_ids),
         )
+        if first_tok in eos_ids or req.max_new_tokens <= 1:
+            self._retire(act)
+            req.out_q.put(_SENTINEL_DONE)
+            return None
+        return act
 
     @torch.no_grad()
     def _execute_batch(self, batch_init: List[_ScheduledRequest]) -> None:
@@ -399,7 +449,8 @@ class WaterContinuousScheduler:
         with eng._lock:
             try:
                 t_sh0 = time.perf_counter()
-                shared_ids = _longest_common_prefix([r.prompt_ids for r in batch_init], min_len=64)
+                if not self.session_slots:
+                    shared_ids = _longest_common_prefix([r.prompt_ids for r in batch_init], min_len=64)
                 if shared_ids:
                     eff_len = eng.prepare_shared_prefix_locked(shared_ids)
                     shared_ids = shared_ids[:eff_len]
@@ -435,7 +486,7 @@ class WaterContinuousScheduler:
                     next_active: List[_ActiveSlot] = []
                     for act in active:
                         if act.req.is_cancelled:
-                            act.slot.release()
+                            self._retire(act)
                             act.req.out_q.put(_SENTINEL_DONE)
                         else:
                             next_active.append(act)
@@ -484,6 +535,7 @@ class WaterContinuousScheduler:
                     now = time.perf_counter()
                     survivors: List[_ActiveSlot] = []
                     for idx, act in enumerate(active):
+                        act.ids.append(act.next_tok)
                         tok = sample_token(
                             logits_all[idx],
                             act.req.sampling,
@@ -512,7 +564,7 @@ class WaterContinuousScheduler:
                             or act.req.is_cancelled
                         )
                         if finished:
-                            act.slot.release()
+                            self._retire(act)
                             act.req.out_q.put(_SENTINEL_DONE)
                         else:
                             survivors.append(act)

@@ -1,0 +1,439 @@
+{
+ "device": "Apple M5",
+ "kernels": [
+  {
+   "kernel": "rht_plain_512 x3",
+   "kind": "rht",
+   "error": 0.00020895119939632584,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_silu_mul_512 x3",
+   "kind": "rht",
+   "error": 0.0002067114159475603,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_plain_1024 x2",
+   "kind": "rht",
+   "error": 0.00020316121863869272,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_silu_mul_1024 x2",
+   "kind": "rht",
+   "error": 0.00020371999897087514,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_plain_2048 x1",
+   "kind": "rht",
+   "error": 0.00021377486027157892,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_silu_mul_2048 x1",
+   "kind": "rht",
+   "error": 0.00020697028452954975,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_rmsnorm_2048 x1",
+   "kind": "rht",
+   "error": 0.00020955841528175857,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_plain_2048 x3",
+   "kind": "rht",
+   "error": 0.00020569183104064633,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_silu_mul_2048 x3",
+   "kind": "rht",
+   "error": 0.00020730791154764729,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_plain_4096 x1",
+   "kind": "rht",
+   "error": 0.0002116907442151395,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_silu_mul_4096 x1",
+   "kind": "rht",
+   "error": 0.00020815934685913782,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "rht_rmsnorm_4096 x1",
+   "kind": "rht",
+   "error": 0.00020723921781772776,
+   "tolerance": 0.0009765625,
+   "pass": true
+  },
+  {
+   "kernel": "attention 1 keys, 1/8/1",
+   "kind": "attention",
+   "error": 0.0,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 7 keys, 1/8/1",
+   "kind": "attention",
+   "error": 1.3549794522131602e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 33 keys, 1/8/1",
+   "kind": "attention",
+   "error": 1.5127280424022917e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 700 keys, 1/8/1",
+   "kind": "attention",
+   "error": 3.422520092721425e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 1 keys, 1/32/4",
+   "kind": "attention",
+   "error": 0.0,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 7 keys, 1/32/4",
+   "kind": "attention",
+   "error": 1.294608316827488e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 33 keys, 1/32/4",
+   "kind": "attention",
+   "error": 1.5918229370430732e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 700 keys, 1/32/4",
+   "kind": "attention",
+   "error": 3.6294019808482116e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 1 keys, 2/16/8",
+   "kind": "attention",
+   "error": 0.0,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 7 keys, 2/16/8",
+   "kind": "attention",
+   "error": 1.1737497266844777e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 33 keys, 2/16/8",
+   "kind": "attention",
+   "error": 1.9866517871294784e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 700 keys, 2/16/8",
+   "kind": "attention",
+   "error": 3.4529848512255186e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 1 keys, 4/8/16",
+   "kind": "attention",
+   "error": 0.0,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 7 keys, 4/8/16",
+   "kind": "attention",
+   "error": 1.15663259559023e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 33 keys, 4/8/16",
+   "kind": "attention",
+   "error": 1.9817467017614858e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "attention 700 keys, 4/8/16",
+   "kind": "attention",
+   "error": 4.1204768677992063e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv q",
+   "kind": "rope",
+   "error": 3.8751881594872986e-08,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv k",
+   "kind": "rope",
+   "error": 0.0016261608625336463,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "rope_kv v",
+   "kind": "rope",
+   "error": 0.0013769052157050037,
+   "tolerance": 0.0078125,
+   "pass": true
+  },
+  {
+   "kernel": "head_bf16",
+   "kind": "head",
+   "error": 1.052323991323587e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "silu_mul + dense_add_bf16",
+   "kind": "head",
+   "error": 1.1801082670282041e-07,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "rmsnorm",
+   "kind": "rmsnorm",
+   "error": 3.532927677699016e-08,
+   "tolerance": 1.52587890625e-05,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r4 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006156783728228819,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r4_res 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006155464237566256,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r4 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006156783728228819,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r4_res 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006155464237566256,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r35 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006130821735041871,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r35_res 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006128139790419996,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r35 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006130821735041871,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r35_res 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006128139790419996,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r5 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006115371463727982,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r5_res 6144x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006102800163718422,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r5 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006115371463727982,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r5_res 6144x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006102800163718422,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r6 2048x6144 constant/1",
+   "kind": "gemv",
+   "error": 0.0005916401098469983,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r6_res 2048x6144 constant/1",
+   "kind": "gemv",
+   "error": 0.0005908909482021806,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r6 2048x6144 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005916401098469983,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r6_res 2048x6144 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005908909482021806,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r8 2048x6144 constant/1",
+   "kind": "gemv",
+   "error": 0.0005979966483671307,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r8_res 2048x6144 constant/1",
+   "kind": "gemv",
+   "error": 0.0005980836018349057,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r8 2048x6144 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005979966483671307,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r8_res 2048x6144 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005980836018349057,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r3 2048x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0005969686477625917,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r3_res 2048x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0005970001118681949,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r3 2048x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005969686477625917,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r3_res 2048x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0005970001118681949,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r25 2048x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.000600190494813729,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r25_res 2048x2048 constant/1",
+   "kind": "gemv",
+   "error": 0.0006000954875559959,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r25 2048x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.000600190494813729,
+   "tolerance": 0.00390625,
+   "pass": true
+  },
+  {
+   "kernel": "gemv_r25_res 2048x2048 threadgroup/8",
+   "kind": "gemv",
+   "error": 0.0006000954875559959,
+   "tolerance": 0.00390625,
+   "pass": true
+  }
+ ]
+}

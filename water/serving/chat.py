@@ -2,25 +2,47 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import sys
 import uuid
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 from urllib.parse import unquote
 
 
-def _split_reasoning(text: str) -> Tuple[str, str]:
-    """Split <think>...</think> or Muse to=self reasoning traces into (reasoning_content, content)."""
-    if "<think>" in text and "</think>" in text:
-        pre, rest = text.split("</think>", 1)
-        r = pre.split("<think>", 1)[-1].strip()
-        return r, rest.lstrip()
+THINK_OPEN, THINK_CLOSE = "<think>", "</think>"
+
+
+def _split_reasoning(text: str, open_think: bool = False) -> Tuple[str, str]:
+    """Split <think>...</think> or Muse to=self reasoning traces into (reasoning_content, content).
+
+    `open_think`: the prompt already ended with <think>, so the text starts inside the trace.
+    """
+    if open_think or text.lstrip().startswith(THINK_OPEN):
+        trace = text.lstrip()
+        trace = trace[len(THINK_OPEN):] if trace.startswith(THINK_OPEN) else trace
+        reasoning, _, rest = trace.partition(THINK_CLOSE)
+        return reasoning.strip(), rest.lstrip()
     if text.startswith("thought\n") and "\n\n" in text:
         r, rest = text[len("thought\n"):].split("\n\n", 1)
         return r.strip(), rest.lstrip()
     return "", text
+
+
+def _complete_prefix(text: str) -> str:
+    """`text` without a tail that later tokens may still change: part of a think tag or of a character."""
+    text = text.rstrip("\ufffd")
+    for tag in (THINK_OPEN, THINK_CLOSE):
+        for n in range(len(tag) - 1, 0, -1):
+            if text.endswith(tag[:n]):
+                return text[:-n]
+    return text
+
+
+def _prompt_opens_thinking(tokenizer, prompt_ids: List[int]) -> bool:
+    return bool(prompt_ids) and tokenizer.decode(prompt_ids[-8:]).rstrip().endswith(THINK_OPEN)
 
 
 def _normalize_tool_arguments(args: object) -> dict:
@@ -127,7 +149,10 @@ def expand_image_placeholders(
     patch_tok: str = "<|patch|>",
     end_tok: str = "<|image_end|>",
 ) -> str:
-    """Replace each single image placeholder emitted by the chat template with the full token run."""
+    """Replace each image slot emitted by the chat template with the full token run.
+
+    Some templates already emit the start and end tokens around the slot; they are not repeated.
+    """
     if not image_token_counts:
         return prompt_text
     parts = prompt_text.split(patch_tok)
@@ -138,10 +163,10 @@ def expand_image_placeholders(
         )
     out = [parts[0]]
     for count, tail in zip(image_token_counts, parts[1:]):
-        if start_tok and not out[-1].endswith(start_tok):
+        if not out[-1].endswith(start_tok):
             out.append(start_tok)
         out.append(patch_tok * int(count))
-        if end_tok and not tail.startswith(end_tok):
+        if not tail.startswith(end_tok):
             out.append(end_tok)
         out.append(tail)
     return "".join(out)
@@ -271,45 +296,44 @@ def expand_video_placeholders(
     return "".join(out)
 
 
-def extract_reasoning_effort(body: dict) -> Optional[str]:
-    """Extract reasoning effort from OpenAI `reasoning_effort` or `reasoning: {effort}`."""
+def _requested_effort(body: dict) -> Optional[str]:
     raw = body.get("reasoning_effort")
     if raw is None and isinstance(body.get("reasoning"), dict):
         raw = body["reasoning"].get("effort")
-    if not isinstance(raw, str):
-        return None
-    eff = raw.strip().lower()
-    if eff in ("low", "medium", "high", "xhigh"):
+    return raw.strip().lower() if isinstance(raw, str) else None
+
+
+def extract_reasoning_effort(body: dict) -> Optional[str]:
+    """Extract reasoning effort from OpenAI `reasoning_effort` or `reasoning: {effort}`."""
+    eff = _requested_effort(body)
+    if eff in ("low", "medium", "high", "xhigh", "max"):
         return eff
-    if eff in ("none", "minimal", "off"):
-        return "low"
-    return None
+    # The least that a template without a thinking switch can do.
+    return "low" if eff in ("none", "minimal", "off") else None
 
 
-def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body: dict) -> str:
-    kwargs: dict = {}
-    if tools:
-        kwargs["tools"] = tools
-    raw_eff = body.get("reasoning_effort")
-    if isinstance(raw_eff, str) and raw_eff.strip().lower() in ("none", "off"):
-        kwargs["enable_thinking"] = False
+def _template_options(tokenizer, body: dict) -> dict:
+    """Chat template variables of a request. An effort also sets the thinking switch some templates have
+    instead of levels; `chat_template_kwargs` and then top-level fields override it."""
+    options: dict = {}
     effort = extract_reasoning_effort(body)
     if effort is not None:
-        kwargs["reasoning_effort"] = effort
-    ctk = body.get("chat_template_kwargs")
-    if isinstance(ctk, dict):
-        kwargs.update(ctk)
-    try:
-        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
-    except TypeError:
-        kwargs.pop("enable_thinking", None)
-        kwargs.pop("reasoning_effort", None)
-        try:
-            return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
-        except Exception:
-            pass
-    except Exception:
-        pass
+        options["enable_thinking"] = _requested_effort(body) not in ("none", "off")
+        if effort == "max" and "max" not in getattr(tokenizer, "reasoning_efforts", ()):
+            effort = "xhigh"
+        options["reasoning_effort"] = effort
+    extra = body.get("chat_template_kwargs")
+    extra = extra if isinstance(extra, dict) else {}
+    if getattr(tokenizer, "chat_as_ids", False):  # takes only these
+        extra = {k: extra.get(k) for k in ("enable_thinking", "preserve_thinking", "response_format")}
+        options["response_format"] = body.get("response_format")
+    options.update({k: v for k, v in extra.items() if v is not None})
+    options.update({k: body[k] for k in ("enable_thinking", "preserve_thinking") if body.get(k) is not None})
+    return {k: v for k, v in options.items() if v is not None}
+
+
+def _plain_transcript(messages: List[dict]) -> str:
+    """Message texts joined by newlines, for a base model without a chat template."""
     parts = []
     for m in messages:
         c = m.get("content")
@@ -318,6 +342,21 @@ def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body
         if c:
             parts.append(str(c))
     return "\n".join(parts)
+
+
+def _render_chat_prompt(tokenizer, messages: List[dict], tools: List[dict], body: dict) -> Union[str, List[int]]:
+    """Render the chat as text, or as token ids for a tokenizer that sets `chat_as_ids`."""
+    options = _template_options(tokenizer, body)
+    if tools:
+        options["tools"] = tools
+    if getattr(tokenizer, "chat_as_ids", False):
+        return tokenizer.apply_chat_template(messages, tokenize=True, **options)
+    if not getattr(tokenizer, "chat_template", None):
+        return _plain_transcript(messages)
+    try:
+        return tokenizer.apply_chat_template(messages, **{**options, "tokenize": False, "add_generation_prompt": True})
+    except Exception as exc:
+        raise ValueError(f"The chat template rejected the request: {exc}") from exc
 
 
 def _has_response_parser(tokenizer) -> bool:
@@ -379,12 +418,31 @@ def _parse_generated_message(
             return msg, finish
 
     raw_text = tokenizer.decode(out_ids, skip_special_tokens=True)
-    reasoning, content = _split_reasoning(raw_text)
+    reasoning, content = _split_reasoning(raw_text, _prompt_opens_thinking(tokenizer, prompt_ids))
     msg = {"role": "assistant", "content": content}
     if reasoning:
         msg["reasoning_content"] = reasoning
     finish = "length" if max_tokens and len(out_ids) >= max_tokens else "stop"
     return msg, finish
+
+
+def _schema_typed_template(template: dict) -> dict:
+    """Response template that leaves tool arguments as raw text and keeps commentary messages.
+
+    The published Muse template JSON-decodes every argument, so a string argument holding JSON (a
+    package.json passed to a write tool) became an object. With raw text, the parser casts each
+    argument from the tool's JSON schema. Its content field also matches only `to=user`, which
+    dropped the `to=commentary` text sent before tool calls.
+    """
+    out = copy.deepcopy(template)
+    fields = out.get("fields", {})
+    args = (fields.get("tool_calls") or {}).get("content_args") or {}
+    if (args.get("value_parser") or {}).get("name") == "json":
+        del args["value_parser"]
+    content = fields.get("content") or {}
+    if content.get("open_pattern") == r"to=user<\|message\|>":
+        content["open_pattern"] = r"to=(?:user|commentary)<\|message\|>"
+    return out
 
 
 class _OpenAIStreamAdapter:
@@ -393,13 +451,15 @@ class _OpenAIStreamAdapter:
     def __init__(self, tokenizer, prompt_ids: List[int], tools: List[dict]):
         self.tokenizer = tokenizer
         self.raw_ids: List[int] = []
-        self.raw_prev = ""
+        self.sent = {"reasoning_content": 0, "content": 0}  # characters streamed without a parser
+        self.open_think = _prompt_opens_thinking(tokenizer, prompt_ids)
         self.parser = None
         self.tool_index = 0
         self.has_tool_calls = False
         if _has_response_parser(tokenizer) and prompt_ids:
             try:
                 self.parser = tokenizer.get_response_parser(
+                    _schema_typed_template(tokenizer.response_template) if tools else None,
                     prefix=prompt_ids, tools=tools or None, token_ids=True
                 )
             except Exception as exc:
@@ -444,10 +504,18 @@ class _OpenAIStreamAdapter:
                 sys.stderr.write(f"[server] response parser feed failed: {type(exc).__name__}: {exc}\n")
                 self.parser = None
         self.raw_ids.extend(tok_ids)
-        cur = self.tokenizer.decode(self.raw_ids, skip_special_tokens=True)
-        delta = cur[len(self.raw_prev):]
-        self.raw_prev = cur
-        return [{"content": delta}] if delta else []
+        return self._raw_deltas(final=False)
+
+    def _raw_deltas(self, final: bool) -> List[dict]:
+        """Text not streamed yet, split into reasoning and content by think tags."""
+        text = self.tokenizer.decode(self.raw_ids, skip_special_tokens=True)
+        reasoning, content = _split_reasoning(text if final else _complete_prefix(text), self.open_think)
+        deltas = []
+        for key, value in (("reasoning_content", reasoning), ("content", content)):
+            if len(value) > self.sent[key]:
+                deltas.append({key: value[self.sent[key]:]})
+                self.sent[key] = len(value)
+        return deltas
 
     def finalize(self) -> Tuple[List[dict], str]:
         if self.parser is not None:
@@ -459,4 +527,4 @@ class _OpenAIStreamAdapter:
             except Exception as exc:
                 sys.stderr.write(f"[server] response parser finalize failed: {type(exc).__name__}: {exc}\n")
                 self.parser = None
-        return [], ("tool_calls" if self.has_tool_calls else "stop")
+        return self._raw_deltas(final=True), ("tool_calls" if self.has_tool_calls else "stop")

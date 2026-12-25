@@ -68,3 +68,10 @@ Back to [master index](../DEAD_ENDS.md).
 * **Measured result (Qwen3-4B KV caches $D=128$ and OpenAI3-1536 $D=256$, $R \in \{2.0, 3.0\}$, $\nu=6$):** Beats dense STCQuant only on outlier-heavy L0 Keys (`2.02x` at $R=2$, `2.07x` at $R=3$) and L0 Values (`1.15x–1.20x`), while degrading mid/deep layers (`L12` Values `0.89x`, `L35` Keys `0.92x`, `L35` Values `0.85x`) and `OpenAI3-1536` (`0.78x–0.79x`).
 * **Exact cause:** Exact two-tier dominance requires $\mathcal{G}_{\text{flow}}(\rho, \eta) \cdot 4^{-H_2(\rho)} > 1$. Dense embeddings and mid/deep KV heads are too close to isotropic for energy compaction to pay back the support-mask entropy tax $4^{H_2(\rho)}$. By contrast, the exact same mechanism yields `1.43x–8.88x` (unstructured) and `1.36x–5.15x` (structured `1:16`/`2:32`) on post-SiLU MLP activations.
 
+## 89. K4V2 keys and values within the Metal parity limits
+
+- **Assumption:** a K4V2 cache that keeps the last 2,176 tokens exact matches the exact cache within the parity limits (mean KL 0.001, relative L2 0.02).
+- **Measurement:** Muse Glimmer `3.0b` on the M5, 64 positions per length, `benchmarks/results/muse_glimmer_3.0b_metal_kv_error_m5.json`.
+  Relative L2 is 0.067, 0.064, 0.126 and 0.182 at 4,096, 8,192, 16,384 and 32,768 tokens; mean KL is 9.9e-5, 0.0197, 0.0015 and 0.0010.
+  Top-1 agrees at 253 of 256 positions. With only 256 tokens exact, 2,400 tokens already give KL 0.075.
+- **Verdict:** treat K4V2 as a lossy format. The limits test kernels, with an exact cache; its error is reported beside them. Task quality with it is not measured.

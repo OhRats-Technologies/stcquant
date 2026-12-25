@@ -231,13 +231,18 @@ def flash_decode_bf16(
     is_ring: bool = False,
     num_splits: int = 16,
     blk_base: int = 0,
+    q_per_cta: int = 1,
 ) -> torch.Tensor:
-    """Split-K GQA FlashDecoding over BF16 full or modulo-ring KV cache (CUDA-Graph safe)."""
+    """Split-K GQA FlashDecoding over BF16 full or modulo-ring KV cache (CUDA-Graph safe).
+
+    `q_per_cta` query tokens share one pass over the keys; it must divide L.
+    """
     _, H_q, L_Q, D = q.shape
     H_kv = k_cache.shape[1]
     CAP = k_cache.shape[2]
     G = H_q // H_kv
-    q_per_cta = 1
+    if L_Q % q_per_cta:
+        raise ValueError(f"q_per_cta={q_per_cta} does not divide the {L_Q} query tokens")
     mid_o, mid_lse, out = _get_flash_scratch(q.device, H_q, L_Q, num_splits, D)
 
     q3 = q[0]

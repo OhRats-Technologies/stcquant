@@ -1,0 +1,58 @@
+{
+ "model": "MiniCPM5-2B-Water/4.0b",
+ "device": "Apple M5",
+ "power": {
+  "low_power_mode": true,
+  "source": "Now drawing from 'Battery Power'"
+ },
+ "load_seconds": 0.5175849579973146,
+ "launches_per_token": 551,
+ "weight_bytes_per_step": 1528795136,
+ "kv_bytes": 187170816,
+ "metal_allocated_bytes": 2255503360,
+ "tuning": {
+  "gemv": {
+   "2.5": {
+    "simdgroups": 8,
+    "codebook_space": "threadgroup"
+   },
+   "3.0": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "3.5": {
+    "simdgroups": 16,
+    "codebook_space": "threadgroup"
+   },
+   "4.0": {
+    "simdgroups": 1,
+    "codebook_space": "constant"
+   },
+   "5.0": {
+    "simdgroups": 8,
+    "codebook_space": "constant"
+   },
+   "6.0": {
+    "simdgroups": 8,
+    "codebook_space": "constant"
+   },
+   "8.0": {
+    "simdgroups": 16,
+    "codebook_space": "constant"
+   }
+  },
+  "attention_simdgroups": 16,
+  "head_simdgroups": 2,
+  "argmax_parts": 64
+ },
+ "parity": {
+  "tokens": 256,
+  "mean_kl_nats": 1.94150280398851e-05,
+  "max_kl_nats": 0.00026514278584643426,
+  "mean_rel_l2": 0.0024130932497589,
+  "top1_agreement": 0.99609375,
+  "tolerance_mean_kl_nats": 0.001,
+  "tolerance_mean_rel_l2": 0.02,
+  "pass": true
+ }
+}

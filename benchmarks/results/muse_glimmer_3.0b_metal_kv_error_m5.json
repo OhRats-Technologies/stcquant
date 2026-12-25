@@ -1,0 +1,58 @@
+{
+ "reference": "exact Metal cache",
+ "text": "Python source of this repository",
+ "results": [
+  {
+   "tokens": 64,
+   "packed_rows": 1920,
+   "check_ms_packed": 252.31697951676324,
+   "check_ms_exact": 234.80856249807402,
+   "mean_kl_nats": 9.872440868747569e-05,
+   "max_kl_nats": 0.0019512663965135402,
+   "mean_rel_l2": 0.06666075195962329,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": false
+  },
+  {
+   "tokens": 64,
+   "packed_rows": 6016,
+   "check_ms_packed": 316.6905204998329,
+   "check_ms_exact": 247.12887450004928,
+   "mean_kl_nats": 0.019678543458461234,
+   "max_kl_nats": 0.6039256784786008,
+   "mean_rel_l2": 0.06388950819102449,
+   "top1_agreement": 0.953125,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": false
+  },
+  {
+   "tokens": 64,
+   "packed_rows": 14208,
+   "check_ms_packed": 415.54747949703597,
+   "check_ms_exact": 262.5002295244485,
+   "mean_kl_nats": 0.0015301459053628321,
+   "max_kl_nats": 0.03628242601591108,
+   "mean_rel_l2": 0.12557845234947151,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": false
+  },
+  {
+   "tokens": 64,
+   "packed_rows": 30592,
+   "check_ms_packed": 667.3739375255536,
+   "check_ms_exact": 330.34812548430637,
+   "mean_kl_nats": 0.001042120410586817,
+   "max_kl_nats": 0.023769425017812724,
+   "mean_rel_l2": 0.1824588947944203,
+   "top1_agreement": 1.0,
+   "tolerance_mean_kl_nats": 0.001,
+   "tolerance_mean_rel_l2": 0.02,
+   "pass": false
+  }
+ ]
+}

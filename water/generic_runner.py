@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import StaticCache
 
-from water.kv_math import RING_EXTRA, read_model_kv_spec, static_kv_bytes
+from water.kv_math import HEADROOM_BYTES, RING_EXTRA, max_context_for_budget, read_model_kv_spec, static_kv_bytes
 from water.model_loader import load_water_model
 from water.rd_math import predict_decode_tok_s
 from water.serving.flash_decode import flash_decode_bf16
@@ -59,6 +59,9 @@ _DISALLOWED_LAYER_ATTRS = (
 )
 
 _DISALLOWED_ATTN_ATTRS = ("q_gate", "kv_a_proj_with_mqa", "latent_proj", "attn_gate")
+
+
+PREFILL_CHUNK = 2048  # tokens per prompt chunk, as in WaterEngine and NemoChonkRunner
 
 
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
@@ -121,7 +124,6 @@ class GenericWaterRunner:
         self.device = torch.device(device)
         self.dtype = dtype
         self.kv_spec = read_model_kv_spec(model_dir)
-        self.max_seq_len = min(int(max_seq_len), int(self.kv_spec["max_position_embeddings"]))
         self.n_experts, self.n_experts_per_tok = read_moe_config(model_dir)
         self.is_drafter = is_speculative_drafter(model_dir)
         self.active_weight_bytes = self._estimate_active_weight_bytes()
@@ -129,6 +131,21 @@ class GenericWaterRunner:
         self.model, self.cfg, self.text_cfg, self.is_water, self.load_stats = load_water_model(
             model_dir, self.device, dtype=dtype, cpu_passthrough_regex=cpu_passthrough_regex
         )
+
+        native = int(self.kv_spec["max_position_embeddings"])
+        if int(max_seq_len) > 0:
+            self.max_seq_len = min(int(max_seq_len), native)
+        else:
+            # No explicit context: the largest one that fits beside the loaded weights.
+            torch.cuda.empty_cache()
+            free_b, _total_b = torch.cuda.mem_get_info(self.device)
+            self.max_seq_len, _ = max_context_for_budget(
+                native, int(free_b) - HEADROOM_BYTES,
+                self.kv_spec["num_kv_heads"], self.kv_spec["head_dim"],
+                self.kv_spec["layer_types"], self.kv_spec["sliding_window"],
+            )
+            if self.max_seq_len <= 0:
+                raise RuntimeError(f"No VRAM left for the KV cache: {free_b / 1024 ** 3:.2f} GiB free after loading the weights")
 
         self.decode_backend = "uninitialized"
         self.kv_cache_bytes = static_kv_bytes(
@@ -560,24 +577,20 @@ class GenericWaterRunner:
                     self._cos_table = None
                     self._sin_table = None
 
-            try:
-                from water.qwen3_5_runner import Qwen35FastDecoder, can_use_qwen35_fast
-                if can_use_qwen35_fast(self.model, self.text_cfg):
-                    dec = Qwen35FastDecoder(
-                        self.model,
-                        self.text_cfg,
-                        max_seq_len=self.max_seq_len,
-                        device=self.device,
-                        dtype=self.dtype,
-                    )
-                    self._q35_decoder = dec
-                    if self._try_capture_graph(lambda: dec.step(self._tok_buf, self._pos0_i32)):
-                        self.decode_backend = "qwen35_fused_flash_decode_graph"
-                        return self.decode_backend
-            except Exception as exc:
-                print(f"[generic_runner] qwen35_fast fallback to static_cache_graph: {exc}", flush=True)
-                self._q35_decoder = None
-                self._graph = None
+            from water.qwen3_5_runner import Qwen35FastDecoder, can_use_qwen35_fast
+            if can_use_qwen35_fast(self.model, self.text_cfg):
+                # No fallback: a failure here is an error to fix, not a reason to run PyTorch's layers.
+                dec = Qwen35FastDecoder(
+                    self.model,
+                    self.text_cfg,
+                    max_seq_len=self.max_seq_len,
+                    device=self.device,
+                    dtype=self.dtype,
+                )
+                self._q35_decoder = dec
+                self._try_capture_graph(lambda: dec.step(self._tok_buf, self._pos0_i32))
+                self.decode_backend = "qwen35_fused_flash_decode_graph"
+                return self.decode_backend
 
             try:
                 from water.lfm3_runner import Lfm3FastDecoder, can_use_lfm3_fast
@@ -627,44 +640,35 @@ class GenericWaterRunner:
         self.decode_backend = "static_cache_eager"
         return self.decode_backend
 
+    @property
+    def recurrent_decoder(self) -> Any:
+        """The decoder that prefills in chunks and resumes from saved states (`PrefixSession`), or None."""
+        return self._q35_decoder
+
+    @property
+    def attention_kv(self) -> torch.Tensor:
+        return self.recurrent_decoder.attention_kv
+
+    def recurrent_state(self) -> Tuple[torch.Tensor, ...]:
+        return self.recurrent_decoder.recurrent_state()
+
     def reset_state(self) -> None:
-        """Public reset hook called by WaterEngine before each request."""
         self._reset_cache()
 
     @torch.no_grad()
-    def embed_tokens(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Embed token IDs `(B, T)` on the runner device."""
-        ids = input_ids.to(self.device)
-        if self._q35_decoder is not None:
-            return self._q35_decoder.lm.embed_tokens(ids)
-        emb = self.model.get_input_embeddings()
-        return emb(ids)
+    def embed_tokens(self, ids: List[int]) -> torch.Tensor:
+        """Token embeddings `(1, len(ids), H)`."""
+        return self.model.get_input_embeddings()(torch.tensor([ids], device=self.device))
 
-    @torch.no_grad()
-    def prefill_embeds(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
-        """Batched prefill from embeddings `(1, T, H)` when supported by the active backend."""
-        if self.decode_backend == "uninitialized":
-            self.capture_decode_graph()
-        if self._q35_decoder is not None:
-            return self._q35_decoder.prefill_embeds(inputs_embeds)
-        raise RuntimeError(
-            f"Batched embedding prefill is not supported for backend {self.decode_backend!r}"
-        )
-
-    @torch.no_grad()
-    def prefill_tokens(self, prompt_ids: List[int]) -> torch.Tensor:
-        """Prefill `prompt_ids` using batched prefill when available, else sequential decode_step."""
-        if self.decode_backend == "uninitialized":
-            self.capture_decode_graph()
-        if self._q35_decoder is not None:
-            ids = torch.tensor([prompt_ids], device=self.device, dtype=torch.long)
-            return self._q35_decoder.prefill(ids)
-        self._reset_cache()
-        logits = None
-        for pos, tid in enumerate(prompt_ids):
-            logits = self.decode_step(int(tid), pos)
-        assert logits is not None
-        return logits
+    def prefill(
+        self,
+        ids: List[int],
+        pos0: int = 0,
+        chunk_size: int = PREFILL_CHUNK,
+        on_chunk: Optional[Callable[[int], bool]] = None,
+    ) -> Optional[torch.Tensor]:
+        """Logits `(1, V)` after `ids`, or None when `on_chunk(end)` stopped it."""
+        return self.recurrent_decoder.prefill(self.embed_tokens(ids), pos0, chunk_size, on_chunk)
 
     @torch.no_grad()
     def decode_step(self, token_id: int, pos: int) -> torch.Tensor:

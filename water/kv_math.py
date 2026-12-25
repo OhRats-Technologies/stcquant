@@ -131,6 +131,8 @@ def read_model_kv_spec(model_dir: str) -> Dict[str, Any]:
         num_layers = int(p.get("n_layers") or 32)
         num_kv_heads = int(p.get("n_kv_heads") or p.get("n_heads") or 1)
         head_dim = int(p.get("head_dim") or 256)
+        # A sparse-attention row also stores one index key, so K+V+index = 2 * num_kv_heads * head_dim.
+        head_dim += int((p.get("dsa") or {}).get("head_dim") or 0) // (2 * num_kv_heads)
         max_pos = int(p.get("max_position_embeddings") or 131072)
         pat = str(p.get("hybrid_layer_pattern") or "")
         dsa_sharing = str((p.get("dsa") or {}).get("sharing") or "")

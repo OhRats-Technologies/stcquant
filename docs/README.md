@@ -18,7 +18,7 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
   `forward_from_rmsnorm` prologue, and `residual=` epilogue), plus first-party fused runners
   for `Qwen3.5` (`water/qwen3_5_runner.py`), `LFM3/d1-Omni` (`water/lfm3_runner.py`),
   `Muse-Glimmer-1.5` (`water/serving/muse.py`), `Qwen4-35B-A3B` (`water/qwen4_runner.py`),
-  and `NemoChonk-Nano-95B` (`water/nemochonk_runner.py`, `105.6 tok/s` in `19.26 GiB` VRAM).
+  and `NemoChonk-Nano-95B` (`water/nemochonk_runner.py`, about 165 decode steps/s at short context, 155 at 16k).
 - **Published unified Hugging Face repos (`OhRats/*-Water`):** `MiniCPM5-2B-Water`,
   `LFM3-Omni-2B-Water`, `d1-Omni-2B-Water`, `Qwen3.5-9B-Water`, `Muse-Glimmer-1.5-30B-Water`,
   `Qwen4-35B-A3B-Water` (with `Qwen3.5-{0.8B,2B,4B}-Water` onboarding).
@@ -33,11 +33,19 @@ bit-plane KV cache compression (`water/bitplane.py`, `water/kv_math.py`).
 2. **Async pinned-host DMA staging ring for >VRAM models.** Extend `--cpu-embed` with a
    4-slot asynchronous pinned-host DMA ring to stage spilled cold projections or routed
    experts on 12-16 GB GPUs without stalling decode.
-3. **NemoChonk-95B long-context DSA indexer & KL eval.** Wire the 4-head sparse indexer
-   for `> 2048` sparse attention and record a matched held-out KL/Top-1 JSON against the
-   MXFP4 reference.
+3. **NemoChonk-95B long-context KL eval.** The 4-head sparse indexer now runs past 2048
+   tokens (`water/nemochonk_dsa.py`, activations in BF16 where the reference rounds to FP8).
+   Record a matched held-out KL/Top-1 JSON beyond 2048 tokens against the MXFP4 reference.
 4. **Muse-Glimmer-1.5-30B `2.5b` (12 GB tier).** Pack and publish `2.5b` (`~7.6 GiB` GPU
    weights with `--cpu-embed`) for 12 GiB cards.
+
+5. **NemoChonk kernels.** Ranked next steps and the hardcoded constants to remove are in
+   [NEMOCHONK_KERNELS.md](NEMOCHONK_KERNELS.md).
+
+6. **Metal backend.** Muse-Glimmer-1.5-30B `3.0b` runs natively on a 16 GB M5 with DFlash-2 drafting and a K4V2 cache; its logits
+   match the CPU reference with an exact cache. opencode completes a small coding task. A short file edit decodes at 56.7 tok/s,
+   the same at 256k tokens at 15.5; a cold 256k prompt takes 75 minutes. MiniCPM5-2B decode,
+   prefill and chat work. The CUDA checks of the backend split are open, with no NVIDIA GPU available. See [METAL.md](METAL.md).
 
 ## Required Checks
 

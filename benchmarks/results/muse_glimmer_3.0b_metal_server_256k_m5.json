@@ -1,0 +1,51 @@
+{
+ "device": "Apple M5",
+ "what": "a 261,001-token prompt over HTTP; run 0 loads the cache that the benchmark saved to disk",
+ "runs": [
+  {
+   "run": 0,
+   "status": 200,
+   "first_text_seconds": 26.58315754198702,
+   "total_seconds": 48.6737057500286,
+   "usage": {
+    "prompt_tokens": 261001,
+    "completion_tokens": 128,
+    "total_tokens": 261129,
+    "prompt_tokens_details": {
+     "cached_tokens": 259862
+    }
+   },
+   "swapped_out_mib": 239.25
+  },
+  {
+   "run": 1,
+   "status": 200,
+   "first_text_seconds": 0.9870402909582481,
+   "total_seconds": 27.783224957995117,
+   "usage": {
+    "prompt_tokens": 261001,
+    "completion_tokens": 128,
+    "total_tokens": 261129,
+    "prompt_tokens_details": {
+     "cached_tokens": 261000
+    }
+   },
+   "swapped_out_mib": 88.125
+  },
+  {
+   "run": 2,
+   "status": 200,
+   "first_text_seconds": 1.0744802499539219,
+   "total_seconds": 28.655389624997042,
+   "usage": {
+    "prompt_tokens": 261001,
+    "completion_tokens": 128,
+    "total_tokens": 261129,
+    "prompt_tokens_details": {
+     "cached_tokens": 261000
+    }
+   },
+   "swapped_out_mib": 0.0
+  }
+ ]
+}

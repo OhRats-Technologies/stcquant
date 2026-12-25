@@ -235,7 +235,7 @@ static __device__ __forceinline__ void store_accum_rowsc(
 }
 
 extern "C" __global__ void row_scale_to_bf16(
-    const float* __restrict__ Y_fp32,
+    float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     __nv_bfloat16* __restrict__ Y_bf16,
@@ -247,11 +247,12 @@ extern "C" __global__ void row_scale_to_bf16(
     int col = (int)(idx % (size_t)N);
     float v = Y_fp32[idx] * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
+    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
 extern "C" __global__ void row_scale_add_bf16(
-    const float* __restrict__ Y_fp32,
+    float* __restrict__ Y_fp32,
     const float* __restrict__ row_scale,
     const __nv_bfloat16* __restrict__ bias,
     const __nv_bfloat16* __restrict__ residual,
@@ -265,6 +266,7 @@ extern "C" __global__ void row_scale_add_bf16(
     float v = Y_fp32[idx] * row_scale[col];
     if (bias != nullptr) v += __bfloat162float(bias[col]);
     if (residual != nullptr) v += __bfloat162float(residual[idx]);
+    Y_fp32[idx] = 0.0f;  // the split accumulator stays zero between launches
     Y_bf16[idx] = __float2bfloat16(v);
 }
 
@@ -2532,6 +2534,78 @@ extern "C" __global__ void rmsnorm_rht_pre_fast_bf16(
     }
 }
 
+// Gather 16 permuted, pre-scaled inputs with 16-byte loads of the index and scale tables. base is a multiple of 16.
+static __device__ __forceinline__ void rht_gather16(
+    float r[16], const __nv_bfloat16* x_row, const float* pre_scale, const int* perm_k32, int base
+) {
+    int4 pv[4]; float4 sv[4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        sv[i] = reinterpret_cast<const float4*>(pre_scale + base)[i];
+        pv[i] = perm_k32 ? reinterpret_cast<const int4*>(perm_k32 + base)[i]
+                         : make_int4(base + 4 * i, base + 4 * i + 1, base + 4 * i + 2, base + 4 * i + 3);
+    }
+    __nv_bfloat16 xv[16];
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) xv[i] = x_row[(&pv[i >> 2].x)[i & 3]];
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) r[i] = __bfloat162float(xv[i]) * (&sv[i >> 2].x)[i & 3];
+}
+static __device__ __forceinline__ void rht_scale16(float r[16], const float* s2, int base) {
+    float4 sv[4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) sv[i] = reinterpret_cast<const float4*>(s2 + base)[i];
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) r[i] *= (&sv[i >> 2].x)[i & 3];
+}
+static __device__ __forceinline__ void rht_store16(half* out, const float r[16], float inv_s) {
+    #pragma unroll
+    for (int i = 0; i < 2; ++i) {
+        uint4 o; half2* h = reinterpret_cast<half2*>(&o);
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) h[j] = __floats2half2_rn(r[8 * i + 2 * j] * inv_s, r[8 * i + 2 * j + 1] * inv_s);
+        reinterpret_cast<uint4*>(out)[i] = o;
+    }
+}
+
+// b_k = 1024 (model width 3072): one warp a block, 32 lanes x 2 x 16 registers. No shared memory, no barrier.
+extern "C" __global__ void rht_pre_fast_1024(
+    const __nv_bfloat16* __restrict__ X_in,
+    const float* __restrict__ pre_scale,  // (K,) = col_inv[perm_k[col]] * s1[col % 1024]
+    const int* __restrict__ perm_k32,     // (K,) int32 or nullptr
+    const float* __restrict__ s2_scaled,  // (1024,) = s2[i] * (1/sqrt(1024))
+    half* __restrict__ X_out,             // (B, K)
+    int B, int K
+) {
+    int n_blks = K >> 10;
+    int warp_global = (blockIdx.x << 2) + (threadIdx.x >> 5);
+    if (warp_global >= B * n_blks) return;
+    int row = warp_global / n_blks;
+    int lane = threadIdx.x & 31;
+    int col_base = ((warp_global - row * n_blks) << 10) + (lane << 4);
+    const __nv_bfloat16* x_row = X_in + (size_t)row * K;
+
+    float r[2][16];
+    rht_gather16(r[0], x_row, pre_scale, perm_k32, col_base);
+    rht_gather16(r[1], x_row, pre_scale, perm_k32, col_base + 512);
+    #pragma unroll
+    for (int pass = 0; pass < 2; ++pass) {
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            float a = r[0][i], b = r[1][i];
+            r[0][i] = a + b; r[1][i] = a - b;
+        }
+        #pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            fwht16_reg(r[h]);
+            fwht32_warp(r[h], lane);
+            if (pass == 0) rht_scale16(r[h], s2_scaled, (h << 9) + (lane << 4));
+        }
+    }
+    rht_store16(X_out + (size_t)row * K + col_base, r[0], 0.03125f);
+    rht_store16(X_out + (size_t)row * K + col_base + 512, r[1], 0.03125f);
+}
+
 extern "C" __global__ void rht_pre_fast_512(
     const __nv_bfloat16* __restrict__ X_in,
     const float* __restrict__ pre_scale,  // (K,) = col_inv[perm_k[col]] * s1[col % 512]
@@ -2551,26 +2625,13 @@ extern "C" __global__ void rht_pre_fast_512(
     const __nv_bfloat16* x_row = X_in + (size_t)row * K;
 
     float r[16];
-    if (perm_k32 != nullptr) {
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) {
-            int col = col_base + i;
-            r[i] = __bfloat162float(x_row[perm_k32[col]]) * pre_scale[col];
-        }
-    } else {
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) {
-            int col = col_base + i;
-            r[i] = __bfloat162float(x_row[col]) * pre_scale[col];
-        }
-    }
+    rht_gather16(r, x_row, pre_scale, perm_k32, col_base);
 
     fwht16_reg(r);
     fwht32_warp(r, lane);
 
     int s2_base = lane << 4;
-    #pragma unroll
-    for (int i = 0; i < 16; ++i) r[i] *= s2_scaled[s2_base + i];
+    rht_scale16(r, s2_scaled, s2_base);
 
     fwht16_reg(r);
     fwht32_warp(r, lane);
@@ -2604,37 +2665,19 @@ extern "C" __global__ void rht_pre_fast_4096(
     const __nv_bfloat16* x_row = X_in + (size_t)row * K;
 
     float r[16];
-    if (perm_k32 != nullptr) {
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) {
-            int col = col_base + i;
-            r[i] = __bfloat162float(x_row[perm_k32[col]]) * pre_scale[col];
-        }
-    } else {
-        #pragma unroll
-        for (int i = 0; i < 16; ++i) {
-            int col = col_base + i;
-            r[i] = __bfloat162float(x_row[col]) * pre_scale[col];
-        }
-    }
+    rht_gather16(r, x_row, pre_scale, perm_k32, col_base);
 
     fwht16_reg(r);
     fwht32_warp(r, lane);
     fwht8_across_warps(r, smem, warp, lane);
 
-    #pragma unroll
-    for (int i = 0; i < 16; ++i) r[i] *= s2_scaled[local_base + i];
+    rht_scale16(r, s2_scaled, local_base);
 
     fwht16_reg(r);
     fwht32_warp(r, lane);
     fwht8_across_warps(r, smem, warp, lane);
 
-    const float inv_s = 0.015625f;
-    half2* out2 = reinterpret_cast<half2*>(X_out + (size_t)row * K + col_base);
-    #pragma unroll
-    for (int i = 0; i < 8; ++i) {
-        out2[i] = __floats2half2_rn(r[2*i] * inv_s, r[2*i+1] * inv_s);
-    }
+    rht_store16(X_out + (size_t)row * K + col_base, r, 0.015625f);
 }
 
 // Fused SiLU(gate) * up + perm_k + col_inv + 512-pt 2-pass RHT (BF16 input -> FP16 xp_buf)

@@ -1,0 +1,13 @@
+{
+ "tokens": 15,
+ "mean_kl_nats": 2.934449891990961e-05,
+ "max_kl_nats": 0.00030588365228829484,
+ "mean_rel_l2": 0.00195757719134539,
+ "top1_agreement": 1.0,
+ "tolerance_mean_kl_nats": 0.001,
+ "tolerance_mean_rel_l2": 0.02,
+ "pass": true,
+ "context_tokens": 699,
+ "draft_ms": 21.1659999913536,
+ "best_guesses_agree": true
+}
