@@ -262,8 +262,8 @@ class WaterEngine:
                     self.target.model.language_model.embed_tokens.weight = nn.Parameter(
                         emb_w.contiguous().pin_memory(), requires_grad=False
                     )
-                except Exception:
-                    pass
+                except RuntimeError as exc:
+                    print(f"[engine] embeddings stay in pageable memory, transfers are slower: {exc}", flush=True)
                 print(
                     f"[engine] CPU-RAM offload enabled: embed_tokens pinned on CPU "
                     f"({emb_w.numel() * emb_w.element_size() / (1024 ** 3):.2f} GiB saved)",
@@ -283,11 +283,8 @@ class WaterEngine:
             eos = getattr(cfg, "eos_token_id", None)
             self.eos_ids = set(eos if isinstance(eos, list) else ([eos] if eos is not None else []))
             if self.model_type == "qwen4_moe":
-                try:
-                    from water.models.triton_causal_conv1d import install_triton_causal_conv1d
-                    install_triton_causal_conv1d()
-                except Exception:
-                    pass
+                from water.models.triton_causal_conv1d import install_triton_causal_conv1d
+                install_triton_causal_conv1d()
             with torch.device("meta"):
                 self.target = AutoModelForCausalLM.from_config(cfg, trust_remote_code=True)
             cpu_rx = r"(embed_tokens|tok_embeddings|word_embeddings)" if self.cpu_embed else None
@@ -642,23 +639,12 @@ class WaterEngine:
 
     def release_request_memory(self) -> None:
         """Release large prefill scratch tensors so idle VRAM stays near model + KV footprint."""
-        try:
-            torch.cuda.synchronize()
-        except Exception:
-            pass
-        try:
-            from water.codecs import trellis2d as t2d
-            t2d._SCRATCH_XP_PREFILL.clear()
-            t2d._SCRATCH_W_DEQ.clear()
-            t2d._SCRATCH_W_I8.clear()
-            t2d._SCRATCH_X_I8.clear()
-            t2d._SCRATCH_X_SC.clear()
-        except Exception:
-            pass
-        try:
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
+        from water.codecs import trellis2d as t2d
+
+        torch.cuda.synchronize()
+        for scratch in (t2d._SCRATCH_XP_PREFILL, t2d._SCRATCH_W_DEQ, t2d._SCRATCH_W_I8, t2d._SCRATCH_X_I8, t2d._SCRATCH_X_SC):
+            scratch.clear()
+        torch.cuda.empty_cache()
 
     @property
     def supports_vision(self) -> bool:

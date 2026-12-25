@@ -5,7 +5,7 @@
   PYTHONPATH=. python tests/check_decoder_gpu.py parity <bf16 checkpoint>   # Qwen3.5 with an image, against transformers
   PYTHONPATH=. python tests/check_decoder_gpu.py pack   <pack>              # one token at a time against chunks
   PYTHONPATH=. python tests/check_decoder_gpu.py speed  <pack or checkpoint>
-  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint>
+  PYTHONPATH=. python tests/check_decoder_gpu.py serve  <pack or checkpoint> [drafter]   # any engine family
 
 Each prints one JSON line per result and exits with 1 if a check failed.
 """
@@ -218,12 +218,38 @@ def speed(model_dir: str) -> None:
     report("where a 2048-token chunk goes", ms={e.key[:60]: [round(e.device_time_total / 1000, 2), e.count] for e in rows})
 
 
-def serve(model_dir: str) -> None:
+def long_prompt(engine) -> None:
+    """Time to the first token and decode speed after a long prompt, and which kernels the prompt spends its time in."""
+    from torch.profiler import ProfilerActivity, profile
+
+    words = engine.tokenizer.encode(open(os.path.join(ROOT, "docs", "PHILOSOPHY.md")).read(), add_special_tokens=False)
+
+    def run(first: int, n: int, new: int) -> tuple:
+        ids = [first] + (words * (n // len(words) + 1))[: n - 1]  # a new first token, so no prefix is reused
+        t0, first_at, count = time.perf_counter(), None, 0
+        for tokens, _ in engine.generate_stream(ids, max_new_tokens=new, temperature=0.0):
+            first_at = first_at or time.perf_counter()
+            count += len(tokens)
+        end = time.perf_counter()
+        return round(n / (first_at - t0)), round((count - 1) / max(end - first_at, 1e-9), 1)
+
+    for n in (1000, 8000):
+        run(words[1], n, 2)
+        runs = [run(words[2 + i], n, 100) for i in range(2)]
+        report("long prompt", tokens=n, prompt_tok_s=[r[0] for r in runs], decode_tok_s=[r[1] for r in runs])
+    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+        run(words[9], 8000, 1)
+        torch.cuda.synchronize()
+    rows = sorted(prof.key_averages(), key=lambda e: -e.device_time_total)[:14]
+    report("where an 8000-token prompt goes", ms={e.key[:60]: [round(e.device_time_total / 1000, 2), e.count] for e in rows})
+
+
+def serve(model_dir: str, drafter: str = "") -> None:
     from water.serving.engine import WaterEngine
     from water.serving.http_api import _FIFORequestQueue, _make_handler
     from water.serving.scheduler import WaterContinuousScheduler
 
-    engine = WaterEngine(model_dir, None, device=torch.device("cuda"))
+    engine = WaterEngine(model_dir, drafter or None, device=torch.device("cuda"))
     handler = _make_handler(None, engine, "m", _FIFORequestQueue(), 0, "[check]", single_scheduler=WaterContinuousScheduler(engine))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -239,6 +265,9 @@ def serve(model_dir: str) -> None:
         return reply["choices"][0]["message"], reply, round(time.perf_counter() - t0, 2)
 
     vision = engine.supports_vision
+    thinks = "think" in str(engine.tokenizer.chat_template)
+    if engine.device.type == "cuda":
+        long_prompt(engine)
     report("health", get("/health") == '{"status": "ok"}', body=get("/health"))
     model = json.loads(get("/v1/models"))["data"][0]
     report("models", model["context_length"] > 8192, **model)
@@ -247,7 +276,7 @@ def serve(model_dir: str) -> None:
     for effort in ("none", "high"):
         message, _, s = chat(ask, reasoning_effort=effort)
         thought = message.get("reasoning_content", "")
-        ok = bool(thought) is (effort == "high") and "think>" not in (message["content"] or "")
+        ok = bool(thought) is (effort == "high" and thinks) and "think>" not in (message["content"] or "")
         report(f"reasoning_effort {effort}", ok, seconds=s, reasoning_characters=len(thought), content=message["content"][:200])
 
     if not vision:

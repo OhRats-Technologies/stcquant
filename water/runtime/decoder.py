@@ -467,6 +467,12 @@ class Decoder:
                 return None
         return self.layout.lm_head(h[:, -1:])[0]
 
+    def warm_up(self) -> None:
+        """Compile the kernels of every chunk size now, and not during someone's first prompts. Clears the caches."""
+        n = min(2 * PREFILL_CHUNK - 1, self.max_seq_len)
+        self.prefill(self.layout.embed(torch.zeros((1, n), device=self.device, dtype=torch.long)))
+        self.reset()
+
     @torch.no_grad()
     def forward_logits(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Logits `(B, T, V)` of whole sequences, on the kernels that serve. Overwrites the caches."""

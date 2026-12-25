@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -108,25 +108,16 @@ def _compute_inv_freq(
     """Compute RoPE inverse frequencies using HF's own init functions when available."""
     rope_type = getattr(mod, "rope_type", "default")
     if rope_type != "default":
-        try:
-            from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
+        from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
 
-            fn = ROPE_INIT_FUNCTIONS.get(rope_type)
-            if fn is not None:
-                try:
-                    inv_f, scaling = fn(mod_cfg, device=device)
-                except TypeError:
-                    inv_f, scaling = fn(mod_cfg)
-                return inv_f.to(device=device, dtype=torch.float32), float(scaling)
-        except Exception:
-            pass
+        if rope_type not in ROPE_INIT_FUNCTIONS:  # other angles would give a wrong model without an error
+            raise ValueError(f"unknown rotary type {rope_type!r}; known: {sorted(ROPE_INIT_FUNCTIONS)}")
+        inv_f, scaling = ROPE_INIT_FUNCTIONS[rope_type](mod_cfg, device=device)
+        return inv_f.to(device=device, dtype=torch.float32), float(scaling)
 
     if hasattr(mod, "compute_default_rope_parameters"):
-        try:
-            inv_f, scaling = mod.compute_default_rope_parameters(mod_cfg)
-            return inv_f.to(device=device, dtype=torch.float32), float(scaling)
-        except Exception:
-            pass
+        inv_f, scaling = mod.compute_default_rope_parameters(mod_cfg)
+        return inv_f.to(device=device, dtype=torch.float32), float(scaling)
 
     cfg_src = mod_cfg if mod_cfg is not None else text_cfg
     rope_params = getattr(cfg_src, "rope_parameters", None) or {}
@@ -234,14 +225,14 @@ def _instantiate_from_config(cfg: Any, dtype: torch.dtype, is_multimodal: bool) 
         if is_multimodal
         else (AutoModelForCausalLM, AutoModelForImageTextToText, AutoModel)
     )
-    last_err: Optional[Exception] = None
+    errors: List[str] = []
     for cls in loaders:
         try:
             with torch.device("meta"):
                 return cls.from_config(cfg, dtype=dtype, trust_remote_code=True)
         except Exception as exc:
-            last_err = exc
-    raise RuntimeError(f"Failed to instantiate model from config: {last_err}") from last_err
+            errors.append(f"{cls.__name__}: {type(exc).__name__}: {exc}")
+    raise RuntimeError("Failed to instantiate model from config:\n  " + "\n  ".join(errors))
 
 
 def _load_bf16_pretrained(model_dir: str, device: str, dtype: torch.dtype, is_multimodal: bool) -> nn.Module:
@@ -250,15 +241,15 @@ def _load_bf16_pretrained(model_dir: str, device: str, dtype: torch.dtype, is_mu
         if is_multimodal
         else (AutoModelForCausalLM, AutoModelForImageTextToText, AutoModel)
     )
-    last_err: Optional[Exception] = None
+    errors: List[str] = []
     for cls in loaders:
         try:
             return cls.from_pretrained(
                 model_dir, dtype=dtype, device_map=device, trust_remote_code=True, use_kernels=False
             )
         except Exception as exc:
-            last_err = exc
-    raise RuntimeError(f"Failed to load BF16 checkpoint from {model_dir}: {last_err}") from last_err
+            errors.append(f"{cls.__name__}: {type(exc).__name__}: {exc}")
+    raise RuntimeError(f"Failed to load BF16 checkpoint from {model_dir}:\n  " + "\n  ".join(errors))
 
 
 def load_water_model(

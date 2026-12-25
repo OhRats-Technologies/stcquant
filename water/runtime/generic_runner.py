@@ -95,6 +95,7 @@ class GenericWaterRunner:
             )
             buffers = self._graph.buffers
             self._graph.capture(lambda: self.decoder.step(buffers.tok_buf, buffers.pos0_i32), self.decoder.reset)
+            self.decoder.warm_up()
             self.decode_backend = "decoder_graph"
         return self.decode_backend
 
