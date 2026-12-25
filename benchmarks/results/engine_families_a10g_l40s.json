@@ -1,0 +1,412 @@
+{
+ "what": "Speeds of the engine through its server path, greedy, one request at a time; two runs per value. tests/check_decoder_gpu.py",
+ "a10g": {
+  "commit": "a540933",
+  "qwen4_m1.5d4.0": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     3035,
+     3086
+    ],
+    "decode_tok_s": [
+     111.6,
+     112.2
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     3521,
+     3549
+    ],
+    "decode_tok_s": [
+     109.2,
+     108.7
+    ]
+   }
+  ],
+  "qwen4_m1.5d4.0_drafter_empty_ngram_table": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     3367,
+     3388
+    ],
+    "decode_tok_s": [
+     189.6,
+     217.1
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     3543,
+     3530
+    ],
+    "decode_tok_s": [
+     121.1,
+     122.4
+    ]
+   }
+  ],
+  "muse_3.0b_drafter": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     1386,
+     1379
+    ],
+    "decode_tok_s": [
+     75.7,
+     82.0
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     1736,
+     1736
+    ],
+    "decode_tok_s": [
+     73.0,
+     69.8
+    ]
+   }
+  ],
+  "qwen3.5_0.8b_4.0b": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     15239,
+     15237
+    ],
+    "decode_tok_s": [
+     318.4,
+     317.9
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     18481,
+     18327
+    ],
+    "decode_tok_s": [
+     300.7,
+     302.3
+    ]
+   }
+  ]
+ },
+ "a10g_before_shared_experts": {
+  "commit": "d13f399",
+  "qwen4_m1.5d4.0": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     1460,
+     1474
+    ],
+    "decode_tok_s": [
+     94.1,
+     94.6
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     1652,
+     1622
+    ],
+    "decode_tok_s": [
+     101.8,
+     99.8
+    ]
+   }
+  ],
+  "qwen4_m1.5d4.0_drafter": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     1511,
+     1526
+    ],
+    "decode_tok_s": [
+     68.5,
+     81.9
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     1549,
+     1546
+    ],
+    "decode_tok_s": [
+     131.9,
+     140.2
+    ]
+   }
+  ],
+  "lfm3_omni_2b_4.0b": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     11272,
+     11237
+    ],
+    "decode_tok_s": [
+     214.9,
+     215.0
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     14292,
+     13363
+    ],
+    "decode_tok_s": [
+     203.3,
+     202.3
+    ]
+   }
+  ]
+ },
+ "l40s": {
+  "commit": "a540933",
+  "nemochonk_m1.5d4.0": [
+   {
+    "tokens": 1000,
+    "prompt_tok_s": [
+     8020,
+     8031
+    ],
+    "decode_tok_s": [
+     170.6,
+     170.5
+    ]
+   },
+   {
+    "tokens": 8000,
+    "prompt_tok_s": [
+     9086,
+     9099
+    ],
+    "decode_tok_s": [
+     165.5,
+     165.5
+    ]
+   }
+  ]
+ },
+ "notes": [
+  "The Qwen4 speeds at a540933 were taken with zeros in place of the n-gram table, which changes the text and so the number of accepted drafts, but not the work per token."
+ ],
+ "attention_a10g": [
+  {
+   "shape": "MiniCPM5",
+   "relative_error": {
+    "1": 0.002452333690598607,
+    "13": 0.00243945000693202,
+    "1005": 0.0024804482236504555,
+    "2048": 0.002480634255334735
+   },
+   "ms": {
+    "1": {
+     "ours": 0.16,
+     "pytorch": 0.96
+    },
+    "13": {
+     "ours": 0.21,
+     "pytorch": 1.17
+    },
+    "1005": {
+     "ours": 1.49,
+     "pytorch": 13.85
+    },
+    "2048": {
+     "ours": 2.57,
+     "pytorch": 30.85
+    },
+    "32 rows": 2.58,
+    "64 rows": 2.93,
+    "128 rows": 2.56
+   }
+  },
+  {
+   "shape": "Qwen3.5",
+   "relative_error": {
+    "1": 0.002341990591958165,
+    "13": 0.002497891429811716,
+    "1005": 0.0024770598392933607,
+    "2048": 0.0024745063856244087
+   },
+   "ms": {
+    "1": {
+     "ours": 0.17,
+     "pytorch": 1.09
+    },
+    "13": {
+     "ours": 0.35,
+     "pytorch": 1.3
+    },
+    "1005": {
+     "ours": 1.81,
+     "pytorch": 13.95
+    },
+    "2048": {
+     "ours": 2.62,
+     "pytorch": 30.96
+    },
+    "32 rows": 2.61,
+    "64 rows": 2.94,
+    "128 rows": 2.63
+   }
+  },
+  {
+   "shape": "Muse",
+   "relative_error": {
+    "1": 0.0023219434078782797,
+    "13": 0.002446852158755064,
+    "1005": 0.002477566711604595,
+    "2048": 0.0024808701127767563
+   },
+   "ms": {
+    "1": {
+     "ours": 0.17,
+     "pytorch": 1.77
+    },
+    "13": {
+     "ours": 0.27,
+     "pytorch": 2.14
+    },
+    "1005": {
+     "ours": 2.46,
+     "pytorch": 27.44
+    },
+    "2048": {
+     "ours": 4.37,
+     "pytorch": 60.6
+    },
+    "32 rows": 4.99,
+    "64 rows": 5.3,
+    "128 rows": 4.34
+   }
+  },
+  {
+   "shape": "Muse sliding",
+   "relative_error": {
+    "1": 0.0021835174411535263,
+    "13": 0.0024090283550322056,
+    "1005": 0.0024189327377825975,
+    "2048": 0.0024180300533771515
+   },
+   "ms": {
+    "1": {
+     "ours": 0.16,
+     "pytorch": 1.76
+    },
+    "13": {
+     "ours": 0.16,
+     "pytorch": 2.15
+    },
+    "1005": {
+     "ours": 0.91,
+     "pytorch": 27.32
+    },
+    "2048": {
+     "ours": 1.4,
+     "pytorch": 60.18
+    },
+    "32 rows": 1.5,
+    "64 rows": 1.58,
+    "128 rows": 1.35
+   }
+  },
+  {
+   "shape": "Qwen4",
+   "relative_error": {
+    "1": 0.002289424417540431,
+    "13": 0.0024452093057334423,
+    "1005": 0.0024721778463572264,
+    "2048": 0.002466950099915266
+   },
+   "ms": {
+    "1": {
+     "ours": 0.17,
+     "pytorch": 1.86
+    },
+    "13": {
+     "ours": 0.28,
+     "pytorch": 2.05
+    },
+    "1005": {
+     "ours": 3.27,
+     "pytorch": 18.0
+    },
+    "2048": {
+     "ours": 5.77,
+     "pytorch": 38.71
+    },
+    "32 rows": 8.15,
+    "64 rows": 5.62
+   }
+  },
+  {
+   "shape": "NemoChonk",
+   "relative_error": {
+    "1": 0.0,
+    "13": 0.0015079607255756855,
+    "1005": 0.002036315854638815,
+    "2048": 0.0020836477633565664
+   },
+   "ms": {
+    "1": {
+     "ours": 0.2,
+     "pytorch": 0.29
+    },
+    "13": {
+     "ours": 0.16,
+     "pytorch": 0.28
+    },
+    "1005": {
+     "ours": 0.41,
+     "pytorch": 2.7
+    },
+    "2048": {
+     "ours": 0.98,
+     "pytorch": 9.63
+    },
+    "32 rows": 1.28,
+    "64 rows": 0.96
+   }
+  }
+ ],
+ "experts_a10g": {
+  "relative_error": {
+   "33": 0.017059411853551865,
+   "256": 0.01703566685318947,
+   "2048": 0.01695924997329712
+  },
+  "ms": {
+   "33": {
+    "pairs": 0.4,
+    "grouped": 0.61
+   },
+   "256": {
+    "pairs": 2.56,
+    "grouped": 0.82
+   },
+   "2048": {
+    "pairs": 19.76,
+    "grouped": 1.98
+   }
+  },
+  "rates": [
+   1.5,
+   1.5
+  ]
+ }
+}

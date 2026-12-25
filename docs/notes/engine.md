@@ -35,6 +35,23 @@ and `reset_state`. State that can be cut back by position is `attention_kv`; all
 Two kernels still come from elsewhere: attention is written in Triton, and products of 32 or more tokens are
 unpacked and multiplied by cuBLAS.
 
+## Measured
+
+One request at a time through the server's engine, prompts of 8,000 tokens, no drafter unless named. Raw values, also for
+1,000 tokens: `benchmarks/results/engine_families_a10g_l40s.json`.
+
+| Model | GPU | Prompt tok/s | Decode tok/s |
+|---|---|---|---|
+| Qwen3.5 0.8B `4.0b` | A10G | 18,400 | 301 |
+| Qwen4 35B A3B `m1.5d4.0` | A10G | 3,500 | 109 |
+| Muse Glimmer 1.5 30B `3.0b`, with its drafter | A10G | 1,700 | 71 |
+| NemoChonk Nano 95B `m1.5d4.0` | L40S | 9,100 | 165 |
+
+Not yet run on a GPU: `tests/test_nemochonk_session.py` in its present form, which replays the session's own calls,
+and the second turn of the warm-up. The earlier form of the test compared a prompt with the same prompt cut in other
+places and failed on NemoChonk with KL 3.3e-2. It could not tell a fault of the session from the change of experts
+that rounding causes, so the new form has to pass before prefix reuse on NemoChonk counts as verified.
+
 ## Next
 
 1. The generation loop of Muse over the runner interface, so that drafting, batching and the packed cache apply
