@@ -1,4 +1,7 @@
 """Water: Fisher-weighted reverse water-filling allocation with ECTCQ-rANS coding."""
+import os
+
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")  # read when a Triton kernel compiles
 
 from water.planning.rd_math import (
     RATE_MSE,

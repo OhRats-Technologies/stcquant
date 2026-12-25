@@ -155,5 +155,5 @@ class TekkenTokenizer:
                 ids.extend(self.encode_text(s))
         return ids
 
-    def get_response_parser(self, prefix=None, tools=None, token_ids: bool = True) -> MistralResponseParser:
+    def get_response_parser(self, response_template=None, prefix=None, tools=None, token_ids: bool = True) -> MistralResponseParser:
         return MistralResponseParser(self)

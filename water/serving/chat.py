@@ -468,14 +468,11 @@ class _OpenAIStreamAdapter:
         self.tool_index = 0
         self.has_tool_calls = False
         if _has_response_parser(tokenizer) and prompt_ids:
-            try:
-                self.parser = tokenizer.get_response_parser(
-                    _schema_typed_template(tokenizer.response_template) if tools else None,
-                    prefix=prompt_ids, tools=tools or None, token_ids=True
-                )
-            except Exception as exc:
-                sys.stderr.write(f"[server] stream parser unavailable: {type(exc).__name__}: {exc}\n")
-                self.parser = None
+            template = tokenizer.response_template
+            self.parser = tokenizer.get_response_parser(
+                _schema_typed_template(template) if tools and isinstance(template, dict) else None,
+                prefix=prompt_ids, tools=tools or None, token_ids=True,
+            )
 
     def _events_to_deltas(self, events: List[dict]) -> List[dict]:
         deltas: List[dict] = []

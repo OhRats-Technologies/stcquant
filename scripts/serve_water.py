@@ -17,16 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from water.serving import (  # noqa: E402,F401
-    MuseTextCausalLM,
-    StaticKVCache,
-    WaterEngine,
-    WaterModelManager,
-    main,
-    run_benchmark,
-    start_daemon,
-    start_server,
-)
+from water.serving.http_api import main  # noqa: E402
 
 
 if __name__ == "__main__":

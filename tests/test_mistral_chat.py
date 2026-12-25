@@ -7,6 +7,7 @@ import os
 import random
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from water.models.mistral_chat import chat_segments
 from water.serving.chat import _OpenAIStreamAdapter, _prepare_messages_and_tools, _render_chat_prompt
 from water.models.tekken import TekkenTokenizer
