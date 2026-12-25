@@ -208,7 +208,7 @@ def attention() -> None:
             ms[n] = {"ours": best_ms(run), "pytorch": best_ms(torch_run)}
         group = heads // kv_heads
         for rows in (32, 64, 128):  # q and pos are those of the whole chunk now
-            if rows >= group:
+            if rows >= group and rows * d <= 128 * 128:
                 ms[f"{rows} rows"] = best_ms(lambda: flash_decode_bf16(
                     q, k, v, pos[:1], pos, None, d**-0.5, sliding_window=window, num_splits=1, q_per_cta=rows // group, block_n=32))
         report("attention", max(errors.values()) < 0.02, shape=name, relative_error=errors, ms=ms)

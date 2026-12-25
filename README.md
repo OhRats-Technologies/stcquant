@@ -55,6 +55,13 @@ Every model card lists its measured speed, memory and quality. Other models buil
 Qwen3, Llama, Mistral, LFM3 or Qwen3.5 also run. If a model has a part Water does not support, loading stops
 and names it.
 
+Two packs leave some weights in the original checkpoint. Download those files and pass their folder with
+`--source-dir`:
+
+- Qwen4 needs its n-gram table, 42 GB on disk that is read a few rows at a time:
+  `hf download Qwen/Qwen4-35B-A3B --include "model.safetensors.index.json" --include "model-0000*" --include "model-0001[01]*" --local-dir qwen4-source`
+- Muse needs its vision tower for images and video. Without it, Muse answers text only.
+
 ## On a Mac
 
 Apple silicon has its own kernels. MiniCPM5 and Muse Glimmer run there today; the

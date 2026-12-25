@@ -225,10 +225,7 @@ class WaterContinuousScheduler:
 
     def _compute_max_batch(self) -> int:
         """Dynamically size max concurrent slots from live free VRAM (zero user config)."""
-        try:
-            free_b, _total_b = torch.cuda.mem_get_info(self.engine.device)
-        except Exception:
-            return 4
+        free_b, _total_b = torch.cuda.mem_get_info(self.engine.device)
         reserve_b = 384 * 1024 * 1024
         avail_b = max(0, int(free_b) - reserve_b)
         slot_b = _estimate_slot_vram_bytes(self.engine)
@@ -460,10 +457,7 @@ class WaterContinuousScheduler:
                         h_kv = eng.target.num_kv_heads
                         d = eng.target.head_dim
                         need_b = n_full * 2 * h_kv * eff_len * d * 2
-                        try:
-                            free_b, _ = torch.cuda.mem_get_info(dev)
-                        except Exception:
-                            free_b = 0
+                        free_b, _ = torch.cuda.mem_get_info(dev)
                         if free_b > need_b + 512 * 1024 * 1024:
                             shared_prefix_cache = eng.kv.predecode_full_layers(eff_len)
                 t_shared_ms = (time.perf_counter() - t_sh0) * 1000.0

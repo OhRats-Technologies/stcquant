@@ -359,12 +359,10 @@ class MuseTextCausalLM(nn.Module):
         self._g_L = L
         q_cta_k4v2 = 8 if L >= 8 else 1
         if L == 16 and kv.has_quantized_full:
-            try:
-                from water.kv.k4v2_cuda import supports_w16
-                if supports_w16():
-                    q_cta_k4v2 = 16
-            except Exception:
-                pass
+            from water.kv.k4v2_cuda import supports_w16
+
+            if supports_w16():
+                q_cta_k4v2 = 16
         bf16_sw_splits, bf16_full_splits, k4v2_total_splits = _choose_flash_splits(
             device, self.num_kv_heads, L, q_cta_k4v2
         )

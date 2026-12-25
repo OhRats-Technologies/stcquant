@@ -154,7 +154,7 @@ decoder_module.causal_attention = stand_in_attention
 decoder_module.fused_rmsnorm_bf16 = rms_norm
 decoder_module.fused_sigmoid_mul_bf16 = lambda a, g: a * g.sigmoid()
 decoder_module.fused_silu_mul_bf16 = silu_mul
-prefix_session._host_available_bytes = lambda: 8 << 30
+prefix_session.host_available_bytes = lambda: 8 << 30
 
 
 def filled(model):

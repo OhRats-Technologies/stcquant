@@ -23,6 +23,7 @@ from water.serving.muse import MuseTextCausalLM, _embed_ids
 from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder
 from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
 from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions
+from water.runtime.prefix_session import PrefixSession, host_available_bytes
 from water.runtime.sampling import (
     SamplingParams,
     make_generator,
@@ -77,29 +78,12 @@ def _auto_context_len(
 
 def _max_cpu_snapshot_slots(kv_bytes: int) -> int:
     """Derive CPU KV snapshot slot cap from available host RAM (overridable via WATER_CPU_SNAPSHOTS)."""
-    env_v = os.environ.get("WATER_CPU_SNAPSHOTS")
-    if env_v is not None:
-        try:
-            return max(0, int(env_v))
-        except ValueError:
-            pass
-    avail = 0
-    try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    avail = int(line.split()[1]) * 1024
-                    break
-    except Exception:
-        pass
-    if avail <= 0:
-        try:
-            avail = int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_AVPHYS_PAGES"))
-        except Exception:
-            avail = 8 * (1024 ** 3)
+    forced = os.environ.get("WATER_CPU_SNAPSHOTS")
+    if forced is not None:
+        return max(0, int(forced))
     slot_bytes = max(int(kv_bytes), 256 * (1024 ** 2))
     limit = int(os.environ.get("WATER_KV_SNAPSHOTS", "4"))
-    return max(1, min(limit, int((avail * 0.15) // slot_bytes)))
+    return max(1, min(limit, int((host_available_bytes() * 0.15) // slot_bytes)))
 
 
 def _generation_defaults(model_dir: str) -> Dict[str, float]:
@@ -167,7 +151,6 @@ class WaterEngine:
                 _mfmt = _json.load(_mf).get("format", "")
             if _mfmt == "water_trellis2d_mistral_mxfp4":
                 from water.models.nemochonk_runner import NemoChonkRunner
-                from water.runtime.prefix_session import PrefixSession
                 nc = NemoChonkRunner(model_dir, max_seq_len=max_seq_len, device=device, cpu_embed=True)
                 self.max_seq_len = nc.max_seq_len
                 self.tokenizer = nc.tokenizer
@@ -220,7 +203,6 @@ class WaterEngine:
             self.drafter = None
             self.kv = None
             self.generic_runner.capture_decode_graph()
-            from water.runtime.prefix_session import PrefixSession
             self.session = PrefixSession(self.generic_runner, self.eos_ids)
             self._reply_token = reply_opening_token(self.tokenizer)
             if self.model_type == "qwen3_5":
@@ -401,7 +383,6 @@ class WaterEngine:
                 )
             self.q4_runner = Qwen4FastRunner(self.target, max_seq_len=max_seq_len, block_size=8, device=device) if self.model_type == 'qwen4_moe' else None
             if draft_dir is None or not draft_dir:
-                from water.runtime.prefix_session import PrefixSession
                 backend = self.q4_runner.capture_decode_graph()
                 self.session = PrefixSession(self.q4_runner, self.eos_ids)
                 self._reply_token = reply_opening_token(self.tokenizer)
@@ -1134,12 +1115,7 @@ class WaterEngine:
 def run_benchmark(engine: WaterEngine, max_new_tokens: int = 128):
     prompt = "Write a concise Python implementation of Dijkstra's shortest path algorithm using heapq, with type hints."
     messages = [{"role": "user", "content": prompt}]
-    try:
-        text_in = engine.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-    except Exception:
-        text_in = prompt
+    text_in = engine.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     prompt_ids = engine.tokenizer.encode(text_in, add_special_tokens=False)
     print(f"\n[bench] Prompt tokens={len(prompt_ids)}, max_new_tokens={max_new_tokens}", flush=True)
 

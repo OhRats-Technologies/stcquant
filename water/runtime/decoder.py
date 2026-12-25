@@ -456,7 +456,7 @@ class Decoder:
         lay = self.layout
         sizes = {}
         for n in (*range(1, _WHOLE_TOKENS), *range(_WHOLE_TOKENS, min(PREFILL_CHUNK, self.max_seq_len) + 1, _WHOLE_TOKENS)):
-            per_block, splits = attention_tile(lay.heads, lay.kv_heads, n, self._processors)
+            per_block, splits = attention_tile(lay.heads, lay.kv_heads, lay.head_dim, n, self._processors)
             # Triton also compiles apart for arguments that are 1 or a multiple of 16.
             sizes[(per_block, splits, n == 1, n % 16 == 0, n * splits % 16 == 0)] = n
         for n in sizes.values():

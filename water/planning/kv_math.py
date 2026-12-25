@@ -407,25 +407,22 @@ def _read_safetensors_key_sizes(path: str) -> Tuple[int, Dict[str, int]]:
     """Read total safetensors file bytes and per-tensor data byte sizes from headers only."""
     disk_bytes = 0
     key_sizes: Dict[str, int] = {}
-    try:
-        for entry in sorted(Path(path).iterdir()):
-            if not (entry.is_file() and entry.suffix == ".safetensors"):
+    for entry in sorted(Path(path).iterdir()):
+        if not (entry.is_file() and entry.suffix == ".safetensors"):
+            continue
+        disk_bytes += entry.stat().st_size
+        with open(entry, "rb") as fp:
+            hdr_len_raw = fp.read(8)
+            if len(hdr_len_raw) < 8:
                 continue
-            disk_bytes += entry.stat().st_size
-            with open(entry, "rb") as fp:
-                hdr_len_raw = fp.read(8)
-                if len(hdr_len_raw) < 8:
-                    continue
-                hdr_len = struct.unpack("<Q", hdr_len_raw)[0]
-                hdr = json.loads(fp.read(hdr_len).decode("utf-8"))
-            for k, v in hdr.items():
-                if k == "__metadata__" or not isinstance(v, dict):
-                    continue
-                offs = v.get("data_offsets")
-                if isinstance(offs, list) and len(offs) == 2:
-                    key_sizes[k] = int(offs[1]) - int(offs[0])
-    except Exception:
-        pass
+            hdr_len = struct.unpack("<Q", hdr_len_raw)[0]
+            hdr = json.loads(fp.read(hdr_len).decode("utf-8"))
+        for k, v in hdr.items():
+            if k == "__metadata__" or not isinstance(v, dict):
+                continue
+            offs = v.get("data_offsets")
+            if isinstance(offs, list) and len(offs) == 2:
+                key_sizes[k] = int(offs[1]) - int(offs[0])
     return disk_bytes, key_sizes
 
 
@@ -462,10 +459,7 @@ def compute_gpu_weight_bytes(model_dir: Optional[str], cpu_embed: bool = False) 
     manifest_p = Path(model_dir) / "trellis2d_manifest.json"
     manifest: Dict[str, Any] = {}
     if manifest_p.is_file():
-        try:
-            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
-        except Exception:
-            manifest = {}
+        manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
 
     fmt = str(manifest.get("format") or "")
     vision_b = 0

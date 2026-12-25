@@ -495,6 +495,7 @@ def make_handler(app: WaterAppState):
             if path == "/":
                 self.send_response(302)
                 self.send_header("Location", "/models")
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
 

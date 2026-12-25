@@ -23,7 +23,7 @@ from water.runtime.sampling import SamplingParams, make_generator, sample_token
 State = Tuple[torch.Tensor, ...]
 
 
-def _host_available_bytes() -> int:
+def host_available_bytes() -> int:
     with open("/proc/meminfo", "r", encoding="ascii") as f:
         for line in f:
             if line.startswith("MemAvailable:"):
@@ -103,7 +103,7 @@ class PrefixSession:
             self.path.prompt_ends.add(n)
         # State copies may take an eighth of the RAM the host can still give.
         have = len(self.path.states) * self._state_bytes()
-        self.path.thin(max(2, (_host_available_bytes() + have) // 8 // self._state_bytes()))
+        self.path.thin(max(2, (host_available_bytes() + have) // 8 // self._state_bytes()))
 
     def _park(self) -> None:
         """Keep the active path in host RAM. Parked paths together take at most a quarter of what is available."""
@@ -112,7 +112,7 @@ class PrefixSession:
         state_b = self._state_bytes()
         need = (n * kv[:, 0].nbytes if kv is not None else 0) + len(self.path.states) * state_b
         held = [(p.kv.nbytes if p.kv is not None else 0) + len(p.states) * state_b for p in self.parked]
-        limit = (_host_available_bytes() + sum(held)) // 4
+        limit = (host_available_bytes() + sum(held)) // 4
         while held and sum(held) + need > limit:
             held.pop(0)
             self.parked.pop(0)

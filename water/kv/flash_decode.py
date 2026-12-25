@@ -321,16 +321,17 @@ def flash_decode_bf16(
 
 
 _TILE_ROWS = 128  # query rows of one block: the fastest of 16, 32, 64 and 128 on a 2048-token chunk
+_TILE_VALUES = 128 * 128  # rows times head size: a block of 128 rows of 256 does not fit shared memory
 _TILE_KEYS = 32
 _MAX_SPLITS = 16  # parts of the key range the reduction can join
 
 
-def attention_tile(heads: int, kv_heads: int, n: int, processors: int) -> Tuple[int, int]:
+def attention_tile(heads: int, kv_heads: int, head_dim: int, n: int, processors: int) -> Tuple[int, int]:
     """How attention over `n` tokens is cut: query tokens per block, and parts of the key range per block.
 
     The parts are the power of two that comes closest to one block per processor.
     """
-    per_block = max(1, _TILE_ROWS * kv_heads // heads)
+    per_block = max(1, min(_TILE_ROWS, _TILE_VALUES // head_dim) * kv_heads // heads)
     while n % per_block:
         per_block //= 2
     want = min(_MAX_SPLITS, max(1, processors * per_block // (kv_heads * n)))
@@ -352,7 +353,7 @@ def causal_attention(
     if q.shape[0] != 1:
         raise ValueError(f"attention takes one sequence, not {q.shape[0]}")
     n = q.shape[2]
-    per_block, splits = attention_tile(q.shape[1], k_cache.shape[1], n, torch.cuda.get_device_properties(q.device).multi_processor_count)
+    per_block, splits = attention_tile(q.shape[1], k_cache.shape[1], q.shape[3], n, torch.cuda.get_device_properties(q.device).multi_processor_count)
     if out is None:
         out = torch.empty((1, q.shape[1], n, q.shape[3]), device=q.device, dtype=q.dtype)
     return flash_decode_bf16(
