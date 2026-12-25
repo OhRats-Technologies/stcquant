@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -381,6 +382,25 @@ def _parse_generated_message(
     return msg, finish
 
 
+def _schema_typed_template(template: dict) -> dict:
+    """Response template that leaves tool arguments as raw text and keeps commentary messages.
+
+    The published Muse template JSON-decodes every argument, so a string argument holding JSON (a
+    package.json passed to a write tool) became an object. With raw text, the parser casts each
+    argument from the tool's JSON schema. Its content field also matches only `to=user`, which
+    dropped the `to=commentary` text sent before tool calls.
+    """
+    out = copy.deepcopy(template)
+    fields = out.get("fields", {})
+    args = (fields.get("tool_calls") or {}).get("content_args") or {}
+    if (args.get("value_parser") or {}).get("name") == "json":
+        del args["value_parser"]
+    content = fields.get("content") or {}
+    if content.get("open_pattern") == r"to=user<\|message\|>":
+        content["open_pattern"] = r"to=(?:user|commentary)<\|message\|>"
+    return out
+
+
 class _OpenAIStreamAdapter:
     """Turn generated token batches into OpenAI delta chunks using the tokenizer response template."""
 
@@ -394,6 +414,7 @@ class _OpenAIStreamAdapter:
         if _has_response_parser(tokenizer) and prompt_ids:
             try:
                 self.parser = tokenizer.get_response_parser(
+                    _schema_typed_template(tokenizer.response_template) if tools else None,
                     prefix=prompt_ids, tools=tools or None, token_ids=True
                 )
             except Exception as exc:

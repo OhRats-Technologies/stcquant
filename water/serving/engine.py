@@ -22,7 +22,7 @@ from water.kv_math import HEADROOM_BYTES, RING_EXTRA, choose_optimal_kv_plan
 from water.qwen4_runner import Qwen4FastRunner
 from water.serving.kv_cache import StaticKVCache
 from water.serving.loaders import OnDemandNgramEmbedding
-from water.serving.muse import MuseTextCausalLM
+from water.serving.muse import MuseTextCausalLM, _embed_ids
 from water.serving.vision import (
     MuseVisionEncoder,
     find_muse_vision_source,
@@ -105,7 +105,19 @@ def _max_cpu_snapshot_slots(kv_bytes: int) -> int:
         except Exception:
             avail = 8 * (1024 ** 3)
     slot_bytes = max(int(kv_bytes), 256 * (1024 ** 2))
-    return max(1, min(4, int((avail * 0.15) // slot_bytes)))
+    limit = int(os.environ.get("WATER_KV_SNAPSHOTS", "4"))
+    return max(1, min(limit, int((avail * 0.15) // slot_bytes)))
+
+
+def _generation_defaults(model_dir: str) -> Dict[str, float]:
+    """Sampling settings of the checkpoint's generation_config.json, for requests that omit them."""
+    path = os.path.join(model_dir, "generation_config.json")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    keys = ("temperature", "top_p", "top_k", "min_p", "repetition_penalty")
+    return {k: cfg[k] for k in keys if cfg.get(k) is not None}
 
 
 class WaterEngine:
@@ -125,6 +137,7 @@ class WaterEngine:
         cpu_embed: bool = False,
     ):
         self.device = device
+        self.sampling_defaults = _generation_defaults(model_dir)
         self.dtype = torch.bfloat16
         self._kv_quant_bits_k = int(kv_quant_bits_k)
         self._kv_quant_bits_v = int(kv_quant_bits_v)
@@ -575,6 +588,9 @@ class WaterEngine:
             _cpu_emb._is_cpu_embed = True  # type: ignore[attr-defined]
             _cpu_emb._emb_dim = int(emb.weight.shape[1])  # type: ignore[attr-defined]
             return _cpu_emb
+        if self._is_muse:
+            # DFlash-2 embeds without the target's embedding norm (transformers: MuseGlimmerTextNormedEmbedding).
+            return lambda ids: F.embedding(ids, emb.weight)
         return emb
 
     def _lm_head_fn(self):
@@ -912,6 +928,9 @@ class WaterEngine:
                         self._active_session_id = session_id
 
                 if prefix_reuse == 0:
+                    # Hold the chosen snapshot itself: saving the outgoing session below can evict or
+                    # reorder entries, after which `best_idx` names another conversation's KV.
+                    chosen = self._kv_snapshots[best_idx] if best_idx >= 0 else None
                     # Save current long text-only session to CPU RAM before switching
                     if (
                         self.enable_prefix_cache
@@ -921,11 +940,11 @@ class WaterEngine:
                     ):
                         self._save_kv_snapshot_locked(self._active_session_id, list(self._cached_ids))
 
-                    if best_idx >= 0 and best_idx < len(self._kv_snapshots):
-                        sid_s, ids_s, sn = self._kv_snapshots[best_idx]
+                    if chosen is not None:
+                        sid_s, ids_s, sn = chosen
                         # Keep shared system-prefix or cross-session snapshots so other subagents can also reuse them
                         if sid_s is not None and sid_s == session_id:
-                            self._kv_snapshots.pop(best_idx)
+                            self._kv_snapshots = [s for s in self._kv_snapshots if s is not chosen]
                         self.kv.restore_cpu(sn)
                         eff_lcp = self.kv.truncate_prefix(best_lcp)
                         if eff_lcp >= 64 and (len(ids_s) - eff_lcp) <= ring_margin:
@@ -989,7 +1008,7 @@ class WaterEngine:
                                 safe_ids = safe_ids.masked_fill(img_mask_c, 0)
                             if any_vid:
                                 safe_ids = safe_ids.masked_fill(vid_mask_c, 0)
-                            emb_c = self._embed_fn()(safe_ids)
+                            emb_c = _embed_ids(self.target.model.language_model, safe_ids)
                             if any_img:
                                 n_img_c = int(img_mask_c.sum().item())
                                 if img_cursor + n_img_c > image_embeds.shape[0]:

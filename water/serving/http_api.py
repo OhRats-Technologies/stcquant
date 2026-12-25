@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import os
 import sys
@@ -121,6 +122,14 @@ def _extract_session_id(headers, body: dict) -> Optional[str]:
     raw = body.get("session_id")
     if isinstance(raw, str) and raw.strip():
         return raw.strip()[:128]
+    # Agents that send no id: the messages up to the first user turn identify the conversation, so
+    # interleaved conversations keep one KV snapshot each instead of replacing one another's.
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        roles = [m.get("role") if isinstance(m, dict) else None for m in messages]
+        if "user" in roles:
+            head = json.dumps(messages[: roles.index("user") + 1], sort_keys=True)
+            return "conv-" + hashlib.sha256(head.encode()).hexdigest()[:32]
     return None
 
 
@@ -232,7 +241,8 @@ def _handle_completion(
     scheduler: Optional[WaterContinuousScheduler] = None,
 ) -> None:
     """Shared SSE/JSON completion handler for both single-model and daemon modes."""
-    sampling = SamplingParams.from_openai_body(body)
+    requested = {k: v for k, v in body.items() if v is not None}
+    sampling = SamplingParams.from_openai_body({**engine.sampling_defaults, **requested})
     stream = bool(body.get("stream", False))
     session_id = _extract_session_id(handler.headers, body)
     cancel_event = threading.Event()
@@ -284,7 +294,8 @@ def _handle_completion(
             f"images={0 if image_embeds is None else image_embeds.shape[0]} "
             f"videos={0 if video_embeds is None else video_embeds.shape[0]} "
             f"max_tokens={max_tokens} effort={extract_reasoning_effort(body) or 'default'} "
-            f"session={session_id or '-'} stream={stream}",
+            f"session={session_id or '-'} stream={stream} "
+            f"temp={sampling.temperature} top_p={sampling.top_p} top_k={sampling.top_k}",
             flush=True,
         )
 
