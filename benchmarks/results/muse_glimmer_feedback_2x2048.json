@@ -6,12 +6,26 @@
  "original_perplexity": 7.4833,
  "packing": "scripts/pack/with_feedback.py, ridge 0.01, 184320 tokens sampled from the model, word table at 4 bits",
  "packs": {
-  "new12.4": {
+  "3.6b": {
    "gb": 12.424,
    "kl": 0.04952,
    "kl_standard_error": 0.00264,
    "kl_p99": 0.5687,
    "top1": 91.64
+  },
+  "4.0b": {
+   "gb": 14.1,
+   "kl": 0.03155,
+   "kl_standard_error": 0.00192,
+   "kl_p99": 0.4235,
+   "top1": 93.26
+  },
+  "4.5b": {
+   "gb": 15.646,
+   "kl": 0.02361,
+   "kl_standard_error": 0.00171,
+   "kl_p99": 0.35,
+   "top1": 94.13
   }
  }
 }

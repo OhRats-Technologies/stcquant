@@ -10,8 +10,10 @@ the predictions in the second half of each. The packs run on the kernels that se
 import argparse
 import gc
 import json
+import multiprocessing
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from typing import Optional
 
 import torch
@@ -66,9 +68,6 @@ def score(folder: str, ids: torch.Tensor, want: torch.Tensor, tables: Optional[s
         same.append(ref.argmax(-1) == got.argmax(-1))
     kl, same = torch.cat(kl), torch.cat(same).float()
     size = sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder) if f.endswith(".safetensors"))
-    del runner
-    gc.collect()
-    torch.cuda.empty_cache()
     return {"gb": round(size / 1e9, 3), "kl": round(float(kl.mean()), 5), "kl_standard_error": round(float(kl.std() / len(kl) ** 0.5), 5),
             "kl_p99": round(float(kl.quantile(0.99)), 4), "top1": round(100 * float(same.mean()), 2)}
 
@@ -86,6 +85,8 @@ def main() -> None:
     ids = tokens(args.original, args.text, args.pieces)
     if not os.path.isfile(args.reference):
         torch.save({"ids": ids, "logprobs": reference(args.original, ids, args.tables).half()}, args.reference)
+        gc.collect()
+        torch.cuda.empty_cache()
     saved = torch.load(args.reference)
     if not torch.equal(saved["ids"], ids):
         raise SystemExit(f"{args.reference} is for other tokens")
@@ -97,7 +98,9 @@ def main() -> None:
             result["packs"] = json.load(f)["packs"]
     print(json.dumps({k: v for k, v in result.items() if k != "packs"}), flush=True)
     for name, folder in (p.split("=", 1) for p in args.packs):
-        result["packs"][name] = score(folder, ids, want, args.tables)
+        # A process for each pack: its end gives back all of the GPU's memory.
+        with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as one:
+            result["packs"][name] = one.submit(score, folder, ids, want, args.tables).result()
         print(name, json.dumps(result["packs"][name]), flush=True)
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=1)
