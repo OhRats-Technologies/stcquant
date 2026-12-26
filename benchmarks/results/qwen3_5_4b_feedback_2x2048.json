@@ -46,6 +46,21 @@
    "kl_standard_error": 0.00042,
    "kl_p99": 0.0415,
    "top1": 96.33
+  },
+  "8.0b": {
+   "gb": 5.639,
+   "kl": 0.00139,
+   "kl_standard_error": 9e-05,
+   "kl_p99": 0.0071,
+   "top1": 98.68
+  },
+  "8.0b.new": {
+   "gb": 5.006,
+   "kl": 0.0027,
+   "kl_standard_error": 0.00077,
+   "kl_p99": 0.0088,
+   "top1": 97.46
   }
- }
+ },
+ "rates_8.0b": "embedding and output head at 8 bits in 8.0b"
 }
