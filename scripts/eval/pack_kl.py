@@ -18,11 +18,11 @@ from typing import Optional
 
 import torch
 import torch.nn.functional as F
-from transformers import AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from water.runtime.generic_runner import GenericWaterRunner  # noqa: E402
 from water.runtime.streamed import StreamedModel  # noqa: E402
+from water.runtime.tokenizer import load_tokenizer  # noqa: E402
 
 DEV = torch.device("cuda")
 LENGTH, FIRST = 2048, 1024
@@ -32,7 +32,7 @@ def tokens(folder: str, parquet: str, pieces: int) -> torch.Tensor:
     import pyarrow.parquet as pq
 
     text = "".join(pq.read_table(parquet)["text"].to_pylist())
-    ids = AutoTokenizer.from_pretrained(folder).encode(text)
+    ids = load_tokenizer(folder).encode(text)
     return torch.tensor(ids[: pieces * LENGTH]).view(pieces, LENGTH)
 
 

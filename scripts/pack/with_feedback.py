@@ -23,11 +23,11 @@ import torch
 import torch.nn as nn
 from safetensors import safe_open
 from safetensors.torch import save_file
-from transformers import AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from water.codecs.trellis2d.encode import FUSED, pack_moe_trellis2d, pack_tensor_trellis2d  # noqa: E402
 from water.runtime.streamed import StreamedModel  # noqa: E402
+from water.runtime.tokenizer import load_tokenizer  # noqa: E402
 
 MANIFEST = "trellis2d_manifest.json"
 DEV = torch.device("cuda")
@@ -188,7 +188,7 @@ def main() -> None:
         made_with = {"source": args.source, "ridge": args.ridge, "length": args.length, "text": hashlib.sha256(f.read()).hexdigest()}
     sizes = [Size(*paths, made_with, args.reuse) for paths in zip(args.pack_dir, args.rates or [None] * len(args.out), args.out)]
 
-    tok = AutoTokenizer.from_pretrained(args.source)
+    tok = load_tokenizer(args.source)
     with open(args.text, encoding="utf-8") as f:
         rows = [tok.encode(t, add_special_tokens=False)[: args.length] for t in json.load(f)]
     rows = [r for r in rows if len(r) == args.length]

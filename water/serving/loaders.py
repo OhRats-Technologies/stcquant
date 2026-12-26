@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Set, Tuple
 
 import torch
-from transformers import AutoConfig, AutoTokenizer
+from transformers import AutoConfig
 
 from water.codecs.trellis2d.load import load_trellis2d_into_model
 from water.models.nemochonk import is_nemochonk_pack
@@ -17,6 +17,7 @@ from water.models.tekken import TekkenTokenizer
 from water.runtime.dflash2 import DFlash2DraftModel, RotaryEmbedding
 from water.runtime.generic_runner import GenericWaterRunner
 from water.runtime.model_loader import read_config_json
+from water.runtime.tokenizer import load_tokenizer
 
 
 @dataclass
@@ -28,16 +29,6 @@ class OpenModel:
     model_type: str
     stop_ids: Set[int]
     config: Any = None
-
-
-def _load_tokenizer(model_dir: str) -> Any:
-    try:
-        return AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
-    except (ImportError, OSError):
-        compatible = os.path.join(model_dir, "tokenizer-compat")
-        if not os.path.isdir(compatible):
-            raise
-        return AutoTokenizer.from_pretrained(compatible)
 
 
 def _stop_ids(model_dir: str, config: Any, tokenizer: Any) -> Set[int]:
@@ -64,7 +55,7 @@ def open_model(
             runner = GenericWaterRunner(model_dir, device=str(device), max_seq_len=max_seq_len, kv_bits=kv_bits)
         return OpenModel(runner, tokenizer.result(), "nemochonk", {tokenizer.result().eos_token_id})
     config = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
-    tokenizer = _load_tokenizer(model_dir)
+    tokenizer = load_tokenizer(model_dir, trust_remote_code=True)
     model_type = getattr(config, "model_type", "")
     runner = GenericWaterRunner(
         model_dir, device=str(device), max_seq_len=max_seq_len, cpu_embed=cpu_embed, kv_bits=kv_bits,
