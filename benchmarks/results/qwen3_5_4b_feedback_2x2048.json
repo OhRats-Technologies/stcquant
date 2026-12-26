@@ -1,0 +1,51 @@
+{
+ "model": "Qwen3.5-4B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "command": "scripts/pack/remake.sh, embedding 4 bits, output head 6 bits; .new is the remade pack",
+ "tokens": 2046,
+ "original_perplexity": 9.5746,
+ "packs": {
+  "4.0b": {
+   "gb": 3.796,
+   "kl": 0.05293,
+   "kl_standard_error": 0.0047,
+   "kl_p99": 0.3272,
+   "top1": 89.39
+  },
+  "4.0b.new": {
+   "gb": 3.004,
+   "kl": 0.03774,
+   "kl_standard_error": 0.00597,
+   "kl_p99": 0.1904,
+   "top1": 90.91
+  },
+  "5.0b": {
+   "gb": 4.256,
+   "kl": 0.02319,
+   "kl_standard_error": 0.0041,
+   "kl_p99": 0.1343,
+   "top1": 93.16
+  },
+  "5.0b.new": {
+   "gb": 3.464,
+   "kl": 0.01773,
+   "kl_standard_error": 0.00281,
+   "kl_p99": 0.1079,
+   "top1": 93.6
+  },
+  "6.0b": {
+   "gb": 4.717,
+   "kl": 0.00655,
+   "kl_standard_error": 0.0003,
+   "kl_p99": 0.0402,
+   "top1": 95.8
+  },
+  "6.0b.new": {
+   "gb": 3.925,
+   "kl": 0.0063,
+   "kl_standard_error": 0.00042,
+   "kl_p99": 0.0415,
+   "top1": 96.33
+  }
+ }
+}
