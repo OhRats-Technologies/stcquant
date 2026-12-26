@@ -1,0 +1,52 @@
+{
+ "model": "Qwen3.5-0.8B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "what": "rate of the one matrix that is both embedding and output head; the other matrices are at 4 bits with error feedback, except in old",
+ "command": "scripts/eval/pack_kl.py",
+ "tokens": 2046,
+ "original_perplexity": 17.0667,
+ "packs": {
+  "old": {
+   "gb": 0.972,
+   "kl": 0.089,
+   "kl_standard_error": 0.00244,
+   "kl_p99": 0.433,
+   "top1": 85.48
+  },
+  "head16": {
+   "gb": 0.973,
+   "kl": 0.0399,
+   "kl_standard_error": 0.00146,
+   "kl_p99": 0.2157,
+   "top1": 90.91
+  },
+  "head4": {
+   "gb": 0.593,
+   "kl": 0.05745,
+   "kl_standard_error": 0.00177,
+   "kl_p99": 0.2849,
+   "top1": 88.07
+  },
+  "head5": {
+   "gb": 0.624,
+   "kl": 0.04572,
+   "kl_standard_error": 0.00145,
+   "kl_p99": 0.2502,
+   "top1": 89.69
+  },
+  "head6": {
+   "gb": 0.656,
+   "kl": 0.04169,
+   "kl_standard_error": 0.00139,
+   "kl_p99": 0.2386,
+   "top1": 90.76
+  },
+  "head8": {
+   "gb": 0.72,
+   "kl": 0.03987,
+   "kl_standard_error": 0.00139,
+   "kl_p99": 0.2104,
+   "top1": 91.06
+  }
+ }
+}
