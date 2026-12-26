@@ -9,12 +9,15 @@ import json
 import os
 import re
 from collections import defaultdict
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
 from safetensors import safe_open
 from transformers import AutoConfig, AutoModel
+
+from water.runtime.hub_tensors import HubTensors
 
 LAYER = re.compile(r"^(?!.*(?:vis|audio)).*?\blayers\.(\d+)\.(.+)$")
 
@@ -31,12 +34,18 @@ class Checkpoint:
         with safe_open(os.path.join(self.folder, self.files[name]), "pt") as f:
             return f.get_tensor(name)
 
-    def only(self, suffix: str) -> str:
-        """The name outside the layers that ends in `suffix`."""
-        found = [k for k in self.files if k.endswith(suffix) and not re.search("vis|audio", k) and not LAYER.match(k)]
-        if len(found) != 1:
-            raise ValueError(f"{self.folder} has {len(found)} tensors that end in {suffix}, not one")
-        return found[0]
+
+def open_checkpoint(name: str):
+    """A folder, or a Hugging Face repository whose tensors are read over the network when they are needed."""
+    return Checkpoint(name) if os.path.isdir(name) else HubTensors(name)
+
+
+def outside_layers(files: Iterable[str], suffix: str) -> str:
+    """The one name outside the layers that ends in `suffix`."""
+    found = [k for k in files if k.endswith(suffix) and not re.search("vis|audio", k) and not LAYER.match(k)]
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} tensors end in {suffix}, not one")
+    return found[0]
 
 
 class _Seen(Exception):
@@ -61,14 +70,14 @@ class StreamedModel:
     """`batches` holds the hidden states, on the host, of the text up to the last layer that ran."""
 
     def __init__(self, folder: str, rows: torch.Tensor, batch: int, device: torch.device) -> None:
-        self.source, self.device = Checkpoint(folder), device
+        self.source, self.device = open_checkpoint(folder), device
         text = AutoConfig.from_pretrained(folder).get_text_config()
         text._attn_implementation = "sdpa"
         with torch.device("meta"):
             self.inner = AutoModel.from_config(text, dtype=torch.bfloat16)
         # What a module computes from the config has no value on the meta device.
         self.inner.rotary_emb = type(self.inner.rotary_emb)(text).to(device)
-        self.embedding_name = self.source.only("embed_tokens.weight")
+        self.embedding_name = outside_layers(self.source.files, "embed_tokens.weight")
         self.embedding = self.source.read(self.embedding_name).to(torch.bfloat16)
         finish = getattr(self.inner.embed_tokens, "embed_norm", None)
         if finish is not None:
@@ -93,14 +102,23 @@ class StreamedModel:
 
     def _fill(self, module: nn.Module, prefix: str) -> None:
         module.to_empty(device=self.device)
-        module.load_state_dict({n: self.source.read(self.source.only(prefix + n)) for n, _ in module.named_parameters()})
+        module.load_state_dict({n: self.source.read(outside_layers(self.source.files, prefix + n)) for n, _ in module.named_parameters()})
 
     @torch.no_grad()
     def steps(self) -> Iterator[Tuple[nn.Module, Dict[str, str], Callable[[], Iterator[int]]]]:
         """Each layer with its weights, the names of its tensors, and a generator that applies it and yields token counts."""
+        def tensors(i: int) -> Dict[str, torch.Tensor]:
+            return {k: self.source.read(n) for k, n in self.names[i].items()}
+
+        reader = ThreadPoolExecutor(1)  # reads the next layer while this one runs
+        coming = reader.submit(tensors, 0)
         for i, layer in enumerate(self.layers):
+            here = coming.result()
+            if i + 1 < len(self.layers):
+                coming = reader.submit(tensors, i + 1)
             layer.to_empty(device=self.device)
-            layer.load_state_dict({k: self.source.read(n) for k, n in self.names[i].items()})
+            layer.load_state_dict(here)
+            del here
 
             def run() -> Iterator[int]:
                 for b, hidden in enumerate(self.batches):

@@ -6,11 +6,10 @@ import json
 import os
 import shutil
 import struct
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, List, Optional
 
 from huggingface_hub.errors import EntryNotFoundError
 
@@ -47,33 +46,21 @@ def _download(repo: str, wanted: Callable[[str], bool], what: str) -> str:
     return snapshot_download(repo, allow_patterns=list(files))
 
 
-def _read(url: str, first: int, last: int) -> bytes:
-    from huggingface_hub.utils import build_hf_headers
+def _download_tensors(repo: str, names: List[str], what: str) -> str:
+    """A folder with the tensors `names`, read out of the repository's files. Their other tensors are not downloaded."""
+    from huggingface_hub import hf_hub_download
 
-    with urllib.request.urlopen(urllib.request.Request(url, headers={**build_hf_headers(), "Range": f"bytes={first}-{last}"}), timeout=60) as r:
-        data = r.read()
-    if len(data) != last - first + 1:
-        raise OSError(f"{url} sent {len(data)} bytes of {last - first + 1}")
-    return data
-
-
-def _download_tensors(repo: str, files: Dict[str, List[str]], what: str) -> str:
-    """A folder with the tensors `files` names, read out of the repository's files. Their other tensors are not downloaded."""
-    from huggingface_hub import hf_hub_download, hf_hub_url
+    from water.runtime.hub_tensors import HubTensors
 
     out = STORE / f"{repo.replace('/', '--')}-{what}"
     if (out / "model.safetensors").is_file():
         return str(out)
-    parts, header, offset = [], {}, 0
-    for file, names in files.items():
-        url = hf_hub_url(repo, file)
-        size = struct.unpack("<Q", _read(url, 0, 7))[0]
-        entries = json.loads(_read(url, 8, 7 + size))
-        for name in names:
-            start, end = entries[name]["data_offsets"]
-            header[name] = {**entries[name], "data_offsets": [offset, offset + end - start]}
-            parts.append((url, 8 + size + start, 7 + size + end))
-            offset += end - start
+    hub, header, offset = HubTensors(repo), {}, 0
+    for name in names:
+        entry = hub.entry(name)[2]
+        start, end = entry["data_offsets"]
+        header[name] = {**entry, "data_offsets": [offset, offset + end - start]}
+        offset += end - start
     print(f"{repo}: {offset / 1e9:.1f} GB, {what}, downloaded once", flush=True)
     out.mkdir(parents=True, exist_ok=True)
     head = json.dumps(header).encode()
@@ -81,7 +68,7 @@ def _download_tensors(repo: str, files: Dict[str, List[str]], what: str) -> str:
     partial = out / f"model.{os.getpid()}.partial"
     with open(partial, "wb") as f, ThreadPoolExecutor(8) as pool:
         f.write(struct.pack("<Q", len(head)) + head)
-        for data in pool.map(lambda p: _read(*p), parts):
+        for data in pool.map(hub.read_bytes, names):
             f.write(data)
     for file in ("preprocessor_config.json", "processor_config.json"):
         try:
@@ -105,11 +92,8 @@ def fetch_original(needs: Companions, pack: str) -> Optional[str]:
         shards = {file for key, file in where.items() if needs.on_disk in key}
         folders.append(_download(needs.original, lambda f: f in shards or f == "model.safetensors.index.json", "a table that stays on disk"))
     if not any(key.startswith(needs.vision) for key in here):
-        files: Dict[str, List[str]] = {}
-        for key, file in where.items():
-            if key.startswith(needs.vision):
-                files.setdefault(file, []).append(key)
-        folders.insert(0, _download_tensors(needs.original, files, "vision"))
+        names = [key for key in where if key.startswith(needs.vision)]
+        folders.insert(0, _download_tensors(needs.original, names, "vision"))
     return os.pathsep.join(folders) or None
 
 

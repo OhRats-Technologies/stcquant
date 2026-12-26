@@ -1,0 +1,80 @@
+"""Single tensors of a Hugging Face repository, without downloading the files they are in."""
+
+from __future__ import annotations
+
+import json
+import struct
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, Tuple
+
+import torch
+
+DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32}
+PIECE = 64 << 20  # bytes of one request
+WAITS = (1, 4, 16)  # seconds before each new try of a request that failed
+
+
+def read_range(url: str, first: int, last: int) -> bytes:
+    from huggingface_hub.utils import build_hf_headers
+
+    request = urllib.request.Request(url, headers={**build_hf_headers(), "Range": f"bytes={first}-{last}"})
+    for wait in (*WAITS, None):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                data = r.read()
+            if len(data) == last - first + 1:
+                return data
+            problem: Exception = OSError(f"{url} sent {len(data)} bytes of {last - first + 1}")
+        except urllib.error.HTTPError as e:
+            if e.code < 500 and e.code != 429:
+                raise
+            problem = e
+        except OSError as e:
+            problem = e
+        if wait is None:
+            raise problem
+        print(f"[hub] {problem}, trying again in {wait} s", flush=True)
+        time.sleep(wait)
+    raise AssertionError
+
+
+class HubTensors:
+    def __init__(self, repo: str) -> None:
+        from huggingface_hub import hf_hub_download
+
+        self.repo = repo
+        with open(hf_hub_download(repo, "model.safetensors.index.json"), encoding="utf-8") as f:
+            self.files: Dict[str, str] = json.load(f)["weight_map"]
+        self._headers: Dict[str, Tuple[int, dict]] = {}
+        self._pool = ThreadPoolExecutor(4)
+
+    def entry(self, name: str) -> Tuple[str, int, dict]:
+        """The address of a tensor's file, where its bytes start and end there, and its header."""
+        from huggingface_hub import hf_hub_url
+
+        file = self.files[name]
+        url = hf_hub_url(self.repo, file)
+        if file not in self._headers:
+            size = struct.unpack("<Q", read_range(url, 0, 7))[0]
+            self._headers[file] = (8 + size, json.loads(read_range(url, 8, 7 + size)))
+        base, header = self._headers[file]
+        return url, base, header[name]
+
+    def read_bytes(self, name: str) -> bytearray:
+        url, base, entry = self.entry(name)
+        start, end = (base + v for v in entry["data_offsets"])
+        out = bytearray(end - start)
+
+        def piece(at: int) -> None:
+            stop = min(at + PIECE, end)
+            out[at - start : stop - start] = read_range(url, at, stop - 1)
+
+        list(self._pool.map(piece, range(start, end, PIECE)))
+        return out
+
+    def read(self, name: str) -> torch.Tensor:
+        entry = self.entry(name)[2]
+        return torch.frombuffer(self.read_bytes(name), dtype=DTYPES[entry["dtype"]]).view(entry["shape"])
