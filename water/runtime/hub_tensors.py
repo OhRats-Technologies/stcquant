@@ -45,24 +45,36 @@ def read_range(url: str, first: int, last: int) -> bytes:
 class HubTensors:
     def __init__(self, repo: str) -> None:
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import EntryNotFoundError
 
         self.repo = repo
-        with open(hf_hub_download(repo, "model.safetensors.index.json"), encoding="utf-8") as f:
-            self.files: Dict[str, str] = json.load(f)["weight_map"]
         self._headers: Dict[str, Tuple[int, dict]] = {}
         self._pool = ThreadPoolExecutor(CONNECTIONS)
+        self.files: Dict[str, str]
+        try:
+            with open(hf_hub_download(repo, "model.safetensors.index.json"), encoding="utf-8") as f:
+                self.files = json.load(f)["weight_map"]
+        except EntryNotFoundError:  # one file needs no index
+            single = "model.safetensors"
+            self.files = {name: single for name in self._header(single)[1] if name != "__metadata__"}
+
+    def _header(self, file: str) -> Tuple[int, dict]:
+        """Where the data of a file starts, and what is in it."""
+        from huggingface_hub import hf_hub_url
+
+        if file not in self._headers:
+            url = hf_hub_url(self.repo, file)
+            size = struct.unpack("<Q", read_range(url, 0, 7))[0]
+            self._headers[file] = (8 + size, json.loads(read_range(url, 8, 7 + size)))
+        return self._headers[file]
 
     def entry(self, name: str) -> Tuple[str, int, dict]:
         """The address of a tensor's file, where its bytes start and end there, and its header."""
         from huggingface_hub import hf_hub_url
 
         file = self.files[name]
-        url = hf_hub_url(self.repo, file)
-        if file not in self._headers:
-            size = struct.unpack("<Q", read_range(url, 0, 7))[0]
-            self._headers[file] = (8 + size, json.loads(read_range(url, 8, 7 + size)))
-        base, header = self._headers[file]
-        return url, base, header[name]
+        base, header = self._header(file)
+        return hf_hub_url(self.repo, file), base, header[name]
 
     def read_bytes(self, name: str) -> bytearray:
         url, base, entry = self.entry(name)

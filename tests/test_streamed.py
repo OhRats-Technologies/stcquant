@@ -43,6 +43,7 @@ if __name__ == "__main__":
     check("Qwen3.5", tiny_qwen35())
     check("Muse", tiny_muse())
     check("Llama", tiny("Llama"))
+    check("LFM3", tiny("Lfm3", layer_types=["conv", "sliding_attention", "conv", "full_attention"], sliding_window=24, rope_parameters={k: dict(rope_type="default", rope_theta=10000.0) for k in ("full_attention", "sliding_attention")}))
     check("Qwen4", tiny_qwen4(False))
     print(f"FAILED: {FAILED}" if FAILED else "all checks passed")
     sys.exit(bool(FAILED))

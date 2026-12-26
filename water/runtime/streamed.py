@@ -20,7 +20,7 @@ from transformers import AutoConfig, AutoModel
 
 from water.runtime.hub_tensors import HubTensors
 
-OTHER = "vis|audio|^mtp\\."  # towers and prediction heads, which have layers of their own
+OTHER = "vis|audio|depth_decoder|^mtp\\."  # towers and prediction heads, which have layers of their own
 LAYER = re.compile(rf"^(?!.*(?:{OTHER})).*?\blayers\.(\d+)\.(.+)$")
 
 
@@ -181,7 +181,7 @@ class StreamedModel:
     @torch.no_grad()
     def outputs(self) -> Iterator[torch.Tensor]:
         """After the last layer: what the output head reads, batch by batch."""
-        end = "norm" if getattr(self.inner, "norm", None) is not None else "hyper_connection_mixer"
+        end = next(n for n in ("norm", "embedding_norm", "hyper_connection_mixer") if getattr(self.inner, n, None) is not None)
         module = getattr(self.inner, end)
         self._fill(module, f".{end}.")
         for hidden in self.batches:
