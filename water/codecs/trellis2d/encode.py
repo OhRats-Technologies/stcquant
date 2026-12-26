@@ -10,6 +10,7 @@ import torch
 
 from water.codecs.cpu_reference import load_codebooks
 from water.codecs.quantize import _solve_kfac_scales
+from water.codecs.trellis2d.feedback import BLOCK, best_row_scale, block_factor, encode_blocks
 from water.codecs.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor, rht_fwd
 
 RATE_SPECS = {
@@ -190,6 +191,49 @@ def _pack_branches_to_u32(branches: torch.Tensor, rate: float) -> torch.Tensor:
 
 
 @torch.no_grad()
+def _encode_with_feedback(
+    x: torch.Tensor, second_moment: torch.Tensor, ridge: float, rate: float, cb: Optional[torch.Tensor],
+    packed: torch.Tensor, lanes: Tuple[torch.Tensor, torch.Tensor], rows_at_once: int = 8192,
+) -> Tuple[torch.Tensor, float]:
+    """Fill `packed` with `x` (N, K), unit RMS rows in the transformed domain. Returns a factor for each row's scale."""
+    from water.codecs.codegen import CODEC_SPECS, pack_scalar_rht_pairs
+
+    spec, (N, K), (r_idx, c_idx) = CODEC_SPECS[rate], x.shape, lanes
+    padded = -(-K // BLOCK) * BLOCK
+    if padded != K:  # padding is coded as zeros that nothing reads
+        wide = torch.eye(padded, device=x.device) * second_moment.diagonal().mean()
+        wide[:K, :K] = second_moment
+        second_moment = wide
+    mix, _ = block_factor(second_moment, ridge)
+    gains, step = [], 1.0
+    for r0 in range(0, N, rows_at_once):
+        part = x[r0 : r0 + rows_at_once]
+        full = torch.zeros((-(-part.shape[0] // 32) * 32, padded), device=x.device)
+        full[: part.shape[0], :K] = part
+        m0, m = r0 // 32, full.shape[0] // 32
+
+        def encode(target: torch.Tensor, k: int) -> torch.Tensor:
+            nonlocal step
+            tiles = target.reshape(m, 2, 16, 64, 2)
+            seqs = tiles[:, :, r_idx, c_idx]
+            if cb is None:
+                words, step = pack_scalar_rht_pairs(seqs[:, None], spec.bits_per_weight)
+                unit, top = step / float(1 << (spec.bits_per_weight - 1)), (1 << (spec.bits_per_weight - 1)) - 1
+                pairs = torch.round(seqs / unit).clamp(-top, top) * unit
+            else:
+                branches, chosen = viterbi_encode_2d(seqs.reshape(-1, 32, 2), cb, spec.n_states, spec.n_branches)
+                words, pairs = _pack_branches_to_u32(branches.reshape(m, 1, 2, 32, 32), rate), cb[chosen.long()].reshape(seqs.shape)
+            packed[m0 : m0 + m, k] = words[:, 0].cpu()
+            out = torch.empty_like(tiles)
+            out[:, :, r_idx, c_idx] = pairs
+            return out.reshape_as(target)
+
+        decoded = encode_blocks(full, mix, encode)
+        gains.append(best_row_scale(full, decoded, second_moment)[: part.shape[0]])
+    return torch.cat(gains), step
+
+
+@torch.no_grad()
 def pack_tensor_trellis2d(
     W: torch.Tensor,
     rate: float,
@@ -198,8 +242,14 @@ def pack_tensor_trellis2d(
     row_rms: Optional[np.ndarray] = None,
     seed_offset: int = 100003,
     shared_col_scale: bool = False,
+    second_moment: Optional[torch.Tensor] = None,
+    ridge: float = 0.0,
 ) -> Dict[str, torch.Tensor]:
-    """Pack a 2D weight matrix (N, K) with Water K-FAC + RHT + 2D Bitshift-Trellis LUT or Scalar RHT (1.0..8.0 bpw)."""
+    """Pack a 2D weight matrix (N, K) with Water K-FAC + RHT + 2D Bitshift-Trellis LUT or Scalar RHT (1.0..8.0 bpw).
+
+    With the `second_moment` (K, K) of the layer's inputs, blocks of columns correct the errors of the blocks before
+    them (see `feedback.py`). `ridge` is what to add to its diagonal, as a share of the mean.
+    """
     from water.codecs.codegen import CODEC_SPECS, pack_scalar_rht_pairs
 
     assert rate in CODEC_SPECS and CODEC_SPECS[rate].codec in ("trellis2d", "scalar_rht"), f"Unsupported rate {rate}"
@@ -285,6 +335,16 @@ def pack_tensor_trellis2d(
         packed_cpu = torch.empty((n_m32, n_k128, 2, u32_per_lane, 32), dtype=torch.uint32)
 
     scalar_step = 1.0
+    if second_moment is not None:
+        seen = second_moment.to(dev, torch.float32)
+        if col_scale_cpu is not None:
+            inv = 1.0 / col_scale_cpu.to(dev, torch.float32)
+            seen = seen * inv[:, None] * inv[None, :]
+        for _ in range(2):  # both sides, by symmetry
+            seen = rht_fwd(seen.index_select(1, perm_k), b_k, seed_offset).T.contiguous()
+        gain, scalar_step = _encode_with_feedback(X_mat, seen, ridge, rate, cb_f32, packed_cpu, (r_idx, c_idx))
+        row_eff_scale_cpu = row_eff_scale_cpu * gain.cpu()
+        n_m32 = 0  # all blocks are stored
     m32_chunk = 16
     for m0 in range(0, n_m32, m32_chunk):
         m1 = min(n_m32, m0 + m32_chunk)
