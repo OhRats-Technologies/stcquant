@@ -1,7 +1,7 @@
 {
  "gpu": "NVIDIA L4 (Colab)",
  "date": "2026-12-25",
- "code": "refactor/one-engine, a53bd43 plus the changed timing in tests/check_decoder_gpu.py",
+ "code": "refactor/one-engine, 922604e plus the changed timing in tests/check_decoder_gpu.py",
  "command": "tests/check_decoder_gpu.py, see each key",
  "packs": {
   "q": "Qwen3.5-0.8B-Water/4.0b",

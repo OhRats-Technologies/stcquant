@@ -1,7 +1,7 @@
 {
  "what": "Speeds of the engine through its server path, greedy, one request at a time; two runs per value. tests/check_decoder_gpu.py",
  "a10g": {
-  "commit": "a540933",
+  "commit": "af3666d",
   "qwen4_m1.5d4.0": [
    {
     "tokens": 1000,
@@ -100,7 +100,7 @@
   ]
  },
  "a10g_before_shared_experts": {
-  "commit": "d13f399",
+  "commit": "8c638c9",
   "qwen4_m1.5d4.0": [
    {
     "tokens": 1000,
@@ -175,7 +175,7 @@
   ]
  },
  "l40s": {
-  "commit": "a540933",
+  "commit": "af3666d",
   "nemochonk_m1.5d4.0": [
    {
     "tokens": 1000,
@@ -202,7 +202,7 @@
   ]
  },
  "notes": [
-  "The Qwen4 speeds at a540933 were taken with zeros in place of the n-gram table, which changes the text and so the number of accepted drafts, but not the work per token."
+  "The Qwen4 speeds at af3666d were taken with zeros in place of the n-gram table, which changes the text and so the number of accepted drafts, but not the work per token."
  ],
  "attention_a10g": [
   {
