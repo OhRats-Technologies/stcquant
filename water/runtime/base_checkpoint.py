@@ -11,6 +11,8 @@ import torch
 import torch.nn as nn
 from safetensors import safe_open
 
+from water.codecs.row_table import RowDecoder, record_bytes
+
 
 def base_weight_maps(model_dir: str, source_dir: Optional[str] = None) -> Iterator[Tuple[str, Dict[str, str]]]:
     """Folders that may hold tensors a pack leaves out, each with its tensor name to file map.
@@ -63,6 +65,7 @@ class OnDemandNgramEmbedding(nn.Module):
         self._fds: Dict[str, int] = {}
         self._shard_meta: Dict[int, Tuple[int, int]] = {}  # shard_idx -> (fd, data_base_offset)
         self._row_bytes = int(embedding_dim) * 2  # BF16 = 2 bytes/elem
+        self._decode: Optional[RowDecoder] = None  # for a table of packed rows
 
     def _get_fd_base(self, shard_idx: int) -> Tuple[int, int]:
         meta = self._shard_meta.get(shard_idx)
@@ -76,6 +79,11 @@ class OnDemandNgramEmbedding(nn.Module):
             hdr_len = struct.unpack("<Q", os.pread(fd, 8, 0))[0]
             hdr = json.loads(os.pread(fd, hdr_len, 8))
             data_off = 8 + hdr_len + int(hdr[key]["data_offsets"][0])
+            width = int(hdr[key]["shape"][1])
+            if hdr[key]["dtype"] == "U8" and width == record_bytes(self.embedding_dim):
+                self._decode, self._row_bytes = RowDecoder(self.embedding_dim), width
+            elif hdr[key]["dtype"] != "BF16" or width != self.embedding_dim:
+                raise ValueError(f"{path}: {key} is {hdr[key]['dtype']} with {width} columns, neither BF16 nor packed rows")
             meta = (fd, data_off)
             self._shard_meta[shard_idx] = meta
         return meta
@@ -86,6 +94,8 @@ class OnDemandNgramEmbedding(nn.Module):
 
         ids = np.asarray(ids_flat, dtype=np.int64).reshape(-1)
         n = int(ids.shape[0])
+        if n:
+            self._get_fd_base(int(ids[0]) // self.rows_per_shard)  # says how the rows are stored
         rb = self._row_bytes
         buf = bytearray(n * rb)
         mv = memoryview(buf)
@@ -96,6 +106,8 @@ class OnDemandNgramEmbedding(nn.Module):
             lrow = gid - sidx * rps
             fd, base = self._get_fd_base(sidx)
             mv[i * rb : (i + 1) * rb] = os.pread(fd, rb, base + lrow * rb)
+        if self._decode is not None:
+            return torch.from_numpy(self._decode(np.frombuffer(buf, dtype=np.uint8).reshape(n, rb))).to(torch.bfloat16)
         return torch.frombuffer(buf, dtype=torch.bfloat16).view(n, self.embedding_dim).clone()
 
     @torch.no_grad()
