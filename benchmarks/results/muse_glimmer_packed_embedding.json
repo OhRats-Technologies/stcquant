@@ -1,0 +1,30 @@
+{
+ "model": "Muse-Glimmer-1.5-30B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "command": "scripts/eval/pack_kl.py",
+ "tokens": 2046,
+ "original_perplexity": 7.4833,
+ "packs": {
+  "3.0b": {
+   "gb": 12.66,
+   "kl": 0.09256,
+   "kl_standard_error": 0.00431,
+   "kl_p99": 0.9307,
+   "top1": 88.32
+  },
+  "3.0b_embed4": {
+   "gb": 10.643,
+   "kl": 0.09296,
+   "kl_standard_error": 0.00446,
+   "kl_p99": 0.9604,
+   "top1": 88.51
+  },
+  "3.0b_embed3": {
+   "gb": 10.475,
+   "kl": 0.09353,
+   "kl_standard_error": 0.0043,
+   "kl_p99": 0.9317,
+   "top1": 88.07
+  }
+ }
+}
