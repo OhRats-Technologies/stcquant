@@ -13,7 +13,7 @@
 
 ## Work on it
 
-- [One engine for every architecture](notes/engine.md): how the shared decoder is built, and what is still per model
+- [One engine for every architecture](notes/engine.md): how the shared decoder is built, and how to add a model
 - [Metal notes](notes/metal.md): kernel design, measurements and limits on Apple GPUs
 - [NemoChonk kernels](notes/nemochonk_kernels.md): state and next steps
 - [Web interface](web/ARCHITECTURE.md): architecture, [pages](web/PAGES.md), [design system](web/DESIGN_SYSTEM.md)
@@ -26,15 +26,16 @@
 | `water/planning` | rate per tensor, memory and speed estimates. The only place for these formulas |
 | `water/codecs` | weight codecs, packed formats, the CUDA layers on packed weights |
 | `water/kv` | BF16 and packed key/value caches with their attention |
-| `water/runtime` | the shared decoder, loading, sessions, sampling, speculative decoding |
-| `water/models` | code of one family: Qwen4, NemoChonk, chat formats and tokenizers |
+| `water/decoder` | the shared CUDA decoder: layer list, mixers, experts, residuals |
+| `water/runtime` | the runner, loading, sessions, sampling, speculative decoding |
+| `water/models` | what one family needs outside the decoder: the NemoChonk pack, chat formats, tokenizers |
 | `water/metal` | inference on Apple GPUs |
 | `water/targets` | kernel generators for CUDA and Metal |
 | `water/serving` | the OpenAI-compatible server |
 
 ## Open work
 
-1. **Muse, Qwen4 and NemoChonk on the shared decoder**, and sparse attention for Qwen4 past 2,048 tokens. See [the engine notes](notes/engine.md).
+1. **Finish and merge `refactor/one-engine`.** What passed, what was not run, and the next steps are in [the engine notes](notes/engine.md#state-of-branch-refactorone-engine-2026-12-25).
 2. **SealKV comparison.** Run the bit-plane cache under SealKV's protocol and build the fused XOR and popcount attention.
 3. **Models larger than GPU memory.** Extend `--cpu-embed` with asynchronous transfers of rarely used weights.
 4. **NemoChonk at long context.** Record held-out KL beyond 2,048 tokens against the MXFP4 reference.

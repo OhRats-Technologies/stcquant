@@ -481,18 +481,24 @@ def together(engine, chat) -> None:
     def ask(i: int) -> None:
         texts[i] = chat(asks[i], max_tokens=48)
 
-    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(asks))]
+    def ask_all() -> float:
+        threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(asks))]
+        t0 = time.perf_counter()
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return round(time.perf_counter() - t0, 2)
+
+    ask_all()  # compiles what batches use
+    seconds = ask_all()
     t0 = time.perf_counter()
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    seconds = time.perf_counter() - t0
     alone = [chat(a, max_tokens=48) for a in asks]
+    seconds_alone = round(time.perf_counter() - t0, 2)
     said = lambda reply: (reply[0].get("reasoning_content") or "") + (reply[0]["content"] or "")  # noqa: E731
     same = [len(os.path.commonprefix([said(a), said(b)])) / max(1, len(said(b))) for a, b in zip(texts, alone)]
-    report("requests together", sum(s > 0.3 for s in same) >= 2, same_start=[round(s, 2) for s in same], seconds=round(seconds, 2),
-           batched=[bool(t[1]["water_stats"].get("batched")) for t in texts], seconds_alone=round(sum(a[2] for a in alone), 2), text=said(texts[0])[:80])
+    report("requests together", sum(s > 0.3 for s in same) >= 2, same_start=[round(s, 2) for s in same], seconds=seconds,
+           batched=[bool(t[1]["water_stats"].get("batched")) for t in texts], seconds_alone=seconds_alone, text=said(texts[0])[:80])
 
 
 def serve(model_dir: str, drafter: str = "", source_dir: str = "", kv_bits: str = "-1") -> None:

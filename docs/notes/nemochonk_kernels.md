@@ -1,5 +1,8 @@
 # NemoChonk-95B kernel work: state and next steps
 
+The model runs on the [shared decoder](engine.md). Its own parts are `water/decoder/{wide,householder,latent_experts,
+weighted_index,head}.py` with the kernels of the same names in `kernels/`; `water/models/nemochonk.py` reads the pack.
+
 Measured on 2026-12-23, RTX 3090, `m1.5d4.0`, page-cached weights. The scripts were ad hoc, so there is no
 JSON artifact in `benchmarks/results/`. Decode is the median of 5 runs of 200 fixed-token steps, without sampling.
 
@@ -12,16 +15,17 @@ JSON artifact in `benchmarks/results/`. Decode is the median of 5 runs of 200 fi
 | Load | 3.5 to 4.0 s | about 3.5 s |
 | Context that fits | about 280k tokens | about 240k tokens |
 
-Context fell because a 2048-token prefill chunk ran out of memory at full context. `PREFILL_RESERVE` now
-keeps another 512 MiB free.
+Context fell because a 2048-token prefill chunk ran out of memory at full context. `_PROMPT_BYTES` in
+`water/models/nemochonk.py` now keeps another 512 MiB free.
 
 ## How decode runs
 
-The CUDA graph uses three streams. The main stream runs the mixer and the shared experts. The auxiliary stream
-runs the router, the routed experts and the up-projection. The side stream runs the sparse indexer and the
-recurrence gates. In one profiled step, kernel durations summed to 10.0 ms inside a 6.7 ms span. Each stream
-owns its Trellis2D scratch (`_get_scratch`), and the split accumulator must be zero between launches:
-`row_scale_to_bf16` and `row_scale_add_bf16` clear what they read.
+The CUDA graph uses three streams, through `Overlap` in `water/decoder/parts.py`. The main stream runs the mixer
+and the shared experts, one more the routed experts, and one more the sparse index and the recurrence gates. In one
+profiled step, kernel durations summed to 10.0 ms inside a 6.7 ms span.
+
+Where several blocks compute parts of one sum, each writes its own row and the next kernel adds the rows in order.
+Repeated steps give the same bits; with atomic additions they did not ([dead end 91](../DEAD_ENDS.md)).
 
 ## Next steps, by expected gain
 
@@ -47,37 +51,24 @@ Gains are estimates from profiles unless marked measured.
 
 Most of these are correct for this checkpoint, but they are literals where the config or the device should decide.
 
-**Architecture facts repeated as literals.** Derive them from `NemoChonkConfig` and pass them to the kernels as
-compile-time defines, so that a sibling model works or fails with a clear error.
-
-| Literal | Meaning | Source |
-|---|---|---|
-| 640 | attention cache row: key 256, value 256, index key 128 | `2 * n_kv_heads * head_dim + dsa_index_dim` (the runner derives it; kernels assume the 256/512 offsets) |
-| 256, 16, 4096 | head size, query heads, their product | `head_dim`, `n_heads` |
-| 4 x 128, 512 | index heads, their size, their product | `dsa_index_heads`, `dsa_index_dim` |
-| 3072 | model width, also the name of `wide_step_h3072_bf16` | `dim` |
-| 3072, 9216, 4608, 16896 | recurrence Q, K, V widths and their sum | heads, `gdp_qk_dim`, `gdp_v_dim`, sub-steps |
-| 72, 96 | recurrence beta count, beta plus decay | heads and sub-steps |
-| 0.0625 | attention scale `1 / sqrt(256)` | `head_dim` |
+**Sizes.** The kernels are written for the sizes of this checkpoint: width 3072, recurrence projections of 3072,
+9216 and 4608, 4 index heads of 128, 8 of 512 experts. The Python side compares every one with the model and stops
+with `UnsupportedArchitecture` where they differ. A sibling model with other sizes needs them as `#define`s.
 
 **Tuning choices made on one RTX 3090.** Derive them from the SM count and memory of the device, or show that the
 result does not depend on them.
 
 | Constant | Where | Status |
 |---|---|---|
-| 164 score blocks | `decode_selected` | twice the 82 SMs of this GPU; use `multi_processor_count` |
-| `ATTEND_PARTS = 4`, `SELECT_THREADS = 1024` | `nemochonk_dsa.py` | not swept |
-| `GROUPED_I8_TOKENS = 64` | `codegen.py` | 32 and 64 compared; depends on tokens per expert |
-| `HEAD_GROUP = 512` | `nemochonk_fast.py` | quality choice, not swept; the kernel assumes it |
-| 2048-token chunk | `prefill` | 1024, 2048 and 4096 compared; trades memory for speed |
-| `PREFILL_RESERVE = 512 MiB`, `WORK_BYTES = 128 MiB` | runner, `nemochonk_dsa.py` | replace with a measured or computed scratch size |
+| `_STEP_BLOCKS_PER_UNIT`, `_STEP_PARTS` | `decoder/weighted_index.py` | not swept |
+| `GROUPED_I8_TOKENS = 64` | `targets/cuda_synth.py` | 32 and 64 compared; depends on tokens per expert |
+| `_COLUMNS = 512` | `decoder/head.py` | quality choice, not swept; the kernel assumes it |
+| 2048-token chunk | `decoder/decoder.py` | 1024, 2048 and 4096 compared; trades memory for speed |
+| `_PROMPT_BYTES`, `_SCORE_BYTES` | `models/nemochonk.py`, `decoder/weighted_index.py` | replace with a measured or computed scratch size |
 | 1/4 and 1/8 of host RAM | `prefix_session.py` | arbitrary shares for parked chats and state copies |
-
-Start with the architecture table. It is mechanical, and `water/codecs/codegen.py` already has the pattern.
 
 ## Not checked yet
 
 - A real opencode session on the full model.
-- Quality past 2048 tokens against the MXFP4 reference (`docs/README.md`, open item 3).
-- Speed of the other Water models after the shared RHT, epilogue and grouped MoE changes. The codec tests pass.
-- File size: `nemochonk_runner.py` is over 1000 lines. Split prefill from decode before adding more.
+- Quality past 2048 tokens against the MXFP4 reference (`docs/README.md`, open item 4, NemoChonk at long context).
+- Packs with experts at 2, 3 or 4 bits. The kernels follow the rate of the pack, but only `m1.5d4.0` was run.

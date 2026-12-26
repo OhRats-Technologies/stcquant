@@ -109,6 +109,11 @@ Distilled from session reviews; these prevent repeated failure modes.
 - A kernel is done when it matches transformers in FP32 as closely as BF16 transformers
   does, a chunk of tokens matches the same tokens one at a time, and a profile of both
   shows where the time goes (`tests/check_decoder_gpu.py`). Say what was not run.
+- Kernels give the same bits on every run. Never add FP32 parts with `atomicAdd`: each block
+  writes its own row and the next kernel adds them in order. A test that repeats a step and
+  compares bits comes before any test that compares two paths.
+- Triton compiles again for a pointer that is not aligned to 16 bytes and for an integer
+  argument that is 1 or divisible by 16. Warm up those cases, or the first user waits for them.
 - Never force a slower path (such as quantized KV disabling CUDA Graphs)
   as a global default when the fast path (BF16 + CUDA Graphs) fits VRAM.
 - Canonical Water quant naming: use `<Model>-Water/<bpw>b` for dense models

@@ -386,3 +386,20 @@ but reject variable-length serial rANS for real-time Tensor Core speculative inf
   memory, and the A10G allows 101,376. It fails to load.
 - **Verdict:** bound rows times head size, not rows (`_TILE_VALUES` in `water/kv/flash_decode.py`). A kernel shared by
   families is only done when `tests/check_decoder_gpu.py attention` passes for the shapes of all of them.
+
+## 91. Atomic FP32 additions for the parts of a split product
+
+- **Assumption:** when several blocks each compute part of a sum, `atomicAdd` into one FP32 row is as good as any other way.
+- **Measurement:** NemoChonk `m1.5d4.0`, first 45 layers, L4. The same 60 steps run twice differed by a mean KL of 1.1e-2 to
+  1.6e-2, because the order of the additions changes the rounding and a rounding changes which experts are chosen. Prompts,
+  which use no atomics, repeated bit for bit. With one row per part, added in order by the next kernel, repeated steps give
+  the same bits and decode stays at 96 tok/s.
+- **Verdict:** no FP32 atomics in a serving kernel. They also hid whether prefix reuse was exact: its test could not pass.
+
+## 92. A kernel of our own in place of the cuBLAS int8 product for prompts
+
+- **Assumption:** decoding and multiplying in one kernel beats decoding to int8 and calling cuBLAS.
+- **Measurement:** L4, milliseconds, cuBLAS against our grouped int8 kernel, for 512 and 2,048 tokens. 4096 x 1536: 0.35 / 0.49
+  and 0.53 / 1.25. 8192 x 2048: 0.46 / 0.64 and 1.17 / 1.96. 12288 x 4096: 1.02 / 1.05 and 2.53 / 4.17. 4096 x 12288:
+  1.13 / 2.32 and 3.10 / 9.75.
+- **Verdict:** keep cuBLAS for whole matrices. Our kernel is for experts, where each token group reads another matrix.

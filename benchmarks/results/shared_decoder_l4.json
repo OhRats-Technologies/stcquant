@@ -1,0 +1,371 @@
+{
+ "gpu": "NVIDIA L4 (Colab)",
+ "date": "2026-12-25",
+ "code": "refactor/one-engine, a53bd43 plus the changed timing in tests/check_decoder_gpu.py",
+ "command": "tests/check_decoder_gpu.py, see each key",
+ "packs": {
+  "q": "Qwen3.5-0.8B-Water/4.0b",
+  "muse": "Muse-Glimmer-1.5-30B-Water/3.0b with Muse-Glimmer-1.5-30B-assistant"
+ },
+ "steps": {
+  "tiny": [
+   {
+    "check": "Qwen3, chunks",
+    "ok": true,
+    "relative_error": 0.00728,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3, steps",
+    "ok": true,
+    "relative_error": 0.00714,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3, drafts",
+    "ok": true,
+    "relative_error": 0.00737,
+    "limit": 0.03
+   },
+   {
+    "check": "Llama with GELU and head size 64, chunks",
+    "ok": true,
+    "relative_error": 0.00754,
+    "limit": 0.03
+   },
+   {
+    "check": "Llama with GELU and head size 64, steps",
+    "ok": true,
+    "relative_error": 0.00748,
+    "limit": 0.03
+   },
+   {
+    "check": "Llama with GELU and head size 64, drafts",
+    "ok": true,
+    "relative_error": 0.00744,
+    "limit": 0.03
+   },
+   {
+    "check": "LFM3, chunks",
+    "ok": true,
+    "relative_error": 0.02171,
+    "limit": 0.03
+   },
+   {
+    "check": "LFM3, steps",
+    "ok": true,
+    "relative_error": 0.01959,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3 with a window, chunks",
+    "ok": true,
+    "relative_error": 0.00782,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3 with a window, steps",
+    "ok": true,
+    "relative_error": 0.00789,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3 with a window, drafts",
+    "ok": true,
+    "relative_error": 0.00807,
+    "limit": 0.03
+   },
+   {
+    "check": "Muse, chunks",
+    "ok": true,
+    "relative_error": 0.08769,
+    "limit": 0.17775
+   },
+   {
+    "check": "Muse, steps",
+    "ok": true,
+    "relative_error": 0.08318,
+    "limit": 0.17775
+   },
+   {
+    "check": "Muse, drafts",
+    "ok": true,
+    "relative_error": 0.08479,
+    "limit": 0.17775
+   },
+   {
+    "check": "Qwen3.5, chunks",
+    "ok": true,
+    "relative_error": 0.01156,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3.5, steps",
+    "ok": true,
+    "relative_error": 0.01176,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen3.5, drafts",
+    "ok": true,
+    "relative_error": 0.01142,
+    "limit": 0.03
+   },
+   {
+    "check": "Qwen4, chunks",
+    "ok": true,
+    "relative_error": 0.08176,
+    "limit": 0.12324
+   },
+   {
+    "check": "Qwen4, steps",
+    "ok": true,
+    "relative_error": 0.10764,
+    "limit": 0.12324
+   },
+   {
+    "check": "Qwen4, drafts",
+    "ok": true,
+    "relative_error": 0.10365,
+    "limit": 0.12324
+   },
+   {
+    "exit_code": 0
+   }
+  ],
+  "pack_q": [
+   {
+    "check": "one token at a time against chunks",
+    "ok": true,
+    "max_kl": 0.00842280313372612,
+    "perplexity": [
+     8.74,
+     8.73
+    ]
+   },
+   {
+    "exit_code": 0
+   }
+  ],
+  "speed_q": [
+   {
+    "check": "decode",
+    "ok": true,
+    "tok_s": [
+     222.7,
+     222.7,
+     222.7
+    ]
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 27,
+    "chunk": 512,
+    "tok_s": 1245,
+    "slowest_tok_s": 1224,
+    "first_run_s": 0.02,
+    "peak_gib": 1.41
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 27,
+    "chunk": 2048,
+    "tok_s": 1261,
+    "slowest_tok_s": 1257,
+    "first_run_s": 0.02,
+    "peak_gib": 1.41
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 1000,
+    "chunk": 512,
+    "tok_s": 13281,
+    "slowest_tok_s": 12832,
+    "first_run_s": 0.08,
+    "peak_gib": 1.41
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 1000,
+    "chunk": 2048,
+    "tok_s": 19703,
+    "slowest_tok_s": 19615,
+    "first_run_s": 0.05,
+    "peak_gib": 1.41
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 8192,
+    "chunk": 512,
+    "tok_s": 14357,
+    "slowest_tok_s": 14115,
+    "first_run_s": 0.57,
+    "peak_gib": 1.41
+   },
+   {
+    "check": "prefill",
+    "ok": true,
+    "tokens": 8192,
+    "chunk": 2048,
+    "tok_s": 18235,
+    "slowest_tok_s": 18096,
+    "first_run_s": 0.46,
+    "peak_gib": 1.42
+   },
+   {
+    "exit_code": 0
+   }
+  ],
+  "serve_q": [
+   {
+    "check": "reasoning_effort none",
+    "ok": true,
+    "seconds": 0.18,
+    "reasoning_characters": 0,
+    "content": "42"
+   },
+   {
+    "check": "reasoning_effort high",
+    "ok": true,
+    "seconds": 1.93,
+    "reasoning_characters": 787,
+    "content": ""
+   },
+   {
+    "check": "requests together",
+    "ok": true,
+    "same_start": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "seconds": 0.74,
+    "batched": [
+     false,
+     false,
+     false
+    ],
+    "seconds_alone": 0.75,
+    "text": "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
+   },
+   {
+    "check": "image chat",
+    "ok": true,
+    "seconds": 1.13,
+    "content": "1. **Red**\n2. **Blue**"
+   },
+   {
+    "check": "second turn",
+    "ok": true,
+    "seconds": 0.07,
+    "content": "Blue",
+    "stats": {
+     "usage": {
+      "prompt_tokens": 198,
+      "completion_tokens": 2,
+      "total_tokens": 200
+     },
+     "water_stats": {
+      "prefill_ms": 50.9,
+      "prefix_cached_tokens": 160,
+      "decode_s": 0.0053887439999584785,
+      "decode_tok_s": 185.6,
+      "steps": 1,
+      "n_generated": 2,
+      "accepted_drafts": 0,
+      "backend": "decoder_graph"
+     },
+     "timings": {
+      "ttft_ms": 50.9,
+      "decode_tok_s": 185.6,
+      "tau": 1.0,
+      "prefix_cached_tokens": 160
+     }
+    }
+   },
+   {
+    "check": "memory",
+    "ok": true,
+    "peak_gib": 4.12,
+    "vision_on_cpu": true
+   },
+   {
+    "exit_code": 0
+   }
+  ],
+  "serve_muse_drafter": [
+   {
+    "check": "reasoning_effort none",
+    "ok": true,
+    "seconds": 1.96,
+    "reasoning_characters": 141,
+    "content": "42"
+   },
+   {
+    "check": "reasoning_effort high",
+    "ok": true,
+    "seconds": 5.03,
+    "reasoning_characters": 761,
+    "content": "42"
+   },
+   {
+    "check": "requests together",
+    "ok": true,
+    "same_start": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "seconds": 5.14,
+    "batched": [
+     true,
+     true,
+     true
+    ],
+    "seconds_alone": 2.22,
+    "text": "We need to count from 1 to 13, separated by commas.\n\nProbably user wants: 1, 2, "
+   },
+   {
+    "check": "drafts accepted",
+    "ok": true,
+    "seconds": 11.32,
+    "stats": {
+     "prefill_ms": 87.6,
+     "prefix_cached_tokens": 149,
+     "decode_s": 11.189002596000023,
+     "decode_tok_s": 35.7,
+     "steps": 137,
+     "n_generated": 400,
+     "accepted_drafts": 265,
+     "backend": "decoder_graph"
+    },
+    "tok_s": 35.7
+   },
+   {
+    "check": "second turn",
+    "ok": true,
+    "seconds": 1.58,
+    "content": "",
+    "stats": {
+     "prefill_ms": 55.3,
+     "prefix_cached_tokens": 157,
+     "decode_s": 1.4776660439999887,
+     "decode_tok_s": 39.9,
+     "steps": 18,
+     "n_generated": 60,
+     "accepted_drafts": 41,
+     "backend": "decoder_graph"
+    }
+   },
+   {
+    "exit_code": 0
+   }
+  ]
+ },
+ "note": "Runs also in progress at the time: downloads during tiny, pack_q and possibly speed_q. Kernel profile of speed_q left out."
+}

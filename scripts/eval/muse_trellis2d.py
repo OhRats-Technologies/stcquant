@@ -29,41 +29,14 @@ from water_server.hardware import estimate_quant_preflight, get_hardware_snapsho
 from water_server.types import QuantJobConfig
 
 
-def _wrap_cpu_embed(model, cuda_dev: torch.device) -> None:
-    """Route `embed_tokens` lookup through CPU and return hidden states on `cuda_dev`."""
-    emb = None
-    if hasattr(model, "model") and hasattr(model.model, "language_model") and hasattr(model.model.language_model, "embed_tokens"):
-        emb = model.model.language_model.embed_tokens
-    elif hasattr(model, "model") and hasattr(model.model, "embed_tokens"):
-        emb = model.model.embed_tokens
-    if emb is None:
-        raise RuntimeError("Could not locate embed_tokens module for CPU embedding offload")
-    orig_fwd = emb.forward
-
-    def _cpu_fwd(input_ids, *args, **kwargs):
-        return orig_fwd(input_ids.to("cpu"), *args, **kwargs).to(cuda_dev)
-
-    emb.forward = _cpu_fwd
-
-
 def _run_muse_pack(pdir: str, ids: torch.Tensor, args):
-    cpu_embed = bool(args.cpu_embed)
-    rx = "vision_tower|multi_modal_projector|embed_tokens" if cpu_embed else "vision_tower|multi_modal_projector"
-    if cpu_embed:
-        print(f"[muse-eval] {os.path.basename(pdir)}: loading with vision+embed_tokens on CPU (all quantized layers on CUDA)", flush=True)
-    runner = GenericWaterRunner(
-        pdir,
-        max_seq_len=2048,
-        cpu_passthrough_regex=rx,
-    )
-    if cpu_embed:
-        _wrap_cpu_embed(runner.model, torch.device("cuda"))
-    q_lp, q_nll, _ = _forward_second_half_logprobs(runner.model, ids, torch.device("cuda"))
-    return runner, q_lp, q_nll, cpu_embed
+    runner = GenericWaterRunner(pdir, max_seq_len=2048, cpu_embed=args.cpu_embed, text_only=True)
+    q_lp, q_nll, _ = _forward_second_half_logprobs(runner.forward_logits, ids, torch.device("cuda"))
+    return runner, q_lp, q_nll
 
 
 @torch.no_grad()
-def _forward_second_half_logprobs(model, ids: torch.Tensor, dev: torch.device) -> tuple[torch.Tensor, float, int]:
+def _forward_second_half_logprobs(logits_of, ids: torch.Tensor, dev: torch.device) -> tuple[torch.Tensor, float, int]:
     n_chunk, n_ctx = ids.shape
     first = n_ctx // 2
     n_tok = n_ctx - first - 1
@@ -72,14 +45,13 @@ def _forward_second_half_logprobs(model, ids: torch.Tensor, dev: torch.device) -
     tot_tok = 0
     for ci in range(n_chunk):
         inp = ids[ci : ci + 1].to(dev)
-        out = model(input_ids=inp, use_cache=False)
-        logits = out.logits[0, first : first + n_tok, :].float()
+        logits = logits_of(inp)[0, first : first + n_tok, :].float()
         lp = F.log_softmax(logits, dim=-1)
         targets = inp[0, first + 1 : first + 1 + n_tok]
         nll_sum += float(F.nll_loss(lp, targets, reduction="sum").item())
         tot_tok += int(targets.numel())
         chunks.append(lp.cpu())
-        del out, logits, lp
+        del logits, lp
     return torch.cat(chunks, dim=0), nll_sum, tot_tok
 
 
@@ -110,7 +82,7 @@ def main() -> None:
     m_ref.eval()
     ref_dev = _input_device(m_ref)
     t_ref = time.time()
-    ref_lp, ref_nll, n_tok = _forward_second_half_logprobs(m_ref, ids, ref_dev)
+    ref_lp, ref_nll, n_tok = _forward_second_half_logprobs(lambda i: m_ref(input_ids=i, use_cache=False).logits, ids, ref_dev)
     ref_p = ref_lp.exp()
     ref_top1 = ref_lp.argmax(dim=-1)
     bf16_ppl = math.exp(ref_nll / n_tok)
@@ -181,7 +153,7 @@ def main() -> None:
             f"pred_kl={pred_kl:.4f} [{n_matched}/{len(q_entries)} sens], pred_tok_s={pf.est_tok_s:.1f})...",
             flush=True,
         )
-        runner, q_lp, q_nll, cpu_embed = _run_muse_pack(pdir, ids, args)
+        runner, q_lp, q_nll = _run_muse_pack(pdir, ids, args)
         has_nan = bool(torch.isnan(q_lp).any().item() or torch.isinf(q_lp).any().item())
 
         kl_tok = (ref_p * (ref_lp - q_lp)).sum(dim=-1)
@@ -192,34 +164,7 @@ def main() -> None:
         top5_pct = float((ref_top1.unsqueeze(-1) == q_lp.topk(5, dim=-1).indices).any(dim=-1).float().mean().item()) * 100.0
         pinsker_lb = max(0.0, 1.0 - math.sqrt(max(kl_meas, 0.0) / 2.0)) * 100.0
 
-        tok_s, ms_tok = 0.0, 0.0
-        decode_backend = "skipped"
-        if cpu_embed:
-            try:
-                tok_in = torch.tensor([[1]], device="cuda", dtype=torch.long)
-                out = runner.model(input_ids=tok_in, use_cache=True)
-                past = out.past_key_values
-                tok = out.logits[:, -1:, :].argmax(dim=-1)
-                for _ in range(4):
-                    out = runner.model(input_ids=tok, past_key_values=past, use_cache=True)
-                    past = out.past_key_values
-                    tok = out.logits[:, -1:, :].argmax(dim=-1)
-                torch.cuda.synchronize()
-                t_dec = time.perf_counter()
-                n_dec = min(args.decode_steps, 32)
-                for _ in range(n_dec):
-                    out = runner.model(input_ids=tok, past_key_values=past, use_cache=True)
-                    past = out.past_key_values
-                    tok = out.logits[:, -1:, :].argmax(dim=-1)
-                torch.cuda.synchronize()
-                dt_dec = time.perf_counter() - t_dec
-                tok_s = n_dec / dt_dec
-                ms_tok = (dt_dec / n_dec) * 1000.0
-                decode_backend = "cpu_embed_eager_kv"
-            except Exception as exc:
-                print(f"[muse-eval] cpu_embed decode benchmark failed for {name}: {exc}", flush=True)
-        else:
-            print(f"[muse-eval] {name}: decode speed is measured with WaterEngine, which has Muse's kernels", flush=True)
+        tok_s, ms_tok = runner.benchmark_decode(args.decode_steps)
 
         row = {
             "name": name,
@@ -237,7 +182,7 @@ def main() -> None:
             "pred_tok_s": round(pf.est_tok_s, 1),
             "meas_tok_s": round(tok_s, 1),
             "ms_per_tok": round(ms_tok, 3),
-            "decode_backend": decode_backend,
+            "decode_backend": runner.decode_backend,
             "has_nan_or_inf": has_nan,
         }
         existing_packs[name] = row
@@ -248,7 +193,7 @@ def main() -> None:
         print(
             f"[muse-eval] {name}: KL meas={kl_meas:.4f} vs pred={pred_kl:.4f} (ratio={row['kl_ratio_meas_over_pred']:.2f}x) | "
             f"Top1={top1_pct:.2f}% (Pinsker>={pinsker_lb:.2f}%) | PPL={ppl_meas:.3f} | "
-            f"Decode={tok_s:.1f} tok/s ({decode_backend}) vs pred={pf.est_tok_s:.1f} | NaN={has_nan}",
+            f"Decode={tok_s:.1f} tok/s ({runner.decode_backend}) vs pred={pf.est_tok_s:.1f} | NaN={has_nan}",
             flush=True,
         )
         del runner

@@ -122,3 +122,5 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 88 | [Decoding packed K4V2 rows inside the attention kernel on Apple M5](dead_ends/decode_kernels_and_lmhead.md#88-decoding-packed-k4v2-rows-inside-the-attention-kernel-on-apple-m5) | `decode_kernels_and_lmhead` |
 | 89 | [K4V2 keys and values within the Metal parity limits](dead_ends/kv_and_transforms.md#89-k4v2-keys-and-values-within-the-metal-parity-limits) | `kv_and_transforms` |
 | 90 | [One attention block of 128 query rows for every head size](dead_ends/decode_kernels_and_lmhead.md#90-one-attention-block-of-128-query-rows-for-every-head-size) | `decode_kernels_and_lmhead` |
+| 91 | [Atomic FP32 additions for the parts of a split product](dead_ends/decode_kernels_and_lmhead.md#91-atomic-fp32-additions-for-the-parts-of-a-split-product) | `decode_kernels_and_lmhead` |
+| 92 | [A kernel of our own in place of the cuBLAS int8 product for prompts](dead_ends/decode_kernels_and_lmhead.md#92-a-kernel-of-our-own-in-place-of-the-cublas-int8-product-for-prompts) | `decode_kernels_and_lmhead` |

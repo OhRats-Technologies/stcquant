@@ -1,61 +1,75 @@
 # One engine for every architecture
 
-How the CUDA engine is put together, and what is still written per model.
+How the CUDA engine is put together, how to add a model, and what is open.
 
-## The shared parts
+## The parts
 
 | Part | Where | Used by |
 |---|---|---|
-| Layer list: sizes, norms, position rule, checkpoint names | `water/decoder/layout.py` | Qwen3, Llama, Mistral, LFM3, Qwen3.5 |
-| Forward body, for one token or a chunk of a prompt | `water/decoder/`, `kernels/decoder.cu` | the same |
-| Attention over the cache: full, sliding, ring | `causal_attention` in `water/kv/flash_decode.py` | every family |
-| Experts: one decode for all tokens of an expert | `Trellis2DMoEExperts` in `water/codecs/trellis2d/`, `group_by_expert` in `water/targets/cuda_load.py` | Qwen4; NemoChonk launches the same kernel itself |
-| Gated delta over a prompt | `kernels/decoder.cu` | Qwen3.5, Qwen4 |
-| Products with packed weights | `water/codecs`, generated in `water/targets/cuda_synth.py` | every family |
-| Compiling and launching kernels | `water/targets/cuda_load.py` | every `.cu` file |
-| Capture of the one-token step | `water/runtime/decode_graph.py` | the shared decoder, Qwen4 |
-| Prefix reuse, sampling, cancellation | `water/runtime/prefix_session.py` | every family but Muse, and Qwen4 with a drafter |
+| Layer list: sizes, norms, position rule, checkpoint names | `water/decoder/layout.py`; `water/models/nemochonk.py` for its pack | every family |
+| Forward body for a token, a chunk, a drafted block or a batch | `water/decoder/decoder.py`, `kernels/decoder.cu` | every family |
+| Captured step and drafted block | `TokenGraph` in `water/decoder/block.py` | every family |
+| Attention over the cache: full, sliding, ring, packed | `water/decoder/attention.py`, `water/kv/flash_decode.py` | every family |
+| Sparse attention indexes | `sparse.py`, `weighted_index.py` in `water/decoder/` | Qwen4; NemoChonk |
+| Recurrent mixers | `recurrent.py`; `householder.py` | Qwen3.5, Qwen4, LFM3; NemoChonk |
+| Experts | `experts.py`; `latent_experts.py` | Qwen4; NemoChonk |
+| Residuals other than one stream | `residual.py`, `stream_kernels.py`; `wide.py` | Qwen4; NemoChonk |
+| Products with packed weights | `water/codecs/trellis2d/`, `water/targets/cuda_synth.py` | every family |
+| Loading, caches, drafts, batches | `water/runtime/generic_runner.py` | every family |
+| Prefix reuse, sampling, cancellation | `water/runtime/prefix_session.py` | every family |
 | Image and video input | `water/serving/media.py` | Qwen3.5, Muse |
 
-A new model whose layers are attention, gated delta, short convolution and gated MLP is a row in the layer
-list. A new kind of layer is one mixer with one kernel, sized by `#define`s.
+A new model is a row of the layer list. A new kind of layer is one mixer with one kernel, sized by `#define`s.
+Vision towers are still transformers modules, run once per image. Attention kernels are written in Triton, and
+products of 32 or more rows are decoded to int8 and multiplied by cuBLAS, which is faster than our own kernel
+([dead end 92](../DEAD_ENDS.md)).
 
-A runner that serves through `PrefixSession` offers `prefill`, `decode_step`, `recurrent_state`, `attention_kv`
-and `reset_state`. State that can be cut back by position is `attention_kv`; all other state is copied.
+## Measured on the shared decoder, L4
 
-## What is still per model
+One request at a time, prompts of 8,000 tokens (NemoChonk 6,000), speeds in tokens per second.
 
-| Part | Why |
-|---|---|
-| Muse: forward body and generation loop in `serving/muse.py` and `serving/engine.py` | tree drafting, batches of requests and the packed cache exist only there |
-| Qwen4: `models/qwen4_runner.py`, `kernels/qwen4_fast.cu` | hyper-connections, n-gram memory, experts |
-| NemoChonk: `models/nemochonk_*.py` | wide residuals, experts, sparse attention |
-| Vision towers | transformers modules, run once per image |
-
-Two kernels still come from elsewhere: attention is written in Triton, and products of 32 or more tokens are
-unpacked and multiplied by cuBLAS.
-
-## Measured
-
-One request at a time through the server's engine, prompts of 8,000 tokens, no drafter unless named. Raw values, also for
-1,000 tokens: `benchmarks/results/engine_families_a10g_l40s.json`.
-
-| Model | GPU | Prompt tok/s | Decode tok/s |
+| Model | Prompt | Decode | Source |
 |---|---|---|---|
-| Qwen3.5 0.8B `4.0b` | A10G | 18,400 | 301 |
-| Qwen4 35B A3B `m1.5d4.0` | A10G | 3,500 | 109 |
-| Muse Glimmer 1.5 30B `3.0b`, with its drafter | A10G | 1,700 | 71 |
-| NemoChonk Nano 95B `m1.5d4.0` | L40S | 9,100 | 165 |
+| Qwen3.5 0.8B `4.0b` | 18,235 | 223 | `benchmarks/results/shared_decoder_l4.json` |
+| Muse Glimmer 1.5 30B `3.0b`, with its drafter | not recorded | 36 to 40 | the same |
+| Qwen4 35B A3B `m1.5d4.0` | 3,380 | 82 | session log, before the fixed-order sums |
+| NemoChonk Nano 95B `m1.5d4.0`, first 45 layers only | 4,700 | 96 | session log |
 
-Not yet run on a GPU: `tests/test_nemochonk_session.py` in its present form, which replays the session's own calls,
-and the second turn of the warm-up. The earlier form of the test compared a prompt with the same prompt cut in other
-places and failed on NemoChonk with KL 3.3e-2. It could not tell a fault of the session from the change of experts
-that rounding causes, so the new form has to pass before prefix reuse on NemoChonk counts as verified.
+Older results of the per-model runners: `benchmarks/results/engine_families_a10g_l40s.json`.
+
+## State of branch `refactor/one-engine`, 2026-12-25
+
+Local commits on top of `main` (`7843fd6`), not merged and not pushed. Development host: MacBook Air M5, 16 GB,
+no NVIDIA GPU. GPU checks ran on a Colab L4 (24 GB); its files are gone, models have to be downloaded again.
+
+Passed on the L4 with fixed-order sums: random weights of every family (`tiny`), Qwen3.5 `pack`, `speed` and `serve`
+with an image, Muse `serve` with its drafter, the weighted index, NemoChonk against its old runner, and
+`tests/test_nemochonk_session.py` on the whole pack (KL 0 in every case).
+
+Passed on the M5: Metal kernels, prefill, session and drafter checks. `test_metal_muse_session` was stopped before its
+end; the 5 checks it had reported were ok.
+
+**Not run with the current code:** Muse with packed keys and values; Qwen4 `serve` with and without its drafter (passed
+before the fixed-order sums); NemoChonk through the server; NemoChonk packs with experts at 2, 3 or 4 bits;
+`tests/test_water.py`; `scripts/eval/muse_trellis2d.py` and `nemochonk_calibration.py`, both rewritten; the CPU families
+Qwen3, Qwen2, Llama, Mistral, Gemma2 and LFM3 of `tests/test_decoder_cpu.py` since NemoChonk joined the decoder.
 
 ## Next
 
-1. The generation loop of Muse over the runner interface, so that drafting, batching and the packed cache apply
-   to every family. Until then Qwen4 with a drafter reads the whole conversation again on every turn.
-2. Sparse attention for Qwen4. Past 2,048 tokens the model was trained with it, and Water runs dense attention.
-3. Hyper-connections and experts as mixers of the shared decoder, then Qwen4 and NemoChonk as rows of the list.
-4. Output heads other than text, with the first model that needs one.
+1. Run the missing checks above: `tests/check_decoder_gpu.py serve <pack> [drafter] [original checkpoint] [kv bits]`.
+2. **Requests at the same time are slower than one after another where a drafter is loaded.** Batches use no drafts.
+   Muse, three requests of 48 tokens, kernels warm: 5.14 s together, 2.22 s in turn. Serve them in turn, or
+   draft in batches. In turn, a request waits for the ones before it, so weigh time to the first token.
+   `WATER_SERIAL=1` serves in turn today. Code: `_run_loop` in `water/serving/scheduler.py`.
+3. **Prompts of 32 to about 100 tokens** decode whole matrices (`PROMPT_ROWS` in `water/codecs/trellis2d/linear.py`).
+   On Muse, 38 to 156 tokens took 350 to 415 ms and 16 rows about 57 ms. Measure the crossover for each model with
+   `cross.sh` (below), which was queued and never ran, and derive the limit from the matrix and the device.
+4. Merge into `main`, push, delete the branch.
+5. Output heads other than text, with the first model that needs one.
+
+### GPU checks through Colab
+
+Scripts are in `~/.cache/ohrats-water/colab`, outside the repository. They were written for a folder in a job's
+temporary directory, so check the paths in them first. `bridge.py` runs the Colab MCP server, `gpu.py run <name>
+<script.sh>` sends the local changes and queues a job, `log.sh <name>` reads its log. `r1.sh` downloads the packs and
+runs the serving checks. The bridge needs an open, awake Colab tab; end the session under Runtime > Manage sessions.

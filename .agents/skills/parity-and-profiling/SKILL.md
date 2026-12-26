@@ -40,7 +40,7 @@ Before changing any serving kernel, attention path, or prefill chunking, run the
 PYTHONPATH=. .venv-qwen4/bin/python scripts/bench/profile_serving.py \
     --model-dir /models/muse-trellis-12g-m4 \
     --draft-dir /models/dflash2-trellis3-m4 \
-    --context 32768 --prefill-len 2048 --verify-pos 16384
+    --context 32768 --prompt 2048 --steps 64
 ```
 1. Compare top CUDA kernels against hardware ceilings (`benchmarks/serving/THEORY.md`: ~807 GB/s copy, ~117.5 TFLOPS FP16/BF16 GEMM on RTX 3090).
 2. Separate `verify_total_ms`, pure `graph.replay()` ms, and `host_overhead_ms`. Attack whichever term dominates (>20% of step time) first.
