@@ -1,0 +1,17 @@
+{
+ "model": "Muse-Glimmer-1.5-30B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "command": "scripts/eval/pack_kl.py",
+ "tokens": 2046,
+ "original_perplexity": 7.4833,
+ "packing": "scripts/pack/with_feedback.py, ridge 0.01, 184320 tokens sampled from the model, word table at 4 bits",
+ "packs": {
+  "new12.4": {
+   "gb": 12.424,
+   "kl": 0.04952,
+   "kl_standard_error": 0.00264,
+   "kl_p99": 0.5687,
+   "top1": 91.64
+  }
+ }
+}

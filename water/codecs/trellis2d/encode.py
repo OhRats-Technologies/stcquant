@@ -33,10 +33,6 @@ def _viterbi_encode_2d_chunk(
     dev = X.device
     B, T, _ = X.shape
     x_norm2 = (X * X).sum(dim=-1, keepdim=True)  # (B, T, 1)
-    dist = (x_norm2 + cb_norm2[None, None, :] - 2.0 * (X @ cb.T)).reshape(
-        B, T, n_states, n_branches
-    )
-
     dp = torch.full((B, n_states), 1e9, device=dev, dtype=torch.float32)
     dp[:, 0] = 0.0
     back_s = torch.empty((T, B, n_states), device=dev, dtype=torch.int16)
@@ -45,7 +41,9 @@ def _viterbi_encode_2d_chunk(
     k_per_next = n_branches // n_states
     s_arange = torch.arange(n_states, device=dev)[None, :]
     for t in range(T):
-        cost = dp[:, :, None] + dist[:, t]
+        # One step at a time: the distances of all steps together take T times the memory.
+        dist = (x_norm2[:, t] + cb_norm2[None, :] - 2.0 * (X[:, t] @ cb.T)).reshape(B, n_states, n_branches)
+        cost = dp[:, :, None] + dist
         cost_g = cost.reshape(B, n_states, k_per_next, n_states).reshape(
             B, n_states * k_per_next, n_states
         )
