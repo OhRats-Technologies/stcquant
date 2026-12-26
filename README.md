@@ -71,7 +71,7 @@ Mixture-of-experts models name two rates: `m1.5d4.0` stores experts at 1.5 bits 
 | [MiniCPM5 2B](https://huggingface.co/OhRats/MiniCPM5-2B-Water) | text | `4.0b` to `8.0b` |
 | [LFM3 Omni 2B](https://huggingface.co/OhRats/LFM3-Omni-2B-Water), [d1 Omni 2B](https://huggingface.co/OhRats/d1-Omni-2B-Water) | text | `4.0b` to `8.0b` |
 | [Muse Glimmer 1.5 30B](https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water) | text, images, video | `3.0b` to `6.0b` |
-| [Qwen4 35B A3B](https://huggingface.co/OhRats/Qwen4-35B-A3B-Water) | text | `m1.5d4.0` to `m4.0d4.0` |
+| [Qwen4 35B A3B](https://huggingface.co/OhRats/Qwen4-35B-A3B-Water) | text, images | `m1.5d4.0` to `m4.0d4.0` |
 | [NemoChonk Nano 95B](https://huggingface.co/OhRats/NemoChonk-Nano-95B-Water) | text | `m1.5d4.0` to `m4.0d4.0` |
 
 [Benchmarks](https://water.ohrats.party/benchmarks/) compares their speed and quality. Qwen4 also downloads a 42 GB table
