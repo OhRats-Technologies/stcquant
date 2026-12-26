@@ -51,8 +51,8 @@ which was stopped early.
 read from disk one row at a time, and the Colab disk gives about 2,800 random reads per second, so 1,001 new tokens took
 4.7 s and 0.4 s with the rows in memory.
 
-**Not run with the current code:** NemoChonk packs with experts at 2, 3 or 4 bits; `scripts/eval/muse_trellis2d.py` and
-`nemochonk_calibration.py`, both rewritten; captured batches with packed keys and values.
+**Not run with the current code:** NemoChonk packs with experts at 2, 3 or 4 bits; `scripts/eval/muse_trellis2d.py`;
+captured batches over histories long enough to hold packed blocks (400 tokens).
 
 ## Requests at the same time
 
@@ -67,15 +67,15 @@ in each layer. The logits have the same bits. Tokens per second of all requests,
 | 8 | 49 | 150 | 62 | 675 |
 | 16 | 57 | 255 | 71 | 1,015 |
 
-Batches use no drafts. Three short answers of Muse still take longer together (2.97 s) than in turn (2.25 s), because
-each prompt takes 0.32 s (next section). `WATER_SERIAL=1` serves in turn.
+Batches use no drafts. Three short answers of Muse still take longer together (2.97 s) than in turn (2.25 s), measured
+before the limit for short prompts changed. `WATER_SERIAL=1` serves in turn.
 
 ## Next
 
 1. Run the missing checks above.
-2. **Prompts of 32 to 160 tokens** decode whole matrices (`PROMPT_ROWS` in `water/codecs/trellis2d/linear.py`), which is
-   too early. At 32 tokens Muse takes 322 ms that way and 99 ms in steps of 16 rows; steps win up to about 125 tokens on
-   Muse and past 160 on Qwen3.5, MiniCPM5 and Qwen4. Derive the limit from the matrix and the device.
+2. **Short prompts.** `Trellis2DLinear.decodes_whole` switches where both ways move the same bytes, 80 to 144 rows at 2 to
+   8 bits. 32 tokens on Muse went from 317 to 98 ms. Small matrices cross later than that, and 1 and 1.5 bits were
+   checked for correct results but not timed.
 3. Read the rows of Qwen4's n-gram table in parallel, and measure it on a local NVMe disk.
 4. A request that arrives while another one runs alone waits until that one ends.
 5. Output heads other than text, with the first model that needs one.

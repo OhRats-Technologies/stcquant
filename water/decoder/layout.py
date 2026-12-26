@@ -14,6 +14,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from water.codecs.trellis2d.linear import Trellis2DLinear
 from water.decoder.kernels import ACTIVATIONS
 
 
@@ -271,7 +272,8 @@ def read_layout(
     attention_kinds = {k for k in layer_types if k.endswith("attention") and k != "linear_attention"}
     rope = getattr(cfg, "rope_parameters", None) or {}
     embed = Embedding(inner.embed_tokens, device, dtype)
-    if embed.in_host_memory and getattr(head, "weight", None) is inner.embed_tokens.weight:
+    # The loader also sets the weight of a packed head, which its kernels do not read.
+    if embed.in_host_memory and not isinstance(head, Trellis2DLinear) and getattr(head, "weight", None) is inner.embed_tokens.weight:
         raise UnsupportedArchitecture("embeddings in host memory: this model's output head is the same matrix, which the GPU needs")
     return DecoderLayout(
         names=names, embed=embed,

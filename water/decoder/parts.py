@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 import torch
 import torch.nn as nn
 
-from water.codecs.trellis2d.linear import PROMPT_ROWS, Trellis2DLinear
+from water.codecs.trellis2d.linear import Trellis2DLinear
 from water.codecs.trellis2d.ops import fused_rmsnorm_bf16, fused_silu_mul_bf16
 
 
@@ -141,7 +141,7 @@ class GatedMLP:
 
     def __call__(self, h, normed, norm, eps: float, residual) -> torch.Tensor:
         first, down, packed = self.gate_up.parts[0][0], self.down, isinstance(self.down, Trellis2DLinear)
-        if self.silu and packed and self.gate_up.fused and isinstance(first, Trellis2DLinear) and h.shape[1] >= PROMPT_ROWS:
+        if self.silu and packed and self.gate_up.fused and isinstance(first, Trellis2DLinear) and first.decodes_whole(h.shape[1]):
             # The kernel that reads the product of a prompt applies the activation.
             x = first.forward_from_rmsnorm(h, norm, eps, silu_mul=True) if normed is None else first(normed, silu_mul=True)
             return down(x, residual=residual)

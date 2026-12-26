@@ -10,13 +10,11 @@ from water.codecs.emit import CODEC_SPECS
 from water.codecs.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor
 from water.codecs.trellis2d.encode import RATE_SPECS, get_universal_codebooks
 from water.codecs.trellis2d.kernels import (
-    RATE_TAGS, Launch, Matrix, cuda_fns, project, prompt_scratch, run, step_scratch,
+    RATE_TAGS, STEP_TOKENS, Launch, Matrix, cuda_fns, project, prompt_scratch, run, step_scratch,
 )
 from water.codecs.trellis2d.ops import fused_rmsnorm_bf16, fused_sigmoid_mul_bf16, fused_silu_mul_bf16
 from water.targets.cuda_load import get_synthesized_fn, quantize_codebook_i8
 
-# From this many rows on, decoding the whole matrix once costs less than decoding it for every 16 rows.
-PROMPT_ROWS = 32
 _ZERO, _ONE_SIDED = 0, 4  # the `mode` of a pack: a matrix of zeros, or a transform of the inputs only
 _MAX_TRANSFORM = 8192  # FP32 values that fit the shared memory of one block
 
@@ -123,6 +121,19 @@ class Trellis2DLinear(nn.Module):
             self._buffer("codebook_i8", codebook)
             self._buffer("row_scale_i8", self.row_scale * step)
 
+    def decodes_whole(self, rows: int) -> bool:
+        """Whether a product with `rows` rows decodes the whole matrix once, not again for every `STEP_TOKENS` rows.
+
+        Both read the packed weights each time they decode. The whole matrix is also written and read unpacked. The
+        limit is the number of rows at which the two move the same bytes (`lean/Water/Codec/PromptSwitch.lean`). That
+        is not a proof about time: no matrix measured on an L4 at 2 to 8 bits crossed below it
+        (`benchmarks/results/batch_and_short_prompts_l4.json`).
+        """
+        if self.mode == _ZERO:
+            return False
+        packed, unpacked = self.rate / 8, 1 if self.int8_prompts else 2  # bytes per weight
+        return rows * packed > STEP_TOKENS * (packed + 2 * unpacked)
+
     # -- the kernels that transform the input ----------------------------------------------------
     def _blocks(self, rows: int) -> tuple:
         """Blocks and threads of a register transform of `rows` inputs."""
@@ -170,7 +181,7 @@ class Trellis2DLinear(nn.Module):
     # -- products --------------------------------------------------------------------------------
     def _product(self, transform, rows: int, lead: Sequence[int], residual: Optional[torch.Tensor], silu_mul: bool = False) -> Optional[torch.Tensor]:
         """The product with the rows that `transform(out)` launches a kernel for; None if there is no such kernel."""
-        prompt = rows >= PROMPT_ROWS
+        prompt = self.decodes_whole(rows)
         if prompt:
             x, sums = prompt_scratch("x", self.dev, torch.float16, rows, self.K_pad), None
         else:

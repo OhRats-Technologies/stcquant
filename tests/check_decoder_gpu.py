@@ -16,6 +16,7 @@ import base64
 import functools
 import gc
 import io
+import itertools
 import json
 import os
 import sys
@@ -309,8 +310,8 @@ def layers() -> None:
         dense = ReferenceLinear({name: t.cpu() for name, t in packed.items()}, codebooks).dense().to(dev)
         bias, norm = random(n), 1 + random(k) / 4
         plain, biased = (Trellis2DLinear(packed, b, torch.bfloat16, dev) for b in (None, bias))
-        errors = {}
-        for rows in (1, 9, 31, 40, 300):
+        errors, whole = {}, next(rows for rows in itertools.count(1) if plain.decodes_whole(rows))
+        for rows in (1, 9, 31, whole - 1, whole, 300):
             x, gate_up, residual, gate = random(1, rows, k), random(1, rows, 2 * k), random(1, rows, n), random(1, rows, k)
             heads, wide = x.view(1, rows, -1, 128 if k % 128 == 0 else 64).transpose(1, 2).contiguous(), x.float()
             normed = wide * torch.rsqrt(wide.pow(2).mean(-1, keepdim=True) + 1e-6)
