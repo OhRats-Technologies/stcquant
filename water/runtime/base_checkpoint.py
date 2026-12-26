@@ -115,7 +115,7 @@ def attach_ngram_tables(model: nn.Module, layer_ids, model_dir: str, source_dir:
         raise FileNotFoundError(
             "Qwen4 reads its n-gram table from the original checkpoint, which this pack does not contain. "
             "Download model.safetensors.index.json and the files it names for `ngram_embedding`, "
-            "and pass their folder with --source-dir (see docs/README.md)."
+            "and pass their folder with --source-dir. `water run` does this by itself."
         )
     folder, weight_map = found
     for i in (int(n) - 1 for n in layer_ids):

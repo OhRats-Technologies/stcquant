@@ -16,7 +16,7 @@ Water compresses a language model to the size you choose and serves it on one GP
 weights matter most and gives them more bits.
 
 - **Pick a size, not a recipe.** One number trades quality against size for the whole model.
-- **Fast on one GPU.** The model runs compressed, without unpacking it first.
+- **Fast.** On an RTX 3090, Qwen3.5 9B at 4 bits writes 100 tokens per second, against 41 uncompressed.
 - **Made for agents.** One click connects OpenCode and Pi. Requests share cached prompts and run together.
 - **Checked.** The rule that divides the bits is [proved](lean/Water), and every model card lists measured quality.
 
@@ -27,12 +27,11 @@ curl -fsSL https://water.ohrats.party/install.sh | sh
 water run qwen3.5-4b:4.0b
 ```
 
-`water run` downloads the model once and serves it on `http://localhost:8000/v1`. The first start compiles kernels for
-your GPU and takes longer than the next ones. `water models` lists the other models and their sizes, and `water update`
-installs the newest version.
+`water run` downloads the model and serves it on `http://localhost:8000/v1`. `water models` lists the others, and
+`water update` installs the newest version.
 
-Water runs on Linux with an NVIDIA GPU and on [Macs with Apple silicon](#on-a-mac). The installer needs no `sudo`: it puts
-everything into `~/.water`.
+You need Linux with an NVIDIA GPU, or a Mac with Apple silicon and 16 GB of memory. Macs run Muse Glimmer so far:
+`water run muse-glimmer-1.5-30b:3.0b --context 32768`.
 
 ### Use it with a coding agent
 
@@ -68,32 +67,8 @@ Mixture-of-experts models name two rates: `m1.5d4.0` stores experts at 1.5 bits 
 | [Qwen4 35B A3B](https://huggingface.co/OhRats/Qwen4-35B-A3B-Water) | text | `m1.5d4.0` to `m4.0d4.0` |
 | [NemoChonk Nano 95B](https://huggingface.co/OhRats/NemoChonk-Nano-95B-Water) | text | `m1.5d4.0` to `m4.0d4.0` |
 
-Every model card lists its measured speed, memory and quality. Other models built from the same parts as
-Qwen3, Llama, Mistral, LFM3 or Qwen3.5 also run. If a model has a part Water does not support, loading stops
-and names it.
-
-Two packs leave some weights in the original checkpoint. Download those files and pass their folder with
-`--source-dir`:
-
-- Qwen4 needs its n-gram table, 42 GB on disk that is read a few rows at a time:
-  `hf download Qwen/Qwen4-35B-A3B --include "model.safetensors.index.json" --include "model-0000*" --include "model-0001[01]*" --local-dir qwen4-source`
-- Muse needs its vision tower for images and video. Without it, Muse answers text only.
-
-Muse and Qwen4 can also guess several tokens at a time with a small second model, passed with `--draft-dir`.
-It has to be made for exactly that model: `meta-models/Muse-Glimmer-1.5-30B-assistant` for Muse 1.5 and
-`incoai/Qwen4-35B-A3B-DFlash2` for Qwen4. One made for another version runs, but never guesses right.
-
-## On a Mac
-
-Apple silicon has its own kernels, and the installer is the same. Muse Glimmer is the model to run there; it needs
-16 GB of memory:
-
-```bash
-water run muse-glimmer-1.5-30b:3.0b --context 32768
-```
-
-The [Metal guide](docs/METAL.md) has the rest: a drafter that makes it faster, saved prompts, and MiniCPM5 2B as a
-chat in the terminal.
+[Benchmarks](https://water.ohrats.party/benchmarks/) compares their speed and quality. Qwen4 also downloads a 42 GB table
+that it reads from disk.
 
 ## Web interface
 
@@ -105,25 +80,15 @@ water ui
 
 It opens on `http://127.0.0.1:8080`.
 
-## How it works
-
-1. **Measure.** Water estimates how much an error in each weight matrix would change the model's predictions.
-2. **Divide.** One number trades quality against size for all matrices at once, and is adjusted until the
-   model fits. The [proofs](lean/Water) cover why this split is the best one.
-3. **Compute.** Kernels generated for each bit rate multiply with the compressed weights directly.
-
 ## Questions
 
 **Which size should I take?** The largest that leaves room for your context. `4.0b` is a good first choice. Below 3 bits
 the answers change noticeably; the model card shows by how much.
 
-**What if the model does not fit?** `--cpu-embed` keeps the token embeddings in main memory. The rest of the weights have
-to fit on the GPU.
+**What if the model does not fit?** Take a smaller size, or add `--cpu-embed` to keep the token embeddings in main memory.
 
 **Can I run a GGUF file?** No. Water has its own format. Compress the original model with the web interface, or take one
 from [Hugging Face](https://huggingface.co/OhRats).
-
-**AMD, Intel or no GPU?** Not supported. Water runs on NVIDIA GPUs and on Apple silicon.
 
 ## What is in here
 

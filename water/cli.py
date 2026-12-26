@@ -77,6 +77,24 @@ def find(model: str) -> Tuple[str, str]:
     return os.path.join(snapshot_download(repo, allow_patterns=[f"{size}/*"]), size), f"{repo.split('/')[1]}/{size}"
 
 
+def _beside(args: argparse.Namespace, folder: str, name: str) -> List[str]:
+    """Server options for what the model needs beside its pack, downloaded here unless the user names a folder."""
+    from water.serving.companions import companions_of, fetch_drafter, fetch_original, weight_bytes
+
+    needs, source, drafter = companions_of(name), args.source_dir, args.draft_dir
+    if needs and not source:
+        source = fetch_original(needs, folder)
+    if needs and not drafter and not args.no_draft:
+        import torch
+
+        drafter = fetch_drafter(needs)
+        free, both = torch.cuda.mem_get_info()[0], weight_bytes(folder) + weight_bytes(drafter)
+        if both >= free:
+            print(f"Running without the drafter: with it the weights take {both / 1e9:.1f} GB, and {free / 1e9:.1f} GB are free.", flush=True)
+            drafter = None
+    return [*(["--source-dir", source] if source else []), *(["--draft-dir", drafter] if drafter else [])]
+
+
 def run(args: argparse.Namespace, rest: List[str]) -> None:
     if on_mac():
         from water.metal import server
@@ -95,7 +113,7 @@ def run(args: argparse.Namespace, rest: List[str]) -> None:
     if on_mac():
         where = ["--pack-dir", folder, "--name", name, "--context", str(args.context)]
     else:
-        where = ["--model-dir", folder, "--model-name", name, "--max-seq-len", str(args.context or 0)]
+        where = ["--model-dir", folder, "--model-name", name, "--max-seq-len", str(args.context or 0), *_beside(args, folder, name)]
     server.main([*where, "--port", str(args.port), *rest])
 
 
@@ -146,10 +164,14 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="water", description="Run compressed language models on your own computer.")
     commands = ap.add_subparsers(required=True, metavar="command")
 
-    p = commands.add_parser("run", help="download a model and serve it", epilog="Other options go to the server, such as --draft-dir.")
+    p = commands.add_parser("run", help="download a model and serve it", epilog="Other options go to the server, such as --cpu-embed.")
     p.add_argument("model", help="name:size, such as qwen3.5-4b:4.0b, or a folder")
     p.add_argument("--context", type=int, help="tokens to make room for; without it, what fits on the GPU")
     p.add_argument("--port", type=int, default=PORT)
+    if not on_mac():
+        p.add_argument("--no-draft", action="store_true", help="leave out the drafter, for a longer context")
+        p.add_argument("--draft-dir", help="use this drafter instead of the published one")
+        p.add_argument("--source-dir", help="folder of the original model, instead of downloading what the pack leaves out")
     p.set_defaults(run=run)
 
     p = commands.add_parser("connect", help="add the running model to a coding agent; without a name, list the agents")

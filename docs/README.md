@@ -3,7 +3,6 @@
 ## Use it
 
 - [Get started](../README.md)
-- [Water on a Mac](METAL.md)
 
 ## Understand it
 

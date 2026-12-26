@@ -1,6 +1,21 @@
 # Metal backend notes
 
-To set up a Mac and run a model, read [the guide](../METAL.md). These are the design, measurements and open work.
+Design, measurements and open work of the Metal backend.
+
+## Set up for development
+
+```bash
+D=~/.cache/ohrats-water/metal-dev
+uv venv --python 3.12 $D/venv
+uv pip install --python $D/venv/bin/python torch numpy scipy safetensors transformers mlx mlx-lm
+export PYTHONPATH=. PY=$D/venv/bin/python
+$PY scripts/setup_metal_dev.py --dir $D               # MiniCPM5 2B, and an MLX copy to compare with
+$PY scripts/chat_metal.py --pack-dir $D/dl_pack/4.0b  # chat with it in the terminal
+hf download OhRats/Muse-Glimmer-1.5-30B-Water --include "3.0b/*" --local-dir $D/muse
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --local-dir $D/muse/draft_bf16
+```
+
+## State
 
 Updated 2026-12-25. On `main`. Skill: [metal-backend](../../.agents/skills/metal-backend/SKILL.md).
 **Muse-Glimmer-1.5-30B `3.0b` runs on the M5 with DFlash-2 drafting, and MiniCPM5-2B with a chat command.**
