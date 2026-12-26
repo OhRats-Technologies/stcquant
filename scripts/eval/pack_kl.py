@@ -58,11 +58,15 @@ def reference(folder: str, ids: torch.Tensor, tables: Optional[str]) -> torch.Te
 
 
 @torch.no_grad()
-def score(folder: str, ids: torch.Tensor, want: torch.Tensor, tables: Optional[str]) -> dict:
-    runner = GenericWaterRunner(folder, max_seq_len=LENGTH, text_only=True, source_dir=tables)
+def score(folder: str, ids: torch.Tensor, want: torch.Tensor, tables: Optional[str], decoded: bool) -> dict:
+    if decoded:
+        found = iter(reference(folder, ids, tables))
+    else:
+        runner = GenericWaterRunner(folder, max_seq_len=LENGTH, text_only=True, source_dir=tables)
+        found = (F.log_softmax(runner.forward_logits(piece[None].to(DEV))[0, FIRST : LENGTH - 1].float(), -1) for piece in ids)
     kl, same = [], []
-    for piece, ref in zip(ids, want):
-        got = F.log_softmax(runner.forward_logits(piece[None].to(DEV))[0, FIRST : LENGTH - 1].float(), -1)
+    for got, ref in zip(found, want):
+        got = got.to(DEV)
         ref = ref.to(DEV)
         kl.append((ref.exp() * (ref - got)).sum(-1))
         same.append(ref.argmax(-1) == got.argmax(-1))
@@ -80,6 +84,7 @@ def main() -> None:
     ap.add_argument("--pieces", type=int, default=2)
     ap.add_argument("--reference", required=True, help="written when it does not exist")
     ap.add_argument("--tables", help="folder with the n-gram table, for a model that has one (pack_ngram_table.py)")
+    ap.add_argument("--decoded", action="store_true", help="run the packs' decoded weights in the original model's code, not on the serving kernels")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     ids = tokens(args.original, args.text, args.pieces)
@@ -100,7 +105,7 @@ def main() -> None:
     for name, folder in (p.split("=", 1) for p in args.packs):
         # A process for each pack: its end gives back all of the GPU's memory.
         with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as one:
-            result["packs"][name] = one.submit(score, folder, ids, want, args.tables).result()
+            result["packs"][name] = one.submit(score, folder, ids, want, args.tables, args.decoded).result()
         print(name, json.dumps(result["packs"][name]), flush=True)
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=1)

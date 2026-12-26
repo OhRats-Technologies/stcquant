@@ -46,17 +46,37 @@ class Checkpoint:
             return f.get_tensor(name)
 
 
-def open_checkpoint(name: str):
-    """A folder, or a Hugging Face repository whose tensors are read over the network when they are needed."""
+def open_checkpoint(name: str, device: torch.device = torch.device("cpu")):
+    """A folder, a pack whose weights are decoded on `device`, or a Hugging Face repository read over the network when needed."""
+    if os.path.isfile(os.path.join(name, "trellis2d_manifest.json")):
+        from water.runtime.decoded import DecodedPack
+
+        return DecodedPack(name, device)
     return Checkpoint(name) if os.path.isdir(name) else HubTensors(name)
 
 
 def text_config(folder: str) -> PretrainedConfig:
     """The config of the text layers. A repository with code of its own is read without running that code."""
     raw, _ = PretrainedConfig.get_config_dict(folder)
-    if "auto_map" in raw and "text_config" in raw:
-        return AutoConfig.for_model(**raw["text_config"])
-    return AutoConfig.from_pretrained(folder).get_text_config()
+    if "auto_map" not in raw:
+        return AutoConfig.from_pretrained(folder).get_text_config()
+    text = AutoConfig.for_model(**raw.get("text_config", raw))
+    if text.model_type not in OWN_CODE:
+        raise NotImplementedError(f"{folder} has its own code for {text.model_type!r}; compare it with transformers and add it to OWN_CODE")
+    text.own_code = True
+    return text
+
+
+def _lfm3_rotation(text: PretrainedConfig, rotary: nn.Module) -> None:
+    """Liquid's code leaves the last part of each head unrotated; the class in transformers rotates all of it."""
+    for kind, rope in text.rope_parameters.items():
+        if kind in rotary.layer_types:
+            frequencies = getattr(rotary, f"{kind}_inv_freq")
+            frequencies[int(rope.get("partial_rotary_factor", 1.0) * 2 * frequencies.numel()) // 2 :] = 0
+
+
+# Models whose own code was compared with transformers, and what to change in the latter's rotary embedding.
+OWN_CODE = {"lfm3": _lfm3_rotation}
 
 
 def outside_layers(files: Iterable[str], suffix: str) -> str:
@@ -109,13 +129,15 @@ class StreamedModel:
     def __init__(self, folder: str, rows: torch.Tensor, batch: int, device: torch.device, tables: Optional[str] = None,
                  dtype: torch.dtype = torch.bfloat16) -> None:
         """`tables` is a folder with the n-gram table of a model that has one."""
-        self.source, self.device = open_checkpoint(folder), device
+        self.source, self.device = open_checkpoint(folder, device), device
         text = text_config(folder)
         self.dtype = dtype
         with torch.device("meta"):
             self.inner = AutoModel.from_config(text, dtype=self.dtype, attn_implementation="sdpa")
         # What a module computes from the config has no value on the meta device.
         self.inner.rotary_emb = type(self.inner.rotary_emb)(text).to(device)
+        if getattr(text, "own_code", False):
+            OWN_CODE[text.model_type](text, self.inner.rotary_emb)
         self.embedding_name = outside_layers(self.source.files, "embed_tokens.weight")
         self.embedding = self.source.read(self.embedding_name).to(self.dtype)
         finish = getattr(self.inner.embed_tokens, "embed_norm", None)
