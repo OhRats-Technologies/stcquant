@@ -258,7 +258,7 @@ def pack_tensor_trellis2d(
     n_s, n_br = cspec.n_states, cspec.n_branches
 
     N, K = W.shape
-    Wf = W.to(dev, dtype=torch.float32, non_blocking=True)
+    Wf = W.to(dev, dtype=torch.float32, non_blocking=True, copy=True)  # scaled in place below
 
     # 1. Exact K-FAC Cauchy-Schwarz diagonal preconditioning
     if shared_col_scale and col_rms is not None:
