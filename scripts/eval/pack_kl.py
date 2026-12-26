@@ -12,6 +12,7 @@ import gc
 import json
 import os
 import sys
+from typing import Optional
 
 import torch
 import torch.nn.functional as F
@@ -34,8 +35,8 @@ def tokens(folder: str, parquet: str, pieces: int) -> torch.Tensor:
 
 
 @torch.no_grad()
-def reference(folder: str, ids: torch.Tensor) -> torch.Tensor:
-    model = StreamedModel(folder, ids, 1, DEV)
+def reference(folder: str, ids: torch.Tensor, tables: Optional[str]) -> torch.Tensor:
+    model = StreamedModel(folder, ids, 1, DEV, tables)
     for _, _, run in model.steps():
         for _ in run():
             pass
@@ -55,8 +56,8 @@ def reference(folder: str, ids: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
-def score(folder: str, ids: torch.Tensor, want: torch.Tensor) -> dict:
-    runner = GenericWaterRunner(folder, max_seq_len=LENGTH, text_only=True)
+def score(folder: str, ids: torch.Tensor, want: torch.Tensor, tables: Optional[str]) -> dict:
+    runner = GenericWaterRunner(folder, max_seq_len=LENGTH, text_only=True, source_dir=tables)
     kl, same = [], []
     for piece, ref in zip(ids, want):
         got = F.log_softmax(runner.forward_logits(piece[None].to(DEV))[0, FIRST : LENGTH - 1].float(), -1)
@@ -79,11 +80,12 @@ def main() -> None:
     ap.add_argument("--text", required=True)
     ap.add_argument("--pieces", type=int, default=2)
     ap.add_argument("--reference", required=True, help="written when it does not exist")
+    ap.add_argument("--tables", help="folder with the n-gram table, for a model that has one (pack_ngram_table.py)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     ids = tokens(args.original, args.text, args.pieces)
     if not os.path.isfile(args.reference):
-        torch.save({"ids": ids, "logprobs": reference(args.original, ids).half()}, args.reference)
+        torch.save({"ids": ids, "logprobs": reference(args.original, ids, args.tables).half()}, args.reference)
     saved = torch.load(args.reference)
     if not torch.equal(saved["ids"], ids):
         raise SystemExit(f"{args.reference} is for other tokens")
@@ -95,7 +97,7 @@ def main() -> None:
             result["packs"] = json.load(f)["packs"]
     print(json.dumps({k: v for k, v in result.items() if k != "packs"}), flush=True)
     for name, folder in (p.split("=", 1) for p in args.packs):
-        result["packs"][name] = score(folder, ids, want)
+        result["packs"][name] = score(folder, ids, want, args.tables)
         print(name, json.dumps(result["packs"][name]), flush=True)
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=1)

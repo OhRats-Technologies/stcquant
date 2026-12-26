@@ -111,6 +111,7 @@ def main() -> None:
     ap.add_argument("--batch", type=int, required=True)
     ap.add_argument("--ridge", type=float, required=True, help="added to the diagonal of the statistics, as a share of its mean")
     ap.add_argument("--rates", help="JSON of tensor name to rate, for those that change; a token embedding can be named too")
+    ap.add_argument("--tables", help="folder with the n-gram table, for a model that has one (pack_ngram_table.py)")
     ap.add_argument("--layers", type=int, help="stop after this many, to try the script")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -137,7 +138,7 @@ def main() -> None:
     new["feedback"]["tokens"] = rows.numel()
     print(f"{rows.shape[0]} texts of {args.length} tokens", flush=True)
 
-    model = StreamedModel(args.source, rows, args.batch, DEV)
+    model = StreamedModel(args.source, rows, args.batch, DEV, args.tables)
 
     def encode(name: str, weight: torch.Tensor, moment: torch.Tensor) -> Dict[str, torch.Tensor]:
         return pack_tensor_trellis2d(weight, rates[name], DEV, col_rms=moment.diagonal().sqrt().cpu().numpy(),
