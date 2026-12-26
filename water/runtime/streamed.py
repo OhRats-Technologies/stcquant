@@ -17,6 +17,8 @@ import torch
 import torch.nn as nn
 from safetensors import safe_open
 from transformers import AutoConfig, AutoModel
+from transformers.conversion_mapping import get_checkpoint_conversion_mapping
+from transformers.core_model_loading import WeightRenaming
 
 from water.runtime.hub_tensors import HubTensors
 
@@ -131,11 +133,16 @@ class StreamedModel:
             # Texts of one length get equal masks and angles: keep the first batch's, and of the others only their ids.
             same = self.passed and self.batches[0].shape == self.batches[-1].shape
             self.passed.append([{**self.passed[0][i], **{k: v for k, v in s.kwargs.items() if k in more}} if same else s.kwargs for i, s in enumerate(stands)])
+        rules = get_checkpoint_conversion_mapping(text.model_type) or []  # names that transformers changes when it loads
+        renamed = [pair for r in rules if type(r) is WeightRenaming for pair in zip(r.source_patterns, r.target_patterns)]
         self.names: Dict[int, Dict[str, str]] = defaultdict(dict)  # layer -> its own parameter name -> name in the file
         for name in self.source.files:
             found = LAYER.match(name)
             if found and ".ngram_embedding." not in name:
-                self.names[int(found[1])][found[2]] = name
+                own = found[2]
+                for pattern, target in renamed:
+                    own = re.sub(pattern, target, f".{own}")[1:]
+                self.names[int(found[1])][own] = name
 
     def _attach_table(self, i: int, tables: str) -> None:
         from water.runtime.base_checkpoint import OnDemandNgramEmbedding
