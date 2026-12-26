@@ -10,6 +10,7 @@ import torch
 import torch.nn as nn
 from safetensors import safe_open
 
+from water.codecs.trellis2d.embedding import PackedEmbedding
 from water.codecs.trellis2d.experts import Trellis2DMoEExperts
 from water.codecs.trellis2d.linear import Trellis2DLinear
 
@@ -119,6 +120,12 @@ def load_trellis2d_into_model(
                 if _get_submodule_or_none(model, mod_name) is None:
                     continue
                 packed = {pk: f.get_tensor(full_k) for pk, full_k in entry["keys"].items()}
+                old = _get_submodule_or_none(model, mod_name)
+                if isinstance(old, nn.Embedding):
+                    home = torch.device("cpu") if (cpu_rx and cpu_rx.search(orig_k)) else device
+                    _set_submodule(model, mod_name, PackedEmbedding(packed, dtype, home, getattr(old, "embed_norm", None)))
+                    n_quant += 1
+                    continue
                 bias = bias_cache.get(mod_name)
                 lin = Trellis2DLinear(packed, bias=bias, dtype=dtype, device=device)
                 _set_submodule(model, mod_name, lin)

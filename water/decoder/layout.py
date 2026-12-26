@@ -14,6 +14,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from water.codecs.trellis2d.embedding import PackedEmbedding
 from water.codecs.trellis2d.linear import Trellis2DLinear
 from water.decoder.kernels import ACTIVATIONS
 
@@ -102,13 +103,16 @@ class Embedding:
 
     def __init__(self, module: nn.Module, device: torch.device, dtype: torch.dtype) -> None:
         self.module, self.device, self.dtype = module, device, dtype
-        self.in_host_memory = module.weight.device.type == "cpu" and device.type != "cpu"
+        self.packed = isinstance(module, PackedEmbedding)
+        self.in_host_memory = (module.words if self.packed else module.weight).device.type == "cpu" and device.type != "cpu"
         self.norm = getattr(module, "embed_norm", None)
-        if self.in_host_memory and self.norm is None and type(module) is not nn.Embedding:
+        if self.in_host_memory and self.norm is None and type(module) not in (nn.Embedding, PackedEmbedding):
             raise UnsupportedArchitecture(f"{type(module).__name__} cannot stay in host memory")
 
     def rows(self, ids: torch.Tensor) -> torch.Tensor:
         """The matrix rows alone, as drafters of a model with normalized embeddings take them."""
+        if self.packed:
+            return self.module.rows(ids).to(self.device, self.dtype)
         weight = self.module.weight
         return F.embedding(ids.to(weight.device), weight).to(self.device, self.dtype)
 
@@ -273,7 +277,9 @@ def read_layout(
     rope = getattr(cfg, "rope_parameters", None) or {}
     embed = Embedding(inner.embed_tokens, device, dtype)
     # The loader also sets the weight of a packed head, which its kernels do not read.
-    if embed.in_host_memory and not isinstance(head, Trellis2DLinear) and getattr(head, "weight", None) is inner.embed_tokens.weight:
+    if embed.packed and not isinstance(head, Trellis2DLinear) and getattr(cfg, "tie_word_embeddings", False):
+        raise UnsupportedArchitecture("packed embeddings: this model's output head is the same matrix, and the pack has no head of its own")
+    if embed.in_host_memory and not embed.packed and not isinstance(head, Trellis2DLinear) and getattr(head, "weight", None) is inner.embed_tokens.weight:
         raise UnsupportedArchitecture("embeddings in host memory: this model's output head is the same matrix, which the GPU needs")
     return DecoderLayout(
         names=names, embed=embed,
