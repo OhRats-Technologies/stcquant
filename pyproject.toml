@@ -5,12 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "water"
 version = "0.2.0"
-description = "Water: one-multiplier Fisher-weighted allocation and entropy-constrained trellis coding for LLM weights and KV caches"
+description = "Compress language models to the memory you have and run them on one GPU or a Mac"
 requires-python = ">=3.10"
 dependencies = [
   "numpy", "scipy", "torch", "safetensors",
   "transformers", "accelerate", "pillow", "jinja2",  # tokenizers, configs, image input and chat templates
+  "huggingface_hub",
+  "cuda-bindings; sys_platform == 'linux'", "triton; sys_platform == 'linux'",  # kernels compiled on the user's GPU
 ]
+
+[project.scripts]
+water = "water.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["water*"]

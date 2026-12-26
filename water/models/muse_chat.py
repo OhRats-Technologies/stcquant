@@ -139,8 +139,9 @@ class MuseChat:
     def parser(self, tools: List[dict]) -> TurnParser:
         return TurnParser(self.decode, self.special, tools)
 
-    def _render(self, messages: List[dict], tools: List[dict], effort: str, prompt: bool) -> List[str]:
-        text = self.tokenizer.apply_chat_template(messages, tools=tools or None, tokenize=False, add_generation_prompt=prompt, reasoning_effort=effort)
+    def _render(self, messages: List[dict], tools: List[dict], effort: Optional[str], prompt: bool) -> List[str]:
+        chosen = {} if effort is None else {"reasoning_effort": effort}
+        text = self.tokenizer.apply_chat_template(messages, tools=tools or None, tokenize=False, add_generation_prompt=prompt, **chosen)
         return [part for part in _SPECIAL.split(text) if part]
 
     @staticmethod
@@ -173,7 +174,7 @@ class MuseChat:
                     out[key] = kept[key]
         return out
 
-    def encode(self, messages: List[dict], tools: List[dict], effort: str) -> Tuple[List[int], int]:
+    def encode(self, messages: List[dict], tools: List[dict], effort: Optional[str]) -> Tuple[List[int], int]:
         """The prompt, and its length up to the end of the system message."""
         parts = self._render([self._clean(m, i) for i, m in enumerate(messages)], tools, effort, prompt=True)
         ids: List[int] = []
@@ -191,7 +192,7 @@ class MuseChat:
             at += 1
         return ids, system_end
 
-    def remember(self, parser: TurnParser, tools: List[dict], effort: str, position: int) -> None:
+    def remember(self, parser: TurnParser, tools: List[dict], effort: Optional[str], position: int) -> None:
         """Keep a finished turn, so that `encode` reproduces its tokens when it comes back as message `position`."""
         if not (parser.text.strip() or parser.calls):
             return

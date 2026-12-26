@@ -18,7 +18,7 @@ from typing import Dict, List
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from scripts.serve_metal import CHECK_TOKENS, PROMPT_TOKENS, RING_ROWS  # noqa: E402
+from water.metal.server import CHECK_TOKENS, PROMPT_TOKENS, RING_ROWS  # noqa: E402
 from water.metal.muse import MetalMuse  # noqa: E402
 from water.targets.metal_parity import compare_logits  # noqa: E402
 

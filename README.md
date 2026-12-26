@@ -19,28 +19,26 @@ the model first. The server speaks the OpenAI API, so existing tools can use it.
 - **Pick a size, not a recipe.** One number trades quality against size for the whole model.
 - **Fast on one GPU.** Kernels generated for each bit rate multiply with the compressed weights directly.
 - **Made for agents.** One click connects OpenCode and Pi. Requests share cached prompts and run together.
-- **Private.** Prompts and models stay on your computer.
 - **Checked.** The rule that divides the bits is [proved](lean/Water), and every model card lists measured quality.
 
 ## Get started
 
-You need Linux, Python 3.10 or newer and an NVIDIA GPU. For a Mac, see [below](#on-a-mac).
-
 ```bash
-git clone https://github.com/OhRats-Technologies/water.git
-cd water && pip install -e .
-
-hf download OhRats/Qwen3.5-4B-Water --include "4.0b/*" --local-dir qwen3.5-4b
-python -m water.serving.http_api --model-dir qwen3.5-4b/4.0b --port 8000
+curl -fsSL https://water.ohrats.party/install.sh | sh
+water run qwen3.5-4b:4.0b
 ```
 
-The first start compiles kernels for your GPU and takes longer than the next ones. When it is ready, connect a
-coding agent or call it yourself.
+`water run` downloads the model once and serves it on `http://localhost:8000/v1`. The first start compiles kernels for
+your GPU and takes longer than the next ones. `water models` lists the other models and their sizes, and `water update`
+installs the newest version.
+
+Water runs on Linux with an NVIDIA GPU and on [Macs with Apple silicon](#on-a-mac). The installer needs no `sudo`: it puts
+everything into `~/.water`.
 
 ### Use it with a coding agent
 
 ```bash
-python -m water.serving.agents opencode    # or: pi
+water connect opencode    # or: pi
 ```
 
 This adds the running model to the agent's own settings and prints the command that starts it. Your other providers
@@ -89,15 +87,22 @@ It has to be made for exactly that model: `meta-models/Muse-Glimmer-1.5-30B-assi
 
 ## On a Mac
 
-Apple silicon has its own kernels. MiniCPM5 and Muse Glimmer run there today; the
-[Metal guide](docs/METAL.md) has the setup.
+Apple silicon has its own kernels, and the installer is the same. Muse Glimmer is the model to run there; it needs
+16 GB of memory:
+
+```bash
+water run muse-glimmer-1.5-30b:3.0b --context 32768
+```
+
+The [Metal guide](docs/METAL.md) has the rest: a drafter that makes it faster, saved prompts, and MiniCPM5 2B as a
+chat in the terminal.
 
 ## Web interface
 
 Inspect a model, choose a size, compress it and serve it from the browser:
 
 ```bash
-python -m water_server
+water ui
 ```
 
 It opens on `http://127.0.0.1:8080`.

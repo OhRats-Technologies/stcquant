@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from scripts import serve_metal  # noqa: E402
+from water.metal import server as serve_metal  # noqa: E402
 from water.metal.muse_session import MuseStats  # noqa: E402
 from water.models.muse_chat import MuseChat  # noqa: E402
 

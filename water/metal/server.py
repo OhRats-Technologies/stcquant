@@ -1,7 +1,10 @@
-#!/usr/bin/env python3
 """OpenAI-compatible server for Muse Glimmer on a Mac. Listens on this machine only.
 
-  PYTHONPATH=. python scripts/serve_metal.py --pack-dir PACK --drafter DRAFT --context 262144 --port 8017 \\
+  water run muse-glimmer-1.5-30b:3.0b --context 32768
+
+or, with every option,
+
+  python -m water.metal.server --pack-dir PACK --drafter DRAFT --context 262144 --port 8017 \\
       --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --copy-match 8 --keep-loaded 600 --reasoning-effort low
 """
 import argparse
@@ -15,15 +18,14 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from water.metal.dflash import MetalDFlash  # noqa: E402
-from water.metal.muse import MetalMuse  # noqa: E402
-from water.metal.muse_session import MuseSession  # noqa: E402
-from water.metal.muse_state import StateStore  # noqa: E402
-from water.metal.session import Sampling  # noqa: E402
-from water.models.muse_chat import MuseChat  # noqa: E402
+from water.metal.dflash import MetalDFlash
+from water.metal.muse import MetalMuse
+from water.metal.muse_session import MuseSession
+from water.metal.muse_state import StateStore
+from water.metal.session import Sampling
+from water.models.muse_chat import MuseChat
 
 CHECK_TOKENS, PROMPT_TOKENS, RING_ROWS = 16, 128, 4096
 POLL_SECONDS = 1.0  # how often a request without streaming looks whether its client is still there
@@ -37,10 +39,11 @@ def add_model_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--context", type=int, required=True)
     ap.add_argument("--exact-cache", action="store_true", help="keep the full-attention cache in half precision instead of K4V2")
     ap.add_argument("--tuning-cache", default=os.path.expanduser("~/.cache/ohrats-water/metal-dev/muse_tuning.json"))
-    ap.add_argument("--copy-match", type=int, required=True, help="repeated tokens after which the text so far is copied as a guess; 0: never")
+    ap.add_argument("--copy-match", type=int, default=0, help="repeated tokens after which the text so far is copied as a guess; 0: never")
     ap.add_argument("--cache-dir", help="folder for saved conversations")
     ap.add_argument("--cache-gib", type=float, help="its size limit")
-    ap.add_argument("--keep-loaded", type=float, required=True, metavar="SECONDS", help="keep the model in memory this long after the last request")
+    ap.add_argument("--keep-loaded", type=float, default=0.0, metavar="SECONDS",
+                    help="keep the model in memory this long after the last request; 0: leave it to macOS")
     ap.add_argument("--seed", type=int, default=0)
 
 
@@ -64,7 +67,7 @@ def load_session(args: argparse.Namespace, stop_tokens: List[int], log) -> MuseS
 class Service:
     """Runs one request at a time; others wait their turn."""
 
-    def __init__(self, session: MuseSession, chat: MuseChat, name: str, defaults: Dict[str, Any], effort: str) -> None:
+    def __init__(self, session: MuseSession, chat: MuseChat, name: str, defaults: Dict[str, Any], effort: Optional[str]) -> None:
         self.session, self.chat, self.name, self.defaults, self.effort = session, chat, name, defaults, effort
         self.lock = threading.Lock()
 
@@ -77,7 +80,7 @@ class Service:
         if body.get("tool_choice") == "none":
             tools = []
         effort = body.get("reasoning_effort") or self.effort
-        if effort not in EFFORTS:
+        if effort is not None and effort not in EFFORTS:
             raise ValueError(f"reasoning_effort {effort!r}: expected one of {', '.join(EFFORTS)}")
 
         def setting(key: str) -> float:
@@ -274,13 +277,13 @@ def handler(service: Service) -> type:
     return Handler
 
 
-def main() -> None:
+def main(argv: Optional[Sequence[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_model_arguments(ap)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--name", default="muse-glimmer")
-    ap.add_argument("--reasoning-effort", choices=EFFORTS, required=True, help="used when a request does not say")
-    args = ap.parse_args()
+    ap.add_argument("--reasoning-effort", choices=EFFORTS, help="used when a request does not say; without it the model's own")
+    args = ap.parse_args(argv)
     from transformers import AutoTokenizer
 
     with open(os.path.join(args.pack_dir, "generation_config.json")) as f:

@@ -14,7 +14,7 @@ import tomllib
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 
@@ -653,7 +653,7 @@ def _resolve_arg(cli_val, cfg: dict, key: str, default):
     return cfg.get(key, default)
 
 
-def main():
+def main(argv: Optional[Sequence[str]] = None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None, help="Optional TOML config file (precedence: CLI > config > defaults)")
     ap.add_argument("--model-dir", default=None)
@@ -690,7 +690,7 @@ def main():
     ap.add_argument("--no-tree", action="store_true")
     ap.add_argument("--kv-bits-k", type=int, default=None, help="Water bit-plane K bits (-1=auto-optimal, 0=BF16, >0=force bits)")
     ap.add_argument("--kv-bits-v", type=int, default=None, help="Water bit-plane V bits (-1=auto-optimal, 0=BF16, >0=force bits)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     cfg = _load_toml_config(args.config)
     model_dir = _resolve_arg(args.model_dir, cfg, "model_dir", None)

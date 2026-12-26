@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from scripts.serve_metal import add_model_arguments, load_session  # noqa: E402
+from water.metal.server import add_model_arguments, load_session  # noqa: E402
 from water.metal.session import Sampling  # noqa: E402
 from water.models.muse_chat import MuseChat  # noqa: E402
 

@@ -25,7 +25,7 @@ Constraints: no CUDA work, no weaker model or lower bitrate without saying so, n
 ```bash
 export PYTHONPATH=. D=~/.cache/ohrats-water/metal-dev PY=$D/venv/bin/python
 $PY scripts/pack/drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b   # once, about a minute
-$PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
+$PY -m water.metal.server --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 262144 --port 8017 \
     --copy-match 8 --keep-loaded 300 --cache-dir ~/.cache/ohrats-water/metal-states --cache-gib 8 --reasoning-effort low
 ```
 
@@ -58,7 +58,7 @@ $PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b 
 - `water/metal/dflash.py`: the drafter. `water/metal/muse_session.py`: prefix reuse, guesses, sampling.
   `water/metal/muse_state.py`: saved conversations. `water/models/muse_chat.py`: chat format and tool calls.
 - `water/models/muse_reference.py`: float32 CPU reference, one layer in memory at a time (about 6 minutes for 2,400 tokens).
-- `scripts/serve_metal.py`, `scripts/bench/metal_muse.py`, `scripts/pack/drafter_metal.py`, and the tests below.
+- `water/metal/server.py`, `scripts/bench/metal_muse.py`, `scripts/pack/drafter_metal.py`, and the tests below.
 
 ## Muse: design
 

@@ -29,7 +29,7 @@ This needs 16 GB of memory. Download the model and its drafter, which guesses se
 hf download OhRats/Muse-Glimmer-1.5-30B-Water --include "3.0b/*" --local-dir $D/muse
 hf download meta-models/Muse-Glimmer-1.5-30B-assistant --local-dir $D/muse/draft_bf16
 $PY scripts/pack/drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out $D/muse/draft_3.0b
-$PY scripts/serve_metal.py --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 32768 --port 8017
+$PY -m water.metal.server --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 32768 --port 8017
 ```
 
 The server speaks the OpenAI API on `http://127.0.0.1:8017/v1`. Long prompts are slow to read on a laptop, so
