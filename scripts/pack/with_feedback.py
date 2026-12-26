@@ -10,59 +10,23 @@ the second moment of its own inputs. Experts and everything the pack does not qu
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict
 
 import torch
 import torch.nn as nn
 from safetensors import safe_open
 from safetensors.torch import save_file
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from water.codecs.trellis2d.encode import FUSED, pack_tensor_trellis2d  # noqa: E402
+from water.runtime.streamed import StreamedModel  # noqa: E402
 
 MANIFEST = "trellis2d_manifest.json"
 DEV = torch.device("cuda")
-LAYER = re.compile(r"^(?!.*(?:vis|audio)).*?\blayers\.(\d+)\.(.+)$")
-
-
-class Source:
-    def __init__(self, folder: str) -> None:
-        self.folder = folder
-        with open(os.path.join(folder, "model.safetensors.index.json"), encoding="utf-8") as f:
-            self.files = json.load(f)["weight_map"]
-
-    def read(self, name: str) -> torch.Tensor:
-        with safe_open(os.path.join(self.folder, self.files[name]), "pt") as f:
-            return f.get_tensor(name)
-
-    def only(self, suffix: str) -> str:
-        found = [k for k in self.files if k.endswith(suffix) and not re.search("vis|audio", k) and not LAYER.match(k)]
-        if len(found) != 1:
-            raise SystemExit(f"{self.folder} has {len(found)} tensors that end in {suffix}, not one")
-        return found[0]
-
-
-class Seen(Exception):
-    """Ends the forward pass once every layer's arguments are known."""
-
-
-class Recorder(nn.Module):
-    """Stands in for a layer, to learn what the model passes to it."""
-
-    def __init__(self, layer: nn.Module, last: bool) -> None:
-        super().__init__()
-        self.layer, self.last, self.kwargs = layer, last, None
-
-    def forward(self, hidden: torch.Tensor, **kwargs) -> torch.Tensor:
-        self.kwargs = kwargs
-        if self.last:
-            raise Seen
-        return hidden
 
 
 class Writer:
@@ -134,7 +98,7 @@ def main() -> None:
         rates.update({k: float(v) for k, v in changed.items()})
     os.makedirs(args.out)
     new = {**old, "quantized": {}, "passthrough": dict(old["passthrough"]), "feedback": {"ridge": args.ridge, "tokens": 0}}
-    writer, source = Writer(args.out, new), Source(args.source)
+    writer = Writer(args.out, new)
 
     tok = AutoTokenizer.from_pretrained(args.source)
     with open(args.text, encoding="utf-8") as f:
@@ -144,79 +108,37 @@ def main() -> None:
     new["feedback"]["tokens"] = rows.numel()
     print(f"{rows.shape[0]} texts of {args.length} tokens", flush=True)
 
-    config = AutoConfig.from_pretrained(args.source)
-    text = config.get_text_config()
-    text._attn_implementation = "sdpa"
-    with torch.device("meta"):
-        model = AutoModelForCausalLM.from_config(text, dtype=torch.bfloat16)
-    inner = model.model
-    # What a module computes from the config has no value on the meta device: build those parts for real.
-    inner.rotary_emb = type(inner.rotary_emb)(text).to(DEV)
-    embed_name = source.only("embed_tokens.weight")
-    embedding = source.read(embed_name).to(torch.bfloat16)
-    finish = getattr(inner.embed_tokens, "embed_norm", None)
-    if finish is not None and any(True for _ in finish.parameters()):
-        finish.to_empty(device=DEV)
-        finish.load_state_dict({n: source.read(source.only(f"embed_norm.{n}")) for n, _ in finish.named_parameters()})
-    batches: List[torch.Tensor] = []
-    for ids in rows.split(args.batch):
-        h = embedding[ids].to(DEV)
-        batches.append((h if finish is None else finish(h)).cpu())
-    count = len(inner.layers)
-    stands = nn.ModuleList(Recorder(l, i == count - 1) for i, l in enumerate(inner.layers))
-    layers, inner.layers = list(inner.layers), stands
-    try:
-        inner(inputs_embeds=batches[0].to(DEV), use_cache=False)
-    except Seen:
-        pass
-    passed = [s.kwargs for s in stands]
-
-    by_layer = defaultdict(dict)
-    for name in source.files:
-        m = LAYER.match(name)
-        if m:
-            by_layer[int(m[1])][m[2]] = name
+    model = StreamedModel(args.source, rows, args.batch, DEV)
 
     def encode(name: str, weight: torch.Tensor, moment: torch.Tensor) -> Dict[str, torch.Tensor]:
         return pack_tensor_trellis2d(weight, rates[name], DEV, col_rms=moment.diagonal().sqrt().cpu().numpy(),
                                      shared_col_scale=name.endswith(FUSED), second_moment=moment, ridge=args.ridge)
 
     done = set()
-    for i, layer in enumerate(layers[: args.layers]):
+    for i, (layer, names, run) in enumerate(model.steps()):
+        if i == args.layers:
+            break
         t0 = time.time()
-        layer.to_empty(device=DEV)
-        layer.load_state_dict({k: source.read(n) for k, n in by_layer[i].items()})
-        linears = {by_layer[i][f"{n}.weight"]: m for n, m in layer.named_modules()
-                   if isinstance(m, nn.Linear) and rates.get(by_layer[i].get(f"{n}.weight"), 16.0) < 16.0}
-
-        def run():
-            for b, hidden in enumerate(batches):
-                out = layer(hidden.to(DEV), **passed[i])
-                batches[b] = (out[0] if isinstance(out, tuple) else out).cpu()
-                yield hidden.shape[0] * hidden.shape[1]
-
+        linears = {names[f"{n}.weight"]: m for n, m in layer.named_modules()
+                   if isinstance(m, nn.Linear) and rates.get(names.get(f"{n}.weight"), 16.0) < 16.0}
         moments = watch(linears, run)
         t1 = time.time()
         writer.shard(f"layer-{i:03d}.safetensors", {n: encode(n, m.weight.data, moments[n]) for n, m in linears.items()})
         done |= set(linears)
-        layer.to("meta")
         del moments
-        torch.cuda.empty_cache()
         print(f"layer {i}: {len(linears)} matrices, statistics {t1 - t0:.0f} s, encoding {time.time() - t1:.0f} s", flush=True)
 
     head = next((k for k in rates if k.endswith("lm_head.weight") and rates[k] < 16.0), None)
     if head and args.layers is None:
-        inner.norm.to_empty(device=DEV)
-        inner.norm.load_state_dict({n: source.read(source.only(f".norm.{n}")) for n, _ in inner.norm.named_parameters()})
-        width = batches[0].shape[-1]
-        moment = torch.zeros(width, width, device=DEV)
-        for hidden in batches:
-            x = inner.norm(hidden.to(DEV)).reshape(-1, width).float()
-            moment.addmm_(x.T, x)
-        writer.shard("head.safetensors", {head: encode(head, source.read(head), moment / rows.numel())})
+        moment = 0
+        for x in model.outputs():
+            flat = x.reshape(-1, x.shape[-1]).float()
+            moment = moment + flat.T @ flat / rows.numel()
+        writer.shard("head.safetensors", {head: encode(head, model.head()[1], moment)})
         done.add(head)
+    embed_name = model.embedding_name
     if rates.get(embed_name, 16.0) < 16.0:
-        writer.shard("embedding.safetensors", {embed_name: pack_tensor_trellis2d(embedding, rates[embed_name], DEV)})
+        writer.shard("embedding.safetensors", {embed_name: pack_tensor_trellis2d(model.embedding, rates[embed_name], DEV)})
         new["passthrough"].pop(embed_name, None)
         done.add(embed_name)
 
