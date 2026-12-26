@@ -78,7 +78,8 @@ class _Recorder(nn.Module):
 class StreamedModel:
     """`batches` holds the hidden states, on the host, of the text up to the last layer that ran."""
 
-    def __init__(self, folder: str, rows: torch.Tensor, batch: int, device: torch.device) -> None:
+    def __init__(self, folder: str, rows: torch.Tensor, batch: int, device: torch.device, tables: Optional[str] = None) -> None:
+        """`tables` is a folder with the n-gram table of a model that has one."""
         self.source, self.device = open_checkpoint(folder), device
         text = AutoConfig.from_pretrained(folder).get_text_config()
         text._attn_implementation = "sdpa"
@@ -95,7 +96,9 @@ class StreamedModel:
         for ids in rows.split(batch):
             h = self.embedding[ids].to(device)
             self.batches.append((h if finish is None else finish(h)).cpu())
-        self.layers = list(self.inner.layers)
+        self.layers, self.rows, self.batch = list(self.inner.layers), rows, batch
+        self.table_layers = [int(i) - 1 for i in getattr(text, "ple_layer_ids", None) or []]
+        self.tables = tables
         stands = nn.ModuleList(_Recorder(layer, i == len(self.layers) - 1) for i, layer in enumerate(self.layers))
         self.inner.layers = stands
         try:
@@ -106,7 +109,7 @@ class StreamedModel:
         self.names: Dict[int, Dict[str, str]] = defaultdict(dict)  # layer -> its own parameter name -> name in the file
         for name in self.source.files:
             found = LAYER.match(name)
-            if found:
+            if found and ".ngram_embedding." not in name:
                 self.names[int(found[1])][found[2]] = name
 
     def _fill(self, module: nn.Module, prefix: str) -> None:

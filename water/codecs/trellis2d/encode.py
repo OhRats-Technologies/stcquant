@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -200,9 +200,13 @@ FUSED = (
 @torch.no_grad()
 def _encode_with_feedback(
     x: torch.Tensor, second_moment: torch.Tensor, ridge: float, rate: float, cb: Optional[torch.Tensor],
-    packed: torch.Tensor, lanes: Tuple[torch.Tensor, torch.Tensor], rows_at_once: int = 8192,
+    packed: torch.Tensor, lanes: Tuple[torch.Tensor, torch.Tensor], words_of: Callable[[torch.Tensor, float], torch.Tensor],
+    rows_at_once: int = 8192,
 ) -> Tuple[torch.Tensor, float]:
-    """Fill `packed` with `x` (N, K), unit RMS rows in the transformed domain. Returns a factor for each row's scale."""
+    """Fill `packed` with `x` (N, K), unit RMS rows in the transformed domain. Returns a factor for each row's scale.
+
+    `words_of(symbols, rate)` lays symbols `(tiles, 1, 2, 32, 32)` out as the kernels of this matrix read them.
+    """
     from water.codecs.codegen import CODEC_SPECS, pack_scalar_rht_pairs
 
     spec, (N, K), (r_idx, c_idx) = CODEC_SPECS[rate], x.shape, lanes
@@ -229,7 +233,7 @@ def _encode_with_feedback(
                 pairs = torch.round(seqs / unit).clamp(-top, top) * unit
             else:
                 branches, chosen = viterbi_encode_2d(seqs.reshape(-1, 32, 2), cb, spec.n_states, spec.n_branches)
-                words, pairs = _pack_branches_to_u32(branches.reshape(m, 1, 2, 32, 32), rate), cb[chosen.long()].reshape(seqs.shape)
+                words, pairs = words_of(branches.reshape(m, 1, 2, 32, 32), rate), cb[chosen.long()].reshape(seqs.shape)
             packed[m0 : m0 + m, k] = words[:, 0].cpu()
             out = torch.empty_like(tiles)
             out[:, :, r_idx, c_idx] = pairs
@@ -349,7 +353,7 @@ def pack_tensor_trellis2d(
             seen = seen * inv[:, None] * inv[None, :]
         for _ in range(2):  # both sides, by symmetry
             seen = rht_fwd(seen.index_select(1, perm_k), b_k, seed_offset).T.contiguous()
-        gain, scalar_step = _encode_with_feedback(X_mat, seen, ridge, rate, cb_f32, packed_cpu, (r_idx, c_idx))
+        gain, scalar_step = _encode_with_feedback(X_mat, seen, ridge, rate, cb_f32, packed_cpu, (r_idx, c_idx), _pack_branches_to_u32)
         row_eff_scale_cpu = row_eff_scale_cpu * gain.cpu()
         n_m32 = 0  # all blocks are stored
     m32_chunk = 16
@@ -397,8 +401,13 @@ def pack_moe_trellis2d(
     dev: torch.device = torch.device("cuda"),
     seed_offset: int = 300007,
     chunk_experts: int = 32,
+    second_moment: Optional[torch.Tensor] = None,
+    ridge: float = 0.0,
 ) -> Dict[str, torch.Tensor]:
-    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate Trellis2D / Scalar RHT (1.5..8.0 bpw)."""
+    """Pack a 3D MoE weight tensor (E, N, K) with shared 1-sided RHT + multi-rate Trellis2D / Scalar RHT (1.5..8.0 bpw).
+
+    `second_moment` turns error feedback on, as in `pack_tensor_trellis2d`: (K, K) for all experts or (E, K, K).
+    """
     from water.codecs.codegen import CODEC_SPECS, pack_scalar_rht_pairs, pack_symbols_u32
 
     assert rate in CODEC_SPECS and CODEC_SPECS[rate].codec in ("trellis2d", "scalar_rht"), f"Unsupported MoE rate {rate}"
@@ -428,6 +437,22 @@ def pack_moe_trellis2d(
         W_rht = rht_fwd(Wf.reshape(ec * N, K), b_k, seed_offset).reshape(ec, N, K)
         row_rms = W_rht.pow(2).mean(dim=-1).sqrt().clamp_min(1e-8)  # (ec, N)
         W_norm = W_rht / row_rms.unsqueeze(-1)  # (ec, N, K)
+        if second_moment is not None:
+            packed = torch.empty((ec, n_m32, n_k128, 2, u32_per_lane, 32), dtype=torch.uint32)
+            each = second_moment.ndim == 3
+            for e in range(ec if each else 1):
+                here = slice(e, e + 1) if each else slice(None)
+                seen = (second_moment[e0 + e] if each else second_moment).to(dev, torch.float32)
+                for _ in range(2):  # both sides, by symmetry
+                    seen = rht_fwd(seen, b_k, seed_offset).T.contiguous()
+                gain, s_step = _encode_with_feedback(
+                    W_norm[here].reshape(-1, K), seen, ridge, rate, cb, packed[here].view(-1, n_k128, 2, u32_per_lane, 32), (lane_r, lane_c),
+                    lambda symbols, _: pack_symbols_u32(symbols, u32_per_lane),
+                )
+                row_rms[here] *= gain.view(-1, N) * (float(s_step) if is_scalar_rht else 1.0)
+            W_packed_chunks.append(packed)
+            row_inv_chunks.append(row_rms.cpu())
+            continue
 
         # Reshape to (ec * n_m32, n_k128, 2, 16, 64, 2)
         W_t = W_norm.view(ec * n_m32, 2, 16, n_k128, 64, 2).permute(0, 3, 1, 2, 4, 5).contiguous()
