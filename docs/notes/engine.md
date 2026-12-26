@@ -51,8 +51,13 @@ which was stopped early.
 read from disk one row at a time, and the Colab disk gives about 2,800 random reads per second, so 1,001 new tokens took
 4.7 s and 0.4 s with the rows in memory.
 
-**Not run with the current code:** NemoChonk packs with experts at 2, 3 or 4 bits; `scripts/eval/muse_trellis2d.py`;
-captured batches over histories long enough to hold packed blocks (400 tokens).
+The experts of one NemoChonk layer at 1.5, 2, 3 and 4 bits, a step and a prompt, are within 1.5% of the matrices decoded on
+the CPU. The old runner is no reference above 1.5 bits, the only rate it reads. At 3 bits a step used to write outside its
+memory: `trellis2d_moe_r3_bf16` holds 2,048 inputs and these experts have 4,096.
+
+**Not run with the current code:** whole NemoChonk packs at 2, 3 or 4 bits, which need more than 24 GB;
+`scripts/eval/muse_trellis2d.py`; captured batches over histories long enough to hold packed
+blocks (400 tokens).
 
 ## Requests at the same time
 

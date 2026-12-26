@@ -11,6 +11,8 @@ from water.codecs.trellis2d.encode import RATE_SPECS, get_universal_codebooks
 from water.codecs.trellis2d.kernels import STEP_TOKENS, Launch, cuda_fns, run
 from water.targets.cuda_load import get_moe_grouped_prefill_i8_fn, get_synthesized_fn, group_by_expert, launch, quantize_codebook_i8
 
+_WHOLE_INPUT = 2048  # inputs that `trellis2d_moe_r3_bf16` has shared memory for
+
 
 class ExpertMatrix(nn.Module):
     """One packed matrix per expert, all of one shape: `N` outputs and `K` inputs."""
@@ -26,9 +28,11 @@ class ExpertMatrix(nn.Module):
         table = self.rate in RATE_SPECS
         codebook = get_universal_codebooks(device)[self.rate].to(torch.float16).contiguous().view(torch.uint32).reshape(-1) if table else None
         self.register_buffer("codebook", codebook if table else torch.zeros(1, device=device, dtype=torch.uint32), persistent=False)
-        tag = CODEC_SPECS[self.rate].tag
+        # At 3 bits a kernel that holds the whole input in shared memory is faster, and gives the same bits.
+        whole_input = self.rate == 3.0 and self.K <= _WHOLE_INPUT
         self.per_pair = (
-            cuda_fns()["trellis2d_moe_r3_bf16"] if self.rate == 3.0 else get_synthesized_fn(self.rate, f"water_moe_{tag}_bf16", device=device)
+            cuda_fns()["trellis2d_moe_r3_bf16"] if whole_input
+            else get_synthesized_fn(self.rate, f"water_moe_{CODEC_SPECS[self.rate].tag}_bf16", device=device)
         )
         self.per_expert = get_moe_grouped_prefill_i8_fn(self.rate, device=device) if table else None
         if table:

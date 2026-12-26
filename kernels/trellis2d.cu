@@ -1622,7 +1622,7 @@ extern "C" __global__ void trellis2d_moe_r3_bf16(
     int n_pairs, int N, int K
 ) {
     __shared__ uint32_t s_cb[1024];
-    __shared__ uint32_t s_X[1024];  // Up to K=2048 (1024 half2 = 4 KB) preloaded ONCE!
+    __shared__ uint32_t s_X[1024];  // K <= 2048, checked by ExpertMatrix
 
     int n_m32 = (N + 31) >> 5;
     int n_m_blks = (n_m32 + 3) >> 2;
