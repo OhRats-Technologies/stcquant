@@ -157,7 +157,7 @@ def main() -> None:
                 <p class="or-hero-lede">Water compresses a language model to the size you choose and runs it on one NVIDIA GPU or a Mac. Then it connects to your coding agent.</p>
                 <div class="install">
                     {command("curl -fsSL https://water.ohrats.party/install.sh | sh")}
-                    {command("water run qwen3.5-4b:4.0b")}
+                    {command("water start qwen3.5-4b:4.0b")}
                     {command("water connect opencode")}
                 </div>
                 <div class="hero-links">

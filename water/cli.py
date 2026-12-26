@@ -2,6 +2,7 @@
 
     water models                      # what can be downloaded, with sizes
     water run qwen3.5-4b:4.0b         # download a model and serve it
+    water start qwen3.5-4b:4.0b       # the same in the background; water status, water stop
     water connect opencode            # add the running model to a coding agent
     water ui                          # the web interface
     water update                      # the newest version
@@ -117,6 +118,19 @@ def run(args: argparse.Namespace, rest: List[str]) -> None:
     server.main([*where, "--port", str(args.port), *rest])
 
 
+def _background(action: str, *arguments) -> None:
+    from water.serving import background
+
+    try:
+        getattr(background, action)(*arguments)
+    except background.ServerError as exc:
+        raise CommandError(str(exc)) from None
+
+
+def start(args: argparse.Namespace, rest: List[str]) -> None:
+    _background("start", args.given, args.port)
+
+
 def connect(args: argparse.Namespace, rest: List[str]) -> None:
     from water.serving import agents
 
@@ -138,7 +152,8 @@ def models(args: argparse.Namespace, rest: List[str]) -> None:
 def ui(args: argparse.Namespace, rest: List[str]) -> None:
     from water_server.api import run_server
 
-    run_server(host=args.host, port=args.port)
+    has_screen = sys.platform == "darwin" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    run_server(host=args.host, port=args.port, open_browser=has_screen and not args.no_browser)
 
 
 def update(args: argparse.Namespace, rest: List[str]) -> None:
@@ -164,15 +179,26 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="water", description="Run compressed language models on your own computer.")
     commands = ap.add_subparsers(required=True, metavar="command")
 
-    p = commands.add_parser("run", help="download a model and serve it", epilog="Other options go to the server, such as --cpu-embed.")
-    p.add_argument("model", help="name:size, such as qwen3.5-4b:4.0b, or a folder")
-    p.add_argument("--context", type=int, help="tokens to make room for; without it, what fits on the GPU")
-    p.add_argument("--port", type=int, default=PORT)
-    if not on_mac():
-        p.add_argument("--no-draft", action="store_true", help="leave out the drafter, for a longer context")
-        p.add_argument("--draft-dir", help="use this drafter instead of the published one")
-        p.add_argument("--source-dir", help="folder of the original model, instead of downloading what the pack leaves out")
-    p.set_defaults(run=run)
+    for name, action, text in (
+        ("run", run, "download a model and serve it until Ctrl+C"),
+        ("start", start, "the same in the background"),
+    ):
+        p = commands.add_parser(name, help=text, epilog="Other options go to the server, such as --cpu-embed.")
+        p.add_argument("model", help="name:size, such as qwen3.5-4b:4.0b, or a folder")
+        p.add_argument("--context", type=int, help="tokens to make room for; without it, what fits on the GPU")
+        p.add_argument("--port", type=int, default=PORT)
+        if not on_mac():
+            p.add_argument("--no-draft", action="store_true", help="leave out the drafter, for a longer context")
+            p.add_argument("--draft-dir", help="use this drafter instead of the published one")
+            p.add_argument("--source-dir", help="folder of the original model, instead of downloading what the pack leaves out")
+        p.set_defaults(run=action)
+
+    p = commands.add_parser("stop", help="stop a server that `water start` began")
+    p.add_argument("--port", type=int)
+    p.set_defaults(run=lambda args, rest: _background("stop", args.port))
+
+    p = commands.add_parser("status", help="what runs in the background")
+    p.set_defaults(run=lambda args, rest: _background("status"))
 
     p = commands.add_parser("connect", help="add the running model to a coding agent; without a name, list the agents")
     p.add_argument("agent", nargs="?")
@@ -186,6 +212,7 @@ def parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("ui", help="open the web interface's server")
     p.add_argument("--host")
+    p.add_argument("--no-browser", action="store_true", help="do not open the browser")
     p.add_argument("--port", type=int)
     p.set_defaults(run=ui)
 
@@ -196,8 +223,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     ap = parser()
-    args, rest = ap.parse_known_args(argv)
-    if rest and args.run is not run:
+    given = list(sys.argv[1:] if argv is None else argv)
+    args, rest = ap.parse_known_args(given)
+    args.given = given[1:]
+    if rest and args.run not in (run, start):
         ap.error(f"unrecognized arguments: {' '.join(rest)}")
     try:
         args.run(args, rest)

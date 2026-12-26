@@ -24,14 +24,21 @@ weights matter most and gives them more bits.
 
 ```bash
 curl -fsSL https://water.ohrats.party/install.sh | sh
-water run qwen3.5-4b:4.0b
+water start qwen3.5-4b:4.0b
 ```
 
-`water run` downloads the model and serves it on `http://localhost:8000/v1`. `water models` lists the others, and
-`water update` installs the newest version.
+This downloads the model and serves it in the background on `http://localhost:8000/v1`.
+
+| Command | |
+|---|---|
+| `water status` | what is running |
+| `water stop` | stop it |
+| `water models` | the other models and their sizes |
+| `water run` | like `start`, in this terminal until Ctrl+C |
+| `water update` | install the newest version |
 
 You need Linux with an NVIDIA GPU, or a Mac with Apple silicon and 16 GB of memory. Macs run Muse Glimmer so far:
-`water run muse-glimmer-1.5-30b:3.0b --context 32768`.
+`water start muse-glimmer-1.5-30b:3.0b --context 32768`.
 
 ### Use it with a coding agent
 
@@ -77,8 +84,6 @@ Inspect a model, choose a size, compress it and serve it from the browser:
 ```bash
 water ui
 ```
-
-It opens on `http://127.0.0.1:8080`.
 
 ## Questions
 

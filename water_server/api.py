@@ -10,6 +10,7 @@ import queue
 import threading
 import time
 import traceback
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import List
@@ -900,7 +901,7 @@ def make_handler(app: WaterAppState):
     return Handler
 
 
-def run_server(host: str | None = None, port: int | None = None) -> None:
+def run_server(host: str | None = None, port: int | None = None, open_browser: bool = False) -> None:
     app = WaterAppState()
     bind_host = host or os.environ.get("WATER_HOST", "127.0.0.1")
     bind_port = port or int(os.environ.get("WATER_PORT", "8080"))
@@ -911,6 +912,8 @@ def run_server(host: str | None = None, port: int | None = None) -> None:
         app.bind_port = bind_port
     app.store.add_log("info", "server", f"Water webserver listening on http://{bind_host}:{bind_port}")
     print(f"[water-server] Listening on http://{bind_host}:{bind_port}", flush=True)
+    if open_browser:
+        webbrowser.open(f"http://{'127.0.0.1' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}")
     try:
         while True:
             with app.server_lock:
