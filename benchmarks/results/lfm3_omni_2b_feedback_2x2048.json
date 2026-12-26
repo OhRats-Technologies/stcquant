@@ -1,0 +1,51 @@
+{
+ "model": "LFM3-Omni-2B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "command": "scripts/eval/pack_kl.py; .new is the pack remade with error feedback, embedding at 4 bits, output head at 6 bits (Qwen4: 4 bits)",
+ "tokens": 2046,
+ "original_perplexity": 17.7671,
+ "packs": {
+  "4.0b": {
+   "gb": 2.137,
+   "kl": 0.08945,
+   "kl_standard_error": 0.00276,
+   "kl_p99": 0.6067,
+   "top1": 84.6
+  },
+  "4.0b.new": {
+   "gb": 1.811,
+   "kl": 0.07461,
+   "kl_standard_error": 0.00251,
+   "kl_p99": 0.4433,
+   "top1": 85.34
+  },
+  "5.0b": {
+   "gb": 2.32,
+   "kl": 0.04052,
+   "kl_standard_error": 0.00142,
+   "kl_p99": 0.27,
+   "top1": 89.78
+  },
+  "5.0b.new": {
+   "gb": 1.994,
+   "kl": 0.04049,
+   "kl_standard_error": 0.00167,
+   "kl_p99": 0.3476,
+   "top1": 89.39
+  },
+  "6.0b": {
+   "gb": 2.504,
+   "kl": 0.02961,
+   "kl_standard_error": 0.00131,
+   "kl_p99": 0.234,
+   "top1": 90.91
+  },
+  "6.0b.new": {
+   "gb": 2.178,
+   "kl": 0.02916,
+   "kl_standard_error": 0.00129,
+   "kl_p99": 0.2178,
+   "top1": 90.52
+  }
+ }
+}

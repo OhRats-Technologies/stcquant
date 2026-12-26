@@ -1,0 +1,51 @@
+{
+ "model": "Qwen3.5-2B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "command": "scripts/eval/pack_kl.py; .new is the pack remade with error feedback, embedding at 4 bits, output head at 6 bits (Qwen4: 4 bits)",
+ "tokens": 2046,
+ "original_perplexity": 12.2184,
+ "packs": {
+  "4.0b": {
+   "gb": 2.402,
+   "kl": 0.05313,
+   "kl_standard_error": 0.00142,
+   "kl_p99": 0.3005,
+   "top1": 88.37
+  },
+  "4.0b.new": {
+   "gb": 1.768,
+   "kl": 0.02967,
+   "kl_standard_error": 0.00091,
+   "kl_p99": 0.1909,
+   "top1": 91.69
+  },
+  "5.0b": {
+   "gb": 2.581,
+   "kl": 0.02356,
+   "kl_standard_error": 0.00061,
+   "kl_p99": 0.1261,
+   "top1": 92.33
+  },
+  "5.0b.new": {
+   "gb": 1.947,
+   "kl": 0.01324,
+   "kl_standard_error": 0.00035,
+   "kl_p99": 0.0701,
+   "top1": 94.28
+  },
+  "6.0b": {
+   "gb": 2.76,
+   "kl": 0.00732,
+   "kl_standard_error": 0.00019,
+   "kl_p99": 0.0371,
+   "top1": 96.58
+  },
+  "6.0b.new": {
+   "gb": 2.126,
+   "kl": 0.00603,
+   "kl_standard_error": 0.00013,
+   "kl_p99": 0.0279,
+   "top1": 95.75
+  }
+ }
+}
