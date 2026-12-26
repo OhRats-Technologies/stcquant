@@ -12,8 +12,9 @@ from typing import Dict, Tuple
 
 import torch
 
-DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32}
-PIECE = 64 << 20  # bytes of one request
+DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32, "I64": torch.int64, "I32": torch.int32, "BOOL": torch.bool, "U8": torch.uint8}
+PIECE = 16 << 20  # bytes of one request
+CONNECTIONS = 32
 WAITS = (1, 4, 16)  # seconds before each new try of a request that failed
 
 
@@ -49,7 +50,7 @@ class HubTensors:
         with open(hf_hub_download(repo, "model.safetensors.index.json"), encoding="utf-8") as f:
             self.files: Dict[str, str] = json.load(f)["weight_map"]
         self._headers: Dict[str, Tuple[int, dict]] = {}
-        self._pool = ThreadPoolExecutor(4)
+        self._pool = ThreadPoolExecutor(CONNECTIONS)
 
     def entry(self, name: str) -> Tuple[str, int, dict]:
         """The address of a tensor's file, where its bytes start and end there, and its header."""

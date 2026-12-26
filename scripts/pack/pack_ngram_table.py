@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from water.codecs.row_table import RowDecoder, pack_rows, record_bytes  # noqa: E402
 from water.runtime.streamed import open_checkpoint  # noqa: E402
 
-ROWS = 1 << 20  # encoded at once
+ROWS = 1 << 17  # encoded at once
 
 
 @torch.no_grad()
@@ -49,8 +49,8 @@ def main() -> None:
                 part = table[start : start + ROWS].to("cuda").float()
                 packed = pack_rows(part).cpu().numpy()
                 out.write(packed.tobytes())
-                seen = part[:: ROWS // 1024].cpu()
-                lost += float((torch.from_numpy(decode(packed[:: ROWS // 1024])) - seen).pow(2).sum())
+                seen = part[:: ROWS // 256].cpu()
+                lost += float((torch.from_numpy(decode(packed[:: ROWS // 256])) - seen).pow(2).sum())
                 energy += float(seen.pow(2).sum())
         os.replace(path + ".partial", path)
         print(f"{name}: {rows} rows of {width}, {size / 1e9:.2f} GB, error {lost / energy:.4f} of the energy", flush=True)
