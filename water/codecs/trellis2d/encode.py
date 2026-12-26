@@ -190,6 +190,13 @@ def _pack_branches_to_u32(branches: torch.Tensor, rate: float) -> torch.Tensor:
     raise ValueError(f"Unsupported rate: {rate}")
 
 
+# Matrices that read the same input and run as one launch, so their column scales have to be equal.
+FUSED = (
+    ".self_attn.q_proj.weight", ".self_attn.k_proj.weight", ".self_attn.v_proj.weight", ".self_attn.gate_proj.weight",
+    ".mlp.gate_proj.weight", ".mlp.up_proj.weight",
+)
+
+
 @torch.no_grad()
 def _encode_with_feedback(
     x: torch.Tensor, second_moment: torch.Tensor, ridge: float, rate: float, cb: Optional[torch.Tensor],

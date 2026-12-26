@@ -38,7 +38,7 @@ from safetensors.torch import save_file
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from water.planning.size_math import SUPPORTED_DENSE_RATES, classify_tensor_role, solve_water_allocation
-from water.codecs.trellis2d.encode import RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
+from water.codecs.trellis2d.encode import FUSED, RATE_SPECS, allocate_trellis2d_rates, get_universal_codebooks, pack_moe_trellis2d, pack_tensor_trellis2d
 
 
 
@@ -311,13 +311,7 @@ def main():
                 if k in rate_map and float(rate_map[k]) < 16.0:
                     W = f.get_tensor(k)
                     rt = rate_map[k]
-                    is_grp = (not args.no_fuse_groups) and any(
-                        k.endswith(suf) for suf in (
-                            ".self_attn.q_proj.weight", ".self_attn.k_proj.weight",
-                            ".self_attn.v_proj.weight", ".self_attn.gate_proj.weight",
-                            ".mlp.gate_proj.weight", ".mlp.up_proj.weight",
-                        )
-                    )
+                    is_grp = (not args.no_fuse_groups) and k.endswith(FUSED)
                     # Use canonical group act_rms so siblings have bit-identical col_scale
                     cr_key = k
                     if is_grp:
