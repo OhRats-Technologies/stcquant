@@ -75,6 +75,9 @@ export interface TelemetryIssue {
   stack: string;
 }
 
+/** A coding agent on the server's computer that Water can be added to. */
+export interface AgentState { id: string; name: string; installed: boolean; connected: boolean; error: string }
+
 export const store = {
   page: "models" as PageId,
   snap: null as AppSnapshot | null,
@@ -124,6 +127,7 @@ export const store = {
   loadEstimateError: "",
   showServerSettingsModal: false,
   serverLogAutoScroll: true,
+  agents: null as null | AgentState[],
   serveStats: null as null | { prompt_tokens: number; cached_tokens: number; gen_tokens: number; ttft_ms: number; decode_tok_s: number; tau: number; ts: number },
 
   // Quantize page

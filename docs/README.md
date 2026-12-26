@@ -47,6 +47,7 @@
 ```bash
 export PYTHONPATH=.
 python tests/test_decoder_cpu.py                      # shared decoder against transformers, no GPU
+python tests/test_agents.py --run                     # connecting the coding agents installed here, no GPU
 python tests/test_serving_multimodal.py               # image and video input, no GPU
 python tests/check_decoder_gpu.py tiny                # every family with random weights, NVIDIA GPU
 python tests/check_decoder_gpu.py serve <model dir>   # any model through the server, NVIDIA GPU

@@ -1,4 +1,4 @@
-import{B as e,D as n,F as d,K as i,L as r,v as l,y as c}from"/assets/chunk-38jxq06q.js";function p(){let s=e.telemetrySummary,a=e.telemetryIssues,o=e.telemetryEvents;return`
+import{B as e,D as n,F as d,K as i,L as r,v as l,y as c}from"/assets/chunk-j0wyrsmd.js";function p(){let s=e.telemetrySummary,a=e.telemetryIssues,o=e.telemetryEvents;return`
     <div class="subtoolbar">
       <div class="mono" style="font-size:11.5px;display:flex;gap:14px;flex-wrap:wrap;">
         <span>Events: <strong>${s.total}</strong></span>

@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://water.ohrats.party">Website</a> |
   <a href="https://huggingface.co/OhRats">Models</a> |
   <a href="paper/main.pdf">Paper</a> |
   <a href="lean/Water">Proofs</a> |
@@ -14,6 +15,12 @@
 Water compresses a language model to the size you choose and serves it on one GPU. It works out which
 weights matter most, gives them more bits, and runs the compressed weights directly, without unpacking
 the model first. The server speaks the OpenAI API, so existing tools can use it.
+
+- **Pick a size, not a recipe.** One number trades quality against size for the whole model.
+- **Fast on one GPU.** Kernels generated for each bit rate multiply with the compressed weights directly.
+- **Made for agents.** One click connects OpenCode and Pi. Requests share cached prompts and run together.
+- **Private.** Prompts and models stay on your computer.
+- **Checked.** The rule that divides the bits is [proved](lean/Water), and every model card lists measured quality.
 
 ## Get started
 
@@ -27,15 +34,29 @@ hf download OhRats/Qwen3.5-4B-Water --include "4.0b/*" --local-dir qwen3.5-4b
 python -m water.serving.http_api --model-dir qwen3.5-4b/4.0b --port 8000
 ```
 
-Then talk to it:
+The first start compiles kernels for your GPU and takes longer than the next ones. When it is ready, connect a
+coding agent or call it yourself.
+
+### Use it with a coding agent
+
+```bash
+python -m water.serving.agents opencode    # or: pi
+```
+
+This adds the running model to the agent's own settings and prints the command that starts it. Your other providers
+and your default model stay as they are, and `--remove` undoes it. The [web interface](#web-interface) has the same as
+a button on its Server page.
+
+Anything else that speaks the OpenAI chat API works too: set its base URL to `http://localhost:8000/v1`. Codex and
+Claude Code use other APIs, which Water does not serve yet.
+
+### Call it yourself
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"messages": [{"role": "user", "content": "Hello!"}]}'
 ```
-
-The first start compiles kernels for your GPU and takes longer than the next ones.
 
 ## Models
 
@@ -87,6 +108,19 @@ It opens on `http://127.0.0.1:8080`.
 2. **Divide.** One number trades quality against size for all matrices at once, and is adjusted until the
    model fits. The [proofs](lean/Water) cover why this split is the best one.
 3. **Compute.** Kernels generated for each bit rate multiply with the compressed weights directly.
+
+## Questions
+
+**Which size should I take?** The largest that leaves room for your context. `4.0b` is a good first choice. Below 3 bits
+the answers change noticeably; the model card shows by how much.
+
+**What if the model does not fit?** `--cpu-embed` keeps the token embeddings in main memory. The rest of the weights have
+to fit on the GPU.
+
+**Can I run a GGUF file?** No. Water has its own format. Compress the original model with the web interface, or take one
+from [Hugging Face](https://huggingface.co/OhRats).
+
+**AMD, Intel or no GPU?** Not supported. Water runs on NVIDIA GPUs and on Apple silicon.
 
 ## What is in here
 

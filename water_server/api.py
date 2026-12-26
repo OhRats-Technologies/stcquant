@@ -16,6 +16,7 @@ from typing import List
 from urllib.parse import parse_qs, urlparse
 
 from water.planning.kv_math import estimate_model_load
+from water.serving.agents import AGENTS, KEY_VARIABLE, AgentError, agent_states, served_models
 from water_server.analyze import list_analyze_reports, load_analyze_report
 from water_server.hub import get_hf_avatar, get_hub_repo_detail, search_hub_models
 from water_server.auth import AuthManager, load_dotenv, update_dotenv
@@ -103,6 +104,25 @@ class WaterAppState:
         self.bind_host: str = os.environ.get("WATER_HOST", "127.0.0.1")
         self.bind_port: int = int(os.environ.get("WATER_PORT", "8080"))
         self._start_hw_ticker()
+
+    def change_agent(self, agent_id: str, connect: bool) -> tuple[int, dict]:
+        """Add the model being served to a coding agent on this computer, or take Water out of it."""
+        agent = AGENTS.get(agent_id)
+        if agent is None:
+            return 404, {"error": f"Unknown agent {agent_id!r}."}
+        try:
+            if not connect:
+                return 200, {"ok": True, "file": str(agent.disconnect()), "agents": agent_states()}
+            lease = self.jobs.lease
+            if lease.state != "serving":
+                return 409, {"error": "Load a model first."}
+            models = served_models(f"http://127.0.0.1:{lease.serve_port or SERVE_INTERNAL_PORT}/v1")
+            host = "127.0.0.1" if self.bind_host in ("0.0.0.0", "::") else self.bind_host
+            path = agent.connect(f"http://{host}:{self.bind_port}/v1", bool(os.environ.get(KEY_VARIABLE)), models)
+        except (AgentError, OSError) as exc:
+            return 409, {"error": str(exc)}
+        self.store.add_log("info", "server", f"Connected {agent.name}: {path}")
+        return 200, {"ok": True, "file": str(path), "start": agent.start.format(model=models[0]["id"]), "agents": agent_states()}
 
     def rebind(self, new_host: str, new_port: int) -> tuple[bool, str]:
         """Test-bind a new ThreadingHTTPServer before switching; returns (ok, err_or_msg)."""
@@ -366,6 +386,10 @@ def make_handler(app: WaterAppState):
                 limit = int(qs.get("limit", ["200"])[0])
                 logs = app.store.list_logs(limit=limit, source=source, job_id=job_id)
                 self._send_json(200, {"logs": [l.to_dict() for l in logs]})
+                return
+
+            if path == "/api/v1/agents":
+                self._send_json(200, {"agents": agent_states()})
                 return
 
             if path == "/api/v1/analyze/reports":
@@ -663,6 +687,10 @@ def make_handler(app: WaterAppState):
                     self._send_json(409, {"error": msg, "busy": True, "lease": app.jobs.lease.to_dict()})
                     return
                 self._send_json(200, {"ok": True, "message": msg, "lease": app.jobs.lease.to_dict()})
+                return
+
+            if path in ("/api/v1/agents/connect", "/api/v1/agents/disconnect"):
+                self._send_json(*app.change_agent(str(body.get("agent", "")), connect=path.endswith("/connect")))
                 return
 
             if path == "/api/v1/serve/stop":

@@ -1,4 +1,4 @@
-import{B as e,D as r,F as l,G as p,v as d,w as g}from"/assets/chunk-38jxq06q.js";function u(t){let i=e.settingsMsg[t];if(!i)return"";return`<span class="inline-msg ${i.kind}">${d(i.text)}</span>`}function m(){let t=document.documentElement;return t.classList.contains("dark")||t.dataset.theme==="dark"?"dark":"light"}function h(){let t=e.snap?.settings;if(e.settingsTab==="appearance"){let i=m();return`
+import{B as e,D as r,F as l,G as p,v as d,w as g}from"/assets/chunk-j0wyrsmd.js";function u(t){let i=e.settingsMsg[t];if(!i)return"";return`<span class="inline-msg ${i.kind}">${d(i.text)}</span>`}function m(){let t=document.documentElement;return t.classList.contains("dark")||t.dataset.theme==="dark"?"dark":"light"}function h(){let t=e.snap?.settings;if(e.settingsTab==="appearance"){let i=m();return`
       <div class="settings-panel-head">
         <h3>Appearance</h3>
         <p class="muted">Choose the surface polarity for the Water console. Saved automatically in this browser.</p>

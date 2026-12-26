@@ -1,7 +1,7 @@
 import type { ModelEntry } from "../generated/types";
 import { esc, fmtTime } from "../components/ui";
 import { modelMark } from "../icons/marks";
-import { api, loadLogs, loadState, scheduleLoadEstimate, store, triggerRender } from "../state/store";
+import { api, loadLogs, loadState, scheduleLoadEstimate, store, triggerRender, type AgentState } from "../state/store";
 
 function displayHost(host: string): string {
   if (!host || host === "0.0.0.0" || host === "::") return window.location.hostname || "127.0.0.1";
@@ -24,6 +24,21 @@ async function serveModel(modelId: string, drafterId: string, forceUnload: boole
   await loadState();
 }
 
+async function changeAgent(agent: string, connect: boolean): Promise<void> {
+  try {
+    const done = await api<{ start?: string; file: string; agents: AgentState[] }>(
+      `/api/v1/agents/${connect ? "connect" : "disconnect"}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent }) },
+    );
+    store.agents = done.agents;
+    store.serverErr = "";
+    store.serverMsg = done.start ? `Connected. Start it with: ${done.start}` : `Removed Water from ${done.file}`;
+  } catch (e) {
+    store.serverErr = (e as Error).message;
+  }
+  triggerRender();
+}
+
 function handleServeError(err: any, retry: (force: boolean) => Promise<void>): void {
   if (err?.busy && err.lease?.state === "serving") {
     store.confirmModal = {
@@ -37,6 +52,37 @@ function handleServeError(err: any, retry: (force: boolean) => Promise<void>): v
     store.serverErr = (err as Error)?.message || "Failed to serve model.";
     triggerRender();
   }
+}
+
+function agentAction(a: AgentState, serving: boolean): string {
+  if (a.connected) {
+    return `<button class="text-action" data-srv-agent="${esc(a.id)}" data-connect="0">Disconnect</button>`;
+  }
+  const blocked = !a.installed || !!a.error || !serving;
+  return `<button class="text-action" data-srv-agent="${esc(a.id)}" data-connect="1" ${blocked ? "disabled" : ""}>Connect</button>`;
+}
+
+function agentNote(a: AgentState, serving: boolean): string {
+  if (a.error) return a.error;
+  if (a.connected) return "Connected";
+  if (!a.installed) return "Not found on this computer";
+  return serving ? "Ready to connect" : "Load a model first";
+}
+
+function renderAgents(serving: boolean): string {
+  const rows = (store.agents || [])
+    .map((a) => `
+      <div class="srv-agent-row">
+        <span class="srv-model-name">${esc(a.name)}</span>
+        <span class="srv-model-sub mono muted">${esc(agentNote(a, serving))}</span>
+        ${agentAction(a, serving)}
+      </div>`)
+    .join("");
+  return `
+    <section class="srv-section srv-agents">
+      <div class="section-head"><span>Coding Agents</span></div>
+      ${rows || `<span class="muted">Looking for agents...</span>`}
+    </section>`;
 }
 
 export function renderServer(): string {
@@ -161,6 +207,8 @@ export function renderServer(): string {
             }
           </section>
 
+          ${renderAgents(serving)}
+
           <details class="srv-endpoints">
             <summary>
               <span>Supported endpoints</span>
@@ -212,6 +260,16 @@ export function bindServerEvents(signal: AbortSignal): void {
   if (!store.serveStats) {
     api<{ stats: any }>("/api/v1/serve/stats").then((r) => { if (r.stats) { store.serveStats = r.stats; triggerRender(); } }).catch(() => {});
   }
+  if (!store.agents) {
+    api<{ agents: AgentState[] }>("/api/v1/agents")
+      .then((r) => { store.agents = r.agents; triggerRender(); })
+      .catch((e) => { store.agents = []; store.serverErr = (e as Error).message; triggerRender(); });
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-srv-agent]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      changeAgent(btn.dataset.srvAgent || "", btn.dataset.connect === "1");
+    }, { signal });
+  });
   const box = document.getElementById("server-log-stream");
   if (box && store.serverLogAutoScroll) box.scrollTop = box.scrollHeight;
 
