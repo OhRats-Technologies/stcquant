@@ -3,20 +3,20 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Water | Exact mixed-precision LLM compression</title>
-    <meta name="description" content="Compress any LLM to an exact GPU memory budget with one Lagrange multiplier, 2D Bitshift-Trellis LUT Tensor Core kernels, and 147 Lean 4 proofs.">
+    <title>Water: large models on the GPU you have</title>
+    <meta name="description" content="Compress a language model to the size you choose, run it on one NVIDIA GPU or a Mac, and connect it to your coding agent.">
     <link rel="canonical" href="https://water.ohrats.party/">
 
     <meta property="og:site_name" content="Water">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="Water | Exact mixed-precision LLM compression">
-    <meta property="og:description" content="Single-multiplier Everett allocation, fused 2D Trellis Tensor Core kernels, 100 to 334 tok/s on a single RTX 3090, and 147 verified Lean 4 theorems.">
+    <meta property="og:title" content="Water: large models on the GPU you have">
+    <meta property="og:description" content="Compress a language model to the size you choose, run it on one NVIDIA GPU or a Mac, and connect it to your coding agent.">
     <meta property="og:url" content="https://water.ohrats.party/">
     <meta property="og:image" content="https://water.ohrats.party/assets/water_banner.png">
 
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Water | Exact mixed-precision LLM compression">
-    <meta name="twitter:description" content="Single-multiplier Everett allocation, fused 2D Trellis Tensor Core kernels, 100 to 334 tok/s on a single RTX 3090, and 147 verified Lean 4 theorems.">
+    <meta name="twitter:title" content="Water: large models on the GPU you have">
+    <meta name="twitter:description" content="Compress a language model to the size you choose, run it on one NVIDIA GPU or a Mac, and connect it to your coding agent.">
     <meta name="twitter:image" content="https://water.ohrats.party/assets/water_banner.png">
 
     <link rel="icon" type="image/svg+xml" href="https://assets.ohrats.party/v1/logo.svg">
@@ -29,47 +29,23 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <style>
-        .primary-cta {
-            min-height: 52px;
-            padding: 0 1.5rem;
-            gap: 9px;
-            font-weight: 600;
-            width: 100%;
-        }
-
-        .hero-chart-frame {
-            position: relative;
-            overflow: hidden;
-            background: #0d0d0f;
-        }
-
-        .hero-chart-frame img {
-            display: block;
-            width: 100%;
-            height: auto;
-        }
-
-        .hero-links {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.75rem 1.4rem;
-            margin-top: 1.25rem;
-            font-family: var(--or-font-mono);
-            font-size: 0.8rem;
-        }
-
-        .hero-links a {
-            color: var(--or-text-muted);
-            text-decoration: none;
-            border-bottom: 1px solid var(--or-border);
-            padding-bottom: 2px;
-            transition: color 0.15s ease, border-color 0.15s ease;
-        }
-
-        .hero-links a:hover {
-            color: var(--or-accent);
-            border-color: var(--or-accent);
-        }
+        .install { display: grid; gap: 0.6rem; margin: 1.5rem 0; }
+        .hero-links { display: flex; flex-wrap: wrap; gap: 0.75rem 1.4rem; font-family: var(--or-font-mono); font-size: 0.8rem; }
+        .hero-links a, .page a { border-bottom: 1px solid var(--or-border); }
+        .hero-links a:hover, .page a:hover { color: var(--or-accent); border-color: var(--or-accent); }
+        .page { max-width: 860px; margin: 0 auto; padding: 4rem 1.5rem; display: grid; gap: 3.5rem; }
+        .page section { display: grid; gap: 1rem; min-width: 0; }
+        .page h1 { font-size: clamp(2rem, 5vw, 3rem); }
+        .page p, .page li { max-width: var(--or-measure); color: var(--or-text-muted); }
+        .page ul { padding-left: 1.2rem; display: grid; gap: 0.4rem; }
+        .scroll { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+        th, td { padding: 0.5rem 0.75rem 0.5rem 0; text-align: left; white-space: nowrap; }
+        th { font-weight: 600; border-bottom: 1px solid var(--or-border); }
+        td { border-bottom: 1px solid var(--or-grid); }
+        .n { text-align: right; padding-left: 0.75rem; }
+        .fits { display: grid; gap: 1rem; align-content: center; min-width: 0; }
+        .fits p { font-size: 0.85rem; color: var(--or-text-muted); }
     </style>
 </head>
 <body>
@@ -87,7 +63,7 @@
                 <a class="github-link" href="https://github.com/OhRats-Technologies/water" aria-label="GitHub">
                     <span class="github-icon" aria-hidden="true"></span>
                 </a>
-                <a class="or-button" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
+                <a class="or-button" href="/benchmarks/">Benchmarks</a>
             </div>
 
             <button class="mobile-menu-btn" data-menu-toggle aria-controls="mobile-menu" aria-expanded="false" aria-label="Open menu">
@@ -100,6 +76,7 @@
         </div>
 
         <div class="mobile-menu" id="mobile-menu">
+            <a class="mobile-menu-link" href="/benchmarks/">Benchmarks</a>
             <a class="mobile-menu-link" href="https://ohrats.party/blog/water">Blog</a>
             <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
             <a class="mobile-menu-link" href="https://huggingface.co/OhRats">Models</a>
@@ -116,34 +93,30 @@
         <div class="ohrats-grid"></div>
         <div class="or-hero-inner">
             <div class="or-hero-copy">
-                <h1>Water: fit any model to the GPU you have.</h1>
-                <p class="or-hero-lede">Water compresses dense and MoE LLMs to an exact VRAM budget with one Lagrange multiplier, Fisher-weighted mixed precision, and zero-materialization 2D Bitshift-Trellis LUT Tensor Core kernels. On a single RTX 3090, it runs 2B to 95B models at 100 to 334 tok/s, including NemoChonk-Nano-95B at 105.6 tok/s in 19.3 GiB VRAM.</p>
-
-                <div class="or-install-row">
-                    <a class="or-button primary-cta" href="https://ohrats.party/blog/water">
-                        Read the Writeup
-                    </a>
-                    <div class="or-copy-field" title="git clone https://github.com/OhRats-Technologies/water.git">
-                        <span class="or-copy-prefix">$</span>
-                        <code id="clone-command">git clone https://github.com/OhRats-Technologies/water.git</code>
-                        <button class="or-copy-button" id="copy-clone" aria-label="Copy git clone command"><span class="or-copy-icon" aria-hidden="true"></span></button>
-                    </div>
+                <h1>Large models on the GPU you have.</h1>
+                <p class="or-hero-lede">Water compresses a language model to the size you choose and runs it on one NVIDIA GPU or a Mac. Then it connects to your coding agent.</p>
+                <div class="install">
+                    <div class="or-copy-field"><span class="or-copy-prefix">$</span><code>curl -fsSL https://water.ohrats.party/install.sh | sh</code><button class="or-copy-button" aria-label="Copy command"><span class="or-copy-icon" aria-hidden="true"></span></button></div>
+                    <div class="or-copy-field"><span class="or-copy-prefix">$</span><code>water run qwen3.5-4b:4.0b</code><button class="or-copy-button" aria-label="Copy command"><span class="or-copy-icon" aria-hidden="true"></span></button></div>
+                    <div class="or-copy-field"><span class="or-copy-prefix">$</span><code>water connect opencode</code><button class="or-copy-button" aria-label="Copy command"><span class="or-copy-icon" aria-hidden="true"></span></button></div>
                 </div>
-                <p class="or-hero-meta">Apache-2.0, NVRTC CUDA kernels, 147 verified Lean 4 theorems</p>
                 <div class="hero-links">
-                    <a href="https://huggingface.co/OhRats">Hugging Face (OhRats/*-Water)</a>
-                    <a href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint (PDF)</a>
-                    <a href="https://ohrats.party/blog/water">Blog Post</a>
+                    <a href="/benchmarks/">Benchmarks</a>
+                    <a href="https://huggingface.co/OhRats">Models</a>
+                    <a href="https://ohrats.party/blog/water">How it works</a>
                     <a href="https://github.com/OhRats-Technologies/water">GitHub</a>
                 </div>
             </div>
-
-            <div class="or-hero-visual" aria-label="Water RTX 3090 decode throughput and held-out KL reduction versus uniform quantization">
-                <div class="or-mock-frame">
-                    <div class="hero-chart-frame">
-                        <img src="/assets/water_benchmarks.png" alt="Water single-GPU RTX 3090 decode throughput (2B to 95B) and held-out KL reduction versus matched uniform quantization">
-                    </div>
-                </div>
+            <div class="or-hero-visual fits">
+                <div class="scroll"><table>
+<thead><tr><th>Model</th><th class=n>GB</th><th class=n>Tokens/s</th></tr></thead>
+<tbody>
+<tr><td>Qwen3.5 4B</td><td class=n>3.8</td><td class=n>160</td></tr>
+<tr><td>Qwen3.5 9B</td><td class=n>8.9</td><td class=n>100</td></tr>
+<tr><td>Qwen4 35B A3B</td><td class=n>8.9</td><td class=n>49</td></tr>
+<tr><td>Muse Glimmer 1.5 30B</td><td class=n>12.7</td><td class=n>52</td></tr>
+</tbody></table></div>
+                <p>Size of the compressed model, and speed for one request on an RTX 3090 with 24 GB. <a href="/benchmarks/">All sizes and models</a></p>
             </div>
         </div>
     </main>
@@ -187,19 +160,13 @@
     </footer>
 
     <script>
-        document.getElementById("copy-clone").addEventListener("click", async () => {
-            const button = document.getElementById("copy-clone");
-            const command = document.getElementById("clone-command").textContent;
-            try {
-                await navigator.clipboard.writeText(command);
+        for (const button of document.querySelectorAll(".or-copy-button")) {
+            button.addEventListener("click", async () => {
+                await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
                 button.dataset.copied = "true";
-                button.setAttribute("aria-label", "Copied");
-                setTimeout(() => {
-                    delete button.dataset.copied;
-                    button.setAttribute("aria-label", "Copy git clone command");
-                }, 1200);
-            } catch (_) {}
-        });
+                setTimeout(() => delete button.dataset.copied, 1200);
+            });
+        }
     </script>
 </body>
 </html>

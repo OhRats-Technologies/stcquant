@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Benchmarks | Water</title>
+    <meta name="description" content="Size, quality and speed of every published Water model.">
+    <link rel="canonical" href="https://water.ohrats.party/benchmarks">
+
+    <meta property="og:site_name" content="Water">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Benchmarks | Water">
+    <meta property="og:description" content="Size, quality and speed of every published Water model.">
+    <meta property="og:url" content="https://water.ohrats.party/benchmarks">
+    <meta property="og:image" content="https://water.ohrats.party/assets/water_banner.png">
+
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Benchmarks | Water">
+    <meta name="twitter:description" content="Size, quality and speed of every published Water model.">
+    <meta name="twitter:image" content="https://water.ohrats.party/assets/water_banner.png">
+
+    <link rel="icon" type="image/svg+xml" href="https://assets.ohrats.party/v1/logo.svg">
+    <script src="https://assets.ohrats.party/v1/theme.js"></script>
+    <script src="https://assets.ohrats.party/v1/menu.js" defer></script>
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/ohrats.css">
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/landing.css">
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/copy.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        .install { display: grid; gap: 0.6rem; margin: 1.5rem 0; }
+        .hero-links { display: flex; flex-wrap: wrap; gap: 0.75rem 1.4rem; font-family: var(--or-font-mono); font-size: 0.8rem; }
+        .hero-links a, .page a { border-bottom: 1px solid var(--or-border); }
+        .hero-links a:hover, .page a:hover { color: var(--or-accent); border-color: var(--or-accent); }
+        .page { max-width: 860px; margin: 0 auto; padding: 4rem 1.5rem; display: grid; gap: 3.5rem; }
+        .page section { display: grid; gap: 1rem; min-width: 0; }
+        .page h1 { font-size: clamp(2rem, 5vw, 3rem); }
+        .page p, .page li { max-width: var(--or-measure); color: var(--or-text-muted); }
+        .page ul { padding-left: 1.2rem; display: grid; gap: 0.4rem; }
+        .scroll { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+        th, td { padding: 0.5rem 0.75rem 0.5rem 0; text-align: left; white-space: nowrap; }
+        th { font-weight: 600; border-bottom: 1px solid var(--or-border); }
+        td { border-bottom: 1px solid var(--or-grid); }
+        .n { text-align: right; padding-left: 0.75rem; }
+        .fits { display: grid; gap: 1rem; align-content: center; min-width: 0; }
+        .fits p { font-size: 0.85rem; color: var(--or-text-muted); }
+    </style>
+</head>
+<body>
+    <nav class="site-nav">
+        <div class="nav-container">
+            <div class="nav-left">
+                <a class="logo" href="/" aria-label="Water home">
+                    <img class="logo-image" src="https://assets.ohrats.party/v1/logo.svg" alt="OhRats">
+                    <span class="logo-text">Water</span>
+                </a>
+            </div>
+
+            <div class="cta-buttons">
+                <button class="theme-toggle" data-theme-toggle aria-label="Toggle theme"></button>
+                <a class="github-link" href="https://github.com/OhRats-Technologies/water" aria-label="GitHub">
+                    <span class="github-icon" aria-hidden="true"></span>
+                </a>
+                <a class="or-button" href="/benchmarks/">Benchmarks</a>
+            </div>
+
+            <button class="mobile-menu-btn" data-menu-toggle aria-controls="mobile-menu" aria-expanded="false" aria-label="Open menu">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
+            </button>
+        </div>
+
+        <div class="mobile-menu" id="mobile-menu">
+            <a class="mobile-menu-link" href="/benchmarks/">Benchmarks</a>
+            <a class="mobile-menu-link" href="https://ohrats.party/blog/water">Blog</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
+            <a class="mobile-menu-link" href="https://huggingface.co/OhRats">Models</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water">GitHub</a>
+            <div class="mobile-divider"></div>
+            <div class="mobile-theme-row">
+                <span class="mobile-theme-label">Theme</span>
+                <button class="mobile-theme-btn" data-theme-toggle aria-label="Toggle theme"></button>
+            </div>
+        </div>
+    </nav>
+
+    <main class="page">
+        <section>
+            <h1>Benchmarks</h1>
+            <p>What each published model costs in memory, how fast it runs, and how much of the original is left.</p>
+        </section>
+        <section>
+            <h2>Size, quality and speed</h2>
+            <p>"Same next word" is how often the compressed model's first choice is also the original's. KL measures how far its predictions moved; 0 is identical. Speed is one request on an RTX 3090.</p>
+            <div class="scroll"><table>
+<thead><tr><th>Model</th><th class=n>Size</th><th class=n>GB</th><th class=n>Same next word, %</th><th class=n>KL</th><th class=n>Tokens/s</th></tr></thead>
+<tbody>
+<tr><td><a href="https://huggingface.co/OhRats/Qwen3.5-0.8B-Water">Qwen3.5 0.8B</a></td><td class=n>4.0b</td><td class=n>1.0</td><td class=n>86.6</td><td class=n>0.077</td><td class=n>305</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>1.0</td><td class=n>91.0</td><td class=n>0.031</td><td class=n>290</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>1.1</td><td class=n>95.1</td><td class=n>0.010</td><td class=n>290</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>1.2</td><td class=n>97.8</td><td class=n>0.002</td><td class=n>321</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/Qwen3.5-2B-Water">Qwen3.5 2B</a></td><td class=n>4.0b</td><td class=n>2.4</td><td class=n>88.0</td><td class=n>0.055</td><td class=n>273</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>2.6</td><td class=n>91.6</td><td class=n>0.022</td><td class=n>256</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>2.8</td><td class=n>95.0</td><td class=n>0.008</td><td class=n>242</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>3.1</td><td class=n>97.9</td><td class=n>0.001</td><td class=n>230</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/Qwen3.5-4B-Water">Qwen3.5 4B</a></td><td class=n>4.0b</td><td class=n>3.8</td><td class=n>89.2</td><td class=n>0.058</td><td class=n>160</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>4.3</td><td class=n>92.7</td><td class=n>0.025</td><td class=n>147</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>4.7</td><td class=n>95.6</td><td class=n>0.009</td><td class=n>138</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>5.6</td><td class=n>98.0</td><td class=n>0.002</td><td class=n>125</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/Qwen3.5-9B-Water">Qwen3.5 9B</a></td><td class=n>3.0b</td><td class=n>8.1</td><td class=n>82.5</td><td class=n>0.153</td><td class=n>103</td></tr>
+<tr><td></td><td class=n>4.0b</td><td class=n>8.9</td><td class=n>89.6</td><td class=n>0.054</td><td class=n>100</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>9.8</td><td class=n>93.0</td><td class=n>0.027</td><td class=n>89</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>10.7</td><td class=n>95.3</td><td class=n>0.011</td><td class=n>76</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>12.4</td><td class=n>98.2</td><td class=n>0.004</td><td class=n>74</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/MiniCPM5-2B-Water">MiniCPM5 2B</a></td><td class=n>4.0b</td><td class=n>2.1</td><td class=n>83.5</td><td class=n>0.117</td><td class=n>118</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>2.3</td><td class=n>88.9</td><td class=n>0.050</td><td class=n>113</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>2.6</td><td class=n>94.2</td><td class=n>0.017</td><td class=n>109</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>3.1</td><td class=n>97.6</td><td class=n>0.003</td><td class=n>103</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/LFM3-Omni-2B-Water">LFM3 Omni 2B</a></td><td class=n>4.0b</td><td class=n>2.1</td><td class=n>84.0</td><td class=n>0.117</td><td class=n>333</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>2.3</td><td class=n>90.2</td><td class=n>0.044</td><td class=n>315</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>2.5</td><td class=n>94.1</td><td class=n>0.016</td><td class=n>304</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>2.9</td><td class=n>96.7</td><td class=n>0.003</td><td class=n>276</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/d1-Omni-2B-Water">d1 Omni 2B</a></td><td class=n>4.0b</td><td class=n>2.1</td><td class=n>82.2</td><td class=n>0.064</td><td class=n>334</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>2.3</td><td class=n>87.3</td><td class=n>0.031</td><td class=n>315</td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>2.5</td><td class=n>92.3</td><td class=n>0.013</td><td class=n>297</td></tr>
+<tr><td></td><td class=n>8.0b</td><td class=n>2.9</td><td class=n>96.5</td><td class=n>0.002</td><td class=n>276</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/Muse-Glimmer-1.5-30B-Water">Muse Glimmer 1.5 30B</a></td><td class=n>3.0b</td><td class=n>12.7</td><td class=n>88.4</td><td class=n>0.093</td><td class=n>52</td></tr>
+<tr><td></td><td class=n>3.9b</td><td class=n>15.6</td><td class=n>92.8</td><td class=n>0.036</td><td class=n>48</td></tr>
+<tr><td></td><td class=n>5.0b</td><td class=n>19.4</td><td class=n>94.5</td><td class=n>0.016</td><td class=n></td></tr>
+<tr><td></td><td class=n>6.0b</td><td class=n>22.7</td><td class=n>97.1</td><td class=n>0.007</td><td class=n></td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/Qwen4-35B-A3B-Water">Qwen4 35B A3B</a></td><td class=n>m1.5d4.0</td><td class=n>8.9</td><td class=n>71.0</td><td class=n>0.502</td><td class=n>49</td></tr>
+<tr><td></td><td class=n>m2.0d4.0</td><td class=n>10.9</td><td class=n>77.1</td><td class=n>0.293</td><td class=n>48</td></tr>
+<tr><td></td><td class=n>m3.0d4.0</td><td class=n>15.0</td><td class=n>82.7</td><td class=n>0.158</td><td class=n>49</td></tr>
+<tr><td></td><td class=n>m4.0d4.0</td><td class=n>19.0</td><td class=n>85.1</td><td class=n>0.113</td><td class=n>47</td></tr>
+<tr><td><a href="https://huggingface.co/OhRats/NemoChonk-Nano-95B-Water">NemoChonk Nano 95B</a></td><td class=n>m1.5d4.0</td><td class=n>27.2</td><td class=n>59.0</td><td class=n>1.146</td><td class=n>104</td></tr>
+<tr><td></td><td class=n>m2.0d4.0</td><td class=n>32.9</td><td class=n>75.1</td><td class=n>0.372</td><td class=n></td></tr>
+<tr><td></td><td class=n>m3.0d4.0</td><td class=n>44.1</td><td class=n>86.8</td><td class=n>0.100</td><td class=n></td></tr>
+<tr><td></td><td class=n>m4.0d4.0</td><td class=n>55.4</td><td class=n>89.8</td><td class=n>0.059</td><td class=n></td></tr>
+</tbody></table></div>
+            <p>An empty speed was not measured on the current kernels, or the model does not fit on that GPU. Muse Glimmer at 5.0b and 6.0b downloads 3.8 GB more than shown, for images and video. Qwen4 also reads a 42 GB table from disk.</p>
+        </section>
+        <section>
+            <h2>Against the original</h2>
+            <p>Smaller weights are read faster, which helps most when the model is large for the GPU. RTX 3090, for the models whose original fits.</p>
+            <div class="scroll"><table>
+<thead><tr><th>Model at 4.0b</th><th class=n>Original, tokens/s</th><th class=n>Water, tokens/s</th><th class=n>Ratio</th></tr></thead>
+<tbody>
+<tr><td>Qwen3.5 0.8B</td><td class=n>376</td><td class=n>305</td><td class=n>0.8x</td></tr>
+<tr><td>Qwen3.5 2B</td><td class=n>183</td><td class=n>273</td><td class=n>1.5x</td></tr>
+<tr><td>Qwen3.5 4B</td><td class=n>80</td><td class=n>160</td><td class=n>2.0x</td></tr>
+<tr><td>Qwen3.5 9B</td><td class=n>41</td><td class=n>100</td><td class=n>2.5x</td></tr>
+<tr><td>MiniCPM5 2B</td><td class=n>119</td><td class=n>118</td><td class=n>1.0x</td></tr>
+<tr><td>LFM3 Omni 2B</td><td class=n>206</td><td class=n>333</td><td class=n>1.6x</td></tr>
+<tr><td>d1 Omni 2B</td><td class=n>206</td><td class=n>334</td><td class=n>1.6x</td></tr>
+</tbody></table></div>
+        </section>
+        <section>
+            <h2>Several requests at once</h2>
+            <p>Tokens per second of all requests together, on an L4 with 24 GB.</p>
+            <div class="scroll"><table>
+<thead><tr><th>Requests</th><th class=n>Muse Glimmer 1.5 30B, 3.0b</th><th class=n>MiniCPM5 2B, 4.0b</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class=n>21</td><td class=n>114</td></tr>
+<tr><td>2</td><td class=n>42</td><td class=n>217</td></tr>
+<tr><td>4</td><td class=n>80</td><td class=n>396</td></tr>
+<tr><td>8</td><td class=n>150</td><td class=n>672</td></tr>
+<tr><td>16</td><td class=n>254</td><td class=n>1013</td></tr>
+</tbody></table></div>
+        </section>
+        <section>
+            <h2>Long prompts</h2>
+            <p>With 8,000 tokens of context, through the server.</p>
+            <div class="scroll"><table>
+<thead><tr><th>Model</th><th class=n>GPU</th><th class=n>Reading, tokens/s</th><th class=n>Writing, tokens/s</th></tr></thead>
+<tbody>
+<tr><td>Qwen4 35B A3B, m1.5d4.0</td><td class=n>A10G</td><td class=n>3,535</td><td class=n>109</td></tr>
+<tr><td>Qwen3.5 0.8B, 4.0b</td><td class=n>A10G</td><td class=n>18,404</td><td class=n>302</td></tr>
+<tr><td>NemoChonk Nano 95B, m1.5d4.0</td><td class=n>L40S</td><td class=n>9,092</td><td class=n>166</td></tr>
+</tbody></table></div>
+        </section>
+        <section>
+            <h2>How this was measured</h2>
+            <ul>
+                <li>Quality uses held-out WikiText-2 text: 4,088 tokens for models up to 9B, 2,046 for the larger ones. It compares every prediction with the original model's.</li>
+                <li>It measures predictions. It is not a score on tasks such as coding or maths.</li>
+                <li>Speeds are without a drafter. The raw results are <a href="https://github.com/OhRats-Technologies/water/tree/main/benchmarks/results">on GitHub</a>, and this page is generated from them.</li>
+            </ul>
+        </section>
+    </main>
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-brand">
+                <a href="https://ohrats.party/" aria-label="OhRats Technologies home">
+                    <img src="https://assets.ohrats.party/v1/logo.svg" alt="OhRats" class="footer-logo">
+                </a>
+                <div class="footer-socials">
+                    <a href="https://x.com/ohratsparty" class="footer-social-link" aria-label="X (Twitter)">
+                        <svg viewBox="0 0 32 32" fill="none"><path d="M28 28L18.6145 14.0124L18.6305 14.0255L27.0929 4H24.265L17.3713 12.16L11.8968 4H4.48021L13.2425 17.0593L13.2414 17.0582L4 28H6.82792L14.4921 18.9215L20.5834 28H28ZM10.7763 6.18182L23.9449 25.8182H21.7039L8.52468 6.18182H10.7763Z" fill="currentColor"/></svg>
+                    </a>
+                    <a href="https://github.com/OhRats-Technologies" class="footer-social-link" aria-label="GitHub"><span class="github-icon" aria-hidden="true"></span></a>
+                </div>
+            </div>
+            <nav class="footer-links">
+                <div class="footer-column">
+                    <span class="footer-column-label">Tools</span>
+                    <a href="https://wakebar.ohrats.party/" class="footer-link">WakeBar</a>
+                    <a href="https://keyless.ohrats.party/" class="footer-link">Keyless</a>
+                    <a href="https://rc.ohrats.party/" class="footer-link">RC</a>
+                    <a href="https://github.com/OhRats-Technologies/steward" class="footer-link">Steward</a>
+                    <a href="https://learn.ohrats.party/" class="footer-link">Learn</a>
+                </div>
+                <div class="footer-column">
+                    <span class="footer-column-label">Resources</span>
+                    <a href="https://ohrats.party/blog" class="footer-link">Blog</a>
+                    <a href="https://github.com/OhRats-Technologies" class="footer-link">GitHub</a>
+                    <a href="https://huggingface.co/OhRats" class="footer-link">Hugging Face</a>
+                </div>
+                <div class="footer-column">
+                    <span class="footer-column-label">Company</span>
+                    <a href="https://ohrats.party/#research" class="footer-link">Research</a>
+                    <a href="mailto:contact@ohrats.party" class="footer-link">Contact</a>
+                </div>
+            </nav>
+        </div>
+        <div class="footer-bottom"><span class="footer-copyright">© 2026 OhRats Technologies. All rights reserved.</span></div>
+    </footer>
+
+    <script>
+        for (const button of document.querySelectorAll(".or-copy-button")) {
+            button.addEventListener("click", async () => {
+                await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
+                button.dataset.copied = "true";
+                setTimeout(() => delete button.dataset.copied, 1200);
+            });
+        }
+    </script>
+</body>
+</html>

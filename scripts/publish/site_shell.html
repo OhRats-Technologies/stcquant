@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{TITLE}}</title>
+    <meta name="description" content="{{DESCRIPTION}}">
+    <link rel="canonical" href="{{URL}}">
+
+    <meta property="og:site_name" content="Water">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="{{TITLE}}">
+    <meta property="og:description" content="{{DESCRIPTION}}">
+    <meta property="og:url" content="{{URL}}">
+    <meta property="og:image" content="https://water.ohrats.party/assets/water_banner.png">
+
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{TITLE}}">
+    <meta name="twitter:description" content="{{DESCRIPTION}}">
+    <meta name="twitter:image" content="https://water.ohrats.party/assets/water_banner.png">
+
+    <link rel="icon" type="image/svg+xml" href="https://assets.ohrats.party/v1/logo.svg">
+    <script src="https://assets.ohrats.party/v1/theme.js"></script>
+    <script src="https://assets.ohrats.party/v1/menu.js" defer></script>
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/ohrats.css">
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/landing.css">
+    <link rel="stylesheet" href="https://assets.ohrats.party/v1/copy.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>{{STYLE}}    </style>
+</head>
+<body>
+    <nav class="site-nav">
+        <div class="nav-container">
+            <div class="nav-left">
+                <a class="logo" href="/" aria-label="Water home">
+                    <img class="logo-image" src="https://assets.ohrats.party/v1/logo.svg" alt="OhRats">
+                    <span class="logo-text">Water</span>
+                </a>
+            </div>
+
+            <div class="cta-buttons">
+                <button class="theme-toggle" data-theme-toggle aria-label="Toggle theme"></button>
+                <a class="github-link" href="https://github.com/OhRats-Technologies/water" aria-label="GitHub">
+                    <span class="github-icon" aria-hidden="true"></span>
+                </a>
+                <a class="or-button" href="/benchmarks/">Benchmarks</a>
+            </div>
+
+            <button class="mobile-menu-btn" data-menu-toggle aria-controls="mobile-menu" aria-expanded="false" aria-label="Open menu">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
+            </button>
+        </div>
+
+        <div class="mobile-menu" id="mobile-menu">
+            <a class="mobile-menu-link" href="/benchmarks/">Benchmarks</a>
+            <a class="mobile-menu-link" href="https://ohrats.party/blog/water">Blog</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water/blob/main/paper/main.pdf">Preprint</a>
+            <a class="mobile-menu-link" href="https://huggingface.co/OhRats">Models</a>
+            <a class="mobile-menu-link" href="https://github.com/OhRats-Technologies/water">GitHub</a>
+            <div class="mobile-divider"></div>
+            <div class="mobile-theme-row">
+                <span class="mobile-theme-label">Theme</span>
+                <button class="mobile-theme-btn" data-theme-toggle aria-label="Toggle theme"></button>
+            </div>
+        </div>
+    </nav>
+
+    {{MAIN}}
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-brand">
+                <a href="https://ohrats.party/" aria-label="OhRats Technologies home">
+                    <img src="https://assets.ohrats.party/v1/logo.svg" alt="OhRats" class="footer-logo">
+                </a>
+                <div class="footer-socials">
+                    <a href="https://x.com/ohratsparty" class="footer-social-link" aria-label="X (Twitter)">
+                        <svg viewBox="0 0 32 32" fill="none"><path d="M28 28L18.6145 14.0124L18.6305 14.0255L27.0929 4H24.265L17.3713 12.16L11.8968 4H4.48021L13.2425 17.0593L13.2414 17.0582L4 28H6.82792L14.4921 18.9215L20.5834 28H28ZM10.7763 6.18182L23.9449 25.8182H21.7039L8.52468 6.18182H10.7763Z" fill="currentColor"/></svg>
+                    </a>
+                    <a href="https://github.com/OhRats-Technologies" class="footer-social-link" aria-label="GitHub"><span class="github-icon" aria-hidden="true"></span></a>
+                </div>
+            </div>
+            <nav class="footer-links">
+                <div class="footer-column">
+                    <span class="footer-column-label">Tools</span>
+                    <a href="https://wakebar.ohrats.party/" class="footer-link">WakeBar</a>
+                    <a href="https://keyless.ohrats.party/" class="footer-link">Keyless</a>
+                    <a href="https://rc.ohrats.party/" class="footer-link">RC</a>
+                    <a href="https://github.com/OhRats-Technologies/steward" class="footer-link">Steward</a>
+                    <a href="https://learn.ohrats.party/" class="footer-link">Learn</a>
+                </div>
+                <div class="footer-column">
+                    <span class="footer-column-label">Resources</span>
+                    <a href="https://ohrats.party/blog" class="footer-link">Blog</a>
+                    <a href="https://github.com/OhRats-Technologies" class="footer-link">GitHub</a>
+                    <a href="https://huggingface.co/OhRats" class="footer-link">Hugging Face</a>
+                </div>
+                <div class="footer-column">
+                    <span class="footer-column-label">Company</span>
+                    <a href="https://ohrats.party/#research" class="footer-link">Research</a>
+                    <a href="mailto:contact@ohrats.party" class="footer-link">Contact</a>
+                </div>
+            </nav>
+        </div>
+        <div class="footer-bottom"><span class="footer-copyright">© 2026 OhRats Technologies. All rights reserved.</span></div>
+    </footer>
+
+    <script>
+        for (const button of document.querySelectorAll(".or-copy-button")) {
+            button.addEventListener("click", async () => {
+                await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
+                button.dataset.copied = "true";
+                setTimeout(() => delete button.dataset.copied, 1200);
+            });
+        }
+    </script>
+</body>
+</html>
