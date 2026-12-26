@@ -16,7 +16,7 @@ from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 import torch
 import torch.nn as nn
 from safetensors import safe_open
-from transformers import AutoConfig, AutoModel
+from transformers import AutoConfig, AutoModel, PretrainedConfig
 from transformers.conversion_mapping import get_checkpoint_conversion_mapping
 from transformers.core_model_loading import WeightRenaming
 
@@ -49,6 +49,14 @@ class Checkpoint:
 def open_checkpoint(name: str):
     """A folder, or a Hugging Face repository whose tensors are read over the network when they are needed."""
     return Checkpoint(name) if os.path.isdir(name) else HubTensors(name)
+
+
+def text_config(folder: str) -> PretrainedConfig:
+    """The config of the text layers. A repository with code of its own is read without running that code."""
+    raw, _ = PretrainedConfig.get_config_dict(folder)
+    if "auto_map" in raw and "text_config" in raw:
+        return AutoConfig.for_model(**raw["text_config"])
+    return AutoConfig.from_pretrained(folder).get_text_config()
 
 
 def outside_layers(files: Iterable[str], suffix: str) -> str:
@@ -102,7 +110,7 @@ class StreamedModel:
                  dtype: torch.dtype = torch.bfloat16) -> None:
         """`tables` is a folder with the n-gram table of a model that has one."""
         self.source, self.device = open_checkpoint(folder), device
-        text = AutoConfig.from_pretrained(folder).get_text_config()
+        text = text_config(folder)
         self.dtype = dtype
         with torch.device("meta"):
             self.inner = AutoModel.from_config(text, dtype=self.dtype, attn_implementation="sdpa")

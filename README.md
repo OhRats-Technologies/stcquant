@@ -38,7 +38,7 @@ This downloads the model and serves it in the background on `http://localhost:80
 | `water update` | install the newest version |
 
 You need Linux with an NVIDIA GPU, or a Mac with Apple silicon and 16 GB of memory. Macs run Muse Glimmer so far:
-`water start muse-glimmer-1.5-30b:3.0b --context 32768`.
+`water start muse-glimmer-1.5-30b:3.6b --context 32768`.
 
 ### Use it with a coding agent
 
