@@ -62,7 +62,7 @@ class Size:
             other = read_manifest(reuse)
             if {k: other["feedback"].get(k) for k in made_with} != made_with:
                 raise SystemExit(f"{reuse} was made with {other['feedback']}, not {made_with}")
-            self.ready = {k: v for k, v in other["quantized"].items() if float(v["rate"]) == self.rates.get(k)}
+            self.ready = {k: v for kind in ("quantized", "moe_quantized") for k, v in other[kind].items() if float(v["rate"]) == self.rates.get(k)}
         os.makedirs(out)
         self.manifest = {**old, "quantized": {}, "moe_quantized": {}, "passthrough": dict(old["passthrough"]), "feedback": made_with}
         self.elements: Dict[str, int] = {}
@@ -237,7 +237,8 @@ def main() -> None:
                 for size in sizes:
                     rate = size.rates[name]
                     if rate not in made:
-                        made[rate] = pack_moe_trellis2d(weight, rate, DEV, second_moment=moment, ridge=args.ridge)
+                        made[rate] = (stored(args.reuse, size.ready[name]) if name in size.ready
+                                      else pack_moe_trellis2d(weight, rate, DEV, second_moment=moment, ridge=args.ridge))
                     size.shard(f"layer-{i:03d}-{part}.safetensors", {name: made[rate]}, "moe_quantized")
         inputs.clear()
         del moments
