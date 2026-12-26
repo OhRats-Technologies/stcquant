@@ -1,0 +1,175 @@
+{
+ "model": "Qwen3.5-0.8B",
+ "own_tokens": 131072,
+ "arms": [
+  {
+   "rate": 3.0,
+   "arm": "plain",
+   "ridge": null,
+   "wikitext": {
+    "kl": 0.37354,
+    "top1": 71.19
+   },
+   "code": {
+    "kl": 0.39579,
+    "top1": 76.37
+   },
+   "pack_s": 95
+  },
+  {
+   "rate": 3.0,
+   "arm": "scales",
+   "ridge": null,
+   "wikitext": {
+    "kl": 0.19533,
+    "top1": 78.12
+   },
+   "code": {
+    "kl": 0.20206,
+    "top1": 82.76
+   },
+   "pack_s": 109
+  },
+  {
+   "rate": 3.0,
+   "arm": "feedback",
+   "ridge": 0.01,
+   "wikitext": {
+    "kl": 0.14684,
+    "top1": 80.96
+   },
+   "code": {
+    "kl": 0.16435,
+    "top1": 84.99
+   },
+   "pack_s": 86
+  },
+  {
+   "rate": 3.0,
+   "arm": "feedback",
+   "ridge": 0.1,
+   "wikitext": {
+    "kl": 0.14193,
+    "top1": 80.83
+   },
+   "code": {
+    "kl": 0.16546,
+    "top1": 83.91
+   },
+   "pack_s": 75
+  },
+  {
+   "rate": 2.0,
+   "arm": "plain",
+   "ridge": null,
+   "wikitext": {
+    "kl": 2.65374,
+    "top1": 31.81
+   },
+   "code": {
+    "kl": 3.56806,
+    "top1": 30.88
+   },
+   "pack_s": 35
+  },
+  {
+   "rate": 2.0,
+   "arm": "scales",
+   "ridge": null,
+   "wikitext": {
+    "kl": 0.91976,
+    "top1": 57.52
+   },
+   "code": {
+    "kl": 1.08056,
+    "top1": 61.01
+   },
+   "pack_s": 36
+  },
+  {
+   "rate": 2.0,
+   "arm": "feedback",
+   "ridge": 0.01,
+   "wikitext": {
+    "kl": 0.63194,
+    "top1": 62.74
+   },
+   "code": {
+    "kl": 0.68588,
+    "top1": 69.12
+   },
+   "pack_s": 54
+  },
+  {
+   "rate": 2.0,
+   "arm": "feedback",
+   "ridge": 0.1,
+   "wikitext": {
+    "kl": 0.60857,
+    "top1": 64.18
+   },
+   "code": {
+    "kl": 0.69574,
+    "top1": 68.9
+   },
+   "pack_s": 53
+  },
+  {
+   "rate": 4.0,
+   "arm": "plain",
+   "ridge": null,
+   "wikitext": {
+    "kl": 0.10653,
+    "top1": 83.89
+   },
+   "code": {
+    "kl": 0.11528,
+    "top1": 86.4
+   },
+   "pack_s": 102
+  },
+  {
+   "rate": 4.0,
+   "arm": "scales",
+   "ridge": null,
+   "wikitext": {
+    "kl": 0.06085,
+    "top1": 87.01
+   },
+   "code": {
+    "kl": 0.07324,
+    "top1": 89.38
+   },
+   "pack_s": 130
+  },
+  {
+   "rate": 4.0,
+   "arm": "feedback",
+   "ridge": 0.01,
+   "wikitext": {
+    "kl": 0.04559,
+    "top1": 89.14
+   },
+   "code": {
+    "kl": 0.05956,
+    "top1": 90.21
+   },
+   "pack_s": 141
+  },
+  {
+   "rate": 4.0,
+   "arm": "feedback",
+   "ridge": 0.1,
+   "wikitext": {
+    "kl": 0.04509,
+    "top1": 89.11
+   },
+   "code": {
+    "kl": 0.05888,
+    "top1": 90.82
+   },
+   "pack_s": 141
+  }
+ ],
+ "kl": "nats per token against BF16, 4,096 tokens of each text"
+}

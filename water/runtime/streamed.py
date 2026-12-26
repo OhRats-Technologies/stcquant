@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import struct
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -29,6 +30,13 @@ class Checkpoint:
         self.folder = folder
         with open(os.path.join(folder, "model.safetensors.index.json"), encoding="utf-8") as f:
             self.files = json.load(f)["weight_map"]
+
+    def entry(self, name: str) -> Tuple[str, int, dict]:
+        """As `HubTensors.entry`, for a file."""
+        path = os.path.join(self.folder, self.files[name])
+        with open(path, "rb") as f:
+            size = struct.unpack("<Q", f.read(8))[0]
+            return path, 8 + size, json.loads(f.read(size))[name]
 
     def read(self, name: str) -> torch.Tensor:
         with safe_open(os.path.join(self.folder, self.files[name]), "pt") as f:
