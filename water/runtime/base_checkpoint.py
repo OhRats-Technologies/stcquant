@@ -15,9 +15,10 @@ from safetensors import safe_open
 def base_weight_maps(model_dir: str, source_dir: Optional[str] = None) -> Iterator[Tuple[str, Dict[str, str]]]:
     """Folders that may hold tensors a pack leaves out, each with its tensor name to file map.
 
-    In order: `source_dir` as the caller gave it, the pack itself, and the folder the pack was made from.
+    In order: the folders in `source_dir`, separated as in PATH, the pack itself, and the folder it was made from.
     """
-    dirs = [source_dir, model_dir]
+    given = source_dir.split(os.pathsep) if source_dir else []
+    dirs = [*given, model_dir]
     manifest = os.path.join(model_dir, "trellis2d_manifest.json")
     if os.path.isfile(manifest):
         with open(manifest, encoding="utf-8") as f:
@@ -30,8 +31,8 @@ def base_weight_maps(model_dir: str, source_dir: Optional[str] = None) -> Iterat
         elif os.path.isfile(single := os.path.join(path, "model.safetensors")):
             with safe_open(single, framework="pt") as f:
                 yield path, dict.fromkeys(f.keys(), "model.safetensors")
-        elif path == source_dir:
-            raise FileNotFoundError(f"--source-dir {source_dir} has neither model.safetensors.index.json nor model.safetensors")
+        elif path in given:
+            raise FileNotFoundError(f"--source-dir {path} has neither model.safetensors.index.json nor model.safetensors")
 
 
 class OnDemandNgramEmbedding(nn.Module):

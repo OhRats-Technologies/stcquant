@@ -10,6 +10,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 import torch
 
 from water.codecs.trellis2d.kernels import release_prompt_scratch
+from water.runtime.base_checkpoint import base_weight_maps
 from water.runtime.drafting import Drafter
 from water.runtime.prefix_session import PrefixSession
 from water.runtime.sampling import SamplingParams
@@ -17,7 +18,7 @@ from water.serving.chat import reply_opening_token
 from water.serving.loaders import open_drafter, open_model
 from water.serving.media import MUSE, QWEN35, ImageInputs, MediaEncoder, content_id
 from water.serving.vision import MuseVisionEncoder, find_muse_vision_source
-from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions
+from water.serving.vision_qwen35 import Qwen35VisionEncoder, image_positions, load_qwen4_tower
 
 
 def _generation_defaults(model_dir: str) -> Dict[str, float]:
@@ -93,6 +94,13 @@ class WaterEngine:
                 return None
             family, load = QWEN35, lambda: Qwen35VisionEncoder(model_dir, visual, self.dtype)
             visual.to("cpu")
+        elif self.model_type == "qwen4_moe":
+            maps = base_weight_maps(model_dir, source_dir)
+            found = next(((d, m) for d, m in maps if any(k.startswith("model.visual.") for k in m)), None)
+            if found is None:
+                print("[engine] vision weights not found, serving text only", flush=True)
+                return None
+            family, load = QWEN35, lambda: Qwen35VisionEncoder(found[0], load_qwen4_tower(*found, config, self.dtype), self.dtype)
         else:
             return None
         self._image_token_id = int(config.image_token_id)
