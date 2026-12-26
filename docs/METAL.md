@@ -32,7 +32,7 @@ $PY scripts/pack/drafter_metal.py --model-dir $D/muse/draft_bf16 --rate 3 --out 
 $PY -m water.metal.server --pack-dir $D/muse/3.0b --drafter $D/muse/draft_3.0b --context 32768 --port 8017
 ```
 
-The server speaks the OpenAI API on `http://127.0.0.1:8017/v1`. Long prompts are slow to read on a laptop, so
+The server listens on `http://127.0.0.1:8017/v1`. Long prompts are slow to read on a laptop, so
 start with a small context. `--cache-dir` keeps read prompts on disk for the next start.
 
 Speeds, limits, an opencode configuration and the kernel design are in the [engineering notes](notes/metal.md).

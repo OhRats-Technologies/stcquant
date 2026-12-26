@@ -13,11 +13,10 @@
 </p>
 
 Water compresses a language model to the size you choose and serves it on one GPU. It works out which
-weights matter most, gives them more bits, and runs the compressed weights directly, without unpacking
-the model first. The server speaks the OpenAI API, so existing tools can use it.
+weights matter most and gives them more bits.
 
 - **Pick a size, not a recipe.** One number trades quality against size for the whole model.
-- **Fast on one GPU.** Kernels generated for each bit rate multiply with the compressed weights directly.
+- **Fast on one GPU.** The model runs compressed, without unpacking it first.
 - **Made for agents.** One click connects OpenCode and Pi. Requests share cached prompts and run together.
 - **Checked.** The rule that divides the bits is [proved](lean/Water), and every model card lists measured quality.
 
@@ -45,8 +44,7 @@ This adds the running model to the agent's own settings and prints the command t
 and your default model stay as they are, and `--remove` undoes it. The [web interface](#web-interface) has the same as
 a button on its Server page.
 
-Anything else that speaks the OpenAI chat API works too: set its base URL to `http://localhost:8000/v1`. Codex and
-Claude Code use other APIs, which Water does not serve yet.
+For other tools, set the base URL to `http://localhost:8000/v1`. Codex and Claude Code are not supported yet.
 
 ### Call it yourself
 
