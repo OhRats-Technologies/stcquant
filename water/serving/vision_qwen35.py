@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import math
 import os
-from typing import Dict, List, Sequence, Tuple
+from typing import List, Sequence, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 from PIL import Image
-from safetensors import safe_open
+
+from water.codecs.trellis2d.decode import read_dense
 
 
 def image_positions(ids: Sequence[int], image_token_id: int, grids: Sequence[Tuple[int, int]]) -> torch.Tensor:
@@ -119,20 +120,13 @@ def preprocess_qwen35_images(
     return pixel_values, image_grid_thw, token_counts
 
 
-def load_qwen4_tower(folder: str, weight_map: Dict[str, str], config, dtype: torch.dtype) -> nn.Module:
+def load_qwen4_tower(folder: str, config, dtype: torch.dtype) -> nn.Module:
     """The vision tower of Qwen4 from a folder that holds its `model.visual.` tensors, in host memory."""
     from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeVisionModel
 
-    prefix, by_file = "model.visual.", {}
-    for name, file in weight_map.items():
-        if name.startswith(prefix):
-            by_file.setdefault(file, []).append(name)
-    tensors = {}
-    for file, names in by_file.items():
-        with safe_open(os.path.join(folder, file), "pt") as f:
-            tensors.update({n[len(prefix) :]: f.get_tensor(n) for n in names})
+    prefix = "model.visual."
     tower = Qwen4MoeVisionModel(config.vision_config).to(dtype)
-    tower.load_state_dict(tensors)
+    tower.load_state_dict({name[len(prefix) :]: t for name, t in read_dense(folder, prefix, dtype).items()})
     return tower.eval()
 
 

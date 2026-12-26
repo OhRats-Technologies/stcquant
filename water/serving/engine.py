@@ -96,11 +96,11 @@ class WaterEngine:
             visual.to("cpu")
         elif self.model_type == "qwen4_moe":
             maps = base_weight_maps(model_dir, source_dir)
-            found = next(((d, m) for d, m in maps if any(k.startswith("model.visual.") for k in m)), None)
+            found = next((d for d, m in maps if any(k.startswith("model.visual.") for k in m)), None)
             if found is None:
                 print("[engine] vision weights not found, serving text only", flush=True)
                 return None
-            family, load = QWEN35, lambda: Qwen35VisionEncoder(found[0], load_qwen4_tower(*found, config, self.dtype), self.dtype)
+            family, load = QWEN35, lambda: Qwen35VisionEncoder(found, load_qwen4_tower(found, config, self.dtype), self.dtype)
         else:
             return None
         self._image_token_id = int(config.image_token_id)

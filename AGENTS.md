@@ -47,7 +47,7 @@ physical analogies are hypotheses, never premises or evidence.
   `lean/Water/Speculative/`. Export new modules from `lean/Water.lean`. Before any Lean or
   paper commit run `lake build Water` and `./scripts/verify_lean.sh` (includes
   the build, proof-gap scan and recursive axiom audit of `lean/Water/**/*.lean`,
-  currently 153 theorems). Zero
+  currently 156 theorems). Zero
   proof placeholders; only `propext`, `Classical.choice`,
   `Quot.sound`. Keep public theorem names visible to the audit script.
   Use the main tree's cache, or share `.lake/packages` in a worktree. Never

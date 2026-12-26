@@ -19,8 +19,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 from PIL import Image
-from safetensors import safe_open
 
+from water.codecs.trellis2d.decode import read_dense
 from water.runtime.base_checkpoint import base_weight_maps
 
 
@@ -429,28 +429,7 @@ class MuseVisionEncoder(nn.Module):
         )
 
     def _load_weights_cpu(self, source_dir: str, dtype: torch.dtype) -> None:
-        idx_path = os.path.join(source_dir, "model.safetensors.index.json")
-        if os.path.isfile(idx_path):
-            with open(idx_path, "r", encoding="utf-8") as f:
-                wm = json.load(f)["weight_map"]
-            shard_to_keys: Dict[str, List[str]] = {}
-            for k, shard in wm.items():
-                if k.startswith("model.vision_"):
-                    shard_to_keys.setdefault(shard, []).append(k)
-        else:
-            shard_to_keys = {"model.safetensors": []}
-
-        # Materialize all parameter/buffer storage from safetensors on CPU
-        loaded: Dict[str, torch.Tensor] = {}
-        for shard, keys in shard_to_keys.items():
-            path = os.path.join(source_dir, shard)
-            with safe_open(path, framework="pt", device="cpu") as sf:
-                target_keys = keys if keys else [k for k in sf.keys() if k.startswith("model.vision_")]
-                for k in target_keys:
-                    t = sf.get_tensor(k)
-                    if t.is_floating_point():
-                        t = t.to(dtype=dtype)
-                    loaded[k[len("model."):]] = t
+        loaded = {k[len("model."):]: t for k, t in read_dense(source_dir, "model.vision_", dtype).items()}
 
         def _assign(mod: nn.Module, prefix: str) -> None:
             for name, _ in mod.named_parameters(recurse=False):

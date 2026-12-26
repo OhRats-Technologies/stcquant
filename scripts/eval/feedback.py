@@ -20,8 +20,7 @@ import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from water.codecs.cpu_reference import decode_tiles, load_codebooks  # noqa: E402
-from water.codecs.rht import get_rht_perm, largest_pow2_divisor, rht_inv  # noqa: E402
+from water.codecs.trellis2d.decode import unpack_matrix  # noqa: E402
 from water.codecs.trellis2d.encode import pack_tensor_trellis2d  # noqa: E402
 
 DEV = torch.device("cuda")
@@ -52,15 +51,6 @@ def second_moments(model, layers: Dict[str, torch.nn.Linear], text: torch.Tensor
     for h in handles:
         h.remove()
     return {n: s / text.numel() for n, s in sums.items()}
-
-
-@torch.no_grad()
-def unpack(packed: Dict[str, torch.Tensor]) -> torch.Tensor:
-    n, k, seed = (int(v) for v in packed["shape"])
-    code = torch.from_numpy(decode_tiles(packed["W_packed"].numpy(), float(packed["rate"]), load_codebooks().get(float(packed["rate"]))))
-    code = code[:n, :k].to(DEV) * packed["row_eff_scale"].float().to(DEV)[:, None]
-    plain = rht_inv(code, largest_pow2_divisor(k), seed).index_select(1, get_rht_perm(k, DEV, seed + 31)[1])
-    return plain / packed["col_scale"].float().to(DEV) if "col_scale" in packed else plain
 
 
 @torch.no_grad()
@@ -108,7 +98,7 @@ def main() -> None:
                 w, h = original[n].to(DEV).float(), moments[n]
                 rms = None if kind == "plain" else h.diagonal().sqrt().cpu().numpy()
                 packed = pack_tensor_trellis2d(w, rate, DEV, col_rms=rms, second_moment=h if kind == "feedback" else None, ridge=ridge or 0.0)
-                got = unpack(packed)
+                got = unpack_matrix(packed, DEV)
                 e = got - w
                 loss += float(((e @ h) * e).sum() / ((w @ h) * w).sum()) / len(layers)
                 m.weight.data.copy_(got)
