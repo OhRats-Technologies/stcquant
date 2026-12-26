@@ -108,6 +108,8 @@ def load_trellis2d_into_model(
                         parent.register_buffer(b_attr, t.to(device=tgt_dev, dtype=t.dtype), persistent=False)
                         n_pass += 1
 
+    own_head = any(k.endswith("lm_head.weight") for kind in ("quantized", "passthrough") for k in manifest.get(kind, {}))
+
     # Now instantiate Trellis2DLinear modules shard by shard
     for shard in all_shards:
         sf_path = os.path.join(packed_dir, shard)
@@ -125,6 +127,12 @@ def load_trellis2d_into_model(
                     home = torch.device("cpu") if (cpu_rx and cpu_rx.search(orig_k)) else device
                     _set_submodule(model, mod_name, PackedEmbedding(packed, dtype, home, getattr(old, "embed_norm", None)))
                     n_quant += 1
+                    head = model.get_output_embeddings()
+                    shared = any(getattr(c, "tie_word_embeddings", False) for c in (model.config, model.config.get_text_config()))
+                    if head is not None and shared and not own_head:
+                        # One matrix serves both ends of the model: the head multiplies by the bytes that the embedding reads.
+                        head_name = next(n for n, m in model.named_modules() if m is head)
+                        _set_submodule(model, head_name, Trellis2DLinear(packed, bias=None, dtype=dtype, device=device))
                     continue
                 bias = bias_cache.get(mod_name)
                 lin = Trellis2DLinear(packed, bias=bias, dtype=dtype, device=device)

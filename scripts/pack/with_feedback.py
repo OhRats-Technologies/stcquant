@@ -243,17 +243,19 @@ def main() -> None:
         del moments
         print(f"layer {i}: {len(linears)} matrices, statistics {t1 - t0:.0f} s, encoding {time.time() - t1:.0f} s", flush=True)
 
-    head = next((k for z in sizes for k in z.rates if k.endswith("lm_head.weight") and z.rates[k] < 16.0), None)
-    if head and args.layers is None:
+    # A model whose output head is the embedding has one matrix for both, encoded for what the head reads.
+    head_name, head = model.head()
+    head_name = head_name or model.embedding_name
+    if args.layers is None and any(z.rates.get(head_name, 16.0) < 16.0 for z in sizes):
         moment = 0
         for x in model.outputs():
             flat = x.reshape(-1, x.shape[-1]).float()
             moment = moment + flat.T @ flat / rows.numel()
-        shard("head.safetensors", {head: (model.head()[1], moment)})
+        shard("head.safetensors", {head_name: (head, moment)})
     name, made = model.embedding_name, {}
     for size in sizes:
         rate = size.rates.get(name, 16.0)
-        if rate < 16.0:
+        if rate < 16.0 and name != head_name:
             if rate not in made:
                 made[rate] = pack_tensor_trellis2d(model.embedding, rate, DEV)
             size.shard("embedding.safetensors", {name: made[rate]})
