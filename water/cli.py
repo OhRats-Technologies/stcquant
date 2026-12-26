@@ -171,8 +171,8 @@ def update(args: argparse.Namespace, rest: List[str]) -> None:
     places = {"WATER_HOME": str(home), **({"WATER_BIN": os.path.dirname(command)} if command else {})}
     if subprocess.run(["sh", str(source / "site" / "install.sh"), "--update"], env={**os.environ, **places}).returncode:
         raise CommandError("The update stopped. The message above says why.")
-    changes = git("log", "--format=  %s", f"{before}..HEAD")
-    print(f"What changed:\n{changes}\nRestart a running server to use it." if changes else "Water was up to date.")
+    after = git("rev-parse", "HEAD")
+    print("Water was up to date." if after == before else "Updated. Restart a running server to use the new version.")
 
 
 def parser() -> argparse.ArgumentParser:

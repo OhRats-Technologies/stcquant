@@ -34,8 +34,10 @@ main() {
 
   if [ -d "$home/source/.git" ]; then
     say "Updating Water"
-    git -C "$home/source" -c advice.diverging=false pull --quiet --ff-only ||
-      fail "$home/source could not be updated. If you changed files there, undo that or delete the folder and install again."
+    [ -z "$(git -C "$home/source" status --porcelain --untracked-files=no)" ] ||
+      fail "Files in $home/source were changed, and an update would undo that. Restore them, or delete the folder and install again."
+    git -C "$home/source" fetch --quiet --depth 1 origin HEAD
+    git -C "$home/source" reset --quiet --hard FETCH_HEAD
     say "Checking the libraries"
   else
     say "Downloading Water"
