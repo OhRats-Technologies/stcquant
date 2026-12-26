@@ -89,6 +89,15 @@ class PackReader:
     def passthrough(self, name: str) -> torch.Tensor:
         return self._file(self.manifest["passthrough"][name]).get_tensor(name)
 
+    def embedding(self, name: str) -> torch.Tensor:
+        """The whole table of token embeddings, BF16 where it was packed."""
+        if name not in self.manifest["quantized"]:
+            return self.passthrough(name)
+        from water.codecs.trellis2d.embedding import PackedEmbedding
+
+        packed = PackedEmbedding(self.packed(name), torch.bfloat16, torch.device("cpu"))
+        return torch.cat([packed.rows(ids) for ids in torch.arange(packed.num_embeddings).split(4096)])
+
     def packed(self, name: str) -> Dict[str, torch.Tensor]:
         entry = self.manifest["quantized"][name]
         f = self._file(entry["shard"])

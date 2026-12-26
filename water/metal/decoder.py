@@ -207,7 +207,7 @@ class MetalDecoder:
         g_y, u_y = gu.view(0, 4 * inner), gu.view(4 * inner, 4 * inner)
         self.kv_bytes = 2 * c["num_hidden_layers"] * 2 * n_kv * self.room * d
 
-        self.embed = embed = self._put(self.pack.passthrough("model.embed_tokens.weight"))
+        self.embed = embed = self._put(self.pack.embedding("model.embed_tokens.weight"))
         out = [go("embed_token", (embed, self.state, h, _u32(hidden)), (-(-hidden // 32), 1, 1), (32, 1, 1))]
         for li in range(c["num_hidden_layers"]):
             pre = f"model.layers.{li}."

@@ -18,6 +18,7 @@ import torch
 
 from water.codecs.emit import CODEC_SPECS
 from water.codecs.cpu_reference import PackReader, load_codebooks
+from water.codecs.trellis2d.embedding import PackedEmbedding
 from water.codecs.rht import get_rht_perm, get_rht_signs, largest_pow2_divisor
 from water.targets.base import Buffer, Graph, Launch
 from water.targets.metal import MetalBackend
@@ -208,19 +209,26 @@ class Batch:
 
 
 class Embedding:
-    """Rows of the BF16 embedding table, read from the pack through the page cache."""
+    """Rows of the token embeddings: BF16 read from the pack through the page cache, or packed rows decoded on the CPU."""
 
     def __init__(self, pack: PackReader, eps: float) -> None:
         name = PREFIX + "embed_tokens.weight"
+        self._eps = eps
+        self._packed = None
+        if name in pack.manifest["quantized"]:
+            self._packed = PackedEmbedding(pack.packed(name), torch.float32, torch.device("cpu"))
+            self.shape = self._packed.num_embeddings, self._packed.embedding_dim
+            return
         path = os.path.join(pack.dir, pack.manifest["passthrough"][name])
         with open(path, "rb") as f:
             size = int.from_bytes(f.read(8), "little")
             info = json.loads(f.read(size))[name]
         self.shape = tuple(info["shape"])
         self._table = np.memmap(path, np.uint16, "r", 8 + size + info["data_offsets"][0], self.shape)
-        self._eps = eps
 
     def raw(self, ids: Sequence[int]) -> np.ndarray:
+        if self._packed is not None:
+            return self._packed.rows(torch.as_tensor(np.asarray(ids, np.int64))).numpy()
         return (self._table[np.asarray(ids, np.int64)].astype(np.uint32) << 16).view(np.float32)
 
     def normalized(self, ids: Sequence[int]) -> np.ndarray:

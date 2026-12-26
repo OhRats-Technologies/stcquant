@@ -48,7 +48,7 @@ def reference(pack: PackReader, ids: torch.Tensor, keep: torch.Tensor, log: Call
     eps, post_eps, window = float(cfg["rms_norm_eps"]), float(cfg["post_norm_eps"]), cfg["sliding_window"]
     cos, sin = rope_tables({"head_dim": d, "rope_theta": cfg["rope_parameters"]["rope_theta"]}, t)
     ones = torch.ones(())
-    h = rms_norm(pack.passthrough(PREFIX + "embed_tokens.weight")[ids].float(), ones, eps)
+    h = rms_norm(pack.embedding(PREFIX + "embed_tokens.weight")[ids].float(), ones, eps)
     age = torch.arange(t)[:, None] - torch.arange(t)[None]
     masks = {"full_attention": age >= 0, "sliding_attention": (age >= 0) & (age < window)}
     streams = []
