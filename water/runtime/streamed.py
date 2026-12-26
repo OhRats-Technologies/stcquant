@@ -20,7 +20,8 @@ from transformers import AutoConfig, AutoModel
 
 from water.runtime.hub_tensors import HubTensors
 
-LAYER = re.compile(r"^(?!.*(?:vis|audio)).*?\blayers\.(\d+)\.(.+)$")
+OTHER = "vis|audio|^mtp\\."  # towers and prediction heads, which have layers of their own
+LAYER = re.compile(rf"^(?!.*(?:{OTHER})).*?\blayers\.(\d+)\.(.+)$")
 
 
 class Checkpoint:
@@ -50,7 +51,7 @@ def open_checkpoint(name: str):
 
 def outside_layers(files: Iterable[str], suffix: str) -> str:
     """The one name outside the layers that ends in `suffix`."""
-    found = [k for k in files if k.endswith(suffix) and not re.search("vis|audio", k) and not LAYER.match(k)]
+    found = [k for k in files if k.endswith(suffix) and not re.search(OTHER, k) and not LAYER.match(k)]
     if len(found) != 1:
         raise ValueError(f"{len(found)} tensors end in {suffix}, not one")
     return found[0]
