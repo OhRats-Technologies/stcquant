@@ -8,6 +8,7 @@ the second moment of its own inputs. What the pack does not quantize is copied f
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -101,6 +102,11 @@ def watch(linears: Dict[str, nn.Linear], run) -> Dict[str, torch.Tensor]:
     return {n: sums[shared[n]] for n in linears}
 
 
+def stored(folder: str, entry: dict) -> Dict[str, torch.Tensor]:
+    with safe_open(os.path.join(folder, entry["shard"]), "pt") as f:
+        return {k: f.get_tensor(full) for k, full in entry["keys"].items()}
+
+
 @torch.no_grad()
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -112,6 +118,7 @@ def main() -> None:
     ap.add_argument("--ridge", type=float, required=True, help="added to the diagonal of the statistics, as a share of its mean")
     ap.add_argument("--rates", help="JSON of tensor name to rate, for those that change; a token embedding can be named too")
     ap.add_argument("--tables", help="folder with the n-gram table, for a model that has one (pack_ngram_table.py)")
+    ap.add_argument("--reuse", help="a pack this script made from the same original, text and ridge: matrices at the same rate are copied")
     ap.add_argument("--layers", type=int, help="stop after this many, to try the script")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -126,8 +133,17 @@ def main() -> None:
         if unknown:
             raise SystemExit(f"not in {args.pack_dir}: {unknown[:3]}")
         rates.update({k: float(v) for k, v in changed.items()})
+    with open(args.text, "rb") as f:
+        made_with = {"source": args.source, "ridge": args.ridge, "length": args.length, "text": hashlib.sha256(f.read()).hexdigest()}
+    ready = {}
+    if args.reuse:
+        with open(os.path.join(args.reuse, MANIFEST), encoding="utf-8") as f:
+            other = json.load(f)
+        if {k: other["feedback"].get(k) for k in made_with} != made_with:
+            raise SystemExit(f"{args.reuse} was made with {other['feedback']}, not {made_with}")
+        ready = {k: v for k, v in other["quantized"].items() if float(v["rate"]) == rates[k]}
     os.makedirs(args.out)
-    new = {**old, "quantized": {}, "moe_quantized": {}, "passthrough": dict(old["passthrough"]), "feedback": {"ridge": args.ridge, "tokens": 0}}
+    new = {**old, "quantized": {}, "moe_quantized": {}, "passthrough": dict(old["passthrough"]), "feedback": {**made_with, "tokens": 0}}
     writer = Writer(args.out, new)
 
     tok = AutoTokenizer.from_pretrained(args.source)
@@ -141,6 +157,8 @@ def main() -> None:
     model = StreamedModel(args.source, rows, args.batch, DEV, args.tables)
 
     def encode(name: str, weight: torch.Tensor, moment: torch.Tensor) -> Dict[str, torch.Tensor]:
+        if name in ready:
+            return stored(args.reuse, ready[name])
         return pack_tensor_trellis2d(weight, rates[name], DEV, col_rms=moment.diagonal().sqrt().cpu().numpy(),
                                      shared_col_scale=name.endswith(FUSED), second_moment=moment, ridge=args.ridge)
 
@@ -187,9 +205,7 @@ def main() -> None:
     kept: Dict[str, Dict[str, torch.Tensor]] = defaultdict(dict)
     left = sorted(set(old["quantized"]) - done)
     for name in left:
-        entry = old["quantized"][name]
-        with safe_open(os.path.join(args.pack_dir, entry["shard"]), "pt") as f:
-            kept[name] = {k: f.get_tensor(full) for k, full in entry["keys"].items()}
+        kept[name] = stored(args.pack_dir, old["quantized"][name])
     if kept:
         writer.shard("kept.safetensors", kept)
     print(f"copied unchanged: {len(left)} matrices {left[:4]}", flush=True)
