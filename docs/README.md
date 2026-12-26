@@ -35,7 +35,7 @@
 
 ## Open work
 
-1. **Finish and merge `refactor/one-engine`.** What passed, what was not run, and the next steps are in [the engine notes](notes/engine.md#state-of-branch-refactorone-engine-2026-12-25).
+1. **Finish the checks of the shared decoder** and the limit for short prompts. What passed and what was not run is in [the engine notes](notes/engine.md#state-2026-12-26).
 2. **SealKV comparison.** Run the bit-plane cache under SealKV's protocol and build the fused XOR and popcount attention.
 3. **Models larger than GPU memory.** Extend `--cpu-embed` with asynchronous transfers of rarely used weights.
 4. **NemoChonk at long context.** Record held-out KL beyond 2,048 tokens against the MXFP4 reference.

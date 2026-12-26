@@ -96,11 +96,11 @@ class StandInKernels:
         r = int(accepted)
         if r:
             conv_state.copy_(torch.cat([conv_state, inputs[:r].T], dim=1)[:, -4:])
-            unused = torch.zeros(r, hv * 128)
+            unused, unread = torch.zeros(r, hv * 128), torch.empty(r, hv * 128)  # named, so that they outlive the call
             some_q = torch.ones(r, hk * 128)
             lk, lv, lg, lb = (t[:r].clone() for t in last)
             self.gdn_recurrent(some_q.data_ptr(), lk.data_ptr(), lv.data_ptr(), unused.data_ptr(), lg.data_ptr(), lb.data_ptr(), state.data_ptr(),
-                               norm_w.data_ptr(), eps, unused.clone().data_ptr(), q_scale, hk, hv, r, hv * 128, 0, sigmoid_gate)
+                               norm_w.data_ptr(), eps, unread.data_ptr(), q_scale, hk, hv, r, hv * 128, 0, sigmoid_gate)
         inputs[:tokens].copy_(rows(qkv.data_ptr(), tokens, qkv_stride, inputs.shape[1]))
         conv_copy, state_copy = conv_state.clone(), state.clone()
         self.gdn_conv_gate(qkv.data_ptr(), ab, conv_copy.data_ptr(), *(t.data_ptr() for t in (weight, q, k, v, a_log, dt_bias, beta, g)),
@@ -414,6 +414,7 @@ class Runner(GenericWaterRunner):
             layout.read_layout(model, cfg, kinds, getattr(cfg, "sliding_window", None) or 0, self.device, DTYPE), self.device, DTYPE
         )
         self.pending, self._step, self._block, self._drafter, self.decode_backend = [], None, None, None, "uninitialized"
+        self._batch, self._last_slots = None, []
         self._make_caches(max_seq_len, (0, 0), all(k in ("full_attention", "sliding_attention") for k in kinds))
         self.computed = 0
 
@@ -619,6 +620,29 @@ def test_slots(runner) -> None:
     together = runner.forward_slots([t[-1] for t in texts], slots, [1] * 3).clone()
     for row, text in zip(together, texts):
         close(row, runner.forward_logits(torch.tensor([text]))[0, -1], "a request in a batch")
+    test_batch_graph(runner, texts, slots)
+
+
+@torch.no_grad()
+def test_batch_graph(runner, texts, slots) -> None:
+    """Captured steps of a batch, which start once the slots repeat, across the growth of a slot and the loss of a request."""
+    more = torch.randint(3, 90, (3, 24)).tolist()
+    for slot in slots:  # the first growth comes after a few steps
+        slot.own_prefix()
+        slot._priv_cap = slot.seq_len + 8 + slots.index(slot)
+        slot.priv_k, slot.priv_v = ([None if t is None else t[:, :, : slot._priv_cap].clone() for t in side] for side in (slot.priv_k, slot.priv_v))
+    captured = 0
+    for t in range(24):
+        if t == 16:
+            texts, slots, more = texts[1:], slots[1:], more[1:]
+        got = runner.step_slots([m[t] for m in more], slots).clone()
+        captured += runner._batch is not None
+        for i, row in enumerate(got):
+            texts[i] = texts[i] + [more[i][t]]
+            if t % 5 == 0 or t in (15, 16, 17, 23):
+                close(row, runner.forward_logits(torch.tensor([texts[i]]))[0, -1], f"step {t} of a captured batch")
+    assert captured > 12, captured
+    runner.forget_slots()
 
 
 FAMILIES = {

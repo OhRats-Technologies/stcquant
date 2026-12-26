@@ -270,8 +270,11 @@ def read_layout(
 
     attention_kinds = {k for k in layer_types if k.endswith("attention") and k != "linear_attention"}
     rope = getattr(cfg, "rope_parameters", None) or {}
+    embed = Embedding(inner.embed_tokens, device, dtype)
+    if embed.in_host_memory and getattr(head, "weight", None) is inner.embed_tokens.weight:
+        raise UnsupportedArchitecture("embeddings in host memory: this model's output head is the same matrix, which the GPU needs")
     return DecoderLayout(
-        names=names, embed=Embedding(inner.embed_tokens, device, dtype),
+        names=names, embed=embed,
         lm_head=Head(head, float(getattr(cfg, "output_multiplier", 1.0)), float(getattr(cfg, "final_logit_softcapping", None) or 0.0)),
         final_norm=factor(inner, names.final_norm),
         layers=layers, hidden=hidden, heads=heads, kv_heads=kv_heads, head_dim=head_dim, eps=eps, out_eps=out_eps, act=act,

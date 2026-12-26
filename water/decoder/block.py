@@ -1,4 +1,4 @@
-"""The decoder captured as a CUDA graph for a fixed number of tokens: one step, or the check of a drafted block."""
+"""The decoder captured as a CUDA graph for a fixed number of tokens: one step, the check of a drafted block, or a step of several requests."""
 from __future__ import annotations
 
 import time
@@ -7,8 +7,9 @@ from typing import Callable, List, Optional, Sequence, Tuple, TypeVar
 
 import torch
 
-from water.decoder.caches import PackedCache
+from water.decoder.caches import LaneRows, PackedCache
 from water.decoder.parts import Drafted, Span, Workspace
+from water.kv.kv_cache import SlotKVCache
 
 T = TypeVar("T")
 
@@ -117,3 +118,50 @@ class TokenGraph:
         torch.cuda.synchronize(self.decoder.device)
         t = time.perf_counter() - t
         return steps / t, t / steps * 1000.0
+
+
+class BatchGraph:
+    """The next token of each of several requests. Launching a batch one kernel at a time keeps the GPU waiting for the host.
+
+    The graph holds the addresses of the slots' buffers, so it serves these slots until one of them has to grow.
+    """
+
+    @torch.no_grad()
+    def __init__(self, decoder, slots: Sequence[SlotKVCache], ids: Sequence[int]) -> None:
+        dev, n = decoder.device, len(slots)
+        self.slots, self.capacities = list(slots), [slot.make_room(1) for slot in slots]
+        self._decoder, self._embed = decoder, decoder.layout.embed
+        pin = dev.type == "cuda"
+        self._host = torch.zeros((1, n), dtype=torch.long, pin_memory=pin)
+        self._host_rows = torch.zeros((n, 4), dtype=torch.int32, pin_memory=pin)
+        self._starts = torch.zeros((n, 4), device=dev, dtype=torch.int32)
+        self._rows = torch.zeros(n, device=dev, dtype=torch.int32)
+        self._input = self._embed.rows(self._host) if self._embed.in_host_memory else torch.zeros((1, n), device=dev, dtype=torch.long)
+        self._ws = Workspace(dev, n)
+        self._caches = {i: LaneRows(i, slots, self._starts) for i in range(len(decoder.mixers))}
+        self._write_inputs(ids)  # the run that compiles the kernels computes this step, and the next one writes the same rows again
+        self._graph, self._logits = capture(self._body, dev, runs=1)
+
+    def serves(self, slots: Sequence[SlotKVCache]) -> bool:
+        """Whether these are the captured slots, in place. Grows them where the next token needs it."""
+        return len(slots) == len(self.slots) and all(a is b for a, b in zip(slots, self.slots)) and [s.make_room(1) for s in slots] == self.capacities
+
+    def _body(self) -> torch.Tensor:
+        embeds = self._embed.finish(self._input) if self._embed.in_host_memory else self._embed(self._input)
+        return self._decoder.layout.lm_head(self._decoder.forward(embeds, Span(self._rows, self._ws, caches=self._caches)))[0]
+
+    def _write_inputs(self, ids: Sequence[int]) -> None:
+        self._host[0] = torch.tensor(ids)
+        self._host_rows[:] = torch.tensor([slot.seq_len for slot in self.slots], dtype=torch.int32)[:, None]
+        self._input.copy_(self._embed.rows(self._host) if self._embed.in_host_memory else self._host)
+        self._starts.copy_(self._host_rows)  # these copies wait, because the next step writes to the same host memory
+        self._rows.copy_(self._starts[:, 0])
+
+    @torch.no_grad()
+    def run(self, ids: Sequence[int]) -> torch.Tensor:
+        """Append one token to each slot. Logits `(slots, V)`, which the next run overwrites."""
+        self._write_inputs(ids)
+        self._graph.replay()
+        for slot in self.slots:
+            slot.seq_len += 1
+        return self._logits

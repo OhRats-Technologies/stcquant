@@ -1,0 +1,359 @@
+{
+ "gpu": "NVIDIA L4 (Colab)",
+ "date": "2026-12-26",
+ "batch_step": {
+  "note": "One token for each of several requests. eager launches kernel by kernel, graph is BatchGraph. Same bits in both (KL 0 over 60 steps of 3 requests, 200 and 3000 past tokens).",
+  "Muse-Glimmer-1.5-30B-Water/3.0b": [
+   {
+    "past": 200,
+    "requests": 1,
+    "eager_ms": 54.3,
+    "graph_ms": 46.8,
+    "capture_ms": 154
+   },
+   {
+    "past": 200,
+    "requests": 2,
+    "eager_ms": 73.8,
+    "graph_ms": 47.7,
+    "capture_ms": 195
+   },
+   {
+    "past": 200,
+    "requests": 3,
+    "eager_ms": 85.6,
+    "graph_ms": 48.7,
+    "capture_ms": 225
+   },
+   {
+    "past": 200,
+    "requests": 4,
+    "eager_ms": 102.1,
+    "graph_ms": 49.7,
+    "capture_ms": 261
+   },
+   {
+    "past": 200,
+    "requests": 8,
+    "eager_ms": 163.4,
+    "graph_ms": 53.5,
+    "capture_ms": 389
+   },
+   {
+    "past": 200,
+    "requests": 16,
+    "eager_ms": 281.9,
+    "graph_ms": 62.9,
+    "capture_ms": 658
+   },
+   {
+    "past": 3000,
+    "requests": 1,
+    "eager_ms": 54.7,
+    "graph_ms": 47.4,
+    "capture_ms": 152
+   },
+   {
+    "past": 3000,
+    "requests": 2,
+    "eager_ms": 71.9,
+    "graph_ms": 48.8,
+    "capture_ms": 194
+   },
+   {
+    "past": 3000,
+    "requests": 3,
+    "eager_ms": 88.9,
+    "graph_ms": 50.3,
+    "capture_ms": 227
+   },
+   {
+    "past": 3000,
+    "requests": 4,
+    "eager_ms": 102.6,
+    "graph_ms": 51.8,
+    "capture_ms": 259
+   },
+   {
+    "past": 3000,
+    "requests": 8,
+    "eager_ms": 165.8,
+    "graph_ms": 57.5,
+    "capture_ms": 389
+   }
+  ],
+  "MiniCPM5-2B-Water/4.0b": [
+   {
+    "past": 200,
+    "requests": 1,
+    "eager_ms": 41.2,
+    "graph_ms": 8.8,
+    "capture_ms": 93
+   },
+   {
+    "past": 200,
+    "requests": 2,
+    "eager_ms": 55.0,
+    "graph_ms": 9.2,
+    "capture_ms": 122
+   },
+   {
+    "past": 200,
+    "requests": 3,
+    "eager_ms": 67.5,
+    "graph_ms": 9.6,
+    "capture_ms": 148
+   },
+   {
+    "past": 200,
+    "requests": 4,
+    "eager_ms": 80.6,
+    "graph_ms": 10.1,
+    "capture_ms": 177
+   },
+   {
+    "past": 200,
+    "requests": 8,
+    "eager_ms": 128.3,
+    "graph_ms": 11.9,
+    "capture_ms": 280
+   },
+   {
+    "past": 200,
+    "requests": 16,
+    "eager_ms": 225.6,
+    "graph_ms": 15.8,
+    "capture_ms": 491
+   },
+   {
+    "past": 3000,
+    "requests": 1,
+    "eager_ms": 41.1,
+    "graph_ms": 9.2,
+    "capture_ms": 95
+   },
+   {
+    "past": 3000,
+    "requests": 2,
+    "eager_ms": 54.5,
+    "graph_ms": 10.1,
+    "capture_ms": 124
+   },
+   {
+    "past": 3000,
+    "requests": 3,
+    "eager_ms": 67.8,
+    "graph_ms": 11.1,
+    "capture_ms": 153
+   },
+   {
+    "past": 3000,
+    "requests": 4,
+    "eager_ms": 80.5,
+    "graph_ms": 12.1,
+    "capture_ms": 182
+   },
+   {
+    "past": 3000,
+    "requests": 8,
+    "eager_ms": 131.5,
+    "graph_ms": 15.9,
+    "capture_ms": 286
+   },
+   {
+    "past": 3000,
+    "requests": 16,
+    "eager_ms": 226.0,
+    "graph_ms": 24.0,
+    "capture_ms": 495
+   }
+  ]
+ },
+ "three_requests_of_48_tokens_s": {
+  "note": "Muse 3.0b with its drafter, through the server",
+  "together_eager": 5.09,
+  "together_graph": 2.97,
+  "in_turn": 2.25
+ },
+ "short_prompts": {
+  "note": "Time of a prompt when its products decode whole matrices (as today from 32 rows on) or go 16 rows at a time",
+  "Muse-Glimmer-1.5-30B-Water/3.0b": [
+   {
+    "tokens": 24,
+    "whole_matrices_ms": 93.1,
+    "steps_ms": 94.8
+   },
+   {
+    "tokens": 32,
+    "whole_matrices_ms": 321.8,
+    "steps_ms": 99.3
+   },
+   {
+    "tokens": 48,
+    "whole_matrices_ms": 327.4,
+    "steps_ms": 143.1
+   },
+   {
+    "tokens": 64,
+    "whole_matrices_ms": 331.1,
+    "steps_ms": 188.4
+   },
+   {
+    "tokens": 80,
+    "whole_matrices_ms": 352.4,
+    "steps_ms": 233.9
+   },
+   {
+    "tokens": 96,
+    "whole_matrices_ms": 357.8,
+    "steps_ms": 280.0
+   },
+   {
+    "tokens": 112,
+    "whole_matrices_ms": 363.8,
+    "steps_ms": 327.2
+   },
+   {
+    "tokens": 128,
+    "whole_matrices_ms": 368.6,
+    "steps_ms": 375.6
+   },
+   {
+    "tokens": 160,
+    "whole_matrices_ms": 403.8,
+    "steps_ms": 469.8
+   },
+   {
+    "tokens": 192,
+    "whole_matrices_ms": 413.9,
+    "steps_ms": 563.4
+   }
+  ],
+  "Qwen3.5-0.8B-Water/4.0b": [
+   {
+    "tokens": 32,
+    "whole_matrices_ms": 38.8,
+    "steps_ms": 20.7
+   },
+   {
+    "tokens": 48,
+    "whole_matrices_ms": 38.8,
+    "steps_ms": 21.2
+   },
+   {
+    "tokens": 64,
+    "whole_matrices_ms": 38.9,
+    "steps_ms": 21.8
+   },
+   {
+    "tokens": 80,
+    "whole_matrices_ms": 38.4,
+    "steps_ms": 21.4
+   },
+   {
+    "tokens": 96,
+    "whole_matrices_ms": 38.5,
+    "steps_ms": 22.2
+   },
+   {
+    "tokens": 128,
+    "whole_matrices_ms": 39.1,
+    "steps_ms": 22.7
+   },
+   {
+    "tokens": 160,
+    "whole_matrices_ms": 39.0,
+    "steps_ms": 24.0
+   }
+  ],
+  "MiniCPM5-2B-Water/4.0b": [
+   {
+    "tokens": 32,
+    "whole_matrices_ms": 62.5,
+    "steps_ms": 33.6
+   },
+   {
+    "tokens": 48,
+    "whole_matrices_ms": 59.9,
+    "steps_ms": 34.7
+   },
+   {
+    "tokens": 64,
+    "whole_matrices_ms": 61.3,
+    "steps_ms": 34.7
+   },
+   {
+    "tokens": 80,
+    "whole_matrices_ms": 61.2,
+    "steps_ms": 35.6
+   },
+   {
+    "tokens": 96,
+    "whole_matrices_ms": 61.0,
+    "steps_ms": 35.5
+   },
+   {
+    "tokens": 128,
+    "whole_matrices_ms": 60.8,
+    "steps_ms": 36.8
+   },
+   {
+    "tokens": 160,
+    "whole_matrices_ms": 60.6,
+    "steps_ms": 44.3
+   }
+  ],
+  "Qwen4-35B-A3B-Water/m1.5d4.0": [
+   {
+    "tokens": 24,
+    "whole_matrices_ms": 100.4,
+    "steps_ms": 82.8
+   },
+   {
+    "tokens": 32,
+    "whole_matrices_ms": 106.2,
+    "steps_ms": 81.6
+   },
+   {
+    "tokens": 48,
+    "whole_matrices_ms": 116.1,
+    "steps_ms": 90.5
+   },
+   {
+    "tokens": 64,
+    "whole_matrices_ms": 115.8,
+    "steps_ms": 91.9
+   },
+   {
+    "tokens": 80,
+    "whole_matrices_ms": 116.1,
+    "steps_ms": 90.8
+   },
+   {
+    "tokens": 96,
+    "whole_matrices_ms": 117.2,
+    "steps_ms": 93.7
+   },
+   {
+    "tokens": 112,
+    "whole_matrices_ms": 119.0,
+    "steps_ms": 94.0
+   },
+   {
+    "tokens": 128,
+    "whole_matrices_ms": 117.1,
+    "steps_ms": 94.1
+   },
+   {
+    "tokens": 160,
+    "whole_matrices_ms": 121.3,
+    "steps_ms": 97.7
+   },
+   {
+    "tokens": 192,
+    "whole_matrices_ms": 121.3,
+    "steps_ms": 106.5
+   }
+  ]
+ }
+}

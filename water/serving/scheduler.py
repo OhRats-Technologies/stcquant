@@ -5,7 +5,8 @@ Design:
   on captured graphs and with the drafter.
 - Several text requests at once, for models with attention layers only: the prefix they share is computed
   once in the engine's cache, each request gets a `SlotKVCache` for the rest, and one pass of the decoder
-  (`GenericWaterRunner.forward_slots`) reads the weights once for all of them.
+  (`GenericWaterRunner.step_slots`) reads the weights once for all of them. While the same requests run,
+  that pass is a captured graph.
 - `allocate_slots_greedy` implements the global greedy max-heap proved optimal by
   `batched_slot_exchange_dominance` in `lean/Water/Speculative/ThroughputWall.lean`.
 """
@@ -498,9 +499,7 @@ class WaterContinuousScheduler:
 
                     # 3. One pass for all active slots
                     B_cur = len(active)
-                    logits_all = eng.runner.forward_slots(
-                        [a.next_tok for a in active], [a.slot for a in active], [1] * B_cur, shared_prefix_cache
-                    )
+                    logits_all = eng.runner.step_slots([a.next_tok for a in active], [a.slot for a in active], shared_prefix_cache)
 
                     # 4. Sample & stream one token per active slot
                     now = time.perf_counter()
@@ -550,4 +549,5 @@ class WaterContinuousScheduler:
                         pass
                     act.req.out_q.put(_SENTINEL_DONE)
                 shared_prefix_cache = None
+                eng.runner.forget_slots()
                 eng.release_request_memory()

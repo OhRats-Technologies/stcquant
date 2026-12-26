@@ -30,7 +30,7 @@ from water.decoder.sparse import GroupIndex, index_type
 from water.decoder.wide import Connection, SquaredReluMLP, WideResidual
 from water.kv.flash_decode import attention_lengths
 from water.kv.kv_cache import StaticKVCache
-from water.planning.kv_math import RING_EXTRA
+from water.planning.kv_math import BLOCK_B, RING_EXTRA, SINK, WINDOW
 
 PREFILL_CHUNK = RING_EXTRA  # the largest chunk whose rows fit a sliding-window ring beside the window
 
@@ -199,10 +199,21 @@ class Decoder:
         index = next((m.sparse for m in self.mixers if getattr(m, "sparse", None) is not None), None)
         if index is not None:  # sparse only far from the start
             runs += [(n, self.max_seq_len - n) for n in index.warm_up_lengths(largest)]
-        for n, start in runs:
-            self.reset()
+
+        def read(n: int, start: int) -> None:
             for _ in self.chunks(lambda a, b: lay.embed(torch.zeros((1, b - a), device=self.device, dtype=torch.long)), [0] * n, start):
                 pass
+
+        for n, start in runs:
+            self.reset()
+            read(n, start)
+        if self.kv is not None and self.kv.has_quantized_full:
+            # A prompt that continues past packed blocks unpacks them first. The attention over them compiles
+            # apart for a number of rows that is a multiple of 16.
+            self.reset()
+            start = SINK + WINDOW + BLOCK_B  # the first length at which a block is packed
+            for n in (start, 16, 7) if start + 23 <= self.max_seq_len else ():
+                read(n, self.kv.seq_len)
         self.reset()
 
     @torch.no_grad()

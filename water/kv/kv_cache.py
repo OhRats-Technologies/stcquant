@@ -348,12 +348,18 @@ class SlotKVCache:
                     slot.sw_v[i].index_copy_(2, dst_slots, static_kv.v[i].index_select(2, src_slots))
         return slot
 
+    def _capacity_for(self, need: int) -> int:
+        if need > self.max_seq_len:
+            raise ValueError(f"{need} tokens exceed the {self.max_seq_len}-token KV capacity")
+        capacity = self._priv_cap
+        while capacity < need:
+            capacity = min(self.max_seq_len, capacity * 2)
+        return capacity
+
     def _ensure_priv_cap(self, need: int) -> None:
         if need <= self._priv_cap:
             return
-        new_cap = self._priv_cap
-        while new_cap < need:
-            new_cap = min(self.max_seq_len, new_cap * 2)
+        new_cap = self._capacity_for(need)
         cur_priv = max(0, self.seq_len - self.shared_len)
         for i in range(self.num_layers):
             if not self.is_ring[i] and self.priv_k[i] is not None:
@@ -365,6 +371,38 @@ class SlotKVCache:
                 self.priv_k[i] = nk
                 self.priv_v[i] = nv
         self._priv_cap = new_cap
+
+    def rows(self, layer_idx: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The whole buffers of a layer. A ring holds position `p` in row `p % sw_cap`; without a shared prefix the others in row `p`."""
+        if self.is_ring[layer_idx]:
+            return self.sw_k[layer_idx], self.sw_v[layer_idx]
+        return self.priv_k[layer_idx], self.priv_v[layer_idx]
+
+    def make_room(self, tokens: int) -> int:
+        """Grow the buffers for `tokens` more tokens where needed. Returns their capacity, which changes when they move."""
+        self._ensure_priv_cap(self.seq_len + tokens - self.shared_len)
+        return self._priv_cap
+
+    def own_prefix_bytes(self) -> int:
+        """Memory that `own_prefix` allocates."""
+        layers = sum(not ring for ring in self.is_ring)
+        return 0 if self.shared_len <= 0 else 4 * layers * self.num_kv_heads * self.head_dim * self._capacity_for(self.seq_len + 1)
+
+    def own_prefix(self, shared_prefix_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None) -> None:
+        """Copy the shared prefix into the slot's own buffers, so that a captured graph can read all rows in one place."""
+        if self.shared_len <= 0:
+            return
+        capacity = self._capacity_for(self.seq_len + 1)
+        for i in range(self.num_layers):
+            if self.is_ring[i]:
+                continue
+            own = []
+            for rows in self.read_full_kv(i, self.seq_len, shared_prefix_cache):
+                buffer = torch.empty((1, self.num_kv_heads, capacity, self.head_dim), device=self.device, dtype=self.dtype)
+                buffer[:, :, : self.seq_len].copy_(rows)
+                own.append(buffer)
+            self.priv_k[i], self.priv_v[i] = own
+        self._priv_cap, self.shared_len, self.shared_static = capacity, 0, None
 
     def write_layer(self, layer_idx: int, k_new: torch.Tensor, v_new: torch.Tensor, pos0: int) -> None:
         """Write `k_new, v_new` of shape `(1, H_kv, L, D)` starting at absolute position `pos0`."""

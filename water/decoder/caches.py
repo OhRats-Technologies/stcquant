@@ -121,6 +121,34 @@ class SlotRows:
             done += n
 
 
+class LaneRows:
+    """One layer of several requests for a captured step: token `j` of the span is the next one of slot `j`.
+
+    The graph reads the positions from `starts` `(slots, 4)`, whose rows are 16 bytes apart because Triton compiles
+    again for other addresses, and the keys from the slots' own buffers.
+    """
+
+    def __init__(self, index: int, slots: Sequence[SlotKVCache], starts: torch.Tensor) -> None:
+        self.starts, self.lanes = starts, []
+        for slot in slots:
+            ring = slot.is_ring[index]
+            self.lanes.append((*slot.rows(index), slot.sliding_window if ring else 0, ring))
+        self._shape = (slots[0].num_kv_heads, len(slots), slots[0].head_dim)
+        self._zero = torch.zeros(1, device=starts.device, dtype=torch.int32)
+
+    def target(self, span: Span) -> Target:
+        keys = self.lanes[0][0]
+        return Target(*(torch.empty((1, *self._shape), device=keys.device, dtype=keys.dtype) for _ in range(2)), self._zero)
+
+    def attend(self, q: torch.Tensor, new: Target, span: Span, scale: float, out: torch.Tensor) -> None:
+        for j, (keys, values, window, ring) in enumerate(self.lanes):
+            part, position = slice(j, j + 1), self.starts[j, :1]
+            row = position.long() % keys.shape[2]
+            keys.index_copy_(2, row, new.keys[:, :, part])
+            values.index_copy_(2, row, new.values[:, :, part])
+            causal_attention(q[:, :, part], keys, values, position, scale, sliding_window=window, is_ring=ring, out=out[:, :, part])
+
+
 def packed_splits(device: torch.device, kv_heads: int, n: int) -> Tuple[int, int]:
     """Query tokens per block, and parts of the packed keys, for a drafted block of `n` tokens."""
     from water.kv.k4v2_cuda import supports_w16

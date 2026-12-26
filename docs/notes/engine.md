@@ -37,34 +37,47 @@ One request at a time, prompts of 8,000 tokens (NemoChonk 6,000), speeds in toke
 
 Older results of the per-model runners: `benchmarks/results/engine_families_a10g_l40s.json`.
 
-## State of branch `refactor/one-engine`, 2026-12-25
+## State, 2026-12-26
 
-Local commits on top of `main` (`7843fd6`), not merged and not pushed. Development host: MacBook Air M5, 16 GB,
-no NVIDIA GPU. GPU checks ran on a Colab L4 (24 GB); its files are gone, models have to be downloaded again.
+The shared decoder is on `main`. Development host: MacBook Air M5, 16 GB, no NVIDIA GPU. GPU checks run on a Colab L4 (24 GB).
 
-Passed on the L4 with fixed-order sums: random weights of every family (`tiny`), Qwen3.5 `pack`, `speed` and `serve`
-with an image, Muse `serve` with its drafter, the weighted index, NemoChonk against its old runner, and
-`tests/test_nemochonk_session.py` on the whole pack (KL 0 in every case).
+Passed on the L4: `tests/test_water.py`; `tiny`, `layers`, `pack`, `speed`; `serve` of Qwen3.5 with an image, Muse with its
+drafter in BF16 and with packed keys and values, Qwen4 with its drafter, and NemoChonk; the weighted index; NemoChonk
+against its old runner at 1.5 bits; `tests/test_nemochonk_session.py`. Passed on the M5: every family of
+`tests/test_decoder_cpu.py`, `tests/test_serving_cpu.py`, and the Metal checks except the end of `test_metal_muse_session`,
+which was stopped early.
 
-Passed on the M5: Metal kernels, prefill, session and drafter checks. `test_metal_muse_session` was stopped before its
-end; the 5 checks it had reported were ok.
+`serve` of Qwen4 without its drafter gave right answers but failed the limit on the first token: its n-gram table is
+read from disk one row at a time, and the Colab disk gives about 2,800 random reads per second, so 1,001 new tokens took
+4.7 s and 0.4 s with the rows in memory.
 
-**Not run with the current code:** Muse with packed keys and values; Qwen4 `serve` with and without its drafter (passed
-before the fixed-order sums); NemoChonk through the server; NemoChonk packs with experts at 2, 3 or 4 bits;
-`tests/test_water.py`; `scripts/eval/muse_trellis2d.py` and `nemochonk_calibration.py`, both rewritten; the CPU families
-Qwen3, Qwen2, Llama, Mistral, Gemma2 and LFM3 of `tests/test_decoder_cpu.py` since NemoChonk joined the decoder.
+**Not run with the current code:** NemoChonk packs with experts at 2, 3 or 4 bits; `scripts/eval/muse_trellis2d.py` and
+`nemochonk_calibration.py`, both rewritten; captured batches with packed keys and values.
+
+## Requests at the same time
+
+`BatchGraph` in `water/decoder/block.py` captures the step of a batch once the same requests step twice in a row, and
+again when one ends or its buffers grow. Without it the GPU waits for the host, which launches the attention of each request
+in each layer. The logits have the same bits. Tokens per second of all requests, L4, from
+`benchmarks/results/batch_and_short_prompts_l4.json`:
+
+| Requests | Muse, before | Muse | MiniCPM5 2B, before | MiniCPM5 2B |
+|---|---|---|---|---|
+| 3 | 35 | 62 | 44 | 311 |
+| 8 | 49 | 150 | 62 | 675 |
+| 16 | 57 | 255 | 71 | 1,015 |
+
+Batches use no drafts. Three short answers of Muse still take longer together (2.97 s) than in turn (2.25 s), because
+each prompt takes 0.32 s (next section). `WATER_SERIAL=1` serves in turn.
 
 ## Next
 
-1. Run the missing checks above: `tests/check_decoder_gpu.py serve <pack> [drafter] [original checkpoint] [kv bits]`.
-2. **Requests at the same time are slower than one after another where a drafter is loaded.** Batches use no drafts.
-   Muse, three requests of 48 tokens, kernels warm: 5.14 s together, 2.22 s in turn. Serve them in turn, or
-   draft in batches. In turn, a request waits for the ones before it, so weigh time to the first token.
-   `WATER_SERIAL=1` serves in turn today. Code: `_run_loop` in `water/serving/scheduler.py`.
-3. **Prompts of 32 to about 100 tokens** decode whole matrices (`PROMPT_ROWS` in `water/codecs/trellis2d/linear.py`).
-   On Muse, 38 to 156 tokens took 350 to 415 ms and 16 rows about 57 ms. Measure the crossover for each model with
-   `cross.sh` (below), which was queued and never ran, and derive the limit from the matrix and the device.
-4. Merge into `main`, push, delete the branch.
+1. Run the missing checks above.
+2. **Prompts of 32 to 160 tokens** decode whole matrices (`PROMPT_ROWS` in `water/codecs/trellis2d/linear.py`), which is
+   too early. At 32 tokens Muse takes 322 ms that way and 99 ms in steps of 16 rows; steps win up to about 125 tokens on
+   Muse and past 160 on Qwen3.5, MiniCPM5 and Qwen4. Derive the limit from the matrix and the device.
+3. Read the rows of Qwen4's n-gram table in parallel, and measure it on a local NVMe disk.
+4. A request that arrives while another one runs alone waits until that one ends.
 5. Output heads other than text, with the first model that needs one.
 
 ### GPU checks through Colab

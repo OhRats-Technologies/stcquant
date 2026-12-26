@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
-from water.decoder.block import TokenGraph
+from water.decoder.block import BatchGraph, TokenGraph
 from water.decoder.caches import SlotRows
 from water.decoder.layout import Embedding, read_layout
 from water.decoder.parts import Span, Workspace
@@ -82,6 +82,8 @@ class GenericWaterRunner:
         self._step: Optional[TokenGraph] = None
         self._block: Optional[TokenGraph] = None
         self._drafter = None
+        self._batch: Optional[BatchGraph] = None
+        self._last_slots: List[SlotKVCache] = []
 
     def allocate(self) -> None:
         """Make the caches, in the memory that the weights of this model and of any drafter leave free."""
@@ -256,6 +258,37 @@ class GenericWaterRunner:
             slot.seq_len += n
         last = torch.tensor(lengths, device=self.device).cumsum(0) - 1
         return self.lm_head(h[:, last])[0]
+
+    @torch.no_grad()
+    def step_slots(
+        self, ids: List[int], slots: Sequence[SlotKVCache], shared: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+    ) -> torch.Tensor:
+        """Append one token to each slot. Logits `(len(slots), V)`, which the next step overwrites.
+
+        A capture takes the time of two to three steps that are launched one kernel at a time, and saves it within about
+        six, so it waits until the same slots step twice in a row.
+        """
+        if self._batch is None or not self._batch.serves(slots):
+            self._batch = None
+            again = len(slots) == len(self._last_slots) and all(a is b for a, b in zip(slots, self._last_slots))
+            self._last_slots = list(slots)
+            if not again or not self._own_prefixes(slots, shared):
+                return self.forward_slots(ids, slots, [1] * len(slots), shared)
+            self._batch = BatchGraph(self.decoder, slots, ids)
+        return self._batch.run(ids)
+
+    def _own_prefixes(self, slots: Sequence[SlotKVCache], shared) -> bool:
+        """Give each slot its own copy of a shared prefix, as a graph needs. False if they do not fit."""
+        need = sum(slot.own_prefix_bytes() for slot in slots)
+        if need and need + HEADROOM_BYTES > torch.cuda.mem_get_info(self.device)[0]:
+            return False
+        for slot in slots:
+            slot.own_prefix(shared)
+        return True
+
+    def forget_slots(self) -> None:
+        """Let go of the slots of the last batch."""
+        self._batch, self._last_slots = None, []
 
     def benchmark_decode(self, n_steps: int = 128, warmup: int = 16) -> Tuple[float, float]:
         """`(tokens per second, milliseconds per token)` of steady one-token decode."""
