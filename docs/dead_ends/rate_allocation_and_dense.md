@@ -303,3 +303,17 @@ compounds across 52 layers (`~0.9 to 1.0 bpw` penalty at every tier).
 
 Disposition: rejected as a codec for the 30B target model. Use a fixed-rate vector/trellis LUT
 (`2D Bitshift-Trellis LUT`) that retains shaping and granular gain without rANS.
+
+## 93. More bits outside the experts of Qwen4-35B-A3B at 2-bit experts
+
+Idea: at `m2.0d4.0` every token reads the matrices outside the experts, so raising them from 4 to 6 or 8 bits
+should pay more than its size.
+
+Measured (2,046 WikiText-2 tokens): KL 0.333 at 10.17 GB with 4 bits, 0.324 at 10.66 GB with 6, 0.316 at 11.14 GB
+with 8. In the original with only some weights replaced, 2-bit experts alone give 0.317 and everything else at
+4 bits 0.060. Each quarter of the layers gives 0.083 to 0.127, so no range of layers is to blame.
+
+The runtime is not to blame either: the same pack gives 0.333 on Water and 0.334 in transformers. The original in
+FP32 against itself in BF16 gives 0.025 (LFM3: 0.0004), which bounds what a BF16 runtime can reach here.
+
+Data: `benchmarks/results/qwen4_35b_a3b_loss_by_part.json`.

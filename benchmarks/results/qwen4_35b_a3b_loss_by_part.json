@@ -1,0 +1,90 @@
+{
+ "model": "Qwen4-35B-A3B",
+ "text": "WikiText-2, 2 windows of 2048 tokens",
+ "method": "the original in transformers, BF16, with the named weights replaced by decoded pack weights; KL to the original in BF16",
+ "parts": {
+  "float32 arithmetic, original weights": {
+   "kl": 0.02509,
+   "median": 0.00915,
+   "p99": 0.292
+  },
+  "BF16 again, original weights": {
+   "kl": 3e-05,
+   "median": 3e-05,
+   "p99": 0.0
+  },
+  "experts 2 bits": {
+   "kl": 0.31682,
+   "median": 0.13411,
+   "p99": 3.669
+  },
+  "experts 3 bits": {
+   "kl": 0.12823,
+   "median": 0.04481,
+   "p99": 1.48
+  },
+  "gate_up 2 bits": {
+   "kl": 0.21274,
+   "median": 0.08963,
+   "p99": 2.222
+  },
+  "down 2 bits": {
+   "kl": 0.15777,
+   "median": 0.06,
+   "p99": 1.588
+  },
+  "all but experts 4 bits": {
+   "kl": 0.06032,
+   "median": 0.03151,
+   "p99": 0.529
+  },
+  "experts 2 bits, layers 0-9": {
+   "kl": 0.08282,
+   "median": 0.03333,
+   "p99": 0.794
+  },
+  "experts 2 bits, layers 10-19": {
+   "kl": 0.1079,
+   "median": 0.04105,
+   "p99": 1.205
+  },
+  "experts 2 bits, layers 20-29": {
+   "kl": 0.12624,
+   "median": 0.04431,
+   "p99": 1.434
+  },
+  "experts 2 bits, layers 30-39": {
+   "kl": 0.12689,
+   "median": 0.03838,
+   "p99": 1.678
+  }
+ },
+ "more_bits_outside_the_experts": {
+  "dense 4, head 4": {
+   "gb": 10.172,
+   "kl": 0.3325
+  },
+  "dense 6, head 4": {
+   "gb": 10.528,
+   "kl": 0.32886
+  },
+  "dense 6, head 6": {
+   "gb": 10.655,
+   "kl": 0.32392
+  },
+  "dense 8, head 8": {
+   "gb": 11.139,
+   "kl": 0.31585
+  }
+ },
+ "same_weights_two_runtimes": {
+  "Qwen4 m2.0d4.0": {
+   "water": 0.3325,
+   "transformers": 0.33408
+  },
+  "LFM3 6.0b": {
+   "water": 0.01059,
+   "transformers": 0.01044
+  }
+ }
+}

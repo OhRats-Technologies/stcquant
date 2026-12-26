@@ -124,3 +124,4 @@ Read the relevant category before launching any sweep or kernel prototype.
 | 90 | [One attention block of 128 query rows for every head size](dead_ends/decode_kernels_and_lmhead.md#90-one-attention-block-of-128-query-rows-for-every-head-size) | `decode_kernels_and_lmhead` |
 | 91 | [Atomic FP32 additions for the parts of a split product](dead_ends/decode_kernels_and_lmhead.md#91-atomic-fp32-additions-for-the-parts-of-a-split-product) | `decode_kernels_and_lmhead` |
 | 92 | [A kernel of our own in place of the cuBLAS int8 product for prompts](dead_ends/decode_kernels_and_lmhead.md#92-a-kernel-of-our-own-in-place-of-the-cublas-int8-product-for-prompts) | `decode_kernels_and_lmhead` |
+| 93 | [More bits outside the experts of Qwen4-35B-A3B at 2-bit experts](dead_ends/rate_allocation_and_dense.md#93-more-bits-outside-the-experts-of-qwen4-35b-a3b-at-2-bit-experts) | `rate_allocation_and_dense` |
